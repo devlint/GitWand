@@ -18,7 +18,7 @@
 import { computed, onMounted, nextTick, ref } from "vue";
 import { useI18n } from "../composables/useI18n";
 import { gitClone, pickFolder, type CloneProgress } from "../utils/backend";
-import { isGitFolderName } from "../utils/gitFolderName";
+import { isGitFolderName, repoNameFromUrl } from "../utils/cloneName";
 import { requireOnline } from "../utils/networkGuard";
 import BaseModal from "./BaseModal.vue";
 
@@ -76,12 +76,7 @@ const barPercent = computed<number>(() => {
  * Mirrors the Rust `repo_name_from_url` helper so the displayed destination
  * matches what the backend would produce.
  */
-const repoName = computed(() => {
-  const trimmed = url.value.trim().replace(/\/+$/, "").replace(/\.git$/, "");
-  if (!trimmed) return "";
-  const parts = trimmed.split(/[/:]/);
-  return parts[parts.length - 1] ?? "";
-});
+const repoName = computed(() => repoNameFromUrl(url.value));
 
 const destination = computed(() => {
   if (!parentDir.value || !repoName.value) return "";

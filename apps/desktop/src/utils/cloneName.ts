@@ -16,3 +16,15 @@ export function isGitFolderName(name: string): boolean {
     .toLowerCase();
   return base === ".git" || base === "git~1";
 }
+
+/**
+ * The folder name a clone of `url` gets: its last segment, one `.git` suffix
+ * removed. Empty when the address gives none. A backslash separates too: on
+ * Windows, `x/..\\..\\y` would otherwise be one name that leaves the chosen
+ * folder. Mirrors `repo_name_from_url` in `git/parse.rs`.
+ */
+export function repoNameFromUrl(url: string): string {
+  const trimmed = url.trim().replace(/[/\\]+$/, "").replace(/\.git$/, "");
+  const name = trimmed.split(/[/\\:]/).pop() ?? "";
+  return /^[. ]*$/.test(name) ? "" : name;
+}

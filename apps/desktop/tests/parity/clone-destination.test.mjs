@@ -41,16 +41,28 @@ describe("clone destination", () => {
   });
 
   it("refuses a fork whose folder would be .git, before running gh", async () => {
-    const r = await post("/api/gh-fork", { url: "https://github.com/x/.git.git", parentDir: parent });
+    const r = await post("/api/gh-fork", { url: "https://gitwand.invalid/x/.git.git", parentDir: parent });
     expect(r.status).toBe(400);
     expect((await r.json()).error).toContain("reserved by Git");
+  });
+
+  it("refuses a submodule and a worktree named .git", async () => {
+    for (const [route, body] of [
+      ["/api/git-submodule-add", { cwd: parent, url: "/no/such/repo", path: "sub/.git" }],
+      ["/api/git-worktree-add", { cwd: parent, path: join(parent, "wt/.git"), branch: "main" }],
+    ]) {
+      const r = await post(route, body);
+      expect(r.status, route).toBe(400);
+      expect((await r.json()).error).toContain("reserved by Git");
+    }
+    expect(existsSync(join(parent, "wt"))).toBe(false);
   });
 
   it("refuses both writes from a foreign page", async () => {
     const foreign = { Origin: "https://evil.example" };
     for (const [route, body] of [
       ["/api/git-clone", { url: "/no/such/repo", dest: join(parent, "x") }],
-      ["/api/gh-fork", { url: "https://github.com/x/y", parentDir: parent }],
+      ["/api/gh-fork", { url: "https://gitwand.invalid/x/y", parentDir: parent }],
     ]) {
       expect((await post(route, body, foreign)).status, route).toBe(403);
     }

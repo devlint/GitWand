@@ -2911,9 +2911,10 @@ pub(crate) async fn git_submodule_add(
     url: String,
     path: String,
 ) -> Result<(), String> {
+    check_new_folder_name(&path)?;
     let _repo = repo_lock::write(&cwd);
     let output = git_cmd()
-        .args(["submodule", "add", &url, &path])
+        .args(["submodule", "add", "--", &url, &path])
         .current_dir(&cwd)
         .output()
         .map_err(|e| format!("Failed to add submodule: {}", e))?;
@@ -3179,6 +3180,7 @@ pub(crate) async fn git_worktree_add(
     branch: String,
     new_branch: Option<String>,
 ) -> Result<WorktreeEntry, String> {
+    check_new_folder_name(&path)?;
     // Note, create folders if they dont exist.
     let target_path = std::path::Path::new(&path);
     if let Some(parent) = target_path.parent() {
@@ -3952,6 +3954,8 @@ mod clone_fetch_channel_tests {
             n
         ));
         std::fs::create_dir_all(parent.join("plain")).unwrap();
+        let parent = TempRepo { path: parent };
+        let parent = parent.path.as_path();
         let marker = parent.join("ran");
         let seed = TempRepo::new();
         seed.write("HEAD", "ref: refs/heads/main\n");
@@ -3985,7 +3989,31 @@ mod clone_fetch_channel_tests {
             assert!(err.contains("reserved by Git"), "{dest}: {err}");
             assert!(!parent.join(".git").exists(), "{dest} was created");
         }
-        let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn submodules_and_worktrees_refuse_a_git_folder_name() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "1");
+        repo.commit_all("c1");
+        let err = tauri::async_runtime::block_on(git_submodule_add(
+            repo.cwd(),
+            repo.cwd(),
+            "sub/.git".to_string(),
+        ))
+        .unwrap_err();
+        assert!(err.contains("reserved by Git"), "{err}");
+        let err = tauri::async_runtime::block_on(git_worktree_add(
+            repo.cwd(),
+            repo.path.join("wt/.GIT").to_string_lossy().into_owned(),
+            "main".to_string(),
+            Some("b".to_string()),
+        ))
+        .err()
+        .unwrap();
+        assert!(err.contains("reserved by Git"), "{err}");
+        assert!(!repo.path.join("sub").exists() && !repo.path.join("wt").exists());
+        assert!(check_new_folder_name("/r/.git/tree").is_ok());
     }
 
     #[test]
@@ -4035,6 +4063,17 @@ fn is_git_folder_name(name: &str) -> bool {
     let base = visible.split(':').next().unwrap_or_default();
     let base = base.trim_end_matches(['.', ' ']).to_lowercase();
     base == ".git" || base == "git~1"
+}
+
+/// Refuse to create a submodule or a worktree named like a git folder: the
+/// plain folders beside it would become its working tree.
+pub(crate) fn check_new_folder_name(path: &str) -> Result<(), String> {
+    match std::path::Path::new(path).file_name() {
+        Some(n) if is_git_folder_name(&n.to_string_lossy()) => {
+            Err(format!("This folder name is reserved by Git: {path}"))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Refuse a destination that is, or is inside, a git folder.

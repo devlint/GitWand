@@ -13,9 +13,15 @@ This is a security release. Please update.
 
 GitWand names the folder of a new clone after the last part of its address. An address ending in `/.git.git` therefore gave a folder named `.git`, and nothing stopped it. A repository built for the purpose could then pass for the Git folder of the parent directory: running Git in any plain folder beside it, from GitWand or from your own terminal, would execute commands chosen by its author.
 
-It took pasting such an address and choosing where to put the clone, and the dialog did show the destination, but without a word of warning. Clone and fork now refuse this name and every variant Git could take for it.
+It took pasting such an address and starting the clone, in a directory that was not itself a repository. The dialog did show the destination, but without a word of warning. This name and every variant Git could take for it are now refused. Forks, submodules and worktrees follow the same rule, as a precaution.
 
-All earlier versions are affected. If you find a `.git` folder you did not expect in the directory where you keep your clones, delete it before running Git there.
+### On Windows, a clone stays in the folder you chose
+
+An address containing backslashes could name a destination outside the chosen directory. GitWand now keeps only the last part of the name.
+
+### Are you affected?
+
+Both problems exist in versions 2.0.0 to 3.15.3. To check a directory where you keep your clones, look for a `.git` folder that itself contains another `.git` folder: it came from such a clone. Rename it without running Git there. A `.git` folder with no `.git` inside is an ordinary repository: do not delete it.
 
 ### Up-to-date development tools
 

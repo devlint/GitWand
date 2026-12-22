@@ -97,12 +97,12 @@ export const DOMAINS = {
       "composables/useWorkspaceScope.ts",
       "utils/branchSort.ts",
       "utils/branchSwitchDecision.ts",
+      "utils/cloneName.ts",
       "utils/commitSignature.ts",
       // Detects a merge or rebase in progress for the status view.
       "utils/conflictOperation.ts",
       "utils/discardPlan.ts",
       "utils/fetchRefresh.ts",
-      "utils/gitFolderName.ts",
       "utils/pullDirtyDecision.ts",
       "utils/refspec.ts",
       "utils/repoStats.ts",

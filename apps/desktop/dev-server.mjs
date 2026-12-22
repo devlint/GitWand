@@ -2756,17 +2756,6 @@ function rejectCrossOrigin(req, res) {
   return true;
 }
 
-/**
- * Validate a clone URL before it reaches `git clone`'s argv.
- *
- * Two distinct problems, both closed here:
- *  - Option injection: a URL starting with `-` lands in an argv slot git
- *    parses as an option (`--upload-pack=<cmd>` runs a command for the
- *    local/ssh transports). The callers also pass `--` before the positional
- *    arguments; this is the second lock on that door.
- *  - Scheme confusion: anything that is not a recognizable git URL has no
- *    business being spawned at all.
- */
 /** Mirror of Rust `is_git_folder_name` (commands/ops.rs). */
 function isGitFolderName(name) {
   const base = name
@@ -2784,6 +2773,29 @@ function cloneDestinationError(dest) {
     : null;
 }
 
+/** Mirror of Rust `check_new_folder_name`, for submodules and worktrees. */
+function newFolderNameError(path) {
+  return isGitFolderName(basename(path)) ? `This folder name is reserved by Git: ${path}` : null;
+}
+
+/** Mirror of Rust `repo_name_from_url` (git/parse.rs). */
+function repoNameFromUrl(url) {
+  const trimmed = url.trim().replace(/[/\\]+$/, "").replace(/\.git$/, "");
+  const name = trimmed.split(/[/\\:]/).pop() ?? "";
+  return /^[. ]*$/.test(name) ? "" : name;
+}
+
+/**
+ * Validate a clone URL before it reaches `git clone`'s argv.
+ *
+ * Two distinct problems, both closed here:
+ *  - Option injection: a URL starting with `-` lands in an argv slot git
+ *    parses as an option (`--upload-pack=<cmd>` runs a command for the
+ *    local/ssh transports). The callers also pass `--` before the positional
+ *    arguments; this is the second lock on that door.
+ *  - Scheme confusion: anything that is not a recognizable git URL has no
+ *    business being spawned at all.
+ */
 function isValidCloneUrl(u) {
   if (u.startsWith("-")) return false; // never let git parse the URL as an option
   return (
@@ -10583,6 +10595,8 @@ async function handleRequest(req, res) {
       try {
         const { cwd, path: wtPath, branch, new_branch } = await readBody(req);
         const resolvedCwd = resolve(cwd);
+        const reserved = newFolderNameError(wtPath);
+        if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
 
         // Ensure parent directories exist
         const parentDir = dirname(wtPath);
@@ -10875,7 +10889,10 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-submodule-add" && req.method === "POST") {
       try {
         const { cwd, url: smUrl, path: smPath } = await readBody(req);
-        execSync(`git submodule add "${smUrl}" "${smPath}"`, { cwd: resolve(cwd), encoding: "utf-8", shell: true });
+        const reserved = newFolderNameError(smPath);
+        if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
+        // Argument array, like the Rust command: no shell, no interpolation.
+        execFileSync(GIT, ["submodule", "add", "--", smUrl, smPath], { cwd: resolve(cwd), encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11509,8 +11526,7 @@ async function handleRequest(req, res) {
       // Mirror of Rust `repo_name_from_url`: strip trailing slash + .git, then
       // take the last segment after `/` or `:`. Lets us return the final path
       // without parsing gh's stdout (which varies by version + locale).
-      const stripped = u.replace(/\/+$/, "").replace(/\.git$/, "");
-      const repoName = stripped.split(/[\/:]/).pop();
+      const repoName = repoNameFromUrl(u);
       if (!repoName) {
         return jsonResponse(req, res, { error: "Could not derive repo name from URL" }, 400);
       }

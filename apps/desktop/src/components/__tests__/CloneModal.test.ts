@@ -131,7 +131,7 @@ describe("CloneModal: a name reserved by Git", () => {
 
     app!.unmount();
     vi.mocked(gitClone).mockClear();
-    for (const url of ["https://example.com/x/.git.git", "https://example.com/x/.GIT", "git@example.com:.git.git"]) {
+    for (const url of ["https://example.com/x/.git.git", "https://example.com/x/.GIT", "git@example.com:.git.git", "https://example.com/x\\.GIT"]) {
       mount();
       const input = document.body.querySelector<HTMLInputElement>("#cm-url")!;
       const parent = document.body.querySelector<HTMLInputElement>("#cm-parent")!;
