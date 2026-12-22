@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
-import { createRepoRegistry } from "../../devRepoRegistry.mjs";
+import { createRepoRegistry, linesOf } from "../../devRepoRegistry.mjs";
 
 let box;
 const at = (...p) => join(box, ...p);
@@ -74,11 +74,22 @@ async function withOpened(repos, fn, extraEnv = {}) {
   }
 }
 
+/**
+ * The probe's report as the twin gives it. The probe's registry has no file
+ * and says so of every admitted folder; the twin never does, a browser session
+ * having nothing to save.
+ */
+const savedOrNot = (reports) =>
+  reports.map((r) => {
+    expect(r.sessionOnly, r.path).toBe(r.state === "admitted" ? "the registry has no file" : null);
+    return { ...r, sessionOnly: null };
+  });
+
 /** Both sides give `expected`, a list of `[path, state]`. */
 async function expectStates(dev, probe, expected) {
-  const want = expected.map(([path, state]) => ({ path, state }));
+  const want = expected.map(([path, state]) => ({ path, state, sessionOnly: null }));
   const paths = expected.map(([path]) => path);
-  expect(probe("repo_admission_check", { paths })).toEqual(want);
+  expect(savedOrNot(probe("repo_admission_check", { paths }))).toEqual(want);
   expect((await post(dev, "/api/repo-admission-check", { paths })).body).toEqual(want);
 }
 
@@ -158,6 +169,8 @@ describe("parity: registry of opened repositories", () => {
     writeFileSync(join(noLink, ".git"), "not a link");
     const plain = at("plain");
     mkdirSync(plain);
+    const lost = initRepo(at("lost"));
+    rmSync(join(lost, ".git"), { recursive: true });
 
     const links = [];
     if (process.platform !== "win32") {
@@ -185,8 +198,10 @@ describe("parity: registry of opened repositories", () => {
         [forgedAdmin, "not-opened"],
         [broken, "not-opened"],
         [noLink, "not-opened"],
-        [plain, "not-opened"],
-        [box, "not-opened"],
+        [plain, "not-a-repository"],
+        [lost, "not-a-repository"],
+        [join(lost, "src"), "not-a-repository"],
+        [box, "not-a-repository"],
         [at("absent"), "missing"],
         [join(repo, "absent"), "missing"],
         ["main", "missing"],
@@ -320,7 +335,7 @@ describe("parity: registry of opened repositories", () => {
       const { body } = await post(dev, "/api/repo-admission-check", { paths });
       expect(body[0].state).toBe("admitted");
       const rust = runProbe("command-parity", { command: "repo_admission_check", args: { paths } });
-      expect(rust.value).toEqual(body);
+      expect(savedOrNot(rust.value)).toEqual(body);
     } finally {
       await dev.stop();
     }
@@ -362,6 +377,16 @@ describe("dev-server: opening folders", () => {
       expect((await dev.fetch("/api/repo-registry", { headers: evil })).status).toBe(403);
       const rows = await (await dev.fetch("/api/repo-registry")).json();
       expect(rows).toHaveLength(1);
+
+      // A clone or a fork is refused before anything about it is read.
+      expect((await post(dev, "/api/repo-pick-parent", { path: box })).status).toBe(200);
+      for (const [route, body] of [
+        ["/api/git-clone", { url: repo, dest: at("evil-clone") }],
+        ["/api/gh-fork", { url: "-x", parentDir: box }],
+      ]) {
+        expect((await post(dev, route, body, evil)).status, route).toBe(403);
+      }
+      expect(existsSync(at("evil-clone"))).toBe(false);
     });
   });
 
@@ -385,6 +410,19 @@ describe("dev-server: opening folders", () => {
       expect([fork.status, fork.body.error]).toEqual([400, refused.body.error]);
 
       expect((await post(dev, "/api/repo-pick-parent", { path: parent })).body).toBe(parent);
+      // As `.git`, the clone would be the repository of every folder beside it.
+      for (const name of [".git", ".GIT", "git~1", "GIT~1"]) {
+        const dest = join(parent, name);
+        const error = `the destination is inside a git folder: ${dest}`;
+        expect(await clone(source, dest)).toEqual({ status: 400, body: { error } });
+        const url = `https://example.invalid/o/${name}`;
+        if (name !== ".git") {
+          expect(await post(dev, "/api/gh-fork", { url, parentDir: parent })).toEqual({ status: 400, body: { error } });
+        }
+        const refusedStream = await dev.fetch(`/api/git-clone-stream?${new URLSearchParams({ url: source, dest })}`);
+        expect(await refusedStream.text()).toContain("inside a git folder");
+        expect(existsSync(dest)).toBe(false);
+      }
       expect((await clone(at("absent"), join(parent, "failed"))).status).toBe(500);
       expect((await clone(source, join(parent, "new"))).body).toEqual({ dest: join(parent, "new") });
       const streamed = await dev.fetch(
@@ -440,7 +478,50 @@ describe("devRepoRegistry", () => {
     expect(() => r.admitListed("migration", { paths: [] })).toThrow(/already asked/);
   });
 
-  it("a workspace file is read from an opened workspace folder, 25 repositories at a time", () => {
+  it("a clone never lands in a git folder", () => {
+    const repo = initRepo(at("dest-repo"));
+    const bare = at("dest-bare");
+    git(box, "init", "-q", "--bare", bare);
+    const checkout = join(bare, "main");
+    git(repo, "push", "-q", bare, "main");
+    git(bare, "worktree", "add", "-q", checkout, "main");
+    const r = registry();
+    const objects = join(repo, ".git/objects");
+    for (const parent of [box, bare, objects, checkout]) r.pickParent(parent);
+    for (const parent of [bare, objects]) {
+      expect(message(() => r.cloneDestination(join(parent, "new")))).toMatch(/inside a git folder/);
+    }
+    // A worktree checked out inside a bare repository is not git's own.
+    expect(r.cloneDestination(join(checkout, "new"))).toBe(join(checkout, "new"));
+    for (const name of [".github", "x.git", "git~10"]) {
+      expect(r.cloneDestination(at(name))).toBe(at(name));
+    }
+  });
+
+  it("a blank or zero-width character is never opened from a list", () => {
+    const r = registry();
+    const odd = [..."\u200b\u200c\u200d\u2060\ufeff\u00ad\u2800\u3164"].map((c, i) => initRepo(at(`odd${i}${c}x`)));
+    expect(r.admitListed("migration", { paths: odd })).toMatchObject({ admitted: [], leftOut: odd });
+  });
+
+  it("estimates the lines of a path like the backend", () => {
+    // The same cases as in `commands/repo_registry.rs`.
+    for (const [path, lines] of [
+      ["a".repeat(50), 1],
+      ["a".repeat(51), 2],
+      ["é".repeat(50), 1],
+      ["仓".repeat(25), 1],
+      ["仓".repeat(26), 2],
+      ["a".repeat(200), 4],
+      ["a".repeat(201), 5],
+    ]) {
+      expect(linesOf(path), path).toBe(lines);
+    }
+    const long = initRepo(join(at("b".repeat(100)), "c".repeat(100)));
+    expect(registry().admitListed("migration", { paths: [long] }).leftOut).toEqual([long]);
+  });
+
+  it("a workspace file is read from an opened workspace folder, 12 lines at a time", () => {
     const dir = at("ws");
     mkdirSync(dir);
     const repos = Array.from({ length: 27 }, (_, i) => {
@@ -458,8 +539,15 @@ describe("devRepoRegistry", () => {
     expect(message(ask)).toBe(`repo-not-opened: ${dir}`);
     r.register(dir, "workspace-dir", "dialog");
     expect(() => r.admitListed("workspace-file", { dir, paths: repos })).toThrow("workspace-file takes dir");
-    expect(ask()).toMatchObject({ admitted: repos.slice(0, 25), leftOut: [], remaining: 2 });
-    expect(ask()).toMatchObject({ admitted: repos, leftOut: [], remaining: 0 });
+    for (let opened = 0; opened < repos.length; ) {
+      let lines = 0;
+      while (opened < repos.length && (lines += linesOf(repos[opened])) <= 12) opened++;
+      expect(ask()).toMatchObject({
+        admitted: repos.slice(0, opened),
+        leftOut: [],
+        remaining: repos.length - opened,
+      });
+    }
   });
 
   it("a list leaves out a worktree on the home directory, the picker opens it", () => {

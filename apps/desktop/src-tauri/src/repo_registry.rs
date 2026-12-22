@@ -11,8 +11,8 @@
 //! own git configuration runs before the folder is known to be opened.
 //! Whatever cannot be read or parsed on the way is a refusal.
 
-// Nothing calls this module yet. Task 5 of the plan
-// (2026-12-22-v4-ipc-repo-registry: `RepoDir` on the commands) removes this.
+// `RepoDir` is not on the commands yet: Task 5 of the plan
+// (2026-12-22-v4-ipc-repo-registry) puts it there and removes this.
 #![allow(dead_code)]
 
 use crate::worktree::hooks::display_path;
@@ -158,15 +158,6 @@ pub fn list() -> Vec<OpenedRepo> {
     REGISTRY.list()
 }
 
-/// Whether the repositories known before the registry were already asked about.
-pub fn migrated() -> bool {
-    REGISTRY.migrated()
-}
-
-pub fn set_migrated() {
-    REGISTRY.set_migrated();
-}
-
 // ─── Paths ────────────────────────────────────────────────────
 
 /// The canonical path as git, `cmd.exe` and the frontend can use it (no
@@ -264,6 +255,19 @@ pub fn checkout_root_of(dir: &Path) -> Option<PathBuf> {
     locate(&dir.canonicalize().ok()?).map(|l| l.top)
 }
 
+/// The folder to open for `dir`: its repository's main root, so that every
+/// worktree of it is opened too. A worktree of a submodule has none: git keeps
+/// that repository in `.git/modules/`, inside another's git folder. Its own
+/// checkout is opened instead.
+pub fn root_to_open(dir: &Path) -> Option<PathBuf> {
+    let root = repo_root_of(dir)?;
+    if root.iter().any(|name| name == ".git") {
+        checkout_root_of(dir)
+    } else {
+        Some(root)
+    }
+}
+
 fn locate(canonical: &Path) -> Option<Located> {
     for dir in canonical.ancestors() {
         match dir.join(".git").symlink_metadata() {
@@ -281,6 +285,21 @@ fn locate(canonical: &Path) -> Option<Located> {
         }
     }
     None
+}
+
+/// Whether nothing at or above `dir` even looks like a repository. A broken
+/// or forged `.git`, or one that cannot be ruled out, does.
+pub fn is_outside_any_repository(dir: &Path) -> bool {
+    let Ok(dir) = dir.canonicalize() else {
+        return false;
+    };
+    dir.ancestors().all(|d| {
+        let absent = d
+            .join(".git")
+            .symlink_metadata()
+            .is_err_and(|e| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory));
+        absent && (is_named_dot_git(d) || !is_git_root(d))
+    })
 }
 
 fn is_named_dot_git(dir: &Path) -> bool {
@@ -366,7 +385,7 @@ fn read_link_file(path: &Path) -> std::io::Result<String> {
 /// Whether a resolved path is git's own: in a `.git`, in a bare repository,
 /// or in a git folder kept under another name. Whoever writes there decides
 /// what git runs, and which folders pass for linked worktrees.
-fn in_git_folder(path: &Path) -> bool {
+pub fn in_git_folder(path: &Path) -> bool {
     let is_dot_git = |name: &std::ffi::OsStr| {
         let mut name = name.to_string_lossy().to_lowercase();
         if cfg!(windows) {
@@ -514,6 +533,8 @@ struct State {
     unknown: Vec<serde_json::Value>,
     /// Entries of `repos` the file does not have: they survive a re-read.
     unsaved: Vec<OpenedRepo>,
+    /// Why the last save failed: what keeps `unsaved` out of the file.
+    unsaved_why: String,
     /// Keys of the forgotten paths the file may still have.
     forgotten: Vec<PathBuf>,
     store: Option<PathBuf>,
@@ -544,7 +565,7 @@ impl State {
         lock: Option<Result<StoreLock, String>>,
         change: impl FnOnce(&mut State),
     ) -> Result<(), String> {
-        match lock {
+        let saved = match lock {
             None => {
                 change(self);
                 Ok(())
@@ -559,7 +580,11 @@ impl State {
                 change(self);
                 Err(why)
             }
+        };
+        if let Err(why) = &saved {
+            self.unsaved_why = why.clone();
         }
+        saved
     }
 
     fn read(&mut self, lock: Lock) {
@@ -618,11 +643,27 @@ impl State {
         for target in std::mem::take(&mut self.forgotten) {
             self.remove(&target);
         }
+        // What the file has by now (another process saved it) is saved.
+        let repos = &self.repos;
+        self.unsaved
+            .retain(|e| !repos.iter().any(|r| same_entry(r, e)));
         for e in self.unsaved.clone() {
             self.remove_unknown(entry_key(&e).as_ref());
-            if !self.repos.iter().any(|r| same_entry(r, &e)) {
-                self.repos.push(e);
-            }
+            self.repos.push(e);
+        }
+    }
+
+    fn add(&mut self, entry: OpenedRepo) {
+        let k = entry_key(&entry);
+        self.forgotten.retain(|f| Some(f) != k.as_ref());
+        let replaced = self.remove_unknown(k.as_ref());
+        let known = self.repos.iter().any(|r| same_entry(r, &entry));
+        if !known {
+            self.repos.push(entry.clone());
+        }
+        let waiting = self.unsaved.iter().any(|e| same_entry(e, &entry));
+        if (replaced || !known) && !waiting {
+            self.unsaved.push(entry);
         }
     }
 
@@ -683,6 +724,20 @@ fn same_entry(a: &OpenedRepo, b: &OpenedRepo) -> bool {
     a.kind == b.kind && entry_key(a) == entry_key(b)
 }
 
+/// Why nothing is saved without a data folder.
+const NO_FILE: &str = "the registry has no file";
+
+/// A repository as a native window named it.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    /// The folder to open, canonical (from `root_to_open`).
+    pub root: PathBuf,
+    /// The folder that led to it: the one picked, or `root`.
+    pub dir: PathBuf,
+    /// The home-level folder the user was asked about, if any.
+    pub broad: Option<PathBuf>,
+}
+
 pub struct Registry {
     home: Option<PathBuf>,
     state: Mutex<State>,
@@ -716,11 +771,15 @@ impl Registry {
     /// Changes the registry and its file as one step for every process: what
     /// another one saved meanwhile is read first.
     fn update(&self, change: impl FnOnce(&mut State)) -> Result<(), String> {
-        // The file's lock before the one of `state`: admissions go on while
-        // this waits for another process.
-        let store = self.state().store.clone();
-        let lock = store.map(|path| lock_store(&path, LOCK_WAIT));
+        let lock = self.lock_file();
         self.state().update(lock, change)
+    }
+
+    /// The file's lock, taken before the one of `state`: admissions go on
+    /// while this waits for another process. `None` without a file.
+    fn lock_file(&self) -> Option<Result<StoreLock, String>> {
+        let store = self.state().store.clone();
+        store.map(|path| lock_store(&path, LOCK_WAIT))
     }
 
     pub fn admit(&self, dir: &Path) -> Result<Admission, AdmitError> {
@@ -758,49 +817,106 @@ impl Registry {
         admission_in(&repos, dir, self.home.as_deref())
     }
 
+    /// Gives access to `path`. For a repository, `register_all` also checks
+    /// that it is still what the user was shown.
     pub fn register(&self, path: &Path, kind: Kind, via: Via) -> Result<Saved, String> {
         let canonical = path
             .canonicalize()
             .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-        if !canonical.is_dir() {
-            return Err(format!("not a directory: {}", path.display()));
+        let entry = self.entry_for(&canonical, kind, via)?;
+        let saved = self.update(|s| s.add(entry));
+        Ok(self.outcome(saved))
+    }
+
+    /// Opens what a native window has just shown, with a result for each, and
+    /// saves the file once. Each folder is checked again here, after the
+    /// answer and after the wait for the file's lock: a folder replaced
+    /// meanwhile is not the one the user accepted. `migrated` records in the
+    /// same save that the migration took place.
+    pub fn register_all(
+        &self,
+        shown: &[Shown],
+        via: Via,
+        migrated: bool,
+    ) -> (Vec<Result<(), String>>, Saved) {
+        let lock = self.lock_file();
+        let entries: Vec<_> = shown.iter().map(|s| self.entry_shown(s, via)).collect();
+        let saved = self.state().update(lock, |s| {
+            s.migrated |= migrated;
+            for entry in entries.iter().flatten() {
+                s.add(entry.clone());
+            }
+        });
+        let results = entries.into_iter().map(|e| e.map(|_| ())).collect();
+        (results, self.outcome(saved))
+    }
+
+    /// Saves the grants that could not be saved before, if any.
+    pub fn save_again(&self) -> Saved {
+        let saved = self.update(|_| {});
+        self.outcome(saved)
+    }
+
+    /// Why access through `entry` ends when the app quits, `None` when the
+    /// file has it.
+    pub fn session_only(&self, entry: &OpenedRepo) -> Option<String> {
+        let s = self.state();
+        if s.store.is_none() {
+            return Some(NO_FILE.to_string());
         }
-        if key(&canonical).is_none() {
-            return Err(format!("this path is not valid UTF-8: {}", path.display()));
+        let unsaved = s.unsaved.iter().any(|e| same_entry(e, entry));
+        unsaved.then(|| s.unsaved_why.clone())
+    }
+
+    fn outcome(&self, saved: Result<(), String>) -> Saved {
+        match saved {
+            _ if self.state().store.is_none() => Saved::SessionOnly(NO_FILE.to_string()),
+            Ok(()) => Saved::Persisted,
+            Err(why) => Saved::SessionOnly(why),
         }
-        if !has_plain_spelling(&canonical) {
+    }
+
+    /// The home-level folder that opening `root` for `dir` would cover, if
+    /// any: the repository itself, or the worktree `dir` is in.
+    pub fn broad_folder(&self, root: &Path, dir: &Path) -> Option<PathBuf> {
+        [Some(root.to_path_buf()), checkout_root_of(dir)]
+            .into_iter()
+            .flatten()
+            .find(|folder| self.is_broad(folder))
+    }
+
+    fn entry_shown(&self, s: &Shown, via: Via) -> Result<OpenedRepo, String> {
+        let same = s.root.canonicalize().is_ok_and(|now| now == s.root)
+            && root_to_open(&s.dir).as_ref() == Some(&s.root)
+            && self.broad_folder(&s.root, &s.dir) == s.broad;
+        if !same {
             return Err(format!(
-                "a folder name ends with a dot or a space: {}",
-                path.display()
+                "this folder changed since it was shown: {}",
+                display_path(&s.root)
             ));
         }
-        let entry = OpenedRepo {
-            path: display_path(&canonical),
+        self.entry_for(&s.root, Kind::Repo, via)
+    }
+
+    fn entry_for(&self, canonical: &Path, kind: Kind, via: Via) -> Result<OpenedRepo, String> {
+        let path = display_path(canonical);
+        if !canonical.is_dir() {
+            return Err(format!("not a directory: {path}"));
+        }
+        if key(canonical).is_none() {
+            return Err(format!("this path is not valid UTF-8: {path}"));
+        }
+        if !has_plain_spelling(canonical) {
+            return Err(format!("a folder name ends with a dot or a space: {path}"));
+        }
+        Ok(OpenedRepo {
+            path,
             kind,
-            broad: self.is_broad(&canonical),
+            broad: self.is_broad(canonical),
             via,
             added_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
-        };
-        let saved = self.update(|s| {
-            let k = entry_key(&entry);
-            s.forgotten.retain(|f| Some(f) != k.as_ref());
-            let replaced = s.remove_unknown(k.as_ref());
-            let known = s.repos.iter().any(|r| same_entry(r, &entry));
-            if !known {
-                s.repos.push(entry.clone());
-            }
-            if replaced || !known {
-                s.unsaved.push(entry);
-            }
-        });
-        if self.state().store.is_none() {
-            return Ok(Saved::SessionOnly("the registry has no file".to_string()));
-        }
-        Ok(match saved {
-            Ok(()) => Saved::Persisted,
-            Err(why) => Saved::SessionOnly(why),
         })
     }
 
@@ -833,13 +949,16 @@ impl Registry {
             .any(|e| e.kind == Kind::WorkspaceDir && entry_key(e) == key(canonical))
     }
 
+    /// Whether the repositories known before the registry were already asked
+    /// about.
     pub fn migrated(&self) -> bool {
         let mut s = self.state();
         s.refresh(Lock::Try);
         s.migrated
     }
 
-    pub fn set_migrated(&self) {
+    #[cfg(test)]
+    fn set_migrated(&self) {
         if let Err(why) = self.update(|s| s.migrated = true) {
             eprintln!("[gitwand] the repository migration is not recorded: {why}");
         }
@@ -1605,6 +1724,52 @@ mod tests {
             e.to_string(),
             format!("repo-not-opened: {}", plain_path(&repo.path))
         );
+    }
+
+    // ─── Several at once ──────────────────────────────────────
+
+    fn shown(root: &Path) -> Shown {
+        Shown {
+            root: root.canonicalize().unwrap(),
+            dir: root.to_path_buf(),
+            broad: None,
+        }
+    }
+
+    #[test]
+    fn a_list_is_saved_once_with_the_migration() {
+        let repo = TempRepo::new();
+        let (a, b) = (repo.sandbox.join("a"), repo.sandbox.join("b"));
+        init_repo(&a);
+        init_repo(&b);
+        let store = repo.sandbox.join("opened-repos.json");
+        let r = registry();
+        r.init_store(store.clone());
+        let mut list = [&a, &repo.path, &b].map(|p| shown(p));
+        // Never what the question said: this one covers the home directory.
+        list[1].broad = Some(repo.path.clone());
+        let (results, saved) = r.register_all(&list, Via::Migration, true);
+        assert!(results[0].is_ok() && results[2].is_ok());
+        assert!(results[1].as_ref().unwrap_err().contains("changed"));
+        assert!(matches!(saved, Saved::Persisted));
+        let again = registry();
+        again.init_store(store.clone());
+        assert!(again.migrated());
+        assert_eq!(again.list().len(), 2);
+
+        // One wait for the lock, not one for each folder.
+        let r = registry();
+        r.init_store(repo.sandbox.join("other").join("opened-repos.json"));
+        let held = lock_store(&repo.sandbox.join("other/opened-repos.json"), LOCK_WAIT).unwrap();
+        let start = Instant::now();
+        let list = [&a, &repo.path, &b].map(|p| shown(p));
+        let (results, saved) = r.register_all(&list, Via::Migration, true);
+        assert!(start.elapsed() < LOCK_WAIT * 2);
+        drop(held);
+        assert!(results.iter().all(Result::is_ok));
+        assert!(matches!(saved, Saved::SessionOnly(_)));
+        assert!(r.migrated() && r.list().len() == 3);
+        assert!(matches!(r.save_again(), Saved::Persisted));
     }
 
     // ─── RepoDir ──────────────────────────────────────────────

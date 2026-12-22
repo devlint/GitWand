@@ -112,16 +112,20 @@ export interface PickedFolder {
 
 export interface ListedAnswer {
   admitted: string[];
-  /** Missing, no repository, home-level, not displayable, or declined. */
+  /** Missing, no repository, home-level, not displayable, replaced since, or declined. */
   leftOut: string[];
   /** Repositories the question had no room for: ask again for those. */
   remaining: number;
+  /** Why this ends when the app quits: the grants, or the fact that the migration ran. */
   sessionOnly: string | null;
 }
 
 export interface AdmissionReport {
   path: string;
-  state: "admitted" | "not-opened" | "missing";
+  /** `not-a-repository`: no `.git` there or above. A broken one is `not-opened`. */
+  state: "admitted" | "not-opened" | "not-a-repository" | "missing";
+  /** Why access ends when the app quits; absent or `null` when it was saved. */
+  sessionOnly?: string | null;
 }
 
 export interface RegistryRow {
@@ -185,9 +189,10 @@ export async function repoPickParentDialog(locale?: string, startDir?: string): 
 }
 
 /**
- * Ask once to open several folders: those known before the registry existed
- * (`migration`, accepted a single time, at most 25), or the repositories named
- * by the workspace file of an opened workspace folder, which the backend reads.
+ * Ask to open several folders: those known before the registry existed
+ * (`migration`, accepted a single time, at most 25; a long list takes several
+ * questions in a row), or the repositories named by the workspace file of an
+ * opened workspace folder, which the backend reads (one question per call).
  */
 export async function repoAdmitListed(
   request: { reason: "migration"; paths: string[] } | { reason: "workspace-file"; dir: string },

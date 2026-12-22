@@ -12885,6 +12885,7 @@ async function handleRequest(req, res) {
 
     // POST /api/git-clone  { url, dest }
     if (url.pathname === "/api/git-clone" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
       const { url: gitUrl, dest } = await readBody(req);
       const u = (gitUrl || "").trim();
       const d = (dest || "").trim();
@@ -12975,6 +12976,7 @@ async function handleRequest(req, res) {
 
     // POST /api/gh-fork  { url, parentDir }
     if (url.pathname === "/api/gh-fork" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
       const { url: ghUrl, parentDir } = await readBody(req);
       const u = (ghUrl || "").trim();
       const parent = (parentDir || "").trim();

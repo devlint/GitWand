@@ -17,9 +17,13 @@
 
 import { isUtf8 } from "node:buffer";
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 const MAX_LISTED = 25;
+/** Lines of paths in one question of the app, and of one path. */
+const MAX_LINES = 12;
+const MAX_LINES_OF_ONE = 4;
+const LINE_WIDTH = 50;
 const WINDOWS = process.platform === "win32";
 
 /** A folder no entry covers. Its message is parsed by the frontend. */
@@ -186,6 +190,15 @@ function locate(dir) {
   return null;
 }
 
+/**
+ * Mirrors `is_outside_any_repository`: nothing at or above the canonical `dir`
+ * even looks like a repository. A broken or forged `.git` does.
+ */
+const isOutsideAnyRepository = (dir) =>
+  [...ancestors(dir)].every(
+    (d) => present(join(d, ".git")) === false && (basename(d) === ".git" || !isGitRoot(d)),
+  );
+
 /** Mirrors `root_to_open`: a submodule's worktree is opened by its own folder. */
 function rootToOpen(path) {
   const dir = tryCanonicalize(path);
@@ -194,9 +207,49 @@ function rootToOpen(path) {
   return found.root.split(sep).includes(".git") ? found.top : found.root;
 }
 
-/** Mirrors `disguises`: a path that would fake or reorder a line of a list. */
+/** Mirrors `in_git_folder`: whether a resolved path is git's own. */
+function inGitFolder(path) {
+  const isDotGit = (name) => {
+    const n = name.toLowerCase();
+    // `.git::$INDEX_ALLOCATION`, `.git.` and `.git ` are `.git` on Windows.
+    return (WINDOWS ? n.split(":")[0].replace(/[. ]+$/, "") : n) === ".git";
+  };
+  if (path.split(sep).some(isDotGit)) return true;
+  // A bare repository's worktrees are often checked out inside it: their files
+  // are not git's, unless the checkout sits where git keeps its own.
+  const gitOwn = ["worktrees", "modules", "hooks", "objects", "refs", "info", "logs"];
+  const isCheckout = (dir) => {
+    const dotGit = join(dir, ".git");
+    return isDir(dotGit) ? isGitDir(dotGit) : fromDotGit(dir) !== null;
+  };
+  let checkout = null;
+  for (const dir of ancestors(path)) {
+    if (isCheckout(dir)) checkout ??= dir;
+    else if (isGitDir(dir)) {
+      const place = checkout === null ? null : relative(dir, checkout).split(sep)[0];
+      if (place === null || gitOwn.includes(place.toLowerCase())) return true;
+    }
+  }
+  return false;
+}
+
+/** Mirrors `disguises`: a path that would fake, reorder or blank a line of a list. */
 const disguises = (path) =>
-  /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(path);
+  /[\p{Cc}\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\u2800\u3164\ufeff]/u.test(path);
+
+/** Mirrors `lines_of`: the lines `path` takes in a native alert, estimated. */
+export function linesOf(path) {
+  let width = 0;
+  for (const c of path) width += c < "\u1100" ? 1 : 2;
+  return Math.ceil(width / LINE_WIDTH);
+}
+
+/** How many of `paths` the first question of the app holds. Mirrors `questions`. */
+function firstQuestion(paths) {
+  let lines = 0;
+  const end = paths.findIndex((path) => (lines += linesOf(path)) > MAX_LINES);
+  return end === -1 ? paths.length : end;
+}
 
 // ─── Registry ─────────────────────────────────────────────────
 
@@ -310,15 +363,19 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
 
   const list = () => entries.map((e) => ({ ...e, missing: !isDir(e.path) }));
 
+  function stateOf(path) {
+    try {
+      admit(path);
+      return "admitted";
+    } catch (e) {
+      if (!(e instanceof RepoNotOpened)) return "missing";
+      return isOutsideAnyRepository(e.path) ? "not-a-repository" : "not-opened";
+    }
+  }
+
+  /** `sessionOnly` stays null: a browser session has nothing to save. */
   const check = (paths) =>
-    paths.map((path) => {
-      try {
-        admit(path);
-        return { path, state: "admitted" };
-      } catch (e) {
-        return { path, state: e instanceof RepoNotOpened ? "not-opened" : "missing" };
-      }
-    });
+    paths.map((path) => ({ path, state: stateOf(path), sessionOnly: null }));
 
   /** Opens what the page's picker returned. Mirrors `open_picked`. */
   function open(purpose, path) {
@@ -387,17 +444,21 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     for (const path of given) {
       if (isAdmitted(path) || !isAbsolute(path) || disguises(path)) continue;
       const root = rootToOpen(path);
-      if (root === null || disguises(root) || opensHome(root, path)) continue;
+      if (root === null || disguises(root) || linesOf(root) > MAX_LINES_OF_ONE) continue;
+      if (opensHome(root, path)) continue;
       roots.set(root, [...(roots.get(root) ?? []), path]);
     }
     const all = [...roots.keys()];
-    const waiting = new Set(all.slice(MAX_LISTED).flatMap((root) => roots.get(root)));
-    for (const root of all.slice(0, MAX_LISTED)) register(root, "repo", reason);
+    // The app asks a migration in several questions, a workspace file in one
+    // for each call.
+    const asked = migration ? all.length : firstQuestion(all);
+    const waiting = new Set(all.slice(asked).flatMap((root) => roots.get(root)));
+    for (const root of all.slice(0, asked)) register(root, "repo", reason);
 
     const answer = {
       admitted: [],
       leftOut: [],
-      remaining: Math.max(0, all.length - MAX_LISTED),
+      remaining: all.length - asked,
       sessionOnly: null,
     };
     for (const path of given) {
@@ -428,6 +489,11 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
       throw new Error(`choose the destination folder again: ${parent} was not picked in this session`);
     }
     const target = join(parent, name);
+    // Git would take the clone for the repository of every folder beside it,
+    // and run what its files say. `git~1` is `.git` on Windows.
+    if (inGitFolder(target) || name.toLowerCase() === "git~1") {
+      throw new Error(`the destination is inside a git folder: ${dest}`);
+    }
     let free = true;
     if (present(target)) {
       try { free = lstatSync(target).isDirectory() && readdirSync(target).length === 0; }

@@ -4007,6 +4007,10 @@ mod clone_fetch_channel_tests {
 
         crate::commands::repo_registry::remember_parent(&parent).unwrap();
         assert!(gh_fork_inner("--help/x", given, never).is_err());
+        for name in [".GIT", "git~1"] {
+            let err = gh_fork_inner(&format!("https://h/o/{name}"), given, never).unwrap_err();
+            assert!(err.contains("inside a git folder"), "{err}");
+        }
         assert!(gh_fork_inner("https://h/..", given, never).is_err());
         gh_fork_inner("/gitwand-nope/failed", given, gh).unwrap_err();
         assert_eq!(opened_via(&parent.join("failed")), None);
