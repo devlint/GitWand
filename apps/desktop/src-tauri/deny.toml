@@ -52,6 +52,12 @@ ignore = [
     # caller (it is kept as a test guard) and reads authors through
     # `find_commit`, never through the hunk's signatures.
     { id = "RUSTSEC-2026-0184", reason = "BlameHunk signatures are never read; fix needs git2 0.21" },
+    # git2 0.20: `DiffBinaryFile::data()` passes a null pointer to
+    # `slice::from_raw_parts` when a binary change carries no data. Only the
+    # binary callback of `Diff::foreach` hands out a `DiffBinaryFile`; GitWand
+    # never calls it (its only diff goes through `Diff::print`, line by line).
+    # Fixed in git2 0.22, a semver-incompatible bump.
+    { id = "RUSTSEC-2026-0706", reason = "DiffBinaryFile is never used; fix needs git2 0.22" },
     # quick-xml 0.37 (tauri-winrt-notification) and 0.39 (plist, via tauri):
     # quadratic duplicate-attribute check and unbounded namespace allocation
     # on crafted XML. Both parse XML the app or the OS writes (toast

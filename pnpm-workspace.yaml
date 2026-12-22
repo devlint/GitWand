@@ -51,6 +51,10 @@ overrides:
   # dev-only tooling for packaging/publishing the VS Code extension.
   "undici@7": ">=7.28.0"
   "undici@8": "^8.10.2" # #99–#109, same cheerio → vsce path, dev-only
+  # parse5: DoS on lone low surrogates, patched only in 8.1.1 (#195); via jsdom 25
+  # (tests; it asks for ^7) and cheerio → vsce, dev-only.
+  "parse5@>=7 <8.1.1": "^8.1.1"
+  "semver@7": "^7.8.6" # ReDoS in range parsing (#194); via vsce and ovsx, dev-only
   # source-map-js: build-time only (@vue/compiler-sfc, postcss) (#125).
   "source-map-js@1": "^1.2.2"
   # braces <=3.0.3 (#122) has no patched release yet; dev-only, via vsce → secretlint.
