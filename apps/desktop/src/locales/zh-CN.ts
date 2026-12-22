@@ -2503,6 +2503,7 @@ const zhCN: Locale = {
     reasonOtherTool: "它属于另一个工具（Claude Code、Conductor 或 Superset）。",
     unlock: "解锁",
     removeBody: "其文件会先保存到快照中，未提交的工作可以恢复。",
+    removeIgnored: "将被永久删除且无法恢复（{0} 个被忽略的文件或文件夹）：",
     removeNotKept: "被忽略的文件（.env、构建产物等）不在快照中。容器、数据库等外部状态由仓库的 teardown 负责。",
     removeTeardownWillRun: "删除 worktree 之前会运行仓库的 teardown。",
     removeNotOwned: "此 worktree 不是由 GitWand 创建的。",

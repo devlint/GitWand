@@ -2494,6 +2494,7 @@ const ptBR: Locale = {
     reasonOtherTool: "Ele pertence a outra ferramenta (Claude Code, Conductor ou Superset).",
     unlock: "Desbloquear",
     removeBody: "Os arquivos dele são salvos antes em um snapshot, então o trabalho sem commit pode ser restaurado.",
+    removeIgnored: "Excluídos definitivamente, sem possibilidade de restauração ({0} arquivos ou pastas ignorados):",
     removeNotKept: "Arquivos ignorados (.env, saída de build…) não ficam no snapshot. Contêineres, bancos de dados e outros estados externos cabem ao teardown do repositório.",
     removeTeardownWillRun: "O teardown do repositório roda antes de remover o worktree.",
     removeNotOwned: "O GitWand não criou este worktree.",

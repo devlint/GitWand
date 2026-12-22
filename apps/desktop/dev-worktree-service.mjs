@@ -544,6 +544,28 @@ export function devWorktreeGuard(repo, worktree) {
   };
 }
 
+/** Mirror of `guard::guard_with_ignored`: `devWorktreeGuard` plus what the removal would delete. */
+export function devWorktreeGuardWithIgnored(repo, worktree) {
+  return { ...devWorktreeGuard(repo, worktree), ignored: ignoredFiles(worktree) };
+}
+
+/** Mirror of `guard::ignored_files`: null when git fails (unknown, not "nothing"). */
+function ignoredFiles(worktree) {
+  const r = spawnSync(
+    "git",
+    [
+      "--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--ignore-submodules=all",
+      "--untracked-files=normal", "--ignored=traditional",
+    ],
+    { cwd: worktree, encoding: "utf-8", maxBuffer: Infinity },
+  );
+  if (r.status !== 0) return null;
+  const paths = r.stdout.split("\0").filter((e) => e.startsWith("!! ")).map((e) => e.slice(3));
+  const isDir = (p) => p.endsWith("/");
+  const sorted = [...paths.filter((p) => !isDir(p)), ...paths.filter(isDir)];
+  return { count: sorted.length, sample: sorted.slice(0, 5) };
+}
+
 function refuseUntouchable(report, path) {
   if (report.untouchable) {
     throw new Error(`untouchable: ${path} (${report.reasons.join(", ")}) — GitWand will not remove or modify it.`);

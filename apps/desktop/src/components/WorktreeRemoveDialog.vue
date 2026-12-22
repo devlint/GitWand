@@ -20,7 +20,7 @@ const props = withDefaults(
     path: string;
     /** "Also delete branch", pre-ticked. */
     deleteBranch?: boolean;
-    /** Skip the confirmation for a worktree GitWand owns (merge-back cleanup). */
+    /** Skip the confirmation for a worktree GitWand owns with no ignored files (merge-back cleanup). */
     autoStart?: boolean;
   }>(),
   { deleteBranch: false, autoStart: false },
@@ -52,7 +52,9 @@ onMounted(async () => {
     name: name.value,
     deleteBranch: props.deleteBranch,
   });
-  if (props.autoStart && st.value.phase === "confirm" && st.value.guard?.owned) await remove();
+  // Files no snapshot holds: removing them always takes a confirmation.
+  const g = st.value.guard;
+  if (props.autoStart && st.value.phase === "confirm" && g?.owned && g.ignored?.count === 0) await remove();
   else finishIfDone();
 });
 
@@ -109,6 +111,13 @@ function reasonText(r: string): string {
 
       <template v-else-if="st.phase === 'confirm' && st.guard">
         <p>{{ t("worktree.removeBody") }}</p>
+        <div v-if="st.guard.ignored?.count" class="wrd-warn" data-testid="ignored-files">
+          <p>{{ t("worktree.removeIgnored", st.guard.ignored.count) }}</p>
+          <ul class="wrd-list wrd-mono">
+            <li v-for="f in st.guard.ignored.sample" :key="f">{{ f }}</li>
+            <li v-if="st.guard.ignored.count > st.guard.ignored.sample.length">…</li>
+          </ul>
+        </div>
         <p class="wrd-muted">{{ t("worktree.removeNotKept") }}</p>
         <p v-if="st.guard.teardown_required" class="wrd-muted">{{ t("worktree.removeTeardownWillRun") }}</p>
         <div v-if="!st.guard.owned" class="wrd-warn">

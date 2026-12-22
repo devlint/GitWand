@@ -2536,6 +2536,7 @@ const en = {
     reasonOtherTool: "It belongs to another tool (Claude Code, Conductor or Superset).",
     unlock: "Unlock",
     removeBody: "Its files are saved in a snapshot first, so uncommitted work can be restored.",
+    removeIgnored: "Deleted for good, with no way to restore them ({0} ignored files or folders):",
     removeNotKept: "Ignored files (.env, build output…) are not in the snapshot. Containers, databases and other outside state belong to the repository's teardown.",
     removeTeardownWillRun: "The repository's teardown runs before the worktree is removed.",
     removeNotOwned: "GitWand did not create this worktree.",

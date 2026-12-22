@@ -4,9 +4,9 @@
  * it must be the same in `dev:web` and in the app.
  */
 
-import { describe, it, beforeAll, afterAll } from "vitest";
+import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { assertParity } from "./harness.mjs";
@@ -50,6 +50,18 @@ describe("parity: worktree-guard", () => {
     execFileSync("git", ["-C", cwd, "worktree", "lock", "--reason", "busy", path]);
     writeFileSync(join(path, ".worktree-keep"), "");
     await check(cwd, path);
+  });
+
+  it("ignored files are counted and named, files before folders", async () => {
+    const cwd = fixtureClean();
+    const path = linked(cwd, "ignored", "ignored");
+    writeFileSync(join(path, ".gitignore"), ".env\nbuild/\n*.db\n");
+    mkdirSync(join(path, "build"));
+    writeFileSync(join(path, "build/out.js"), "");
+    writeFileSync(join(path, ".env"), "A=1");
+    writeFileSync(join(path, "été 1.db"), "");
+    const { rust } = await check(cwd, path);
+    expect(rust.ignored).toEqual({ count: 3, sample: [".env", "été 1.db", "build/"] });
   });
 
   it("legacy scratch → owned", async () => {

@@ -2504,6 +2504,7 @@ const fr: Locale = {
     reasonOtherTool: "Il appartient à un autre outil (Claude Code, Conductor ou Superset).",
     unlock: "Déverrouiller",
     removeBody: "Ses fichiers sont d'abord enregistrés dans un snapshot : le travail non commité pourra être restauré.",
+    removeIgnored: "Supprimés définitivement, sans restauration possible ({0} fichiers ou dossiers ignorés) :",
     removeNotKept: "Les fichiers ignorés (.env, sorties de build…) ne sont pas dans le snapshot. Conteneurs, bases de données et autre état externe relèvent du teardown du dépôt.",
     removeTeardownWillRun: "Le teardown du dépôt s'exécute avant la suppression du worktree.",
     removeNotOwned: "Ce worktree n'a pas été créé par GitWand.",
