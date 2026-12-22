@@ -304,10 +304,14 @@ pub struct MyPrsRepo {
     pub repo_path: String,
     /// `gh pr list --author @me` with the heavy fields; empty unless the repo is in task_repos.
     pub authored: Vec<PullRequest>,
-    /// Review requested of you: heavy rows when `detailed`, else light rows (branch "", heavy fields empty).
+    /// Review requested of you: heavy rows when `detailed`. Otherwise light rows
+    /// (branch "", heavy fields empty), except a kind whose own list succeeded.
     pub review_requested: Vec<PullRequest>,
     pub assigned: Vec<PullRequest>,
-    /// The repo was in task_repos: authored was read and the hits were filled.
+    /// The repo was in task_repos and every list was read. A failed list leaves
+    /// it false (with `error` the first one, in the order authored, review,
+    /// assigned) while the lists that succeeded are still applied. After a
+    /// failed search no list is read for that host; the other search's rows stay.
     pub detailed: bool,
     pub error: Option<String>,
 }

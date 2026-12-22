@@ -132,6 +132,57 @@ export interface PullRequest {
   crossRepo?: boolean;
 }
 
+/** A `PullRequest` as both backends send it. */
+export interface IpcPullRequest {
+  number: number;
+  title: string;
+  state: string;
+  author: string;
+  branch: string;
+  base: string;
+  draft: boolean;
+  created_at: string;
+  updated_at: string;
+  url: string;
+  additions: number;
+  deletions: number;
+  labels: string[];
+  assignees: string[];
+  review_requested: string[];
+  review_decision: string;
+  merge_state_status: string;
+  checks_rollup: string;
+  comment_count: number;
+  autoMerge?: AutoMergeState;
+  crossRepo?: boolean;
+}
+
+export function prFromIpc(pr: IpcPullRequest): PullRequest {
+  return {
+    number: pr.number,
+    title: pr.title,
+    state: pr.state,
+    author: pr.author,
+    branch: pr.branch,
+    base: pr.base,
+    draft: pr.draft,
+    createdAt: pr.created_at,
+    updatedAt: pr.updated_at,
+    url: pr.url,
+    additions: pr.additions,
+    deletions: pr.deletions,
+    labels: pr.labels,
+    assignees: pr.assignees ?? [],
+    reviewRequested: pr.review_requested ?? [],
+    reviewDecision: pr.review_decision ?? "",
+    mergeStateStatus: pr.merge_state_status ?? "",
+    checksRollup: pr.checks_rollup ?? "",
+    commentCount: pr.comment_count ?? 0,
+    autoMerge: pr.autoMerge ?? CLOSED_AUTO_MERGE,
+    crossRepo: pr.crossRepo ?? false,
+  };
+}
+
 /**
  * List pull requests (requires `gh` CLI).
  *
@@ -156,54 +207,8 @@ export async function ghListPrs(
   offset: number = 0,
 ): Promise<PullRequest[]> {
   if (isTauri()) {
-    const raw = await tauriInvoke<
-      Array<{
-        number: number;
-        title: string;
-        state: string;
-        author: string;
-        branch: string;
-        base: string;
-        draft: boolean;
-        created_at: string;
-        updated_at: string;
-        url: string;
-        additions: number;
-        deletions: number;
-        labels: string[];
-        assignees: string[];
-        review_requested: string[];
-        review_decision: string;
-        merge_state_status: string;
-        checks_rollup: string;
-        comment_count: number;
-        autoMerge?: AutoMergeState;
-        crossRepo?: boolean;
-      }>
-    >("gh_list_prs", { cwd, state, limit, offset });
-    return raw.map((pr) => ({
-      number: pr.number,
-      title: pr.title,
-      state: pr.state,
-      author: pr.author,
-      branch: pr.branch,
-      base: pr.base,
-      draft: pr.draft,
-      createdAt: pr.created_at,
-      updatedAt: pr.updated_at,
-      url: pr.url,
-      additions: pr.additions,
-      deletions: pr.deletions,
-      labels: pr.labels,
-      assignees: pr.assignees ?? [],
-      reviewRequested: pr.review_requested ?? [],
-      reviewDecision: pr.review_decision ?? "",
-      mergeStateStatus: pr.merge_state_status ?? "",
-      checksRollup: pr.checks_rollup ?? "",
-      commentCount: pr.comment_count ?? 0,
-      autoMerge: pr.autoMerge ?? CLOSED_AUTO_MERGE,
-      crossRepo: pr.crossRepo ?? false,
-    }));
+    const raw = await tauriInvoke<IpcPullRequest[]>("gh_list_prs", { cwd, state, limit, offset });
+    return raw.map(prFromIpc);
   }
   // Browser dev mode — the dev-server pages like `rest_list_prs` (one page of
   // limit + offset, sliced server-side).
@@ -213,30 +218,7 @@ export async function ghListPrs(
   if (!res.ok) throw new Error(`gh pr list failed: ${res.status}`);
   const raw = await res.json();
   if (raw.error) throw new Error(raw.error);
-  const sliced = raw as any[];
-  return sliced.map((pr: any) => ({
-    number: pr.number,
-    title: pr.title,
-    state: pr.state,
-    author: pr.author,
-    branch: pr.branch,
-    base: pr.base,
-    draft: pr.draft,
-    createdAt: pr.created_at,
-    updatedAt: pr.updated_at,
-    url: pr.url,
-    additions: pr.additions,
-    deletions: pr.deletions,
-    labels: pr.labels,
-    assignees: pr.assignees ?? [],
-    reviewRequested: pr.review_requested ?? [],
-    reviewDecision: pr.review_decision ?? "",
-    mergeStateStatus: pr.merge_state_status ?? "",
-    checksRollup: pr.checks_rollup ?? "",
-    commentCount: pr.comment_count ?? 0,
-    autoMerge: pr.autoMerge ?? CLOSED_AUTO_MERGE,
-    crossRepo: pr.crossRepo ?? false,
-  }));
+  return (raw as IpcPullRequest[]).map(prFromIpc);
 }
 
 /**

@@ -462,6 +462,7 @@ export const DOMAINS = {
       "utils/backend-bitbucket.ts",
       "utils/backend-gitea.ts",
       "utils/backend-gitlab.ts",
+      "utils/backend-my-prs.ts",
       "utils/backend-pr.ts",
       "utils/ciChecks.ts",
       "utils/forgeNames.ts",
@@ -496,7 +497,7 @@ export const DOMAINS = {
     ],
     tests: {
       unit: "usePrPanel-* (about 20 files), usePrCache-*, useLaunchpad*, LaunchpadView, the forge providers (AzureProvider, GitLabProvider, GiteaProvider, CursorProvider), backend-pr*, backend-gitlab*, backend-gitea, useCreateIssue-*, CreateIssueModal-*, ciChecks, mapCICheck.",
-      parity: "gitea-remote-info only; the forge commands are compared through the *.devserver.test.ts files instead: ghBranchPr, issues, devPrRepo.",
+      parity: "gitea-remote-info, gh-my-prs (answers and gh calls against a fake gh); the other forge commands are compared through the *.devserver.test.ts files instead: ghBranchPr, ghMyPrs, issues, devPrRepo.",
       devWeb: "GitHub through gh: PR list, detail, review, merge, issues and issue creation; Gitea read paths.",
       devWebCannot: "GitLab, Azure DevOps and Bitbucket were never exercised for real (no glab pipeline, no Azure build); most forge commands have no route (none of Azure's, one of Bitbucket's); keychain credentials (credentials.rs) are desktop only.",
       packagedOnly: "Issue creation (#301) and private-repository attachments (#302) in the packaged app; gh targeting and GitHub Enterprise (#300); the live CI tab on a real GitLab pipeline and an Azure build (#295, #296).",
