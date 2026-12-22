@@ -162,11 +162,13 @@ export interface FormatResolveResult {
  * @param filePath - Le chemin du fichier (pour déterminer le résolveur)
  * @param opts - (v2.2) `disableFormatProfiles` désactive le hook FormatProfile
  *               dans les résolveurs JSON / YAML — comportement v2.1 strict.
+ *               `nextLine` : première ligne non vide après le hunk (null : fin
+ *               du fichier, absent : inconnue), pour Markdown.
  */
 export function tryFormatAwareResolve(
   hunk: ConflictHunk,
   filePath: string,
-  opts?: { disableFormatProfiles?: boolean },
+  opts?: { disableFormatProfiles?: boolean; nextLine?: string | null },
 ): FormatResolveResult {
   // v2.2 — si disableFormatProfiles, on coupe le filePath transmis aux
   // résolveurs JSON/YAML, ce qui désactive leur lookup profil.
@@ -336,6 +338,7 @@ export function tryFormatAwareResolve(
       hunk.baseLines,
       hunk.oursLines,
       hunk.theirsLines,
+      opts?.nextLine,
     );
 
     if (result.mergedLines !== null) {
@@ -350,6 +353,7 @@ export function tryFormatAwareResolve(
       lines: null,
       reason: `[markdown] ${result.reason}`,
       resolverUsed: "markdown",
+      ...(result.conflict ? { conflict: true } : {}),
     };
   }
 

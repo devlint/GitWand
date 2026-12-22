@@ -37,9 +37,11 @@ export function dispatchFormatAware(
   hunk: ConflictHunk,
   filePath: string,
   options: Required<GitWandOptions>,
+  nextLine?: string | null,
 ): FormatDispatchResult {
   const formatResult = tryFormatAwareResolve(hunk, filePath, {
     disableFormatProfiles: options.disableFormatProfiles,
+    nextLine,
   });
   if (formatResult.resolverUsed === "none") {
     return { status: "not-applicable", note: "" };

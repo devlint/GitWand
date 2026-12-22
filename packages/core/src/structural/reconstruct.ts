@@ -19,6 +19,8 @@ import type { EntityMergeResult } from "./merge.js";
  *   2. An entity only ours has goes right after the one before it in ours,
  *      with the gap ours has there: code that uses it further down, or a
  *      final `if __name__ == "__main__":`, must stay after it.
+ *      When theirs removed or rewrote that neighbour, its place is not known:
+ *      null.
  *   3. Emit the trailing content from `theirsSource`.
  *
  * @param merges         - Merge decision per entity signature
@@ -33,7 +35,7 @@ export function reconstructFile(
   oursEntities: TopLevelEntity[],
   theirsSource: string,
   oursSource: string,
-): string {
+): string | null {
   const mergeMap = new Map(merges.map((m) => [m.signature, m]));
   const theirsSigSet = new Set(theirsEntities.map((e) => e.signature));
   const textOf = (e: TopLevelEntity): string | null => {
@@ -45,13 +47,19 @@ export function reconstructFile(
   let leading = "";
   const after = new Map<string, string>();
   let anchor: string | null = null;
-  oursEntities.forEach((entity, i) => {
+  let neighbourGone = false;
+  for (const [i, entity] of oursEntities.entries()) {
     if (theirsSigSet.has(entity.signature)) {
       anchor = entity.signature;
-      return;
+      neighbourGone = false;
+      continue;
     }
     const text = textOf(entity);
-    if (text === null) return;
+    if (text === null) {
+      neighbourGone = true;
+      continue;
+    }
+    if (neighbourGone) return null;
     if (anchor === null) {
       const next = oursEntities[i + 1];
       leading += text + (next ? oursSource.slice(entity.endByte, next.startByte) : "\n");
@@ -59,7 +67,7 @@ export function reconstructFile(
       const gap = oursSource.slice(oursEntities[i - 1].endByte, entity.startByte);
       after.set(anchor, (after.get(anchor) ?? "") + (gap || "\n") + text);
     }
-  });
+  }
 
   const parts: string[] = [];
   let lastEnd = 0;

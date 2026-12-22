@@ -135,6 +135,42 @@ function sectionKeys(sections: MarkdownSection[]): string[] {
   });
 }
 
+/**
+ * Whether what comes after the hunk still belongs to the section it belongs to
+ * in one side: the rest of the text of that side's last section, or a
+ * subsection of it. The merge must not end on a section that takes it over.
+ *
+ * `next` is the first line after the hunk: null at the end of the file,
+ * undefined when it is not known.
+ */
+function keepsWhatFollows(
+  sections: MarkdownSection[],
+  keys: string[],
+  merged: string[],
+  next: string | null | undefined,
+): boolean {
+  const last = keys[keys.length - 1];
+  const end = merged[merged.length - 1] ?? PROLOGUE;
+  if (next === null || last === end || !merged.includes(last)) return true;
+
+  // The headings above a new one of this level.
+  const parentsAt = (key: string, level: number) =>
+    key === PROLOGUE ? "" : key.split("\n").filter((h) => headingLevel(h) < level).join("\n");
+
+  if (next !== undefined) {
+    const level = headingLevel(next);
+    return level > 0 && parentsAt(last, level) === parentsAt(end, level);
+  }
+  // Unknown: a sibling is fine when the side's last section has text already
+  // (`### Added` before `### Fixed`).
+  const { lines, level } = sections[sections.length - 1];
+  return (
+    lines.some((line) => line.trim() !== "") &&
+    level === (end === PROLOGUE ? 0 : headingLevel(headingOf(end))) &&
+    parentsAt(last, level) === parentsAt(end, level)
+  );
+}
+
 /** The heading a key names, for messages. */
 function headingOf(key: string): string {
   return key.slice(key.lastIndexOf("\n") + 1);
@@ -160,6 +196,11 @@ export interface MarkdownMergeResult {
   resolvedSections: number;
   /** Description de la fusion */
   reason: string;
+  /**
+   * The sections cannot be merged safely, and a text merge that ignores them
+   * would do no better: leave the hunk to the user.
+   */
+  conflict?: boolean;
 }
 
 /**
@@ -168,11 +209,14 @@ export interface MarkdownMergeResult {
  * @param baseLines  - Lignes de la version base
  * @param oursLines  - Lignes de la version ours
  * @param theirsLines - Lignes de la version theirs
+ * @param nextLine   - Première ligne non vide après le hunk (null : fin du
+ *                     fichier, absent : inconnue)
  */
 export function tryResolveMarkdownConflict(
   baseLines: string[],
   oursLines: string[],
   theirsLines: string[],
+  nextLine?: string | null,
 ): MarkdownMergeResult {
   // Extraire frontmatter de chaque version
   const baseFm = extractFrontmatter(baseLines);
@@ -215,6 +259,7 @@ export function tryResolveMarkdownConflict(
       conflictedSections: [headingOf(repeated)],
       resolvedSections: 0,
       reason: `The heading "${headingOf(repeated)}" appears more than once at the same place: manual merging required.`,
+      conflict: true,
     };
   }
 
@@ -223,6 +268,9 @@ export function tryResolveMarkdownConflict(
   const baseMap = toMap(baseKeys, baseSections);
   const oursMap = toMap(oursKeys, oursSections);
   const theirsMap = toMap(theirsKeys, theirsSections);
+
+  // Only one side changed: its version is the result, wherever it ends.
+  const oneSideOnly = [oursLines, theirsLines].some((side) => side.join("\n") === baseLines.join("\n"));
 
   // Resolve each section, then place them: an order that would file a section
   // under another parent (an entry under the wrong version) is not used.
@@ -250,7 +298,12 @@ export function tryResolveMarkdownConflict(
     }
 
     const placed = sectionKeys(parseSections(mergedLines));
-    const wellPlaced = placed.length === keptKeys.length && placed.every((key, i) => key === keptKeys[i]);
+    const wellPlaced =
+      placed.length === keptKeys.length &&
+      placed.every((key, i) => key === keptKeys[i]) &&
+      (oneSideOnly ||
+        (keepsWhatFollows(oursSections, oursKeys, keptKeys, nextLine) &&
+          keepsWhatFollows(theirsSections, theirsKeys, keptKeys, nextLine)));
     return { mergedLines: [...mergedFrontmatter, ...mergedLines], conflictedSections, resolvedSections, wellPlaced };
   };
 
@@ -266,6 +319,9 @@ export function tryResolveMarkdownConflict(
       conflictedSections,
       resolvedSections,
       reason: `Partial Markdown merge: ${resolvedSections} section(s) resolved, ${conflictedSections.length} still in conflict (${conflictedSections.join(", ")}).`,
+      // The text engine is only safe inside one set of sections: with others
+      // added or removed around, it files a line under the wrong one.
+      conflict: new Set([baseKeys, oursKeys, theirsKeys].map((keys) => keys.join("\n\n"))).size > 1,
     };
   }
 
@@ -275,6 +331,7 @@ export function tryResolveMarkdownConflict(
       conflictedSections: [],
       resolvedSections: 0,
       reason: "Markdown sections added on both sides cannot be ordered safely: manual merging required.",
+      conflict: true,
     };
   }
 
@@ -285,6 +342,7 @@ export function tryResolveMarkdownConflict(
       conflictedSections: [],
       resolvedSections: 0,
       reason: `The Markdown merge would lose or bring back a line ("${wrong.trim()}"): manual merging required.`,
+      conflict: true,
     };
   }
 

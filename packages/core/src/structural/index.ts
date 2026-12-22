@@ -143,7 +143,10 @@ export async function tryStructuralMergeResolve(
 
   // Entities are matched by signature: two with the same one in a file (two
   // imports of one module) cannot be told apart, and one would replace the other.
-  if ([baseEntities, oursEntities, theirsEntities].some(hasDuplicateSignature)) return null;
+  const allEntities = [baseEntities, oursEntities, theirsEntities];
+  if (allEntities.some(hasDuplicateSignature) || repeatedTextChanged(allEntities)) return null;
+
+  if (bothReplaced(baseEntities, oursEntities, theirsEntities)) return null;
 
   // 3-way entity matching
   const matches = matchEntities(baseEntities, oursEntities, theirsEntities);
@@ -156,6 +159,7 @@ export async function tryStructuralMergeResolve(
 
   // Reconstruct the merged file
   const mergedContent = reconstructFile(merges, theirsEntities, oursEntities, theirs, ours);
+  if (mergedContent === null) return null;
 
   // Comments between entities come from theirs only, and an entity matcher can
   // be wrong: never return a file that lost or brought back a line. A line both
@@ -164,6 +168,35 @@ export async function tryStructuralMergeResolve(
   if (findMiscountedLine(b, o, t, m, "count-twice") !== null) return null;
 
   return mergedContent;
+}
+
+/**
+ * Whether a base entity is gone from both sides while one of them added
+ * something: `TIMEOUT = 10` changed to 20 and to 30. A statement is matched by
+ * its text, so an edit looks like a removal plus an addition, and the merge
+ * would keep both versions of it (or the edited one of a deleted statement).
+ */
+function bothReplaced(...[base, ours, theirs]: { signature: string }[][]): boolean {
+  const [b, o, t] = [base, ours, theirs].map((entities) => new Set(entities.map((e) => e.signature)));
+  const added = [...o, ...t].some((signature) => !b.has(signature));
+  return added && [...b].some((signature) => !o.has(signature) && !t.has(signature));
+}
+
+/**
+ * A comment repeated in a file (`// ----`) is matched by its rank, which only
+ * means the same one in the three versions when none was added or removed.
+ */
+function repeatedTextChanged(versions: { text: string; kind: string }[][]): boolean {
+  const counts = versions.map((entities) => {
+    const count = new Map<string, number>();
+    for (const e of entities) if (e.kind === "other") count.set(e.text, (count.get(e.text) ?? 0) + 1);
+    return count;
+  });
+  const texts = new Set(counts.flatMap((count) => [...count.keys()]));
+  return [...texts].some((text) => {
+    const n = counts.map((count) => count.get(text) ?? 0);
+    return Math.max(...n) > 1 && new Set(n).size > 1;
+  });
 }
 
 function hasDuplicateSignature(entities: { signature: string }[]): boolean {

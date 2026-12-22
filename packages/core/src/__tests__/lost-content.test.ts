@@ -82,6 +82,38 @@ describe("a Markdown merge does not undo a deletion", () => {
   });
 });
 
+describe("a Markdown merge keeps what follows the hunk under its heading", () => {
+  it("ends on the heading whose text lies after the hunk", () => {
+    const src = `## [Unreleased]\n${conflict(
+      "### Added\n- e\n## [1.9.o]\n",
+      "### Added\n- e\n## [1.8]\n",
+      "## [1.9.t]\n### Fixed\n- t\n## [1.8]\n",
+    )}### Fixed\n- o\n## [1.7]\n`;
+    expect(resolve(src, "CHANGELOG.md").mergedContent).toBe(
+      "## [Unreleased]\n## [1.9.t]\n### Fixed\n- t\n## [1.9.o]\n### Fixed\n- o\n## [1.7]\n",
+    );
+  });
+
+  it("leaves it to the user when both sides end on another heading", () => {
+    const src = `## [Unreleased]\n${conflict("## [1.1]\n", "", "## [1.2]\n")}### Fixed\n- x\n`;
+    expect(resolve(src, "CHANGELOG.md").mergedContent).toBeNull();
+  });
+
+  it("still merges both entries when the next version follows", () => {
+    const src = `## [Unreleased]\n${conflict("### Added\n- o\n", "", "### Fixed\n- t\n")}## [1.0]\n`;
+    expect(resolve(src, "CHANGELOG.md").mergedContent).toContain("### Added\n- o\n### Fixed\n- t\n## [1.0]");
+  });
+
+  it("does not hand a refused merge to the text engine, which ignores versions", () => {
+    const src = `## [Unreleased]\n### Added\n${conflict(
+      "- e\n- o\n",
+      "- e\n",
+      "- t\n## [1.9.t]\n### Fixed\n- t2\n",
+    )}## [1.8]\n`;
+    expect(resolve(src, "CHANGELOG.md").mergedContent).toBeNull();
+  });
+});
+
 describe("findMiscountedLine", () => {
   it("accepts a line the other side removed, and one added identically by both", () => {
     expect(findMiscountedLine(["a", "b"], ["a", "b", "o"], ["a"], ["a", "o"])).toBeNull();

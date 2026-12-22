@@ -133,7 +133,7 @@ describe("reconstructFile", () => {
       "",
     );
     // Should appear exactly once
-    const count = (result.match(/function foo/g) ?? []).length;
+    const count = (result!.match(/function foo/g) ?? []).length;
     expect(count).toBe(1);
   });
 
@@ -154,8 +154,8 @@ describe("reconstructFile", () => {
       "",
     );
     // Result should follow theirs order (bar before foo)
-    const barIdx = result.indexOf("function bar");
-    const fooIdx = result.indexOf("function foo");
+    const barIdx = result!.indexOf("function bar");
+    const fooIdx = result!.indexOf("function foo");
     expect(barIdx).toBeLessThan(fooIdx);
   });
 });

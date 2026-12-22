@@ -63,4 +63,19 @@ describe("structural merge", () => {
     const src = `${conflict("const first = 0;\n", "", "")}const a = 1;\nconst b = 2;\n`;
     expect(await tryStructuralMergeResolve(src, "r.ts")).toBe("const first = 0;\nconst a = 1;\nconst b = 2;\n");
   });
+
+  it("declines a statement both sides changed, or one changed and the other deleted", async () => {
+    const py = (ours: string, theirs: string) =>
+      `import os\n${conflict(ours, "TIMEOUT = 10\n", theirs)}def z():\n    pass\n`;
+    expect(await tryStructuralMergeResolve(py("TIMEOUT = 20\n", "TIMEOUT = 30\n"), "a.py")).toBeNull();
+    expect(await tryStructuralMergeResolve(py("TIMEOUT = 20\n", ""), "a.py")).toBeNull();
+    const js = `const z = 0;\n${conflict("module.exports = { a, b };\n", "module.exports = { a };\n", "module.exports = { a, c };\n")}`;
+    expect(await tryStructuralMergeResolve(js, "a.js")).toBeNull();
+  });
+
+  it("does not put an addition before the statement it follows, when theirs changed it", async () => {
+    const src = conflict("b = 1\nclass C:\n    x = b\n", "b = 1\n", "b = 2\n");
+    const out = await tryStructuralMergeResolve(src, "a.py");
+    if (out !== null) expect(out.indexOf("b = 2")).toBeLessThan(out.indexOf("class C"));
+  });
 });
