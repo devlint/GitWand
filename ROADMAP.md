@@ -493,7 +493,14 @@ _Spec for this whole block, draft: `docs/superpowers/specs/2026-12-22-v4-interna
 
 **Security, structural**
 
-- an XSS in the webview still drives every IPC command: scope commands per window/capability (there is one window, and no app permission manifest: the capability file bounds none of the app's own commands today), and give `read_file`/`write_file` a registry of repositories the user opened rather than the `.git`-ancestor check (a dotfiles repo at `$HOME` passes it) _(spec, draft: `docs/superpowers/specs/2026-12-22-v4-ipc-scoping-removals-design.md`)_
+- **An XSS in the webview drives every IPC command.** Spec: `docs/superpowers/specs/2026-12-22-v4-ipc-scoping-removals-design.md`.
+  - **Done, slice S2 (2026-12-22, branch `v4-ipc-registry`, not merged): a registry of the repositories the user opened, held by the backend.** Plan: `docs/superpowers/plans/2026-12-22-v4-ipc-repo-registry.md`. Only a native window adds to it (folder picker, destination of a clone or a fork, one question at the first launch, one for the repositories of a workspace file, which no user meets today: its only caller, `WorkspacePanel.vue`, is mounted nowhere). The typed argument `RepoDir` refuses any other folder before a command's body runs: raw files, terminals, runs, watcher, worktrees, scratch, snapshots, hooks, `shell_exec`, `git_exec` (now an allowlist), `git_diff`, `git_log`, interactive rebase, tag push; the `workspace_*_all` commands and `gh_my_prs` check folder by folder. A home-level repository is limited to tracked files. Both interfaces show a blocked folder, its reason and Open; Settings › Git lists the opened folders with Forget. `require_git_worktree` is gone.
+  - **Accepted limit.** A script in the page can still reach the user's shell through a terminal in an opened folder. It can also plant an MCP server entry in the configuration files GitWand detects. In a home-level repository, `git add` followed by a read gets round the tracked-files rule.
+  - **Left, S3 (v4.0)**: the app permission manifest, with one permission set per domain, and the unused plugin permissions removed (`dialog:allow-open` has no caller left). The capability file still bounds none of the app's own commands.
+  - **Left, S4 (after v4.0)**: the programs the webview names (`set_git_config`'s `git_path`, `open_in_editor`'s `editor`, `terminal_open`'s `shell`).
+  - **Left, S5 (after v4.0)**: `RepoDir` on the commands that still take a plain folder, about 240 (`git_status`, the commit, branch and stash commands, the forges…). Until then a forgotten or never opened folder is still readable through them. To fix with it: `forgeForRepo` is awaited outside the per-repository `try` in `useLaunchpadPrs.ts` and `useLaunchpadIssues.ts`, so one refusal of `git_remote_info` would fail the whole refresh.
+  - **Also left**: a native picker for the parent of a worktree placed elsewhere; the hooks panel in linked worktrees and submodules, which looks in `<folder>/.git/hooks`.
+  - **QA owed**: the packaged app (native windows), Windows, Linux; es, pt-BR and zh-CN texts read by a native speaker.
 
 ---
 

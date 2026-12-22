@@ -37,9 +37,39 @@ Command::new("git").args(["checkout", &branch_name])
 
 ### Never bypass `safe_repo_path()`
 
-`apps/desktop/src-tauri/src/lib.rs` contains `safe_repo_path()` which guards
-against path-traversal attacks. Every file-system operation on user-supplied
-paths must go through this function. Do not inline your own path validation.
+`safe_repo_path()` (`apps/desktop/src-tauri/src/git/cmd.rs`) guards against
+path-traversal attacks: it keeps a relative path inside a folder. Every
+file-system operation on user-supplied paths must go through this function. Do
+not inline your own path validation.
+
+### A command that takes a folder takes a `RepoDir`
+
+`safe_repo_path()` says nothing about the folder itself. The backend works only
+in repositories the user opened through a native window, listed in the registry
+(`src-tauri/src/repo_registry.rs`). A new command declares `cwd: RepoDir`, never
+`cwd: String`: its body cannot run on a folder that was not opened.
+
+- Working directory: `cwd.as_str()`. A file: `cwd.file(rel)`, or
+  `cwd.file_to_write(rel)` before a write. They call `safe_repo_path()`, refuse
+  git's own folder, and in a home-level repository accept only files git tracks.
+  `cwd.given()` only when the frontend has to match the path it sent.
+- A list of folders is checked folder by folder: a refused one keeps its row,
+  with the refusal in `error`.
+- The dev-server route does the same through `openedDir`, `openedDirOfStream` or
+  `openedFileOf`, and answers the same `repo-not-opened: <canonical path>`.
+- Nothing registers a folder without a native answer: no command that takes a
+  path to open, no seeding from `localStorage`. No git process runs in a folder
+  before it is admitted.
+- `gitExec` runs only what `src-tauri/src/git/exec_allowed.json` lists, for both
+  backends. A new call is added there and to the parity test.
+- Tests and the parity probe never read or write the user's
+  `opened-repos.json`. A Rust test uses `Registry::new` or
+  `RepoDir::opened_for_test`; the harness opens its folders with
+  `GITWAND_DEV_OPEN_REPOS`.
+
+About 240 older commands still declare `cwd: String` (slice S5 of
+`docs/superpowers/specs/2026-12-22-v4-ipc-scoping-removals-design.md`). Do not
+take them as a model.
 
 ### Never log secrets
 
@@ -294,8 +324,11 @@ GitWand supports 5 languages. Every user-visible string must have a key in all
 locale files.
 
 One exception: a native dialog the backend shows so that the webview cannot
-draw or answer it (`open_endpoint_prompt` in `commands/ai_http.rs`, the AI
-endpoint question and its refusal message) keeps its 5 translations in Rust.
+draw or answer it keeps its 5 translations in Rust: the AI endpoint question and
+its refusal message (`open_endpoint_prompt` in `commands/ai_http.rs`), and in
+`commands/repo_registry.rs` the three questions about folders (keep the known
+ones, open those of a workspace file, open a home-level repository) and the
+titles of the folder pickers.
 The frontend only passes the locale code, never the text. Keep them in step
 with the locale files when a language is added. Other backend error strings
 (the `Err` of a Rust command, shown as the error detail) stay in English, as

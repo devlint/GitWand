@@ -84,6 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A terminal tab whose program exits cleanly closes itself.** An agent that quits (`/exit` in Claude Code) or a shell that ends with code 0 no longer leaves an empty tab to close by hand; its end is still in the activity feed. The tab stays until you have seen it and leave it (another tab, task or repository): its last lines, such as the `claude --resume` command, stay readable until then. A tab counts as seen after a second in view with GitWand's window in front. A program that fails or is killed keeps its tab, to read the error and the code; so does one that exits within 3 seconds of starting (a wrapper that prints why and quits), and a hook's tab. Nothing still running is stopped: the session had already ended.
+- **At most 10 repositories open, and none closes with work in it.** Opening an eleventh closes the oldest one that is not on screen and has no terminal, agent or unsaved change, its worktrees included. When each one holds something, nothing opens or closes and GitWand says so. The classic interface used to close the oldest one whatever it held; the workspace preview refused at 10.
+- **Today and Team name the repositories they could not read**, instead of leaving them out or saying that nothing needs your action.
 
 ### Fixed
 
@@ -91,6 +93,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The Settings switch to the workspace asks before dropping unsaved file tabs.** Turning *Start in the workspace* on or off reloaded the window and dropped file tabs with unsaved changes without a word; it now asks first, with their count, as it already did for terminal sessions.
 - **The file explorer no longer marks keystrokes typed during a save as saved.** A save recorded the buffer as it was after the write, so text typed while the write was in flight looked saved and could be lost; it now stays unsaved.
 - **A failed save is reported.** It was an unhandled rejection with no message. Files mode logs it in the workspace log; the classic file explorer only writes it to the console.
+- **Escape closes one window at a time.** With a question over Settings, one Escape closed both.
+
+### Security
+
+- **GitWand works in the repositories you opened, and a page cannot open one.** Until now, code running in GitWand's window could name any folder of the machine. A folder is now opened by a window of the system only, one that GitWand's own page can neither draw nor answer, and GitWand keeps the list on this machine, outside any repository. The commands that read and write files, start a terminal, an agent or a background run, create or remove worktrees, restore snapshots or change a repository's hooks refuse any other folder.
+  - **At the first launch, one question** lists the repositories of your tabs and your recent folders, each with its full path: **Keep** or **Not now**. A long list is asked in several numbered questions. It is asked once. Not listed, so to be opened by hand: a folder that is missing, one that is not in a repository, one whose name could not be shown faithfully, and your home folder or one above it.
+  - **Opening, cloning and forking go through the system's folder window.** The destination of a clone or a fork is chosen with Browse and no longer typed. Opening a repository also opens the folders inside it and its worktrees, wherever they are.
+  - **A folder GitWand may not use keeps its tab, or its place in the workspace's sidebar.** It says why (never opened, missing, no repository in it, no answer from its disk) and offers **Open…** or **Try again**. Terminals still running there can be shown and stopped, and unsaved text is kept.
+  - **Settings › Git › Opened repositories** lists them, how each was added, and **Forget**. Forget deletes nothing on disk and asks first when something is unsaved. Terminals and agents already running there go on until you stop them; new ones are refused.
+  - **A repository on your home folder, or above it** (dotfiles), asks a second question. In it, GitWand's file commands read and write only the files git tracks, and the other repositories below it are not opened with it.
+  - **What this does not stop.** Code running in GitWand's window can still open a terminal in a repository you opened, and a terminal is not confined to its folder. It can still add an entry to the MCP configuration files GitWand manages. In a home-level repository, a file added with `git add` counts as tracked. Many git and pull request commands, `git status` among them, do not check the folder yet, so a forgotten folder is closed to the commands above, not to every read.
 
 ## [3.15.5] - 2026-12-22
 
