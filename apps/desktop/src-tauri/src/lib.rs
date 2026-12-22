@@ -204,6 +204,14 @@ pub fn git_status_parity(cwd: String) -> Result<GitStatus, String> {
     commands::read::git_status_cli(cwd, None)
 }
 
+/// Parity entry point for the home screen's read of your pull requests.
+pub fn gh_my_prs_parity(
+    repos: Vec<String>,
+    task_repos: Vec<String>,
+) -> Result<Vec<commands::gh::MyPrsRepo>, String> {
+    commands::gh::gh_my_prs_inner(repos, task_repos)
+}
+
 /// Bench entry point — calls the libgit2 fast path *in isolation*, so the
 /// bench can measure it directly without the CLI fallback masking the
 /// numbers. NOT used for parity testing — the libgit2 output may diverge
@@ -1267,6 +1275,7 @@ pub fn run() {
             commands::ops::detect_monorepo,
             commands::ops::git_remote_info,
             commands::gh::gh_list_prs,
+            commands::gh::gh_my_prs,
             commands::gh::gh_pr_count,
             commands::gh::gh_pr_freshness_signal,
             commands::gh::gh_create_pr,

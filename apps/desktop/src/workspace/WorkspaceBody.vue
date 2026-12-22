@@ -28,11 +28,16 @@ import { useI18n } from "../composables/useI18n";
 import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
 import { useUpdateCheck } from "../composables/useUpdateCheck";
-import { usePrActivityNotifications } from "../composables/usePrActivityNotifications";
+import { useLaunchpadPins } from "../composables/useLaunchpadPins";
+import { useLaunchpadPrs } from "../composables/useLaunchpadPrs";
+import { notifyBody, notifyEventAllowed } from "../composables/usePrActivityNotifications";
 import { useLogs } from "../composables/useLogs";
 import { useNetworkStatus } from "../composables/useNetworkStatus";
 import { osNotify } from "../composables/useOsNotification";
 import { createPrFeedSink } from "./prFeedSink";
+import { createWorkspacePrs, needsHomeRefresh } from "./useWorkspacePrs";
+import { homeModel as composeHome, type TaskItem } from "./homeItems";
+import { createHomeOpen } from "./homeOpen";
 import { loadSettings, refreshSettings, useSettings } from "../composables/useSettings";
 import {
   dispatchTerminalShortcut,
@@ -60,11 +65,13 @@ import {
   terminalClose,
 } from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
-import { ghBranchPr } from "../utils/backend-pr";
+import { ghMyPrs } from "../utils/backend-my-prs";
+import { ghBranchPr, ghCurrentUser } from "../utils/backend-pr";
 import { IS_MAC, platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { MODAL_SCOPE_KEY } from "../utils/modalScope";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
+import { focusIsNowhere } from "../utils/focusVisible";
 import { tw, twCount, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
@@ -91,7 +98,7 @@ import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
 import RequestsPanel from "./RequestsPanel.vue";
 import ActivityPanel from "./ActivityPanel.vue";
-import { confirmClear, createGoToEntry, feedLabel, openUnreadCount } from "./feedNavigation";
+import { confirmClear, createGoToEntry, feedLabel, openUnreadCount, type GoToEntryDeps } from "./feedNavigation";
 import { startPermissionRequests, type PendingRequest } from "./usePermissionRequests";
 import { usePermissionUi } from "./usePermissionUi";
 import { useClaudeHooksConsent } from "./useClaudeHooksConsent";
@@ -205,6 +212,7 @@ const GitTreePane = defineAsyncComponent(() => import("./GitTreePane.vue"));
 const PrPane = defineAsyncComponent(() => import("./PrPane.vue"));
 const RestorePane = defineAsyncComponent(() => import("./RestorePane.vue"));
 const HelpPane = defineAsyncComponent(() => import("./HelpPane.vue"));
+const HomeView = defineAsyncComponent(() => import("./HomeView.vue"));
 const WorktreeRemoveDialog = defineAsyncComponent(() => import("../components/WorktreeRemoveDialog.vue"));
 const CreateIssueModal = defineAsyncComponent(() => import("../components/CreateIssueModal.vue"));
 const SearchPalette = defineAsyncComponent(() => import("../components/header/SearchPalette.vue"));
@@ -269,7 +277,7 @@ const waitingFirst = useWaitingFirst();
 const waitingNow = useWaitingClock(() =>
   Object.values(summaries.value).some((s) => s.status === "blocked" || s.status === "yourTurn"),
 );
-/** One surface per task that has tabs; it stays mounted (hidden) while another task is selected. */
+/** One surface per task that has tabs; it stays mounted (hidden) while another task, or the home, is shown. */
 const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).length > 0));
 const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(selectedPath.value).length > 0);
 
@@ -700,6 +708,13 @@ function fromHiddenTab(r: PendingRequest): boolean {
 function tabLabelOf(r: PendingRequest): string | undefined {
   return r.scope === null || r.tabId === null ? undefined : uniqueTabTitle(tabsOf(r.scope), r.tabId, (title, n) => tw("tabTitleNth", title, n)) || undefined;
 }
+/** Brings a tab of a task up and clears its unread mark; false when it is gone. */
+function activateTab(scope: string, tabId: number): boolean {
+  if (!tabsOf(scope).some((x) => x.id === tabId)) return false;
+  sessions.setActive(scope, tabId);
+  sessions.markRead(scope, tabId);
+  return true;
+}
 const perm = usePermissionUi({
   store: permissions,
   groups: () => groups.value,
@@ -711,9 +726,7 @@ const perm = usePermissionUi({
   agentName: agentNameOf,
   select: (path, repoPath) => tasks.select(path, { repoPath }),
   activate(scope, tabId) {
-    if (!tabsOf(scope).some((x) => x.id === tabId)) return;
-    sessions.setActive(scope, tabId);
-    sessions.markRead(scope, tabId);
+    if (!activateTab(scope, tabId)) return;
     // Go to tab: the terminal, not the files.
     setMode(scope, "session");
   },
@@ -1402,6 +1415,7 @@ useWorkspaceKeymap({
     else dispatchTerminalShortcut(action, selectedPath.value, () => void launch());
   },
   mode: chooseMode,
+  home: goHome,
   filesShown,
   closeFile: () => closeTab.fromKey(),
   noteClose: () => closeTab.noteKey(),
@@ -1478,7 +1492,8 @@ watch(
   (group) => {
     if (!group) return;
     selectWhenListed.value = null;
-    selectMainTask(group, true);
+    // The home shown meanwhile: it stays.
+    if (!tasks.home.value) selectMainTask(group, true);
   },
 );
 
@@ -1500,7 +1515,11 @@ async function openRepo() {
   if (path) openRepoAt(path);
 }
 
-/** Opens `path` as a repository (picked, or a submodule from its panel) and selects its main task. */
+/**
+ * Opens `path` as a repository (picked, or a submodule from its panel) and
+ * selects its main task. On the home nothing is selected: the user asked for
+ * the repository, not for a task, and the home stays.
+ */
 function openRepoAt(path: string) {
   // Already open under another spelling (a trailing separator, `\` for `/`,
   // a drive letter's case): reuse that tab rather than open a second one.
@@ -1517,12 +1536,12 @@ function openRepoAt(path: string) {
   const group = groups.value.find((g) => g.repoPath === tab.path);
   if (wasOpen && group) {
     // Already there: keep the selection when it is one of its tasks.
-    if (!group.tasks.some((t) => t.path === selectedPath.value)) {
+    if (!tasks.home.value && !group.tasks.some((t) => t.path === selectedPath.value)) {
       selectMainTask(group);
     }
     return;
   }
-  selectWhenListed.value = tab.path;
+  if (!tasks.home.value) selectWhenListed.value = tab.path;
 }
 
 async function closeRepo(repoPath: string) {
@@ -1580,13 +1599,25 @@ onBeforeUnmount(() => {
 });
 
 // ─── New task ────────────────────────────────────────────────────────
+/** What had the focus when the new-task dialog opened. */
+let newTaskOpener: HTMLElement | null = null;
 const newTask = useNewTask({
   groups,
   isOpen: (repoPath) => repoTabs.tabs.value.some((t) => t.path === repoPath),
   refresh: tasks.refresh,
-  select: tasks.select,
+  select(path, opts) {
+    tasks.select(path, opts);
+    // The closed dialog gave the focus back to its opener: the new task takes it from there only.
+    if (document.activeElement === newTaskOpener) newTaskOpener?.blur();
+    void focusOpened();
+  },
   report: reportError,
+  // The home shows that PR on its task at once, not at the next tick.
+  madeFromPr: () => workspacePrs.taskCreated(),
 });
+watch(newTask.repoPath, (path) => {
+  if (path !== null) newTaskOpener = document.activeElement as HTMLElement | null;
+}, { flush: "sync" });
 // The trust question of the worktree service (module state), above the dialog.
 const hookTrust = useWorktreeHookTrust();
 
@@ -1616,6 +1647,7 @@ const archiver = createTaskArchive({
   unsavedOf: (path) => fileExplorer.unsavedPaths(path).length,
   discarding: (path, on) => void (on ? discarding.add(path) : discarding.delete(path)),
   selectedPath: () => selectedPath.value,
+  homeShown: () => tasks.home.value,
 });
 const removal = archiver.removal;
 /** Archive from the Integration mode: the same task object the sidebar passes. */
@@ -1997,6 +2029,7 @@ function paletteLabel(id: WsPaletteId): string {
     case "mode:session": return tw(MODE_LABEL.session);
     case "mode:files": return tw(MODE_LABEL.files);
     case "mode:integration": return tw(MODE_LABEL.integration);
+    case "home": return tw("palette.home");
     case "new-task": return tw("palette.newTask");
     case "open-repo": return tw("palette.openRepo");
     case "settings": return tw("settings");
@@ -2026,6 +2059,7 @@ function onPaletteAction(id: string): void {
     togglePr: togglePrView,
     toggleRestore: toggleRestoreView,
     mode: chooseMode,
+    home: goHome,
     newTask: () => {
       if (newTaskRepo.value !== null) newTask.open(newTaskRepo.value);
     },
@@ -2069,27 +2103,48 @@ onMounted(() => {
 });
 onBeforeUnmount(() => clearTimeout(updateTimer));
 
-// ─── PR activity notifications: as the classic interface ─────────────
-// The open repositories' PRs, polled in the background; each event goes to the
-// app log (Settings › Logs) and, with the window hidden, to an OS notification.
+// ─── Open PRs and their activity notifications ───────────────────────
+// The open repositories' PRs, read at launch then in the background; each event
+// the notification settings allow goes to the app log (Settings › Logs) and the
+// feed, and with the window hidden to an OS notification.
 // Offline as useNetworkStatus says. Classic also ORs useConnectivity's probe,
 // but only its repository poller runs that probe: here it would stay "online".
 const { isOffline } = useNetworkStatus();
-// The activity feed: what happened in the workspace, kept 7 days. Before the poller, whose sink records into it.
+// The activity feed: what happened in the workspace, kept 7 days. Before the PR store, whose sink records into it.
 const feed = useActivityFeed();
-usePrActivityNotifications({
-  repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
-  isOffline: () => isOffline.value,
-  isEnabled: () => settings.value.notificationLevel !== "none" && !isOffline.value,
-  onEvents: createPrFeedSink({
-    groups: () => groups.value,
-    record: (e) => void feed.record(e),
-    echo: (title, body) => {
-      if (settings.value.notifications && document.hidden) void osNotify(title, body);
-    },
-  }),
+const prSink = createPrFeedSink({
+  groups: () => groups.value,
+  record: (e) => void feed.record(e),
+  echo: (title, body) => {
+    if (settings.value.notifications && document.hidden) void osNotify(title, body);
+  },
 });
-const { entries: logEntries } = useLogs();
+const { entries: logEntries, log } = useLogs();
+const launchpadPrs = useLaunchpadPrs();
+const { isSnoozed } = useLaunchpadPins();
+const workspacePrs = createWorkspacePrs({
+  repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
+  taskRepos: () => new Set(groups.value.filter((g) => g.tasks.some((t) => !t.isMain)).map((g) => g.repoPath)),
+  online: () => !isOffline.value,
+  // The unfiltered list: a snoozed PR is still a task's PR.
+  poll: async (repos) => {
+    await launchpadPrs.refresh(repos);
+    return launchpadPrs.repos.value;
+  },
+  myPrs: ghMyPrs,
+  currentUser: ghCurrentUser,
+  onRead: (events, prs, polled) => {
+    // A PR snoozed in the classic Today stays muted. Filtered here, not in the
+    // poll: the diff must keep seeing it, or unsnoozing would announce it as new.
+    const allowed = events.filter((ev) => !isSnoozed(ev.prUrl) && notifyEventAllowed(ev, settings.value));
+    for (const ev of allowed) log("info", `${ev.repoName}: ${notifyBody(ev)}`, "notifications");
+    // The sink also needs the call with no event: it remembers the PRs.
+    prSink(allowed, prs, polled);
+  },
+  now: Date.now,
+});
+onMounted(() => workspacePrs.start());
+onBeforeUnmount(() => workspacePrs.stop());
 
 // ─── Bots: started by a failing CI on a task's PR, beside the runs they start (D13) ──
 // A Bot's run waiting on a permission card waits for a person: nothing answers it (B5).
@@ -2202,7 +2257,7 @@ const activityUnread = computed(() => openUnreadCount(feed.entries.value, groups
 function feedLabelOf(e: FeedEntry): { task: string; gone: boolean } {
   return feedLabel(e, groups.value, twJoin);
 }
-const goToEntry = createGoToEntry({
+const goToEntryDeps: GoToEntryDeps = {
   markRead: (id) => feed.markRead(id),
   select: (path, repoPath) => tasks.select(path, { repoPath }),
   setMode,
@@ -2210,9 +2265,94 @@ const goToEntry = createGoToEntry({
   setActive: (scope, tabId) => sessions.setActive(scope, tabId),
   markTabRead: (scope, tabId) => sessions.markRead(scope, tabId),
   close: () => (showActivity.value = false),
-});
+};
+const goToEntry = createGoToEntry(goToEntryDeps);
 function clearActivity(): void {
   void confirmClear({ count: feed.entries.value.length, confirm, clear: () => feed.clear() });
+}
+
+// ─── The home: what waits for you across the open repositories ───────
+const home = computed(() =>
+  composeHome({
+    groups: groups.value,
+    summaries: summaries.value,
+    tabs: Object.fromEntries(taskPaths.value.map((p) => [p, tabsOf(p)])),
+    requests: panelRequests.value,
+    prs: workspacePrs.prs.value,
+    prRead: isOffline.value ? "offline" : workspacePrs.state.value,
+    prRepos: workspacePrs.repos.value,
+    me: workspacePrs.me.value,
+    feed: feed.entries.value,
+    stats: taskStats.stats.value,
+  }),
+);
+/** Durations and "today" on the home; ticks only while it is shown. */
+const homeNow = useWaitingClock(() => tasks.home.value);
+const homeResume = computed(() => {
+  const r = tasks.resumeTask.value;
+  if (!r) return null;
+  return { title: taskTitle(r.task), repoName: groups.value.find((g) => g.repoPath === r.repoPath)?.name ?? "" };
+});
+function resumeLastTask(): void {
+  const r = tasks.resumeTask.value;
+  if (r) tasks.select(r.task.path, { repoPath: r.repoPath });
+}
+/** The agent of an item's tab, and whether it is a background run (it words its end of turn). */
+function homeAgentOf(item: Extract<TaskItem, { kind: "agent" }>): { name: string; run: boolean } {
+  const tab = tabsOf(item.taskPath).find((x) => x.id === item.tabId);
+  return { name: agentNameOfTab(tab), run: tab?.type === "run" };
+}
+const openHomeItem = createHomeOpen({
+  select: (path, repoPath) => tasks.select(path, { repoPath }),
+  setMode,
+  activateTab,
+  goToRequest: perm.goTo,
+  makeTask: (repoPath, pr) => newTask.open(repoPath, { pr }),
+});
+/** As the Activity panel's rows; there is no panel to close. */
+const goToHomeEntry = createGoToEntry({ ...goToEntryDeps, close: () => {} });
+/**
+ * The focus goes to the home's heading: whenever the home is shown (nothing in
+ * a hidden view keeps it), and on request while it is. Honoured once no dialog
+ * is open: a closing dialog gives the focus back to where it was opened from.
+ */
+const homeFocusAsk = ref(tasks.home.value);
+/** The task whose mode (Files, Integration) takes the focus once it shows; null when settled. */
+const openedFocusAsk = ref<string | null>(null);
+/**
+ * The home left with the line that had the focus, or a task was created: what
+ * opened takes a focus nobody has.
+ * Session: its terminal, by itself, else the launcher. Files and Integration
+ * may still have to mount: asked, they answer `focused`.
+ */
+async function focusOpened(): Promise<void> {
+  // The next tick but one: the terminal shown takes the focus in the next.
+  await nextTick();
+  await nextTick();
+  const path = selectedPath.value;
+  if (path === null || shellDialogOpen() || !focusIsNowhere()) return;
+  if (selectedMode.value !== "session") openedFocusAsk.value = path;
+  else if (!selectedHasTabs.value) document.querySelector<HTMLElement>(".ws-launcher [data-launch]")?.focus();
+}
+// Another task or mode chosen before it was settled: that click has the focus.
+watch([selectedPath, selectedMode], () => (openedFocusAsk.value = null));
+const focusHome = computed(() => homeFocusAsk.value && !shellDialogOpen());
+watch(tasks.home, (shown) => {
+  homeFocusAsk.value = shown;
+  if (!shown) void focusOpened();
+  // At launch the store's own start reads.
+  if (shown && needsHomeRefresh(workspacePrs.lastReadAt.value, Date.now())) void workspacePrs.refresh();
+});
+/** The Home row, the palette and Cmd/Ctrl+0. Already there, only the focus moves (P19). */
+function goHome(): void {
+  if (tasks.home.value) homeFocusAsk.value = true;
+  else tasks.showHome();
+}
+/** On the home, a task or repository that leaves the sidebar can take the focus with it: the heading gets it. */
+async function thenFocusHome(leaving: Promise<unknown>): Promise<void> {
+  await leaving;
+  await nextTick();
+  if (tasks.home.value && focusIsNowhere()) homeFocusAsk.value = true;
 }
 
 // Agent events in the feed (blocked, your turn, ended), and their OS
@@ -2303,6 +2443,9 @@ async function backToClassic() {
     <TaskSidebar
       class="ws-body__sidebar"
       :groups="sidebarGroups"
+      :home-shown="tasks.home.value"
+      :home-count="home.count"
+      @home="goHome"
       :selected="selectedPath"
       :selected-repo="selected?.repoPath ?? null"
       :loading="loadingRepos"
@@ -2323,12 +2466,12 @@ async function backToClassic() {
       @activity="toggleActivity"
       @select="(path, repoPath) => tasks.select(path, { repoPath })"
       @new-task="newTask.open"
-      @close-repo="closeRepo"
+      @close-repo="(path) => void thenFocusHome(closeRepo(path))"
       @open-repo="openRepo"
       @settings="showSettings = true"
       @classic="backToClassic"
       @rename="(task, name) => tasks.rename(task, name)"
-      @archive="archiver.archive"
+      @archive="(task) => void thenFocusHome(archiver.archive(task))"
       @dismiss-pr="(task, n) => tasks.dismissPr(task, n)"
       @run-action="runActionFromRow"
       @restore="archiver.restore"
@@ -2388,84 +2531,115 @@ async function backToClassic() {
       <WorkspaceEmpty v-if="noRepo" class="ws-centre__empty ws-centre__norepo" icon="folder" :line="tw('noRepoLine')">
         <button type="button" class="btn ws-btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
       </WorkspaceEmpty>
-      <div v-else-if="!selected" class="ws-centre__empty ws-centre__loading" role="status">
-        {{ tw("loadingTasks") }}
-      </div>
       <template v-else>
-        <header class="ws-centre__head">
-          <span v-if="headerAgentType" class="ws-centre__agent" aria-hidden="true"><AgentIcon :agent="headerAgentType" :size="16" /></span>
-          <div class="ws-centre__title">
-            <span class="ws-centre__branch">{{ taskTitle(selected) }}</span>
-            <span v-if="selectedSubtitle" class="ws-centre__subtitle">{{ selectedSubtitle }}</span>
-          </div>
-          <div class="ws-modes" :aria-label="tw('modes')" role="radiogroup" data-keeps-focus @keydown="onModeKeydown">
-            <template v-for="(m, i) in MODES" :key="m">
-              <span v-if="i > 0" class="ws-modes__chev" aria-hidden="true">›</span>
-              <button
-                type="button"
-                role="radio"
-                class="ws-mode"
-                :class="{ 'ws-mode--current': selectedMode === m }"
-                :data-mode="m"
-                :aria-checked="selectedMode === m"
-                :tabindex="selectedMode === m ? 0 : -1"
-                @click="chooseMode(m)"
-              ><span class="ws-mode__label">{{ tw(MODE_LABEL[m]) }}</span><template v-if="m === 'files' && filesCount !== null"><span class="ws-mode__count" aria-hidden="true">{{ filesCount }}</span><span class="ws-mode__sr">{{ tw("status.sep") }}{{ twCount(filesCount, "mode.filesCountOne", "mode.filesCountOther") }}</span></template></button>
-            </template>
-          </div>
-        </header>
-        <ClaudeHooksBanner
-          v-if="sessionShown && showHooksBanner && hooksConsent.status.value"
-          :status="hooksConsent.status.value"
-          :error="hooksConsent.error.value"
-          :busy="hooksConsent.busy.value"
-          :done="hooksNoteHere"
-          @install="afterHooksChoice(installHooks)"
-          @close="afterHooksChoice(hooksConsent.closeInstalled)"
-          @not-now="afterHooksChoice(hooksConsent.notNow)"
-          @never="afterHooksChoice(hooksConsent.never)"
-        />
-        <RunResumeStrip
-          v-if="sessionShown && resumable.length > 0"
-          class="ws-centre__resume"
-          :runs="resumable"
-          @continue="(r: RunRecord) => openRunForm(r)"
-          @dismiss="dismissRun"
-        />
-        <!-- The cards show in one place only: here, or in the terminal frame (Session with tabs). -->
-        <div v-if="tabRequests.length > 0 && !permsInFrame" class="ws-perms">
-          <PermissionCard
-            v-for="(r, i) in tabRequests"
-            :key="r.requestId"
-            :request="r"
-            :position="i"
-            :agent-name="agentNameOf(r)"
-            :agent="agentOfRequest(r)"
-            :layout="cardsShapeKey"
-            :tab-label="sessionShown ? undefined : tabLabelOf(r)"
-            :busy="permAnswers.busy.value.has(r.requestId)"
-            :stale="permAnswers.stale.value.has(r.requestId)"
-            @answer="(decision, reason) => void perm.send(r, decision, reason)"
-            @shape="(shape) => onCardShape(r, shape)"
+        <div v-if="!selected && !tasks.home.value" class="ws-centre__empty ws-centre__loading" role="status">
+          {{ tw("loadingTasks") }}
+        </div>
+        <!-- No task is selected, everything below stays mounted, hidden. Shown while a repository
+             is being listed too: the home says so itself. -->
+        <div v-else-if="tasks.home.value" class="ws-centre__main ws-home-slot">
+          <HomeView
+            :model="home"
+            :resume="homeResume"
+            :listing="loadingRepos.length > 0"
+            :now="homeNow"
+            :agent-name-of="agentNameOf"
+            :tab-label-of="tabLabelOf"
+            :agent-of="homeAgentOf"
+            :agent-type-name="agentDisplayName"
+            :feed-label-of="feedLabelOf"
+            :busy="permAnswers.busy.value"
+            :stale="permAnswers.stale.value"
+            :focus-heading="focusHome"
+            @resume="resumeLastTask"
+            @open="openHomeItem"
+            @answer="(r, decision, reason) => void perm.send(r, decision, reason)"
+            @entry="goToHomeEntry"
+            @mark-all-read="feed.markAllRead()"
+            @activity="showActivity || toggleActivity()"
+            @running="(path, repoPath) => tasks.select(path, { repoPath })"
+            @quiet="(path, repoPath) => tasks.select(path, { repoPath })"
+            @focused="homeFocusAsk = false"
           />
         </div>
-        <!-- No tab yet: the launcher, and under it the bar, so the branch's freshness reads
-             before an agent starts. With tabs, the one bar sits in the terminal frame. -->
-        <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
-          <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" />
-          <SessionStatusBar
-            v-if="barShown"
-            class="ws-launch__bar"
-            :chips="selectedChips"
-            :restore-opens="railState.disabledReason === null"
-            :freshness="freshnessView"
-            @restore="showRestoreView"
-            @refresh="freshness.refresh"
-            @pull="freshness.doPull"
-            @push="freshness.doPush"
-            @open-integration="openIntegrationFromBar"
+        <template v-if="selected">
+          <header class="ws-centre__head">
+            <span v-if="headerAgentType" class="ws-centre__agent" aria-hidden="true"><AgentIcon :agent="headerAgentType" :size="16" /></span>
+            <div class="ws-centre__title">
+              <span class="ws-centre__branch">{{ taskTitle(selected) }}</span>
+              <span v-if="selectedSubtitle" class="ws-centre__subtitle">{{ selectedSubtitle }}</span>
+            </div>
+            <div class="ws-modes" :aria-label="tw('modes')" role="radiogroup" data-keeps-focus @keydown="onModeKeydown">
+              <template v-for="(m, i) in MODES" :key="m">
+                <span v-if="i > 0" class="ws-modes__chev" aria-hidden="true">›</span>
+                <button
+                  type="button"
+                  role="radio"
+                  class="ws-mode"
+                  :class="{ 'ws-mode--current': selectedMode === m }"
+                  :data-mode="m"
+                  :aria-checked="selectedMode === m"
+                  :tabindex="selectedMode === m ? 0 : -1"
+                  @click="chooseMode(m)"
+                ><span class="ws-mode__label">{{ tw(MODE_LABEL[m]) }}</span><template v-if="m === 'files' && filesCount !== null"><span class="ws-mode__count" aria-hidden="true">{{ filesCount }}</span><span class="ws-mode__sr">{{ tw("status.sep") }}{{ twCount(filesCount, "mode.filesCountOne", "mode.filesCountOther") }}</span></template></button>
+              </template>
+            </div>
+          </header>
+          <ClaudeHooksBanner
+            v-if="sessionShown && showHooksBanner && hooksConsent.status.value"
+            :status="hooksConsent.status.value"
+            :error="hooksConsent.error.value"
+            :busy="hooksConsent.busy.value"
+            :done="hooksNoteHere"
+            @install="afterHooksChoice(installHooks)"
+            @close="afterHooksChoice(hooksConsent.closeInstalled)"
+            @not-now="afterHooksChoice(hooksConsent.notNow)"
+            @never="afterHooksChoice(hooksConsent.never)"
           />
-        </div>
+          <RunResumeStrip
+            v-if="sessionShown && resumable.length > 0"
+            class="ws-centre__resume"
+            :runs="resumable"
+            @continue="(r: RunRecord) => openRunForm(r)"
+            @dismiss="dismissRun"
+          />
+          <!-- The cards show in one place only: here, or in the terminal frame (Session with tabs). -->
+          <div v-if="tabRequests.length > 0 && !permsInFrame" class="ws-perms">
+            <PermissionCard
+              v-for="(r, i) in tabRequests"
+              :key="r.requestId"
+              :request="r"
+              :position="i"
+              :agent-name="agentNameOf(r)"
+              :agent="agentOfRequest(r)"
+              :layout="cardsShapeKey"
+              :tab-label="sessionShown ? undefined : tabLabelOf(r)"
+              :busy="permAnswers.busy.value.has(r.requestId)"
+              :stale="permAnswers.stale.value.has(r.requestId)"
+              @answer="(decision, reason) => void perm.send(r, decision, reason)"
+              @shape="(shape) => onCardShape(r, shape)"
+            />
+          </div>
+          <!-- No tab yet: the launcher, and under it the bar, so the branch's freshness reads
+               before an agent starts. With tabs, the one bar sits in the terminal frame. -->
+          <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
+            <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" />
+            <SessionStatusBar
+              v-if="barShown"
+              class="ws-launch__bar"
+              :chips="selectedChips"
+              :restore-opens="railState.disabledReason === null"
+              :freshness="freshnessView"
+              @restore="showRestoreView"
+              @refresh="freshness.refresh"
+              @pull="freshness.doPull"
+              @push="freshness.doPush"
+              @open-integration="openIntegrationFromBar"
+            />
+          </div>
+        </template>
+        <!-- From here on, never under a condition on the selected task: a surface unmounted loses
+             its terminals' view, a Files mode its tabs. Each hides itself (v-show, `shown`). -->
         <div
           v-show="selectedHasTabs && sessionShown"
           class="ws-centre__main ws-surfaces"
@@ -2543,6 +2717,8 @@ async function backToClassic() {
           :shown="path === selectedPath && selectedMode === 'files'"
           :watcher="repoWatcher"
           :agent-working="tabsOf(path).some((tab) => tab.alive && tab.status === 'working')"
+          :take-focus="openedFocusAsk === path"
+          @focused="openedFocusAsk = null"
           @request-close-tab="(id: number) => void onRequestCloseTab(path, id)"
           @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
           @changes="(c: TaskChanges) => taskStats.accept(path, c)"
@@ -2560,6 +2736,8 @@ async function backToClassic() {
           :watcher="repoWatcher"
           :agent-state="agentStateOf(tabsOf(path))"
           :label="titlesByPath.get(path) ?? taskBranchOf(path)"
+          :take-focus="openedFocusAsk === path"
+          @focused="openedFocusAsk = null"
           @show-files="setMode(path, 'files')"
           @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
           @archive="archiveTaskAt(path)"
@@ -2782,7 +2960,7 @@ async function backToClassic() {
       :repo-path="removal.repoPath"
       :path="removal.path"
       @close="archiver.removalClosed"
-      @done="archiver.removalDone"
+      @done="thenFocusHome(archiver.removalDone())"
       @open-log="openRemovalLog"
     />
     <WorktreeHookTrustModal
@@ -3049,6 +3227,9 @@ async function backToClassic() {
 .ws-centre__main {
   flex: 1;
   min-height: 0;
+}
+.ws-home-slot {
+  display: flex;
 }
 .ws-surfaces {
   display: flex;

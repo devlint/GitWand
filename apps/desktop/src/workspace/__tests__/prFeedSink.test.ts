@@ -19,8 +19,8 @@ const ev = (kind: LaunchpadEvent["kind"], over: Partial<LaunchpadEvent> = {}): L
 const pr = (repoPath: string, branch: string, url = "u1") =>
   ({ repoPath, branch, url }) as unknown as PrWithRepo;
 /** The repositories polled this tick, all fetched. */
-const ok = (...paths: string[]) => paths.map((repoPath) => ({ repoPath, ok: true }));
-const failed = (...paths: string[]) => paths.map((repoPath) => ({ repoPath, ok: false }));
+const ok = (...paths: string[]) => paths.map((repoPath) => ({ repoPath, ok: true, coverage: "poll" }));
+const failed = (...paths: string[]) => paths.map((repoPath) => ({ repoPath, ok: false, coverage: "poll" }));
 
 function make(groups: TaskGroup[]) {
   const calls: string[] = [];
@@ -143,5 +143,36 @@ describe("createPrFeedSink", () => {
     );
     expect(record).toHaveBeenCalledTimes(1);
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: "pr-comment", repoPath: "/r" }));
+  });
+
+  const polled = (coverage: string, ok = true) => [{ repoPath: "/r", ok, coverage }];
+  const firstSeen = ev("review-requested", { detail: "me" });
+  const tick = (sink: ReturnType<typeof make>["sink"], coverage: string, fetched = true) =>
+    sink([{ ...firstSeen, firstSeen: true }], [pr("/r", "feat")], polled(coverage, fetched));
+
+  it("coverage change drops firstSeen", () => {
+    const { sink, record } = make(G);
+    sink([], [], polled("poll+search"));
+    tick(sink, "poll+search+authored");
+    expect(record).not.toHaveBeenCalled();
+    tick(sink, "poll+search+authored");
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: "review-requested", taskPath: "/r-wt" }));
+  });
+  it("recovered targeted read is silent", () => {
+    const { sink, record } = make(G);
+    sink([], [], polled("poll+search"));
+    sink([], [], polled("poll+search", false));
+    tick(sink, "poll+search");
+    expect(record).not.toHaveBeenCalled();
+    // The same with a failed targeted read: the poll's rows still count, under another coverage.
+    sink([], [], polled("poll"));
+    tick(sink, "poll+search");
+    expect(record).not.toHaveBeenCalled();
+  });
+  it("a non-firstSeen review-requested is recorded", () => {
+    const { sink, record } = make(G);
+    sink([], [], polled("poll+search"));
+    sink([firstSeen], [pr("/r", "feat")], polled("poll+search"));
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: "review-requested" }));
   });
 });

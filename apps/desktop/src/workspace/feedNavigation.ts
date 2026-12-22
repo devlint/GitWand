@@ -1,6 +1,9 @@
 // The activity panel's wiring, apart from WorkspaceBody so it can be tested
 // without mounting the shell: where a click on an entry goes, how an entry's
-// task is labelled, and the Clear question. Lazy (workspace chunk).
+// title reads (here and on the home), how its task is labelled, and the Clear
+// question. Lazy (workspace chunk).
+import { t } from "../composables/useI18n";
+import type { LocaleKey } from "../locales";
 import type { FeedEntry, FeedKind } from "./activityFeed";
 import { taskTitle } from "./taskLabel";
 import type { ConfirmOptions } from "./useConfirmDialog";
@@ -51,6 +54,24 @@ export function createGoToEntry(deps: GoToEntryDeps): (e: FeedEntry) => void {
     }
     deps.close();
   };
+}
+
+/** The forge's review decisions, in the words the Launchpad's badges use. */
+const DECISION: ReadonlyMap<string, LocaleKey> = new Map([
+  ["APPROVED", "launchpad.prApproved"],
+  ["CHANGES_REQUESTED", "launchpad.prChangesRequested"],
+]);
+
+/**
+ * An entry's title as it is drawn. A review decision is stored with the
+ * forge's code in front ("APPROVED — #12: …"): said in words here, an unknown
+ * code left as it is.
+ */
+export function feedTitle(e: Pick<FeedEntry, "kind" | "title">): string {
+  if (e.kind !== "review-decided") return e.title;
+  const code = /^[A-Z_]+(?= )/.exec(e.title)?.[0] ?? "";
+  const words = DECISION.get(code);
+  return words ? t(words) + e.title.slice(code.length) : e.title;
 }
 
 /**

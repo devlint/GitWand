@@ -11,3 +11,9 @@ export function focusIsVisible(el: Element): boolean {
     return true;
   }
 }
+
+/** Whether no element has the focus: the one that had it left the page, or nothing was focused yet. */
+export function focusIsNowhere(): boolean {
+  const el = document.activeElement;
+  return !el || el === document.body || !el.isConnected;
+}

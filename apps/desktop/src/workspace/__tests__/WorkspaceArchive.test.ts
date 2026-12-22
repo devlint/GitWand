@@ -6,6 +6,7 @@
  * owned task at `X`, and the registry answers from `registry` below.
  */
 
+import "./workspaceShellMocks"; // no dev-server request for the PR reads
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { nextTick, type App } from "vue";
 

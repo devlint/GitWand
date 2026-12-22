@@ -1,4 +1,4 @@
-import { computed, effectScope, ref, watch, type ComputedRef, type Ref } from "vue";
+import { computed, effectScope, readonly, ref, watch, type ComputedRef, type Ref } from "vue";
 import { gitWorktreeList, type WorktreeEntry } from "../utils/backend";
 import { tw } from "../utils/workspaceStrings";
 import { useRepoTabs } from "../composables/useRepoTabs";
@@ -152,9 +152,18 @@ export function createTasks(deps: {
     forget(cwd: string, id: string): Promise<void>;
     dismissPr(cwd: string, id: string, number: number): Promise<void>;
   };
+  /** Starts on the home, no task selected (default: on the stored task, else a main one). */
+  startOnHome?: boolean;
 }): {
   groups: Ref<TaskGroup[]>;
+  /** The task on screen; null on the home, and while nothing is listed. */
   selected: ComputedRef<Task | null>;
+  /** The home is shown: no task is selected (D1). Only `select` leaves it. */
+  home: Readonly<Ref<boolean>>;
+  /** Shows the home; persists nothing. */
+  showHome(): void;
+  /** The task the stored key names, with no fallback (D12, P14); null when none. */
+  resumeTask: ComputedRef<{ task: Task; repoPath: string } | null>;
   /**
    * `refresh: false` when the task's repository has just been listed (default:
    * list it again). `repoPath`: the group the path was picked in, for a
@@ -188,8 +197,11 @@ export function createTasks(deps: {
   const scope = effectScope(true);
 
   const groups = ref<TaskGroup[]>([]);
+  const home = ref(deps.startOnHome ?? false);
+  /** What `SELECTED_TASK_KEY` holds, as it is stored (it may name a task no longer listed). */
+  const storedKey = ref<string | null>(readStored());
   /** What the user chose (or the last resolved choice); survives until its repository is listed. */
-  const wanted = ref<string | null>(readStored());
+  const wanted = ref<string | null>(storedKey.value);
   const wantedRepo = ref<string | null>(null);
   /** Latest refresh number per repository: an older answer is dropped. */
   const latest = new Map<string, number>();
@@ -232,9 +244,11 @@ export function createTasks(deps: {
    */
   function persist(task: Task | null) {
     const known = task && task.id === null ? [...idToPath].find(([, e]) => e.path === task.path)?.[0] : undefined;
+    const key = task === null ? null : (task.id ?? known ?? task.path);
+    storedKey.value = key;
     try {
-      if (task === null) storage.removeItem(SELECTED_TASK_KEY);
-      else storage.setItem(SELECTED_TASK_KEY, task.id ?? known ?? task.path);
+      if (key === null) storage.removeItem(SELECTED_TASK_KEY);
+      else storage.setItem(SELECTED_TASK_KEY, key);
     } catch {
       /* storage unavailable: the selection just does not survive a restart */
     }
@@ -254,19 +268,33 @@ export function createTasks(deps: {
   const idToPath = new Map<string, { path: string; repo: string }>();
 
   /**
-   * The stored choice as something the listing can match: itself while a task
-   * has that path or id, else (the registry unreadable, tasks without ids) the
-   * path the id had when the registry was last read.
+   * A choice (a path or an id) as something the listing can match: itself
+   * while a task has that path or id, else (the registry unreadable, tasks
+   * without ids) the path the id had when the registry was last read.
    */
-  function effectiveWanted(): string | null {
-    const w = wanted.value;
-    if (w === null) return null;
-    if (groups.value.some((g) => g.tasks.some((t) => t.path === w || t.id === w))) return w;
-    return idToPath.get(w)?.path ?? w;
+  function matchable(choice: string | null): string | null {
+    if (choice === null) return null;
+    if (groups.value.some((g) => g.tasks.some((t) => t.path === choice || t.id === choice))) return choice;
+    return idToPath.get(choice)?.path ?? choice;
   }
+  const effectiveWanted = () => matchable(wanted.value);
+
+  const resumeTask = scope.run(() =>
+    computed<{ task: Task; repoPath: string } | null>(() => {
+      const key = matchable(storedKey.value);
+      if (key === null) return null;
+      const all = groups.value.flatMap((g) => g.tasks);
+      const path = (all.find((t) => t.path === key) ?? all.find((t) => t.id === key))?.path;
+      if (path === undefined) return null;
+      const group = groupOf(path, wantedRepo.value);
+      const task = group?.tasks.find((t) => t.path === path);
+      return group && task ? { task, repoPath: group.repoPath } : null;
+    }),
+  )!;
 
   const selected = scope.run(() =>
     computed<Task | null>(() => {
+      if (home.value) return null;
       const path = resolveSelection(groups.value, effectiveWanted(), wantedRepo.value);
       if (path === null) return null;
       return groupOf(path, wantedRepo.value)?.tasks.find((t) => t.path === path) ?? null;
@@ -275,6 +303,8 @@ export function createTasks(deps: {
 
   /** Settles the choice once every open repository has been listed, so a half-loaded list never overwrites it. */
   function commitSelection() {
+    // On the home nothing is chosen: no fallback, and the stored key stays as it is (D12).
+    if (home.value) return;
     const open = repos.value;
     if (open.length === 0 || !open.every((r) => groups.value.some((g) => g.repoPath === r.path))) return;
     // A stored choice that is not listed (yet) while a repository has only a
@@ -495,10 +525,18 @@ export function createTasks(deps: {
   function select(path: string, opts?: { refresh?: boolean; repoPath?: string }): void {
     const group = groupOf(path, opts?.repoPath);
     if (!group) return; // not a task we know: nothing changes, nothing is stored
+    // `selected` is read synchronously. The path before the repository: the task
+    // left would show under the other repository for an instant. The home last:
+    // leaving it first would show the task of the previous choice.
     wanted.value = path;
     wantedRepo.value = group.repoPath;
+    home.value = false;
     persist(group.tasks.find((t) => t.path === path) ?? null);
     if (opts?.refresh !== false) void refresh(group.repoPath);
+  }
+
+  function showHome(): void {
+    home.value = true;
   }
 
   // Groups follow `repos`.
@@ -528,6 +566,9 @@ export function createTasks(deps: {
   return {
     groups,
     selected,
+    home: readonly(home),
+    showHome,
+    resumeTask,
     select,
     refresh,
     refreshAll,
@@ -548,6 +589,8 @@ export function setTasksReport(fn: ((text: string) => void) | null): void {
 }
 
 let singleton: ReturnType<typeof createTasks> | null = null;
+/** The workspace launches on the home (D2); a window reload is a launch too. */
+let startOnHome = true;
 
 /** Module singleton on the real dependencies. */
 export function useTasks(): ReturnType<typeof createTasks> {
@@ -570,6 +613,7 @@ export function useTasks(): ReturnType<typeof createTasks> {
       disposeScope: (path) => useTerminalSessions().disposeScope(path),
       hasSessions: hasOpenWork,
       storage: localStorage,
+      startOnHome,
     });
   }
   return singleton;
@@ -588,4 +632,9 @@ export function hasOpenWork(path: string): boolean {
 export function __resetTasksForTests(): void {
   singleton?.stop();
   singleton = null;
+}
+
+/** Whether the next singleton starts on the home (default true). Tests only. */
+export function __setStartOnHomeForTests(on: boolean): void {
+  startOnHome = on;
 }

@@ -13,10 +13,16 @@ import { orderWaitingFirst, type SessionSummary } from "./taskSummary";
 import { useCollapsedRepos } from "./useCollapsedRepos";
 import type { TaskStat } from "./taskStats";
 import type { ArchivedTask, Task, TaskGroup } from "./useTasks";
+import ToolIcon from "../components/icons/ToolIcon.vue";
+import { IS_MAC } from "../utils/platform";
 
 const props = defineProps<{
   /** One per open repository; a repository not listed yet has no tasks and is in `loading`. */
   groups: TaskGroup[];
+  /** The home is shown: its row is the current one. */
+  homeShown: boolean;
+  /** What waits for the user on the home; pull requests join it once they are read. */
+  homeCount: number;
   selected: string | null;
   /** The group the selection belongs to: a path listed under two repositories is selected in one row. */
   selectedRepo: string | null;
@@ -51,6 +57,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** `repoPath`: the group the row is in (a worktree two repositories list has a row in each). */
   select: [path: string, repoPath: string];
+  /** The Home row. */
+  home: [];
   "new-task": [repoPath: string];
   "close-repo": [repoPath: string];
   "open-repo": [];
@@ -79,6 +87,15 @@ const activityLabel = computed(() =>
     ? twJoin([tw("feed.bell"), twCount(props.activityUnread, "feed.unreadOne", "feed.unreadOther")])
     : tw("feed.bell"),
 );
+
+const homeBadge = computed(() => (props.homeCount > 99 ? "99+" : String(props.homeCount)));
+/** With a count, the row is named in words; without, its visible text is its name. */
+const homeLabel = computed(() =>
+  props.homeCount > 0
+    ? twJoin([tw("home.row"), twCount(props.homeCount, "home.countOne", "home.countOther")])
+    : undefined,
+);
+const homeTip = computed(() => tw("home.rowTip", IS_MAC ? "⌘0" : "Ctrl+0"));
 
 /** New task opens on the selected task's repository, else the first one. */
 const newTaskRepo = computed(() => props.selectedRepo ?? props.groups[0]?.repoPath ?? null);
@@ -128,6 +145,21 @@ function ordered(tasks: TaskGroup["tasks"]) {
       </button>
     </div>
     <div class="ws-sidebar__tools">
+      <!-- With no repository there is no home to show. -->
+      <button
+        v-if="groups.length > 0"
+        type="button"
+        class="btn btn--ghost btn--sm ws-sidebar__home"
+        :class="{ 'ws-sidebar__home--current': homeShown }"
+        :aria-current="homeShown ? 'page' : undefined"
+        :aria-label="homeLabel"
+        v-tooltip="homeTip"
+        @click="emit('home')"
+      >
+        <ToolIcon name="home" :size="13" />
+        <span class="ws-sidebar__home-label">{{ tw("home.row") }}</span>
+        <span v-if="homeCount > 0" class="ws-sidebar__badge ws-sidebar__home-badge" aria-hidden="true">{{ homeBadge }}</span>
+      </button>
       <button
         v-if="requestCount > 0"
         type="button"
@@ -320,6 +352,23 @@ function ordered(tasks: TaskGroup["tasks"]) {
   flex-direction: column;
   gap: var(--space-1);
   padding: 0 var(--space-3);
+}
+.ws-sidebar__home {
+  width: 100%;
+  justify-content: flex-start;
+  border-radius: var(--ws-radius-row);
+}
+/* As a selected task row. */
+.ws-sidebar__home--current,
+.ws-sidebar__home--current:hover:not(:disabled) {
+  background: var(--ws-sel-bg);
+  color: var(--ws-text);
+  box-shadow: inset 0 0 0 1px var(--ws-sel-ring), var(--ws-sel-shadow);
+  font-weight: var(--font-weight-semibold);
+}
+.ws-sidebar__home-label {
+  flex: 1;
+  text-align: left;
 }
 .ws-sidebar__requests {
   width: 100%;

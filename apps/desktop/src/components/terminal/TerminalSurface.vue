@@ -5,7 +5,7 @@
  * it in its overlay chrome; the workspace shell mounts one per task, hidden
  * (`shown: false`) when the task is not selected.
  */
-import { focusIsVisible } from "../../utils/focusVisible";
+import { focusIsNowhere, focusIsVisible } from "../../utils/focusVisible";
 import { ref, onBeforeUnmount, watch, nextTick, computed, onActivated, watchEffect, defineAsyncComponent } from "vue";
 import {
   useTerminalSessions,
@@ -398,7 +398,8 @@ async function mountTab(tab: TerminalTab) {
     // so a running child (TUI) redraws.
     refitWhenSized(tab.id, el);
     // A tab the user just started (launcher, "+", Cmd/Ctrl+T) is typed to next.
-    if (props.keepFocus && props.shown && !tab.readOnly && activeId.value === tab.id && mayTakeFocus()) {
+    // A read-only one (a new task's setup) takes only a focus nobody has: the launcher it replaces had it.
+    if (props.keepFocus && props.shown && (!tab.readOnly || focusIsNowhere()) && activeId.value === tab.id && mayTakeFocus()) {
       term.focus();
     }
   } finally {

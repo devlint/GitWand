@@ -43,9 +43,9 @@ vi.mock("../workspaceMenu", async (importOriginal) =>
 vi.mock("../../utils/backend-agent", async (importOriginal) =>
   (await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
 );
-vi.mock("../../utils/focusVisible", async () => {
+vi.mock("../../utils/focusVisible", async (importOriginal) => {
   const { focusState } = await import("./workspaceShellMocks");
-  return { focusIsVisible: () => focusState.visible };
+  return { ...(await importOriginal<typeof import("../../utils/focusVisible")>()), focusIsVisible: () => focusState.visible };
 });
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 // The feed's button goes through the workspace's ActionRun: its calls are recorded, the real one answers.

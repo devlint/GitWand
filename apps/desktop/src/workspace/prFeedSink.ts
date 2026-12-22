@@ -1,19 +1,22 @@
 /**
- * PR and CI events into the activity feed. The poller (usePrActivityNotifications)
- * hands over the events its gates allow; each is routed to a task (the one on
+ * PR and CI events into the activity feed. The PR store (useWorkspacePrs)
+ * hands over the events the notification gate allows; each is routed to a task (the one on
  * the PR's branch, else the repository's main task), recorded, then echoed as
  * the OS notification the classic interface sends.
  *
  * The snapshot diff calls every PR it has not seen "new" and every PR missing
  * from the list "closed", so a repository that just appeared (opened, or
  * fetched again after a failure) and one whose fetch failed would fill the
- * feed with PRs nobody opened or closed. Dropped here, neither recorded nor
- * echoed: a new PR of a repository not fetched on the previous tick, a closed
- * PR of a repository not fetched on this one.
+ * feed with PRs nobody opened or closed. The same goes for a repository whose
+ * reads changed (`coverage`): PRs they did not list before look new. Dropped
+ * here, neither recorded nor echoed: a new PR, or a review request on a PR seen
+ * for the first time, of a repository not fetched with the same coverage on the
+ * previous tick; a closed PR of a repository not fetched on this one.
  */
 import type { LaunchpadEvent } from "../composables/useLaunchpadNotifications";
 import type { PrWithRepo } from "../composables/useLaunchpadPrs";
 import { notifyBody, type PolledRepo } from "../composables/usePrActivityNotifications";
+import type { WorkspacePrEvent } from "./prDiff";
 import type { FeedKind, NewEntry } from "./activityFeed";
 import type { TaskGroup } from "./useTasks";
 
@@ -29,22 +32,27 @@ export function feedKindOf(ev: LaunchpadEvent): FeedKind {
   }
 }
 
+/** A polled repository and the reads that listed its PRs. */
+export type WorkspacePolledRepo = PolledRepo & { coverage: string };
+
 export function createPrFeedSink(deps: {
   groups(): TaskGroup[];
   record(e: NewEntry): void;
   echo(title: string, body: string): void;
-}): (events: LaunchpadEvent[], prs: readonly PrWithRepo[], polled: readonly PolledRepo[]) => void {
+}): (events: WorkspacePrEvent[], prs: readonly PrWithRepo[], polled: readonly WorkspacePolledRepo[]) => void {
   // The previous call's PRs, by url: a closed PR is no longer in the new list.
   let memory = new Map<string, PrWithRepo>();
-  // The repositories whose PRs the previous call fetched.
-  let fetchedBefore = new Set<string>();
+  // The repositories whose PRs the previous call fetched, with their coverage.
+  let fetchedBefore = new Map<string, string>();
   return (events, prs, polled) => {
     const current = new Map(prs.map((p) => [p.url, p]));
-    const fetched = new Set(polled.filter((r) => r.ok).map((r) => r.repoPath));
+    const coverage = new Map(polled.map((r) => [r.repoPath, r.coverage]));
+    const fetched = new Map(polled.filter((r) => r.ok).map((r) => [r.repoPath, r.coverage]));
     for (const ev of events) {
       const pr = current.get(ev.prUrl) ?? memory.get(ev.prUrl);
       if (!pr) continue;
-      if (ev.kind === "new-pr" && !fetchedBefore.has(pr.repoPath)) continue;
+      const before = fetchedBefore.get(pr.repoPath);
+      if ((ev.kind === "new-pr" || ev.firstSeen) && (before === undefined || before !== coverage.get(pr.repoPath))) continue;
       if (ev.kind === "closed" && !fetched.has(pr.repoPath)) continue;
       const group = deps.groups().find((g) => g.repoPath === pr.repoPath);
       if (!group) continue;

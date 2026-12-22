@@ -346,11 +346,12 @@ const BUDGETS = {
   //   2026-12-21 (v4 help pane) 5653 KB — helpTopics, HelpPane, the help icon and the help text in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5653 KB, raised from 5594 as the maintainer authorised.
   //   2026-12-21 (v4 Bots, slice 6) 5725 KB — botFile, botStore, botCatalog, botCiSource, botDecide, botLaunch, useBotEngine, BotList, BotEnableDialog, WorkspaceBots, the Bots help topic and the bot.* / feed.* strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5725 KB, raised from 5653 as the maintainer authorised.
   //   2026-12-21 (v4 Bots, final review fixes) 5732 KB — the Bot consent limit to CI output (blockedVariable), the skipped-head outcome in botStore, the worktree-HEAD wait and the gate re-check, the residual's unsaved-decision question, and their strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5732 KB, raised from 5725 as the maintainer authorised.
+  //   2026-12-22 (v4 home) 5777 KB — the gh_my_prs wrapper, the workspace PR store (prDiff, prReads, useWorkspacePrs), homeItems, homeOpen, HomeView, the home icon, the preset PR of the new-task dialog and the home strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5777 KB, raised from 5732 as the maintainer authorised.
   //
-  // Kept at 5732. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5777. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_732,
+  total_max_kb: 5_777,
 };
 
 if (!safeStatDir(DIST)) {

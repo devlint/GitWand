@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { confirmClear, createGoToEntry, feedLabel, isAgentKind, openUnreadCount } from "../feedNavigation";
+import { confirmClear, createGoToEntry, feedLabel, feedTitle, isAgentKind, openUnreadCount } from "../feedNavigation";
 import { twCount } from "../../utils/workspaceStrings";
+import { notifyBody } from "../../composables/usePrActivityNotifications";
+import { loadLocale, supportedLocales, type SupportedLocale } from "../../locales";
+import { useI18n } from "../../composables/useI18n";
 import type { FeedEntry, FeedKind } from "../activityFeed";
 import type { Task, TaskGroup } from "../useTasks";
 
@@ -170,5 +173,36 @@ describe("openUnreadCount", () => {
   });
   it("nothing open: nothing counts", () => {
     expect(openUnreadCount(entries, [])).toBe(0);
+  });
+});
+
+describe("feedTitle", () => {
+  /** An entry as the sink stores it: the title is text, in the language of its day. */
+  const decided = (detail: string, prTitle = "Fix it") =>
+    entry("review-decided", { title: notifyBody({ kind: "review-decided", detail, prNumber: 900, prTitle, prUrl: "u", repoName: "r", author: "a" }) });
+  const WORDS: Record<SupportedLocale, [string, string]> = {
+    en: ["Approved", "Changes requested"],
+    fr: ["Approuvée", "Modifications demandées"],
+    es: ["Aprobada", "Cambios solicitados"],
+    "pt-BR": ["Aprovada", "Mudanças solicitadas"],
+    "zh-CN": ["已批准", "需要修改"],
+  };
+
+  it.each(supportedLocales)("says a review's decision in words: %s", async (code) => {
+    const i18n = useI18n();
+    try {
+      await loadLocale(code);
+      i18n.setLocale(code);
+      await vi.waitFor(() => expect(feedTitle(decided("APPROVED"))).toMatch(new RegExp(`^${WORDS[code][0]} — #900`)));
+      expect(feedTitle(decided("CHANGES_REQUESTED"))).toMatch(new RegExp(`^${WORDS[code][1]} — #900.*Fix it$`));
+    } finally {
+      i18n.setLocale("en");
+    }
+  });
+
+  it("an unknown code, another kind and a PR titled like a code keep their text", () => {
+    for (const code of ["DISMISSED", "APPROVED_BY_BOT", "constructor"]) expect(feedTitle(decided(code))).toBe(decided(code).title);
+    expect(feedTitle(entry("pr-new", { title: "APPROVED — #1: x" }))).toBe("APPROVED — #1: x");
+    expect(feedTitle(decided("APPROVED", "APPROVED — again"))).toBe("Approved — #900: APPROVED — again");
   });
 });

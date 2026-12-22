@@ -703,6 +703,25 @@ describe("IntegrationMode — steps 2 and 3", () => {
     expect(ghBranchPr).toHaveBeenCalledTimes(3);
   });
 
+  it("hidden with the focus inside, it gives the focus up; a focus elsewhere is left alone", async () => {
+    await mount();
+    const root = document.querySelector<HTMLElement>(".im")!;
+    const field = root.appendChild(document.createElement("input"));
+    field.focus();
+    expect(document.activeElement).toBe(field);
+    hostProps.shown = false;
+    await nextTick();
+    expect(root.contains(document.activeElement)).toBe(false);
+    hostProps.shown = true;
+    await nextTick();
+    const outside = document.body.appendChild(document.createElement("input"));
+    outside.focus();
+    hostProps.shown = false;
+    await nextTick();
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
   it("hidden stops the poll; shown again reads at once", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await mount();

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createApp, defineComponent, h, type App } from "vue";
-import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, createReloadWindow, foreignTextFieldFocused, resolveModeShortcut, resolveReloadShortcut, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
+import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, createReloadWindow, foreignTextFieldFocused, resolveHomeShortcut, resolveModeShortcut, resolveReloadShortcut, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
 import type { ConfirmOptions } from "../useConfirmDialog";
 import { taskGroup, type Task, type TaskGroup } from "../useTasks";
 import { IS_MAC } from "../../utils/vt/DomTerminal";
@@ -61,6 +61,35 @@ describe("createReloadWindow", () => {
     confirm.mockResolvedValue(true);
     await createReloadWindow({ unsaved: () => 2, confirm, reload })();
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("resolveHomeShortcut", () => {
+  const k = (over: Partial<Parameters<typeof resolveHomeShortcut>[0]> = {}) => ({
+    code: "Digit0", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...over,
+  });
+  it("is Cmd+0 on macOS, terminal focused or not", () => {
+    expect(resolveHomeShortcut(k({ metaKey: true }), true, false)).toBe(true);
+    expect(resolveHomeShortcut(k({ metaKey: true }), true, true)).toBe(true);
+  });
+  it("is Ctrl+0 elsewhere, outside a terminal only", () => {
+    expect(resolveHomeShortcut(k({ ctrlKey: true }), false, false)).toBe(true);
+    expect(resolveHomeShortcut(k({ ctrlKey: true }), false, true)).toBe(false);
+  });
+  it("refuses Shift, Alt, AltGraph and the other platform's modifier", () => {
+    for (const [mac, mod] of [[true, { metaKey: true }], [false, { ctrlKey: true }]] as const) {
+      expect(resolveHomeShortcut(k({ ...mod, shiftKey: true }), mac, false)).toBe(false);
+      expect(resolveHomeShortcut(k({ ...mod, altKey: true }), mac, false)).toBe(false);
+      expect(resolveHomeShortcut({ ...k(mod), getModifierState: (m: string) => m === "AltGraph" }, mac, false)).toBe(false);
+    }
+    expect(resolveHomeShortcut(k({ ctrlKey: true, metaKey: true }), true, false)).toBe(false);
+    expect(resolveHomeShortcut(k({ ctrlKey: true, metaKey: true }), false, false)).toBe(false);
+    expect(resolveHomeShortcut(k({ ctrlKey: true }), true, false)).toBe(false);
+  });
+  it("is the physical 0 key only, whatever it types (AZERTY: à)", () => {
+    expect(resolveHomeShortcut({ ...k({ metaKey: true }), key: "à" } as never, true, false)).toBe(true);
+    expect(resolveHomeShortcut(k({ metaKey: true, code: "Digit1" }), true, false)).toBe(false);
+    expect(resolveHomeShortcut(k(), true, false)).toBe(false);
   });
 });
 
@@ -275,7 +304,7 @@ describe("createCloseTab", () => {
 describe("useWorkspaceKeymap", () => {
   let app: App | null = null;
   let host: HTMLElement | null = null;
-  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn(), noteClose: vi.fn(), reload: vi.fn(), palette: vi.fn(), newIssue: vi.fn(), busy: vi.fn(() => false) };
+  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), home: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn(), noteClose: vi.fn(), reload: vi.fn(), palette: vi.fn(), newIssue: vi.fn(), busy: vi.fn(() => false) };
 
   function mount() {
     host = document.createElement("div");

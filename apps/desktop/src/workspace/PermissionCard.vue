@@ -8,7 +8,8 @@
  * Never takes the focus on its own and has no keyboard shortcut: an Allow is
  * always an explicit click (or Enter/Space on the button the user tabbed to).
  * Presentational: the parent sends the answer and says when it is `busy` or
- * `stale` (answered elsewhere first).
+ * `stale` (answered elsewhere first). Two slots: `header` above the title,
+ * `title-end` at the end of the title's row.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
@@ -143,6 +144,7 @@ onMounted(() => {
       </svg>
       <span class="ws-perm__asks">{{ tw("perm.asks", agentName, request.toolName) }}</span>
       <span v-if="lines" class="ws-perm__lines">{{ lines }}</span>
+      <slot name="title-end" />
     </p>
     <p v-if="tabLabel" class="ws-perm__tab">{{ tw("perm.inTab", tabLabel) }}</p>
     <pre
@@ -306,6 +308,10 @@ onMounted(() => {
   border: 1px solid var(--ws-inset-border);
   border-radius: var(--ws-radius-sm);
   font: inherit;
+}
+.ws-perm__reason:focus-visible {
+  outline: 2px solid var(--ws-focus);
+  outline-offset: 0;
 }
 .ws-perm__actions {
   display: flex;

@@ -53,6 +53,8 @@ watch(
   (suggested) => {
     if (!nameEdited.value) name.value = suggested;
   },
+  // Opened on a PR: the choice is made before the dialog is drawn.
+  { immediate: true },
 );
 
 const loading = computed(() => (p.from.value === "branch" ? p.branches.value : p.prs.value).status === "loading");
@@ -83,7 +85,9 @@ const targetLine = computed<string | null>(() => {
   if (p.from.value === "pr") {
     const row = p.selectedPr.value;
     if (!row) return null;
-    return row.fork ? tw("newTaskTargetPrFork", `pr-${row.number}`) : tw("newTaskTargetPrSame", row.head);
+    if (row.fork) return tw("newTaskTargetPrFork", `pr-${row.number}`);
+    // A PR passed in from a search has no head branch until the list gives its row.
+    return row.head ? tw("newTaskTargetPrSame", row.head) : tw("newTaskTargetPrUnknown", row.number);
   }
   return null;
 });
@@ -162,7 +166,7 @@ onMounted(() => {
             <span>{{ tw("newTaskListFailed", listError) }}</span>
             <button type="button" class="bm-btn bm-btn--ghost" @click="p.retry()">{{ tw("newTaskRetry") }}</button>
           </div>
-          <template v-else-if="p.from.value === 'branch'">
+          <template v-if="p.from.value === 'branch' && !loading && !listError">
             <div class="ws-newtask__list" role="listbox" :aria-label="tw('newTaskFromBranch')">
               <button
                 v-for="row in p.visibleBranches.value"
@@ -211,7 +215,8 @@ onMounted(() => {
               </label>
             </div>
           </template>
-          <template v-else>
+          <!-- A PR the dialog was opened on is listed (selected) before and without the list. -->
+          <template v-else-if="p.from.value === 'pr' && ((!loading && !listError) || p.visiblePrs.value.length)">
             <div class="ws-newtask__list" role="listbox" :aria-label="tw('newTaskFromPr')">
               <button
                 v-for="row in p.visiblePrs.value"
@@ -227,11 +232,12 @@ onMounted(() => {
                 <span class="ws-newtask__row-main">{{ row.title }}</span>
                 <span v-if="row.fork" class="ws-newtask__tag ws-newtask__tag--fork">{{ tw("newTaskBadgeFork") }}</span>
                 <span v-if="row.draft" class="ws-newtask__tag">{{ tw("newTaskBadgeDraft") }}</span>
-                <span class="ws-newtask__row-meta">{{ row.author }} · {{ row.head }}</span>
+                <span class="ws-newtask__row-meta">{{ [row.author, row.head].filter(Boolean).join(" · ") }}</span>
               </button>
               <p v-if="!p.visiblePrs.value.length" class="ws-newtask__note">{{ tw("newTaskNoMatch") }}</p>
             </div>
             <p v-if="p.selectedPr.value?.fork" class="ws-newtask__note ws-newtask__note--fork">{{ tw("newTaskForkNote") }}</p>
+            <p v-else-if="p.selectedPr.value?.fork === null" class="ws-newtask__note">{{ tw("newTaskForkMaybeNote") }}</p>
           </template>
         </template>
       </template>

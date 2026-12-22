@@ -29,7 +29,7 @@ describe("useWorkspaceKeymap reload chord", () => {
     task: vi.fn(),
     terminal: vi.fn(),
     mode: vi.fn(),
-    filesShown: vi.fn(() => false),
+    home: vi.fn(), filesShown: vi.fn(() => false),
     closeFile: vi.fn(),
     noteClose: vi.fn(),
     reload: vi.fn(),

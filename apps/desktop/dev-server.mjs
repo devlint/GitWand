@@ -29,6 +29,7 @@ import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubErro
 import { resolveBin } from "./dev-bin.mjs";
 import { spawnCapture } from "./dev-spawn.mjs";
 import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
+import { devHitsByRepo, devMyPrsRow, devParseGhPrList, devParseGhSearchPrs } from "./dev-gh-my-prs.mjs";
 import { devPrNumber, devPrTaskSource } from "./dev-pr-repo.mjs";
 import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devValidateBranchName } from "./dev-stack-service.mjs";
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
@@ -220,7 +221,8 @@ function repoRelativePath(cwd, root, path, guarded) {
   return parts.join("/");
 }
 
-const GH = resolveBin("gh");
+// `GITWAND_GH_BIN` is a test hook: a fixed Homebrew path would shadow a stand-in `gh` on PATH.
+const GH = process.env.GITWAND_GH_BIN || resolveBin("gh");
 const GLAB = resolveBin("glab");
 const GIT = resolveBin("git");
 // On the server's PATH, like `claude` for runs: a fixed Homebrew path would shadow a stand-in `codex` in tests.
@@ -3414,6 +3416,75 @@ async function devGhBaseNwo(cwd) {
   const parent = devForkParentNwo(v);
   devForkParentCache.set(origin, { parent, at: Date.now() });
   return parent ?? origin;
+}
+
+/** Runs one `gh` read of `gh_my_prs`, with the Rust error text. */
+async function devMyPrsRead(what, args, opts, parse) {
+  const r = await ghSpawn(args, opts);
+  if (r.error) throw new Error(`${what} failed: ${r.error.message}`);
+  if (r.code !== 0) throw new Error(`${what} failed: ${r.stderr}`);
+  return parse(r.stdout);
+}
+
+/** `my_prs_search`: every open github.com PR matching `filter` for you. */
+function devMyPrsSearch(filter) {
+  return devMyPrsRead("gh search prs", [
+    "search", "prs", "--state", "open", filter, "@me",
+    "--json", "number,title,state,author,url,createdAt,updatedAt,isDraft,labels,assignees,repository",
+    "--limit", "100",
+  ], { env: { ...process.env, GH_HOST: "github.com" } }, devParseGhSearchPrs);
+}
+
+/** `HEAVY` in commands/gh.rs. */
+const DEV_MY_PRS_HEAVY = "number,title,state,author,headRefName,baseRefName,isDraft,createdAt,updatedAt,url,labels,assignees,reviewRequests,reviewDecision,mergeStateStatus,statusCheckRollup,autoMergeRequest,isCrossRepository";
+
+/** `my_prs_detail`: your PRs, and the full rows replacing each kind of light
+ *  hit. A failed list leaves the light rows and sets `error` (the first of
+ *  authored, review, assigned). */
+async function devMyPrsDetail(row, cwd, nwo) {
+  const read = (flag, value) => devMyPrsRead("gh pr list", [
+    "pr", "list", "--state", "open", flag, value, "--json", DEV_MY_PRS_HEAVY, "--limit", "50",
+  ], { cwd, env: ghRepoEnv(nwo) }, devParseGhPrList);
+  const lists = await Promise.allSettled([
+    read("--author", "@me"),
+    row.reviewRequested.length ? read("--search", "review-requested:@me") : null,
+    row.assigned.length ? read("--assignee", "@me") : null,
+  ]);
+  ["authored", "reviewRequested", "assigned"].forEach((key, i) => {
+    const { status, value, reason } = lists[i];
+    if (status === "rejected") row.error ??= reason.message;
+    else if (value !== null) row[key] = value;
+  });
+  row.detailed = row.error === null;
+}
+
+/** `gh_my_prs_inner`: one row per repo, in order. */
+async function devGhMyPrs(repos, taskRepos) {
+  const bases = await Promise.all(repos.map(async (repo) => {
+    try {
+      const nwo = await devGhBaseNwo(resolve(repo));
+      return nwo ? { nwo } : { error: "No GitHub origin" };
+    } catch (e) {
+      return { error: e.message };
+    }
+  }));
+  const onHost = repos.flatMap((repo, i) => (bases[i].nwo ? [[repo, bases[i].nwo]] : []));
+  let review = new Map(), assigned = new Map(), searchError = null;
+  if (onHost.length) {
+    const searches = await Promise.allSettled([devMyPrsSearch("--review-requested"), devMyPrsSearch("--assignee")]);
+    searchError = searches.find((s) => s.status === "rejected")?.reason.message ?? null;
+    [review, assigned] = searches.map((s) => devHitsByRepo(onHost, s.value ?? []));
+  }
+  return Promise.all(repos.map(async (repo, i) => {
+    const row = devMyPrsRow(repo);
+    const { nwo, error } = bases[i];
+    if (!nwo) return { ...row, error };
+    row.reviewRequested = review.get(repo) ?? [];
+    row.assigned = assigned.get(repo) ?? [];
+    row.error = searchError;
+    if (row.error === null && taskRepos.includes(repo)) await devMyPrsDetail(row, resolve(repo), nwo);
+    return row;
+  }));
 }
 
 /** `gh_api_failure` (commands/gh.rs): GitHub's own message when gh relayed a
@@ -8286,6 +8357,20 @@ async function handleRequest(req, res) {
       } catch (err) {
         console.error("[gh-current-user]", err.message);
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+      }
+    }
+
+    // POST /api/gh-my-prs  { repos, taskRepos }  -> MyPrsRepo[]
+    // Mirrors `gh_my_prs` (commands/gh.rs); github.com origins only, like
+    // `devGhBaseNwo`.
+    if (url.pathname === "/api/gh-my-prs" && req.method === "POST") {
+      try {
+        const { repos, taskRepos } = await readBody(req);
+        const paths = (v) => Array.isArray(v) && v.every((p) => typeof p === "string" && p !== "");
+        if (!paths(repos) || !paths(taskRepos)) return jsonResponse(req, res, { error: "Missing repos or taskRepos" }, 400);
+        return jsonResponse(req, res, await devGhMyPrs(repos, taskRepos));
+      } catch (e) {
+        return jsonResponse(req, res, { error: e.message }, 500);
       }
     }
 
@@ -13796,6 +13881,7 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`    POST /api/scan-secrets { cwd, config }`);
   console.log(`    GET  /api/git-log?cwd=<path>&count=<n>&all=<bool>`);
   console.log(`    GET  /api/gh-list-prs?cwd=<path>&state=<state>`);
+  console.log(`    POST /api/gh-my-prs  { repos, taskRepos }`);
   console.log(`    GET  /api/gh-pr-count?cwd=<path>&state=<state>`);
   console.log(`    GET  /api/gh-pr-freshness?cwd=<path>`);
   console.log(`    POST /api/gh-create-pr  { cwd, title, body, base?, draft?, reviewers? }`);

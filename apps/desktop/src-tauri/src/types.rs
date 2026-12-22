@@ -530,7 +530,7 @@ pub struct AutoMergeSupport {
     pub reason: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Default, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Default, PartialEq, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoMergeState {
     /// An auto-merge is queued on this PR right now.
@@ -543,7 +543,7 @@ pub struct AutoMergeState {
 
 // ─── PR types ──────────────────────────────────────────────────────
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct PullRequest {
     pub number: i64,
     pub title: String,

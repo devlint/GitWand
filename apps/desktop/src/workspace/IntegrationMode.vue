@@ -28,7 +28,7 @@
  * kept): hidden, it reads nothing and polls nothing; shown, everything is read
  * again. Nothing in the main chunk imports it.
  */
-import { computed, inject, onBeforeUnmount, ref, shallowRef, toRef, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef, toRef, watch } from "vue";
 import IntegrationResidual from "./IntegrationResidual.vue";
 import IntegrationPublish from "./IntegrationPublish.vue";
 import IntegrationMerge from "./IntegrationMerge.vue";
@@ -39,6 +39,7 @@ import { gitRemoteInfo } from "../utils/backend";
 import { ghBranchPr, ghPrChecks, ghPrDetail, openExternalUrl } from "../utils/backend-pr";
 import { usePrDescription } from "../composables/usePrDescription";
 import { useAIProvider } from "../composables/useAIProvider";
+import { focusIsNowhere } from "../utils/focusVisible";
 import { getTemplateLang } from "../composables/useAiTemplates";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { isDetached, isDirty, otherOperation, refusalSentence, updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
@@ -72,6 +73,8 @@ const props = defineProps<{
   watcher: TreeWatcher | null;
   /** Agents in this task's tabs: working refuses the update, unknown asks first. */
   agentState: AgentState;
+  /** Opened from where the focus was lost: the view takes it, then says so (`focused`). */
+  takeFocus?: boolean;
   /** The task's label: the PR title when the branch adds several commits (the branch by default). */
   label?: string;
 }>();
@@ -82,6 +85,8 @@ const emit = defineEmits<{
   "open-in-editor": [path: string];
   /** The PR is merged and the user asked to archive the task. */
   archive: [];
+  /** `takeFocus` is settled: the focus was taken, or somebody else has it. */
+  focused: [];
 }>();
 
 const taskPath = toRef(props, "taskPath");
@@ -315,6 +320,7 @@ const runningLine = computed(() => {
 // to the step's status line, or to the merge view's heading.
 const statusEl = ref<HTMLElement | null>(null);
 const mergeHeadingEl = ref<HTMLElement | null>(null);
+const step1HeadingEl = ref<HTMLElement | null>(null);
 /** The button that had the focus when clicked; null once its click has played out. */
 let focusOwner: EventTarget | null = null;
 /** The state when the update answered (undefined: no update since the click); settled once it changes. */
@@ -326,15 +332,11 @@ function noteFocus(e: Event) {
 function onFocusIn(e: FocusEvent) {
   if (focusOwner && e.target !== focusOwner) focusOwner = null;
 }
-function focusLost(): boolean {
-  const el = document.activeElement;
-  return !el || el === document.body || !el.isConnected;
-}
 watch(
   [merging, () => updater.running.value, refusal, result, snapshot],
   () => {
     if (!focusOwner || !props.shown) return;
-    if (focusLost()) {
+    if (focusIsNowhere()) {
       const target = merging.value ? mergeHeadingEl.value : statusEl.value;
       if (!target) return;
       target.focus();
@@ -347,8 +349,25 @@ watch(
   },
   { flush: "post" },
 );
+// Opened from the home, whose focused line is gone: the view itself (a named
+// group) has the focus while it loads, then its first heading. Never taken from an element.
+function takeFocus() {
+  const root = rootRef.value;
+  if (!props.takeFocus || !props.shown || !root) return;
+  const free = focusIsNowhere() || document.activeElement === root;
+  if (free) (step1HeadingEl.value ?? root).focus();
+  if (!free || step1HeadingEl.value || snapshot.value || state.error.value) emit("focused");
+}
+onMounted(takeFocus);
+watch([() => props.takeFocus, shown, snapshot, state.error], takeFocus, { flush: "post" });
+// Hidden with the keyboard focus inside, it gives the focus up, as FilesMode
+// does: WebKit does not reliably blur a `display: none` subtree.
+const rootRef = ref<HTMLElement | null>(null);
 watch(shown, (on) => {
-  if (!on) focusOwner = null;
+  if (on) return;
+  focusOwner = null;
+  const el = document.activeElement as HTMLElement | null;
+  if (el && rootRef.value?.contains(el)) el.blur();
 });
 
 // ── Steps 2 and 3: push, the PR, merge (what a click does is the flow's).
@@ -543,7 +562,7 @@ defineExpose({
 </script>
 
 <template>
-  <div v-show="shown" class="im" :data-scope="taskPath" @focusin="onFocusIn">
+  <div ref="rootRef" v-show="shown" class="im" role="group" :aria-label="tw('modeIntegration')" tabindex="-1" :data-scope="taskPath" @focusin="onFocusIn">
     <header class="im__head">
       <span v-if="snapshot?.plan" class="im__target">{{ tw("integration.target", snapshot.plan.ref) }}</span>
     </header>
@@ -564,7 +583,7 @@ defineExpose({
           <div class="im__card">
             <div class="im__step-head">
               <!-- No plan (no target yet, or none): the step's sentence stands alone. -->
-              <h2 v-if="snapshot?.plan" id="im-step1" class="im__title">{{ tw("integration.step1", snapshot.plan.ref) }}<span v-if="steps[0] === 'done'" class="im__sr">{{ tw("integration.stepDone") }}</span></h2>
+              <h2 v-if="snapshot?.plan" id="im-step1" ref="step1HeadingEl" class="im__title" tabindex="-1">{{ tw("integration.step1", snapshot.plan.ref) }}<span v-if="steps[0] === 'done'" class="im__sr">{{ tw("integration.stepDone") }}</span></h2>
               <span v-if="standingShown" class="im__value">{{ standingLine }}</span>
             </div>
             <div class="im__step-body">

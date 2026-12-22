@@ -72,6 +72,8 @@ export interface TaskArchiveDeps {
   discarding(path: string, on: boolean): void;
   /** The selected task's path, or null: a removal from elsewhere leaves it alone. */
   selectedPath(): string | null;
+  /** The home is shown: no task is selected, and a removal selects none (P22). */
+  homeShown(): boolean;
 }
 
 /** What `WorktreeRemoveDialog` is opened on. */
@@ -206,6 +208,7 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
     } finally {
       deps.discarding(target.path, false);
     }
+    if (deps.homeShown()) return;
     const group = deps.groups.value.find((g) => g.repoPath === target.repoPath);
     // Only when the removed task was the one shown (or the selection is gone):
     // a removal from the worktree manager, opened on another task, keeps it.

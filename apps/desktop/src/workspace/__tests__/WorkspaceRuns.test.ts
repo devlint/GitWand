@@ -51,9 +51,9 @@ vi.mock("../../utils/backend-agent", async (importOriginal) => ({
   ...(await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
   agentPermissionAnswer: vi.fn(async () => "answered"),
 }));
-vi.mock("../../utils/focusVisible", async () => {
+vi.mock("../../utils/focusVisible", async (importOriginal) => {
   const { focusState } = await import("./workspaceShellMocks");
-  return { focusIsVisible: () => focusState.visible };
+  return { ...(await importOriginal<typeof import("../../utils/focusVisible")>()), focusIsVisible: () => focusState.visible };
 });
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 

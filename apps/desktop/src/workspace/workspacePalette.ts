@@ -17,7 +17,7 @@ export type PaletteView = Exclude<RailView, "help">;
 export const PALETTE_VIEWS = ["tree", "pr", "restore"] as const satisfies readonly PaletteView[];
 
 export type WsPaletteId = `view:${PaletteView}` | `help:${HelpTopicId}` | `rail:${RailAction}` | "mode:session" | "mode:files" | "mode:integration"
-  | "new-task" | "open-repo" | "settings" | "back-to-classic" | "toggle-theme";
+  | "home" | "new-task" | "open-repo" | "settings" | "back-to-classic" | "toggle-theme";
 
 const MODES: readonly TaskMode[] = ["session", "files", "integration"];
 
@@ -30,7 +30,8 @@ const OTHER: readonly { id: WsPaletteId; icon: ToolIconName }[] = [
 ];
 
 /**
- * The rail's views first, then its actions (both only when they can run,
+ * Home first (only with a repository, `hasRepo`: without one there is no
+ * home to show), then the rail's views, then its actions (both only when they can run,
  * "issue" only when available),
  * then the modes (only with a task), then the rest. New task needs a
  * repository to create it in (`hasRepo`): a row that does nothing is not
@@ -48,6 +49,7 @@ export function workspacePaletteActions(ctx: {
     const hint = id === "rail:issue" ? ctx.issueHint : undefined;
     out.push(hint ? { id, label: ctx.label(id), hint, icon } : { id, label: ctx.label(id), icon });
   };
+  if (ctx.hasRepo) add("home", "home");
   if (ctx.hasTask && ctx.rail.disabledReason === null) {
     for (const v of PALETTE_VIEWS) add(`view:${v}`, RAIL_VIEW_ICON[v]);
     for (const a of visibleRailActions(ctx.rail)) add(`rail:${a}`, RAIL_ICON[a]);
@@ -71,6 +73,7 @@ export interface WsPaletteTargets {
   /** Shows or hides the task's restore points beside it. */
   toggleRestore(): void;
   mode(mode: TaskMode): void;
+  home(): void;
   newTask(): void;
   openRepo(): void;
   settings(): void;
@@ -101,6 +104,7 @@ export function routeWorkspacePaletteAction(id: string, t: WsPaletteTargets): vo
     case "view:tree": t.toggleTree(); break;
     case "view:pr": t.togglePr(); break;
     case "view:restore": t.toggleRestore(); break;
+    case "home": t.home(); break;
     case "new-task": t.newTask(); break;
     case "open-repo": t.openRepo(); break;
     case "settings": t.settings(); break;

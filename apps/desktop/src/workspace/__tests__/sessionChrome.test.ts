@@ -101,7 +101,7 @@ describe("agentLineVar", () => {
 });
 
 describe("modeCount", () => {
-  const stat = (over: Partial<TaskStat>): TaskStat => ({ additions: 1, deletions: 1, files: 3, truncated: false, target: null, ...over });
+  const stat = (over: Partial<TaskStat>): TaskStat => ({ additions: 1, deletions: 1, files: 3, truncated: false, target: null, conflicts: 0, ...over });
   it("is null while unknown", () => {
     expect(modeCount(undefined)).toBeNull();
     expect(modeCount(null)).toBeNull();

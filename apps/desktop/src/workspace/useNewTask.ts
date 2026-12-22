@@ -11,7 +11,7 @@ import { worktreeBaseLine } from "../utils/worktreeBaseLine";
 import { tw } from "../utils/workspaceStrings";
 import { createAfterCreation } from "./afterCreation";
 import { taskTitle } from "./taskLabel";
-import { useNewTaskSource } from "./useNewTaskSource";
+import { useNewTaskSource, type PrRow } from "./useNewTaskSource";
 import type { TaskGroup } from "./useTasks";
 
 const message = (err: unknown) => (err as { message?: string })?.message ?? String(err);
@@ -24,6 +24,8 @@ export function useNewTask(deps: {
   select(path: string, opts?: { refresh?: boolean; repoPath?: string }): void;
   /** Adds a message to the shell's error lines. */
   report(text: string): void;
+  /** A task was made from a pull request, and listed: its PR may be read again. */
+  madeFromPr?(): void;
 }) {
   const creation = useWorktreeCreation();
   const afterCreation = createAfterCreation({
@@ -68,11 +70,13 @@ export function useNewTask(deps: {
     },
   );
 
-  function open(path: string) {
+  /** `opts.pr`: opens with that pull request already chosen. */
+  function open(path: string, opts?: { pr?: PrRow }) {
     if (busy.value) return;
     const n = ++opening;
     repoPath.value = path;
     picker.reset();
+    if (opts?.pr) picker.presetPr(opts.pr);
     baseInfo.value = null;
     baseFailed.value = false;
     error.value = null;
@@ -123,6 +127,7 @@ export function useNewTask(deps: {
     opening++;
     repoPath.value = null;
     await afterCreation({ repo, created, decision, select: true });
+    if (source?.kind === "pr") deps.madeFromPr?.();
   }
 
   return { repoPath, repoName, baseLine, busy, error, picker, open, cancel, create };

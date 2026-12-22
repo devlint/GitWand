@@ -160,6 +160,11 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
     cliPathOnly:
       "The dev-server always shells out to the `gh` CLI; the Rust command uses the REST API whenever a token is configured, so the two run different code.",
   },
+  gh_my_prs: {
+    route: "/api/gh-my-prs",
+    cliPathOnly:
+      "The dev-server covers github.com origins only; the Rust command also reads GitHub Enterprise hosts through `gh`.",
+  },
   gh_pr_checks: { route: "/api/gh-pr-checks" },
   gh_pr_comments: { route: "/api/gh-pr-comments" },
   gh_pr_count: { route: "/api/gh-pr-count" },
