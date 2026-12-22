@@ -140,7 +140,7 @@ const on = {
         @click="emit('finish')"
       >{{ tw("integration.finish") }}</button>
       <button
-        v-if="agentRun && files.length > 0"
+        v-if="agentRun && (files.length > 0 || unreadable)"
         type="button"
         class="btn ws-btn--secondary ws-btn--sm"
         :disabled="agentRun.pending || busy || locked || agentRun.reason !== null"

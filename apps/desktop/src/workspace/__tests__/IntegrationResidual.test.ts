@@ -268,6 +268,17 @@ describe("IntegrationResidual — the agent and the lock", () => {
     expect(give()).toBeUndefined();
   });
 
+  it("conflicts still loading: no button yet", async () => {
+    await mount({ files: [], canFinish: false, unreadable: null, agentRun: { reason: null, pending: false } });
+    expect(host.textContent).toContain(tw("integration.loadingConflicts"));
+    expect(give()).toBeUndefined();
+  });
+
+  it("conflicted files unreadable: the button stays, git still lists them for the agent", async () => {
+    await mount({ files: [], canFinish: false, unreadable: "cannot read a.ts", agentRun: { reason: null, pending: false } });
+    expect(give()!.disabled).toBe(false);
+  });
+
   it("no agentRun: no button", async () => {
     await mount();
     expect(give()).toBeUndefined();
