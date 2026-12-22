@@ -2,8 +2,9 @@
  * The workspace's snapshot diff of open PRs. Same rules as diffLaunchpad
  * (useLaunchpadNotifications), which stays the classic interface's, plus what
  * the targeted read of your PRs needs: review fields are only compared between
- * two reads that both cover them, and a PR that only the targeted read lists is
- * neither "new" nor "closed".
+ * two reads that both cover them, CI and comments only between two rows of the
+ * same coverage, and a PR that only the targeted read lists is neither "new"
+ * nor "closed".
  */
 import type { LaunchpadEvent, LaunchpadEventKind } from "../composables/useLaunchpadNotifications";
 import type { PrWithRepo } from "../composables/useLaunchpadPrs";
@@ -18,10 +19,10 @@ export interface WorkspacePr extends PrWithRepo {
 /** `firstSeen`: a review request on a PR this diff had never seen. */
 export type WorkspacePrEvent = LaunchpadEvent & { firstSeen?: boolean };
 
-/** A per-store snapshot diff: the first call seeds and returns []. */
-export function createPrDiff(): (prs: readonly WorkspacePr[]) => WorkspacePrEvent[] {
+/** A per-store snapshot diff: the first call seeds and returns []. `me`: your login, "" when unknown. */
+export function createPrDiff(): (prs: readonly WorkspacePr[], me: string) => WorkspacePrEvent[] {
   let snapshot: Map<string, WorkspacePr> | null = null;
-  return (prs) => {
+  return (prs, me) => {
     const prev = snapshot;
     const next = new Map(prs.map((p) => [`${p.repoPath}\n${p.url}`, p]));
     snapshot = next;
@@ -47,17 +48,21 @@ export function createPrDiff(): (prs: readonly WorkspacePr[]) => WorkspacePrEven
       const reviewers = cur.reviewRequested ?? [];
       if (!old) {
         if (!cur.onlyTargeted) emit(cur, "new-pr");
-        else if (reviewers.length) emit(cur, "review-requested", reviewers.join(", "), true);
+        else if (me && reviewers.includes(me)) emit(cur, "review-requested", reviewers.join(", "), true);
         continue;
       }
 
+      // A light row (a search hit, no branch) or one read with another coverage leaves
+      // these fields empty: filling them is not a change.
+      const sameCoverage = cur.reviewKnown === old.reviewKnown;
+      const comparable = sameCoverage && old.branch !== "";
+
       const rollup = cur.checksRollup ?? "";
-      if (rollup !== (old.checksRollup ?? "") && (rollup === "SUCCESS" || rollup === "FAILURE")) {
+      if (comparable && rollup !== (old.checksRollup ?? "") && (rollup === "SUCCESS" || rollup === "FAILURE")) {
         emit(cur, "ci-flip", rollup);
       }
 
-      // A read that does not cover the review fields leaves them empty: not a change.
-      if (cur.reviewKnown === old.reviewKnown) {
+      if (sameCoverage) {
         const before = new Set(old.reviewRequested ?? []);
         const added = reviewers.filter((r) => !before.has(r));
         if (added.length) emit(cur, "review-requested", added.join(", "));
@@ -69,7 +74,7 @@ export function createPrDiff(): (prs: readonly WorkspacePr[]) => WorkspacePrEven
       }
 
       const comments = (cur.commentCount ?? 0) - (old.commentCount ?? 0);
-      if (comments > 0) emit(cur, "new-comment", String(comments));
+      if (comparable && comments > 0) emit(cur, "new-comment", String(comments));
     }
 
     const listed = new Set(prs.map((p) => p.url));
