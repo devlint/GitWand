@@ -34,7 +34,7 @@ interface At {
   repoName: string;
 }
 
-type TaskPrCase = "ci" | "changes" | "conflicts" | "merge";
+type TaskPrCase = "review" | "ci" | "changes" | "conflicts" | "merge";
 
 export type TaskItem =
   | (At & { kind: "permission"; key: string; request: PendingRequest; at: number })
@@ -91,27 +91,30 @@ const updated = (pr: WorkspacePr) => Date.parse(pr.updatedAt) || 0;
 
 /**
  * Pure. The open PR of a task's branch, or null. The main task joins only off
- * the default branch (a fork PR headed `main` is not the main checkout's). Of
- * several, the repository's own branch wins over a fork's, then the newest.
+ * a known default branch (a fork PR headed `main` is not the main checkout's).
+ * Of several, the repository's own branch wins over a fork's, then the newest.
  */
 export function prOfTask(task: Task, group: TaskGroup, prs: readonly WorkspacePr[]): WorkspacePr | null {
-  if (!task.branch || (task.isMain && task.branch === group.defaultBranch)) return null;
+  if (!task.branch) return null;
+  if (task.isMain && (group.defaultBranch === null || task.branch === group.defaultBranch)) return null;
   const matches = prs.filter((p) => p.repoPath === group.repoPath && p.branch === task.branch);
   matches.sort((a, b) => Number(!!a.crossRepo) - Number(!!b.crossRepo) || updated(b) - updated(a));
   return matches[0] ?? null;
 }
 
 /**
- * Pure. What a task's PR asks of you. Your own follows the inbox's cases; any
- * other, or `me` unknown, only says what the PR itself shows.
+ * Pure. What a task's PR asks of you. Your own follows the inbox's cases; on
+ * any other, a review asked of you comes first. Else, and with `me` unknown,
+ * only what the PR itself shows.
  */
 export function taskPrCase(pr: WorkspacePr, me: string): TaskPrCase | null {
   if (me && pr.author === me) {
     // Without labels: on a task, a dependency bump is a PR like any other.
     const c = classifyInboxPr({ ...pr, labels: [] }, me);
     if (c?.case === "changes" || c?.case === "conflicts" || c?.case === "ci") return c.case;
-    return c?.case === "merge" && c.action === "merge" ? "merge" : null;
+    return c?.case === "merge" && c.action === "merge" && !pr.draft ? "merge" : null;
   }
+  if (me && !pr.draft && pr.reviewRequested.includes(me)) return "review";
   if (pr.mergeStateStatus === "DIRTY") return "conflicts";
   return pr.checksRollup === "FAILURE" ? "ci" : null;
 }

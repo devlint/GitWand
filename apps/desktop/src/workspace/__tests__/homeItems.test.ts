@@ -140,6 +140,11 @@ describe("prOfTask", () => {
     expect(prOfTask(hot.tasks[0], hot, [pr({ branch: "hotfix" })])?.number).toBe(12);
   });
 
+  it("main joins no PR while the default branch is unknown", () => {
+    const hot = group([task(MAIN, "hotfix")], { defaultBranch: null });
+    expect(prOfTask(hot.tasks[0], hot, [pr({ branch: "hotfix" })])).toBeNull();
+  });
+
   it("another repository, a light row and a detached task join nothing", () => {
     expect(prOfTask(g.tasks[1], g, [pr({ repoPath: "/other" })])).toBeNull();
     expect(prOfTask(task("/r1-d", ""), g, [hit({})])).toBeNull();
@@ -160,6 +165,31 @@ describe("taskPrCase", () => {
     expect(taskPrCase(pr({ reviewDecision: "APPROVED" }), ME)).toBe("merge");
     expect(taskPrCase(pr({ mergeStateStatus: "BLOCKED", autoMerge: { available: true, armed: false, reason: "" } }), ME)).toBeNull();
     expect(taskPrCase(pr({ reviewDecision: "REVIEW_REQUIRED" }), ME)).toBeNull();
+  });
+
+  it("an approved draft of yours is never ready to merge", () => {
+    expect(taskPrCase(pr({ draft: true, reviewDecision: "APPROVED" }), ME)).toBeNull();
+    expect(taskPrCase(pr({ draft: true, reviewDecision: "APPROVED", mergeStateStatus: "DRAFT" }), ME)).toBeNull();
+    expect(taskPrCase(pr({ draft: true, checksRollup: "FAILURE" }), ME)).toBe("ci");
+  });
+
+  it("a review asked of you on a task's PR wins over CI and conflicts, one item", () => {
+    const theirs = pr({ author: "bob", branch: "feature/colleague", reviewRequested: [ME], checksRollup: "FAILURE", mergeStateStatus: "DIRTY" });
+    const m = homeModel(input({ prs: [theirs] }));
+    expect(m.forYou).toMatchObject([{ taskPath: Y, items: [{ kind: "pr", case: "review", key: `pr:${MAIN}:12`, at: 500 }] }]);
+    expect(m.forYou[0].items).toHaveLength(1);
+    expect(m.unowned).toEqual([]);
+    expect(m.count).toBe(1);
+    // Once the request is gone, the CI and conflicts rule applies again.
+    expect(taskPrCase({ ...theirs, reviewRequested: [] }, ME)).toBe("conflicts");
+    expect(taskPrCase({ ...theirs, reviewRequested: [], mergeStateStatus: "CLEAN" }, ME)).toBe("ci");
+  });
+
+  it("no review case on a draft, on your own PR or with me unknown", () => {
+    const asked = { author: "bob", reviewRequested: [ME] };
+    expect(taskPrCase(pr({ ...asked, draft: true }), ME)).toBeNull();
+    expect(taskPrCase(pr({ reviewRequested: [ME] }), ME)).toBeNull();
+    expect(taskPrCase(pr(asked), "")).toBeNull();
   });
 
   it("an own dependency bump is treated like any other PR", () => {
