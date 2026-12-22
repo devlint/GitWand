@@ -5,6 +5,34 @@ description: Release history for GitWand — the native Git client with AI confl
 
 # Changelog
 
+## v3.15.3 — December 2026
+
+This release only contains fixes, and the first ones matter: GitWand could lose lines in a file it reported as resolved. If you merge changelogs or other Markdown files with GitWand, please update.
+
+### Merges that keep everything
+
+In a Markdown file, GitWand matched sections by their heading alone. A changelog has one "Fixed" heading per version, so one section could replace another, and its entries disappeared from a file marked as resolved. Sections are now told apart by the headings above them too.
+
+The structural merge, which works on TypeScript, JavaScript, Python, Go and Rust declarations, had a similar problem: when both sides had added code at the same place, yours could be dropped. It is used by `gitwand resolve --llm-fallback` and by programs that call `resolveAsync()`.
+
+Both now check their result. If a line went missing, if a removed one came back, or if two sections or declarations cannot be told apart, the conflict is left to you. You will see a few more open conflicts than before, for example when two versions were added at the same place in a changelog.
+
+### Staging part of a Windows file
+
+Staging a single hunk or a few lines failed with "patch does not apply" in files with CRLF line endings, and on a last line without a final newline. Both now work, and so does splitting a commit that contains them.
+
+### Accents in older files
+
+Files saved in Latin-1 or Windows-1252 are still common. When GitWand read one as UTF-8 and wrote it back, each accented letter could turn into a `�`. It no longer writes such a file back from its decoded text. Staging part of a line it cannot read is refused, with the advice to stage the whole file; the CLI and the MCP server leave the conflicted file untouched and name it; and "Add to .gitignore" no longer empties a `.gitignore` in one of these encodings.
+
+### Removing a worktree, with the list of what goes
+
+Removing a worktree also deletes the files Git ignores, such as a `.env` or a local database, and the snapshot GitWand takes first does not contain them. The dialog now shows how many there are and names the first ones. After a merge-back, GitWand asks before removing a worktree that holds some.
+
+### More accurate answers for agents
+
+Two answers of the MCP server understated what GitWand can do: `gitwand://repo/conflicts` always counted zero conflicts it could resolve, and `gitwand_explain_hunk` always said "not resolved". They now agree with `gitwand_status`.
+
 ## v3.15.2 — December 2026
 
 ### Conflicts in CRLF files, resolved again

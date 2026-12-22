@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.15.3] - 2026-12-22
+
 ### Changed
 
 - **Removing a worktree names the ignored files it deletes for good.** The snapshot taken before a removal holds modified and untracked files, never the ones git ignores (`.env`, a local database, `node_modules`). The removal dialog only said so in general; it now gives their count and the first names, files before folders. After a merge-back, "Remove the worktree" no longer starts by itself when there are some (or when they could not be read): it asks first.
@@ -1903,7 +1905,8 @@ Design-system foundations — the app header and every overlay now ride on a sha
 - CI pipeline via GitHub Actions (Node 18, 20, 22)
 - 28 tests covering all patterns + real-world scenarios (package.json, Laravel routes, Vue SFC, CSS, .env files)
 
-[Unreleased]: https://github.com/devlint/GitWand/compare/v3.15.2...HEAD
+[Unreleased]: https://github.com/devlint/GitWand/compare/v3.15.3...HEAD
+[3.15.3]: https://github.com/devlint/GitWand/compare/v3.15.2...v3.15.3
 [3.15.2]: https://github.com/devlint/GitWand/compare/v3.15.1...v3.15.2
 [3.15.1]: https://github.com/devlint/GitWand/compare/v3.15.0...v3.15.1
 [3.15.0]: https://github.com/devlint/GitWand/compare/v3.14.0...v3.15.0
