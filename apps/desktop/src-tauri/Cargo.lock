@@ -1643,7 +1643,7 @@ dependencies = [
 
 [[package]]
 name = "gitwand-desktop"
-version = "3.15.4"
+version = "3.15.5"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
