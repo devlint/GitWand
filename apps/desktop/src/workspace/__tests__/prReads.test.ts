@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { mergePrReads, type PolledRepoPrs } from "../prReads";
+import { mergePrReads, NO_GITHUB_ORIGIN, type PolledRepoPrs } from "../prReads";
 import type { MyPrsRepo } from "../../utils/backend-my-prs";
 import type { PullRequest } from "../../utils/backend-pr";
 
@@ -156,6 +158,27 @@ describe("mergePrReads", () => {
     expect(out.prs).toEqual([
       expect.objectContaining({ number: 7, reviewRequested: [], reviewKnown: false, onlyTargeted: false }),
     ]);
+  });
+
+  // useForge answers "github" for all three: the targeted read is asked, and finds no repository to ask about.
+  it.each(["no remote", "an upstream remote only", "a host gh does not know"])("no GitHub origin (%s): nothing to read, not a failure", () => {
+    const out = mergePrReads([polledRepo([])], [myRepo({ error: NO_GITHUB_ORIGIN })], "me", tasks);
+    expect(out.repos).toEqual([{ repoPath: "/r", repoName: "r", ok: true, error: null }]);
+    expect(out.polled).toEqual([{ repoPath: "/r", ok: true, coverage: "poll" }]);
+  });
+
+  // With no remote the poll fails too, in its own words; the feed keeps no baseline from it.
+  it("no GitHub origin and a poll that failed on it: still nothing to read", () => {
+    const out = mergePrReads([polledRepo([], { error: "Could not determine GitHub repo from git remote origin" })], [myRepo({ error: NO_GITHUB_ORIGIN })], "me", tasks);
+    expect(out.repos).toEqual([{ repoPath: "/r", repoName: "r", ok: true, error: null }]);
+    expect(out.polled[0].ok).toBe(false);
+  });
+
+  it("both backends answer the constant's text", () => {
+    const desktop = resolve(__dirname, "../../..");
+    for (const file of ["src-tauri/src/commands/gh.rs", "dev-server.mjs"]) {
+      expect(readFileSync(resolve(desktop, file), "utf8")).toContain(`"${NO_GITHUB_ORIGIN}"`);
+    }
   });
 
   it("poll error", () => {

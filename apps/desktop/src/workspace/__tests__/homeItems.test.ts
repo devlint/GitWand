@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FeedEntry } from "../activityFeed";
-import { HOME_SINCE_MAX, homeModel, prOfTask, taskPrCase, type HomeInput } from "../homeItems";
+import { HOME_SINCE_MAX, homeModel, prsOfTask, taskPrCase, type HomeInput } from "../homeItems";
 import type { WorkspacePr } from "../prDiff";
 import type { SessionSummary } from "../taskSummary";
 import type { TaskStat } from "../taskStats";
@@ -31,7 +31,7 @@ function pr(over: Partial<WorkspacePr> = {}): WorkspacePr {
     createdAt: AT(1), updatedAt: AT(500), url: `https://github.com/o/r1/pull/${number}`, additions: 1, deletions: 0,
     labels: [], assignees: [], reviewRequested: [], reviewDecision: "", mergeStateStatus: "CLEAN", checksRollup: "",
     commentCount: 0, autoMerge: { available: false, armed: false, reason: "" }, repoName: "r1", repoPath: MAIN,
-    source: "heavy", reviewKnown: true, onlyTargeted: false, ...over,
+    forge: "github", source: "heavy", reviewKnown: true, onlyTargeted: false, ...over,
   };
 }
 
@@ -127,34 +127,35 @@ describe("homeModel: For you", () => {
   });
 });
 
-describe("prOfTask", () => {
+describe("prsOfTask", () => {
   const g = group(baseTasks());
+  const numbers = (prs: WorkspacePr[]) => prs.map((p) => p.number);
 
   it("join by branch, fork included", () => {
-    expect(prOfTask(g.tasks[1], g, [pr({ crossRepo: true, author: "bob" })])?.number).toBe(12);
+    expect(numbers(prsOfTask(g.tasks[1], g, [pr({ crossRepo: true, author: "bob" })]))).toEqual([12]);
   });
 
   it("main joins only off the default branch", () => {
-    expect(prOfTask(g.tasks[0], g, [pr({ branch: "main", crossRepo: true })])).toBeNull();
+    expect(prsOfTask(g.tasks[0], g, [pr({ branch: "main", crossRepo: true })])).toEqual([]);
     const hot = group([task(MAIN, "hotfix")]);
-    expect(prOfTask(hot.tasks[0], hot, [pr({ branch: "hotfix" })])?.number).toBe(12);
+    expect(numbers(prsOfTask(hot.tasks[0], hot, [pr({ branch: "hotfix" })]))).toEqual([12]);
   });
 
   it("main joins no PR while the default branch is unknown", () => {
     const hot = group([task(MAIN, "hotfix")], { defaultBranch: null });
-    expect(prOfTask(hot.tasks[0], hot, [pr({ branch: "hotfix" })])).toBeNull();
+    expect(prsOfTask(hot.tasks[0], hot, [pr({ branch: "hotfix" })])).toEqual([]);
   });
 
   it("another repository, a light row and a detached task join nothing", () => {
-    expect(prOfTask(g.tasks[1], g, [pr({ repoPath: "/other" })])).toBeNull();
-    expect(prOfTask(task("/r1-d", ""), g, [hit({})])).toBeNull();
+    expect(prsOfTask(g.tasks[1], g, [pr({ repoPath: "/other" })])).toEqual([]);
+    expect(prsOfTask(task("/r1-d", ""), g, [hit({})])).toEqual([]);
   });
 
   it("prefers your branch's PR over a fork's of the same name, then the newest", () => {
     const fork = pr({ number: 1, crossRepo: true, updatedAt: AT(900) });
     const old = pr({ number: 2, updatedAt: AT(100) });
     const recent = pr({ number: 3, updatedAt: AT(200) });
-    expect(prOfTask(g.tasks[1], g, [fork, old, recent])?.number).toBe(3);
+    expect(numbers(prsOfTask(g.tasks[1], g, [fork, old, recent]))).toEqual([3, 2]);
   });
 });
 
@@ -209,6 +210,30 @@ describe("taskPrCase", () => {
     expect(taskPrCase(pr({ checksRollup: "FAILURE" }), "")).toBe("ci");
     expect(taskPrCase(pr({ reviewDecision: "CHANGES_REQUESTED" }), "")).toBeNull();
     expect(homeModel(input({ me: "", prs: [hit({ number: 900, reviewRequested: [ME] })] })).unowned).toEqual([]);
+  });
+});
+
+describe("homeModel: another forge", () => {
+  // The login is GitHub's: the same name elsewhere is somebody else.
+  const mr = (over: Partial<WorkspacePr>) => pr({ forge: "gitlab", ...over });
+
+  it("a merge request with no task asks nothing of the GitHub login", () => {
+    const m = homeModel(input({ prs: [
+      mr({ number: 1, author: "bob", branch: "a", reviewRequested: [ME] }),
+      mr({ number: 2, author: "bob", branch: "b", assignees: [ME] }),
+    ] }));
+    expect(m.unowned).toEqual([]);
+    expect(m.count).toBe(0);
+  });
+
+  it("on a task: no review and no case of your own, conflicts and CI still", () => {
+    const cases = (over: Partial<WorkspacePr>) =>
+      homeModel(input({ prs: [mr(over)] })).forYou.flatMap((g) => g.items).map((i) => (i.kind === "pr" ? i.case : i.kind));
+    expect(cases({ author: "bob", reviewRequested: [ME] })).toEqual([]);
+    expect(cases({ reviewDecision: "APPROVED" })).toEqual([]);
+    expect(cases({ reviewDecision: "CHANGES_REQUESTED" })).toEqual([]);
+    expect(cases({ author: "bob", mergeStateStatus: "DIRTY" })).toEqual(["conflicts"]);
+    expect(cases({ checksRollup: "FAILURE" })).toEqual(["ci"]);
   });
 });
 

@@ -5,7 +5,9 @@
  * comments, the verdict and other people's review requests are only compared
  * between two rows of the same source (and never from a light one); your own
  * review request compares across sources when both reads cover it. A PR that
- * only the targeted read lists is neither "new" nor "closed".
+ * only the targeted read lists is neither "new" nor "closed". One rule differs
+ * from diffLaunchpad: a PR seen for the first time that already asks for your
+ * review is that request, not a "new" PR.
  */
 import type { LaunchpadEvent, LaunchpadEventKind } from "../composables/useLaunchpadNotifications";
 import type { PrWithRepo } from "../composables/useLaunchpadPrs";
@@ -55,8 +57,9 @@ export function createPrDiff(): (prs: readonly WorkspacePr[], me: string) => Wor
       if (!old) {
         // A second tab on a repository lists PRs already seen.
         if (listedBefore.has(cur.url)) continue;
-        if (!cur.onlyTargeted) emit(cur, "new-pr");
-        else if (me && reviewers.includes(me)) emit(cur, "review-requested", reviewers.join(", "), true);
+        // In place of "new": the "reviews" notification level lets only the request through.
+        if (me && reviewers.includes(me) && (cur.reviewKnown || cur.onlyTargeted)) emit(cur, "review-requested", reviewers.join(", "), true);
+        else if (!cur.onlyTargeted) emit(cur, "new-pr");
         continue;
       }
 

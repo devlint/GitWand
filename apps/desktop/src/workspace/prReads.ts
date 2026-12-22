@@ -32,6 +32,14 @@ export interface MergedPrReads {
   polled: WorkspacePolledRepo[];
 }
 
+/**
+ * What gh_my_prs answers for a repository with no GitHub origin (no remote, an
+ * upstream only, a host gh does not know). The same text in commands/gh.rs and
+ * dev-server.mjs. Nothing to read there: not a failed read, whatever the poll
+ * says (it fails for the same reason).
+ */
+export const NO_GITHUB_ORIGIN = "No GitHub origin";
+
 const withMe = (logins: string[], me: string) => (logins.includes(me) ? logins : [...logins, me]);
 
 /** `mine` is null when no targeted read ran (no GitHub repo, offline). */
@@ -85,7 +93,7 @@ export function mergePrReads(
       });
     }
 
-    const error = repo.error ?? targeted?.error ?? null;
+    const error = targeted?.error === NO_GITHUB_ORIGIN ? null : (repo.error ?? targeted?.error ?? null);
     out.repos.push({ repoPath, repoName, ok: error === null, error });
     const coverage = read ? `poll+search${authoredRead ? "+authored" : ""}${me ? "+me" : ""}` : "poll";
     out.polled.push({ repoPath, ok: pollOk, coverage });

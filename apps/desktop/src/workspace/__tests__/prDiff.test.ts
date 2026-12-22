@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createPrDiff, type WorkspacePr } from "../prDiff";
 import { mergePrReads } from "../prReads";
-import { _resetLaunchpadSnapshot, diffLaunchpad } from "../../composables/useLaunchpadNotifications";
+import { _resetLaunchpadSnapshot, diffLaunchpad, type LaunchpadEvent } from "../../composables/useLaunchpadNotifications";
+import { notifyEventAllowed } from "../../composables/usePrActivityNotifications";
 import type { MyPrsRepo } from "../../utils/backend-my-prs";
 import type { PullRequest } from "../../utils/backend-pr";
 
@@ -40,7 +41,7 @@ function seeded(...seed: WorkspacePr[]) {
 describe("createPrDiff", () => {
   beforeEach(() => _resetLaunchpadSnapshot());
 
-  it("matches diffLaunchpad with the flags constant", () => {
+  it("matches diffLaunchpad with the flags constant, but for a new PR that already asks for your review", () => {
     const ticks: WorkspacePr[][] = [
       [pr(1, { checksRollup: "PENDING" }), pr(2)],
       // a new PR, and a reviewer and a verdict on #2
@@ -58,6 +59,11 @@ describe("createPrDiff", () => {
       kinds.push(...events.map((e) => e.kind));
     }
     expect(kinds).toEqual(["review-requested", "review-decided", "new-pr", "ci-flip", "new-comment", "closed"]);
+
+    // The one intended difference: the classic interface calls it new, here it is your review request.
+    const asked = [...ticks[ticks.length - 1], pr(4, { reviewKnown: true, reviewRequested: ["me"] })];
+    expect(diffLaunchpad(asked)).toEqual([expect.objectContaining({ kind: "new-pr", prNumber: 4 })]);
+    expect(diff(asked)).toEqual([expect.objectContaining({ kind: "review-requested", prNumber: 4, firstSeen: true })]);
   });
 
   it("light to known does not emit", () => {
@@ -80,6 +86,27 @@ describe("createPrDiff", () => {
     const events = diff([pr(1), hit]);
     expect(events).toEqual([expect.objectContaining({ kind: "review-requested", firstSeen: true, prNumber: 812 })]);
     expect(diff([pr(1), hit])).toEqual([]);
+  });
+
+  it("a PR opened with your review already asked passes the \"reviews\" level, once, and not on the first read", () => {
+    const allowed = (events: LaunchpadEvent[]) =>
+      events.filter((e) => notifyEventAllowed(e, { notificationLevel: "reviews", notificationsByPeople: false })).map((e) => e.kind);
+    const polled = pr(9, { reviewKnown: true, reviewRequested: ["me"] });
+    expect(allowed(createDiff()([pr(1), polled]))).toEqual([]);
+    const diff = seeded(pr(1));
+    expect(allowed(diff([pr(1), polled]))).toEqual(["review-requested"]);
+    expect(diff([pr(1), polled])).toEqual([]);
+  });
+
+  it("first seen in the poll: somebody else's request, one no read covers or no login is a new PR", () => {
+    const kinds = (me: string, over: Partial<WorkspacePr>) => {
+      const diff = createDiff(me);
+      diff([pr(1)]);
+      return diff([pr(1), pr(9, over)]).map((e) => e.kind);
+    };
+    expect(kinds("me", { reviewKnown: true, reviewRequested: ["ann"] })).toEqual(["new-pr"]);
+    expect(kinds("me", { reviewKnown: false, reviewRequested: ["me"] })).toEqual(["new-pr"]);
+    expect(kinds("", { reviewKnown: true, reviewRequested: [""] })).toEqual(["new-pr"]);
   });
 
   it("first seen targeted without a request is silent", () => {

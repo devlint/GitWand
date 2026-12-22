@@ -22,6 +22,7 @@ export interface HomeInput {
   prRead: HomePrRead;
   /** The PR store's per-repo read. */
   prRepos: readonly PrRepoRead[];
+  /** Your GitHub login, "" when unknown. */
   me: string;
   feed: readonly FeedEntry[];
   stats: ReadonlyMap<string, TaskStat>;
@@ -90,11 +91,11 @@ export const HOME_SINCE_MAX = 20;
 const updated = (pr: WorkspacePr) => Date.parse(pr.updatedAt) || 0;
 
 /**
- * The open PRs of a task's branch: every one from the repository itself, newest
+ * Pure. The open PRs of a task's branch (its Quiet line names the first): every one from the repository itself, newest
  * first, else the newest from a fork. The main task joins only off a known
  * default branch (a fork PR headed `main` is not the main checkout's).
  */
-function prsOfTask(task: Task, group: TaskGroup, prs: readonly WorkspacePr[]): WorkspacePr[] {
+export function prsOfTask(task: Task, group: TaskGroup, prs: readonly WorkspacePr[]): WorkspacePr[] {
   if (!task.branch) return [];
   if (task.isMain && (group.defaultBranch === null || task.branch === group.defaultBranch)) return [];
   const matches = prs
@@ -102,11 +103,6 @@ function prsOfTask(task: Task, group: TaskGroup, prs: readonly WorkspacePr[]): W
     .sort((a, b) => updated(b) - updated(a));
   const own = matches.filter((p) => !p.crossRepo);
   return own.length ? own : matches.slice(0, 1);
-}
-
-/** Pure. The one PR of a task's branch its Quiet line names, or null. */
-export function prOfTask(task: Task, group: TaskGroup, prs: readonly WorkspacePr[]): WorkspacePr | null {
-  return prsOfTask(task, group, prs)[0] ?? null;
 }
 
 /**
@@ -127,7 +123,8 @@ export function taskPrCase(pr: WorkspacePr, me: string): TaskPrCase | null {
 }
 
 function unownedKind(pr: WorkspacePr, me: string): UnownedItem["kind"] | null {
-  if (!me) return null;
+  // `me` is the GitHub login: the same name on another forge is somebody else.
+  if (!me || pr.forge !== "github") return null;
   // gh names a bot `app/dependabot`, which the inbox's bump pattern misses.
   const c = classifyInboxPr({ ...pr, author: pr.author.replace(/^app\//, "") }, me);
   if (c?.kind === "dep") return null;
@@ -207,7 +204,8 @@ export function homeModel(input: HomeInput): HomeModel {
     const count = stats.get(path)?.conflicts ?? 0;
     if (count > 0) items.push({ ...at, kind: "conflicts", key: `conflicts:${path}`, count, at: null });
     for (const pr of ready ? joined : []) {
-      const prCase = taskPrCase(pr, me);
+      // Your login is GitHub's: on another forge, only what the PR itself shows.
+      const prCase = taskPrCase(pr, pr.forge === "github" ? me : "");
       if (prCase) items.push({ ...at, kind: "pr", key: `pr:${pr.repoPath}:${pr.number}`, case: prCase, pr, at: updated(pr) });
     }
   }
