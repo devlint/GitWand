@@ -194,6 +194,7 @@ const commitReview = useCommitReview();
 const { isOffline: navIsOffline } = useNetworkStatus();
 const { isOnline: probedOnline, probeConnectivity } = useConnectivity();
 const isOffline = computed(() => navIsOffline.value || !probedOnline.value);
+import { onSessionOnly } from "./utils/sessionOnly";
 import { isTauri, registerBrowserFolderPicker, pickFolder, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
 import { useCreateIssue, CREATE_ISSUE_KEY, isNewIssueShortcut, newIssueShortcutLabel } from "./composables/useCreateIssue";
 import { githubProvider } from "./composables/forge/useForge";
@@ -1422,7 +1423,13 @@ function handleOpenNestedRepo(path: string) {
 
 // ─── Folder opening ─────────────────────────────────────
 async function handleOpenFolder() {
-  const path = await pickFolder();
+  let path: string | null;
+  try {
+    path = await pickFolder("repo");
+  } catch (err: any) {
+    repoError.value = err?.message ?? String(err);
+    return;
+  }
   if (path) {
     openTab(path);
     await openRepo(path);
@@ -3946,6 +3953,9 @@ function onCommitSignatureChange(enabled: boolean) {
     commitDescription.value = withoutSignature(commitDescription.value);
   }
 }
+
+// A folder access that could not be saved (this pick, or the start's question).
+onSessionOnly((reason) => showDetailToast(t("repoAccess.sessionOnly", reason), null, 10000));
 
 // ─── Folder picker (browser mode) ───────────────────────
 const showFolderPicker = ref(false);

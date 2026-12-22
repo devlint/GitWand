@@ -8,6 +8,7 @@ import type { Locale } from "./en";
 const fr: Locale = {
   // ─── Common ─────────────────────────────────────────────
   common: {
+    noFolderChosen: "Aucun dossier choisi",
     remoteImageBlocked: "Image distante bloquée",
     remoteImagesHidden: "Par mesure de sécurité, les images distantes sont bloquées par défaut.",
     remoteImagesShow: "Afficher les images",
@@ -2801,12 +2802,15 @@ const fr: Locale = {
   },
 
   // ─── Modales Clone & Fork (v2.0)
+  repoAccess: {
+    sessionOnly: "GitWand n'a pas pu enregistrer l'accès à ce dossier : il prend fin quand vous quittez. {0}",
+  },
+
   clone: {
     title: "Cloner un référentiel",
     urlLabel: "URL Git",
     urlPlaceholder: "https://github.com/owner/repo.git",
     parentLabel: "Dossier parent",
-    parentPlaceholder: "/Users/vous/Code",
     browse: "Parcourir…",
     willCloneInto: "Sera cloné dans :",
     cloneButton: "Cloner",
@@ -2819,7 +2823,6 @@ const fr: Locale = {
     urlLabel: "URL du référentiel GitHub ou owner/repo",
     urlPlaceholder: "https://github.com/owner/repo",
     parentLabel: "Dossier parent",
-    parentPlaceholder: "/Users/vous/Code",
     browse: "Parcourir…",
     willForkInto: "Sera forké et cloné dans :",
     forkButton: "Forker et cloner",

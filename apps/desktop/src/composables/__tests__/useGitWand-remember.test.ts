@@ -21,6 +21,7 @@ vi.mock("@/utils/backend", async (importOriginal) => {
 });
 
 import { useGitWand } from "../useGitWand";
+import { pickFolder } from "@/utils/backend";
 
 describe("useGitWand openPath and the recent folders", () => {
   beforeEach(() => addToHistory.mockClear());
@@ -37,5 +38,14 @@ describe("useGitWand openPath and the recent folders", () => {
     await gw.openPath("/wt");
     expect(addToHistory).not.toHaveBeenCalled();
     expect(gw.folderPath.value).toBe("/wt");
+  });
+
+  it("openFolder picks a repository, started at the folder already open", async () => {
+    const gw = useGitWand();
+    await gw.openPath("/wt");
+    vi.mocked(pickFolder).mockResolvedValueOnce("/other");
+    await gw.openFolder();
+    expect(pickFolder).toHaveBeenCalledWith("repo", "/wt");
+    expect(gw.folderPath.value).toBe("/other");
   });
 });

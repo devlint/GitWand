@@ -11,7 +11,8 @@ import {
   type WorkspaceRepoStatus,
 } from "../utils/backend";
 import { useI18n } from "../composables/useI18n";
-import { pickFolder } from "../utils/backend";
+import { admitWorkspaceRepos } from "../composables/workspaceAdmission";
+import { pickFolder, type PickPurpose } from "../utils/backend";
 import BaseModal from "./BaseModal.vue";
 
 const emit = defineEmits<{
@@ -48,6 +49,7 @@ async function loadWorkspace(dir: string) {
   error.value = null;
   try {
     const cfg = await workspaceRead(dir);
+    await admitWorkspaceRepos(dir, cfg.repos.map((r) => r.path));
     workspace.value = cfg;
     workspaceDir.value = dir;
     // Load statuses in background
@@ -68,10 +70,21 @@ async function saveWorkspace() {
   }
 }
 
+/** The only way into the folder fields: the backend refuses a folder no window gave it. */
+async function pick(purpose: PickPurpose): Promise<string | null> {
+  error.value = null;
+  try {
+    return await pickFolder(purpose);
+  } catch (err: any) {
+    error.value = String(err?.message ?? err);
+    return null;
+  }
+}
+
 // ─── Create workspace ─────────────────────────────────────
 
 async function pickCreateDir() {
-  const picked = await pickFolder();
+  const picked = await pick("workspace-dir");
   if (picked) createDir.value = picked;
 }
 
@@ -98,7 +111,7 @@ async function createWorkspace() {
 // ─── Open workspace ───────────────────────────────────────
 
 async function openWorkspace() {
-  const picked = await pickFolder();
+  const picked = await pick("workspace-dir");
   if (picked) {
     await loadWorkspace(picked);
   }
@@ -107,7 +120,7 @@ async function openWorkspace() {
 // ─── Repo management ──────────────────────────────────────
 
 async function pickAddRepoPath() {
-  const picked = await pickFolder();
+  const picked = await pick("repo");
   if (picked) {
     addRepoPath.value = picked;
     if (!addRepoName.value) {
@@ -226,6 +239,7 @@ watch(workspaceDir, (dir) => { if (dir) persistDir(dir); });
           <path d="M4 16h32M12 10V7a2 2 0 012-2h8a2 2 0 012 2v3"/>
         </svg>
         <p class="wp-empty-text">{{ t("workspace.empty") }}</p>
+        <div v-if="error" class="wp-error" role="alert">{{ error }}</div>
         <div class="wp-empty-actions">
           <button class="bm-btn bm-btn--primary" @click="showCreateForm = true">
             {{ t("workspace.newWorkspace") }}
@@ -340,20 +354,22 @@ watch(workspaceDir, (dir) => { if (dir) persistDir(dir); });
         </span>
       </template>
       <div class="wp-form">
-        <label class="wp-form-label">{{ t("workspace.workspaceName") }}</label>
+        <label class="wp-form-label" for="wp-create-name">{{ t("workspace.workspaceName") }}</label>
         <input
+          id="wp-create-name"
           v-model="createName"
           class="wp-input"
           :placeholder="t('workspace.workspaceNamePlaceholder')"
           autofocus
         />
 
-        <label class="wp-form-label" style="margin-top: 12px;">{{ t("workspace.workspaceDir") }}</label>
+        <label class="wp-form-label" for="wp-create-dir" style="margin-top: 12px;">{{ t("workspace.workspaceDir") }}</label>
         <div class="wp-dir-row">
-          <input v-model="createDir" class="wp-input wp-input--flex" :placeholder="t('workspace.workspaceDirHint')" />
-          <button class="bm-btn bm-btn--ghost wp-btn-sm" @click="pickCreateDir">…</button>
+          <input id="wp-create-dir" :value="createDir" readonly class="wp-input wp-input--flex" :placeholder="t('common.noFolderChosen')" />
+          <button class="bm-btn bm-btn--ghost wp-btn-sm" @click="pickCreateDir">{{ t("clone.browse") }}</button>
         </div>
         <p class="wp-form-hint">{{ t("workspace.workspaceDirHint") }}</p>
+        <div v-if="error" class="wp-error" role="alert">{{ error }}</div>
       </div>
 
       <template #footer>
@@ -379,13 +395,14 @@ watch(workspaceDir, (dir) => { if (dir) persistDir(dir); });
         </span>
       </template>
       <div class="wp-form">
-        <label class="wp-form-label">{{ t("workspace.repoPath") }}</label>
+        <label class="wp-form-label" for="wp-add-path">{{ t("workspace.repoPath") }}</label>
         <div class="wp-dir-row">
-          <input v-model="addRepoPath" class="wp-input wp-input--flex" placeholder="/path/to/repo" />
-          <button class="bm-btn bm-btn--ghost wp-btn-sm" @click="pickAddRepoPath">…</button>
+          <input id="wp-add-path" :value="addRepoPath" readonly class="wp-input wp-input--flex" :placeholder="t('common.noFolderChosen')" />
+          <button class="bm-btn bm-btn--ghost wp-btn-sm" @click="pickAddRepoPath">{{ t("clone.browse") }}</button>
         </div>
         <label class="wp-form-label" style="margin-top: 10px;">{{ t("common.optional") }} — name</label>
         <input v-model="addRepoName" class="wp-input" placeholder="repo-name" />
+        <div v-if="error" class="wp-error" role="alert">{{ error }}</div>
       </div>
 
       <template #footer>

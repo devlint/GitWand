@@ -14,6 +14,7 @@
 const en = {
   // ─── Common ─────────────────────────────────────────────
   common: {
+    noFolderChosen: "No folder chosen",
     remoteImageBlocked: "Remote image blocked",
     remoteImagesHidden: "Remote images are blocked by default as a security measure.",
     remoteImagesShow: "Show images",
@@ -2825,12 +2826,15 @@ const en = {
   },
 
   // ─── Clone & Fork modals (v2.0) ─────────────────────────
+  repoAccess: {
+    sessionOnly: "GitWand could not save its access to this folder: it ends when you quit. {0}",
+  },
+
   clone: {
     title: "Clone repository",
     urlLabel: "Git URL",
     urlPlaceholder: "https://github.com/owner/repo.git",
     parentLabel: "Parent folder",
-    parentPlaceholder: "/Users/you/Code",
     browse: "Browse\u2026",
     willCloneInto: "Will clone into:",
     cloneButton: "Clone",
@@ -2843,7 +2847,6 @@ const en = {
     urlLabel: "GitHub repo URL or owner/repo",
     urlPlaceholder: "https://github.com/owner/repo",
     parentLabel: "Parent folder",
-    parentPlaceholder: "/Users/you/Code",
     browse: "Browse\u2026",
     willForkInto: "Will fork & clone into:",
     forkButton: "Fork & clone",

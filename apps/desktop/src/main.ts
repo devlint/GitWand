@@ -2,6 +2,9 @@ import App from "./App.vue";
 import { createGitWandApp } from "./bootstrap";
 import { storedInterface } from "./utils/interfaceSwitch";
 import { restoreTerminalSessions } from "./composables/terminalOutput";
+import { useFolderHistory } from "./composables/useFolderHistory";
+import { useRepoAdmission } from "./composables/useRepoAdmission";
+import { useRepoTabs } from "./composables/useRepoTabs";
 import type { Component } from "vue";
 
 // The GitWand 4 workspace preview is a lazy chunk; a failed load starts classic.
@@ -15,7 +18,9 @@ const root: Component | Promise<Component> =
     : App;
 // Before any tab opens: a window reload puts back the terminals Rust still holds.
 void restoreTerminalSessions();
-Promise.resolve(root).then((r) => {
+// Before any tab loads: asks once to keep access to the folders already known.
+const known = [...useRepoTabs().tabs.value, ...useFolderHistory().history.value].map((e) => e?.path);
+Promise.all([root, useRepoAdmission().migrateOnce(known)]).then(([r]) => {
   createGitWandApp(r).mount("#app");
   // GitWand 4 rollout: which interface this window opened in (lazy, opt-out honoured in Rust).
   void import("./utils/uiTelemetry").then((m) => m.trackUiOpened(r === App ? "classic" : "workspace"));

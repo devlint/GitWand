@@ -207,7 +207,12 @@ const BUDGETS = {
   // 3.15.3 brought into v4: 1,030 KB (2026-12-22, raised without asking by the
   // same authorisation), measured at 1,055,032 bytes: what main added in 3.15.2 and
   // 3.15.3 (dompurify 3.5.x, support invitation, line endings in patches).
-  main_max_kb: 1030,
+  // v4 opened repositories: 1,033 KB (2026-12-22, raised without asking by the
+  // same authorisation), measured at 1,057,395 bytes. The registry's wrappers
+  // in backend.ts had already reached 1,032 (1,056,303 bytes); the interface
+  // side adds 1,092: useRepoAdmission and the start question (main.ts, before
+  // mount), pickFolder by purpose, the unsaved-access message.
+  main_max_kb: 1033,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -366,7 +371,9 @@ const BUDGETS = {
   // only count against this total.
   // 3.15.3 brought into v4: 5,801 KB (2026-12-22), same causes, plus the lazy
   // support modal and the engine's stricter merges.
-  total_max_kb: 5_801,
+  // v4 opened repositories: 5,805 KB (2026-12-22), same causes, plus the
+  // picker-only folder fields (lazy) and their strings; 5,803 before them.
+  total_max_kb: 5_805,
 };
 
 if (!safeStatDir(DIST)) {

@@ -13,6 +13,9 @@ const h = vi.hoisted(() => ({
   shellFails: false,
   /** Mount calls already made at each restore call. */
   restoreCalls: [] as number[],
+  migrations: [] as string[][],
+  /** What the migration answers; the app mounts after it. */
+  migrated: Promise.resolve() as Promise<void>,
 }));
 
 vi.mock("../bootstrap", () => ({
@@ -35,7 +38,18 @@ vi.mock("../composables/terminalOutput", () => ({
   }),
 }));
 
-async function runMain() {
+// The question about the folders already known: its own rules are in
+// useRepoAdmission.test.ts; here, what it is given and what waits for it.
+vi.mock("../composables/useRepoAdmission", () => ({
+  useRepoAdmission: () => ({
+    migrateOnce: (paths: string[]) => {
+      h.migrations.push(paths);
+      return h.migrated;
+    },
+  }),
+}));
+
+async function startMain() {
   vi.resetModules();
   // Registered per run: a factory that once succeeded would otherwise be reused.
   vi.doMock("../workspace/WorkspaceShell.vue", () => {
@@ -43,6 +57,10 @@ async function runMain() {
     return { default: { name: "WorkspaceShellStub" } };
   });
   await import("../main");
+}
+
+async function runMain() {
+  await startMain();
   await vi.waitFor(() => expect(h.mount).toHaveBeenCalledWith("#app"));
   const App = (await import("../App.vue")).default;
   return { App, root: h.created[0] as { name: string } };
@@ -54,6 +72,8 @@ describe("main.ts root", () => {
     h.mount.mockClear();
     h.shellFails = false;
     h.restoreCalls.length = 0;
+    h.migrations.length = 0;
+    h.migrated = Promise.resolve();
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => {
@@ -85,5 +105,26 @@ describe("main.ts root", () => {
     expect(root).toBe(App);
     expect(h.created).toHaveLength(1);
     expect(console.error).toHaveBeenCalled();
+  });
+
+  it("asks once about the known folders, tabs then history, before either interface mounts", async () => {
+    localStorage.setItem("gitwand-open-tabs", JSON.stringify({ paths: ["/t1", "/t2"], activePath: "/t2" }));
+    localStorage.setItem(
+      "gitwand-folder-history",
+      JSON.stringify([{ path: "/h1", name: "h1", lastUsed: "", pinned: false }, null]),
+    );
+    let settle!: () => void;
+    h.migrated = new Promise((r) => (settle = r));
+    await startMain();
+    expect(h.migrations).toEqual([["/t1", "/t2", "/h1", undefined]]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(h.created).toHaveLength(0);
+    settle();
+    await vi.waitFor(() => expect(h.mount).toHaveBeenCalledTimes(1));
+  });
+
+  it("a new installation says so with an empty list", async () => {
+    await runMain();
+    expect(h.migrations).toEqual([[]]);
   });
 });

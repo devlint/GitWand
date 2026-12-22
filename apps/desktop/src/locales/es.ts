@@ -14,6 +14,7 @@ import type { Locale } from "./en";
 const es: Locale = {
   // ─── Common ─────────────────────────────────────────────
   common: {
+    noFolderChosen: "Ninguna carpeta elegida",
     remoteImageBlocked: "Imagen remota bloqueada",
     remoteImagesHidden: "Por seguridad, las imágenes remotas están bloqueadas de forma predeterminada.",
     remoteImagesShow: "Mostrar imágenes",
@@ -2792,12 +2793,15 @@ const es: Locale = {
   },
 
   // ─── Modales Clone & Fork (v2.0)
+  repoAccess: {
+    sessionOnly: "GitWand no pudo guardar el acceso a esta carpeta: termina cuando sales. {0}",
+  },
+
   clone: {
     title: "Clonar repositorio",
     urlLabel: "URL de Git",
     urlPlaceholder: "https://github.com/owner/repo.git",
     parentLabel: "Carpeta padre",
-    parentPlaceholder: "/Users/usuario/Code",
     browse: "Examinar…",
     willCloneInto: "Se clonará en:",
     cloneButton: "Clonar",
@@ -2810,7 +2814,6 @@ const es: Locale = {
     urlLabel: "URL del repositorio de GitHub u owner/repo",
     urlPlaceholder: "https://github.com/owner/repo",
     parentLabel: "Carpeta padre",
-    parentPlaceholder: "/Users/usuario/Code",
     browse: "Examinar…",
     willForkInto: "Se bifurcará y clonará en:",
     forkButton: "Bifurcar y clonar",

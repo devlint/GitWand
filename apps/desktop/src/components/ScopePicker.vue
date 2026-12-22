@@ -14,6 +14,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { detectMonorepo, pickFolder, type MonorepoInfo } from "../utils/backend";
 import { useWorkspaceScope } from "../composables/useWorkspaceScope";
 import { useI18n } from "../composables/useI18n";
+import { useLogs } from "../composables/useLogs";
 
 const props = defineProps<{
   /** Absolute repo path — data source for detection + custom-folder relativization. */
@@ -70,7 +71,13 @@ function selectWholeRepo() {
  */
 async function selectCustomFolder() {
   open.value = false;
-  const abs = await pickFolder(props.cwd);
+  let abs: string | null;
+  try {
+    abs = await pickFolder("scope", props.cwd);
+  } catch (err) {
+    useLogs().pushLog("error", (err as Error)?.message ?? String(err));
+    return;
+  }
   if (!abs) return;
   const rel = toRepoRelative(props.cwd, abs);
   if (rel === null) return; // outside repo — ignore

@@ -44,9 +44,14 @@ const canFork = computed(
   () => !isForking.value && url.value.trim().length > 0 && parentDir.value.length > 0 && repoName.value.length > 0,
 );
 
+/** The backend writes only into a folder picked in this session: the field is never typed. */
 async function browseForParent() {
-  const path = await pickFolder();
-  if (path) parentDir.value = path;
+  try {
+    const path = await pickFolder("parent");
+    if (path) parentDir.value = path;
+  } catch (err: unknown) {
+    error.value = err instanceof Error ? err.message : String(err);
+  }
 }
 
 async function onFork() {
@@ -121,10 +126,11 @@ onMounted(() => {
         <div class="fm-parent-row">
           <input
             id="fm-parent"
-            v-model="parentDir"
+            :value="parentDir"
             type="text"
+            readonly
             class="fm-input mono"
-            :placeholder="t('fork.parentPlaceholder')"
+            :placeholder="t('common.noFolderChosen')"
             autocomplete="off"
             spellcheck="false"
             :disabled="isForking"
@@ -225,6 +231,11 @@ onMounted(() => {
 .fm-input:focus {
   border-color: var(--color-accent);
   box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+.fm-input:read-only {
+  cursor: default;
+  text-overflow: ellipsis;
 }
 
 .fm-input:disabled {

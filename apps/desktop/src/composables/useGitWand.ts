@@ -485,7 +485,7 @@ export function useGitWand(
     loading.value = true;
 
     try {
-      const folder = await pickFolder(folderPath.value ?? undefined);
+      const folder = await pickFolder("repo", folderPath.value ?? undefined);
       if (!folder) { loading.value = false; return; }
 
       folderPath.value = folder;

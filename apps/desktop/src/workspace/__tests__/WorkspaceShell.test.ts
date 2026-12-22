@@ -158,6 +158,7 @@ import {
   type WorktreeEntry,
 } from "../../utils/backend";
 import { t } from "../../composables/useI18n";
+import { reportSessionOnly } from "../../utils/sessionOnly";
 import { switchInterface } from "../../utils/interfaceSwitchAction";
 import { IS_MAC } from "../../utils/platform";
 import { tw } from "../../utils/workspaceStrings";
@@ -304,6 +305,16 @@ describe("WorkspaceShell", () => {
     expect(rows(group("/r1")).map(rowLabel)).toEqual(["main", "feat"]);
     expect(rows(group("/r2")).map(rowLabel)).toEqual(["dev"]);
     expect(selectedPath()).toBe("/r1");
+  });
+
+  it("an access that could not be saved is said, at the start and later", async () => {
+    reportSessionOnly("disk full");
+    await mountShell();
+    const lines = () => [...container.querySelectorAll(".ws-error")].map((e) => e.textContent!);
+    expect(lines().join()).toContain(t("repoAccess.sessionOnly", "disk full"));
+    reportSessionOnly("read-only volume");
+    await settle();
+    expect(lines().join()).toContain(t("repoAccess.sessionOnly", "read-only volume"));
   });
 
   it("no repository: an empty state with Open repository as its one primary", async () => {
@@ -826,6 +837,7 @@ describe("WorkspaceShell — Cmd+Shift+G", () => {
     await vi.waitFor(() => expect(group("/r3")).not.toBeNull());
     await settle();
     expect(pickFolder).toHaveBeenCalledTimes(1);
+    expect(pickFolder).toHaveBeenCalledWith("repo");
     await vi.waitFor(() => expect(selectedPath()).toBe("/r3"));
   });
 

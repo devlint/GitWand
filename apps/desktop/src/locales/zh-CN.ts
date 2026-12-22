@@ -22,6 +22,7 @@ import type { Locale } from "./en";
 
 const zhCN: Locale = {
   common: {
+    noFolderChosen: "未选择文件夹",
     remoteImageBlocked: "已阻止远程图片",
     remoteImagesHidden: "出于安全考虑，远程图片默认被阻止。",
     remoteImagesShow: "显示图片",
@@ -2801,12 +2802,15 @@ const zhCN: Locale = {
   },
 
   // ─── 克隆与 Fork 弹窗 (v2.0)
+  repoAccess: {
+    sessionOnly: "GitWand 无法保存对此文件夹的访问权限：退出应用后即失效。{0}",
+  },
+
   clone: {
     title: "克隆仓库",
     urlLabel: "Git URL",
     urlPlaceholder: "https://github.com/owner/repo.git",
     parentLabel: "父文件夹",
-    parentPlaceholder: "/Users/you/Code",
     browse: "浏览…",
     willCloneInto: "将克隆到：",
     cloneButton: "克隆",
@@ -2819,7 +2823,6 @@ const zhCN: Locale = {
     urlLabel: "GitHub 仓库 URL 或 owner/repo",
     urlPlaceholder: "https://github.com/owner/repo",
     parentLabel: "父文件夹",
-    parentPlaceholder: "/Users/you/Code",
     browse: "浏览…",
     willForkInto: "将 Fork 并克隆到：",
     forkButton: "Fork 并克隆",

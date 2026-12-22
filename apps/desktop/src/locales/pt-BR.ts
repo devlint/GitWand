@@ -15,6 +15,7 @@ import type { Locale } from "./en";
 const ptBR: Locale = {
   // ─── Common ─────────────────────────────────────────────
   common: {
+    noFolderChosen: "Nenhuma pasta escolhida",
     remoteImageBlocked: "Imagem remota bloqueada",
     remoteImagesHidden: "Por segurança, as imagens remotas são bloqueadas por padrão.",
     remoteImagesShow: "Mostrar imagens",
@@ -2792,12 +2793,15 @@ const ptBR: Locale = {
   },
 
   // ─── Modais Clone & Fork (v2.0)
+  repoAccess: {
+    sessionOnly: "O GitWand não conseguiu salvar o acesso a esta pasta: ele termina quando você sai. {0}",
+  },
+
   clone: {
     title: "Clonar repositório",
     urlLabel: "URL do Git",
     urlPlaceholder: "https://github.com/owner/repo.git",
     parentLabel: "Pasta pai",
-    parentPlaceholder: "/Users/voce/Code",
     browse: "Procurar…",
     willCloneInto: "Será clonado em:",
     cloneButton: "Clonar",
@@ -2810,7 +2814,6 @@ const ptBR: Locale = {
     urlLabel: "URL do repositório do GitHub ou owner/repo",
     urlPlaceholder: "https://github.com/owner/repo",
     parentLabel: "Pasta pai",
-    parentPlaceholder: "/Users/voce/Code",
     browse: "Procurar…",
     willForkInto: "Será forkado e clonado em:",
     forkButton: "Fork e clonar",

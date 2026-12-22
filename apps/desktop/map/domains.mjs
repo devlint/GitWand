@@ -79,6 +79,8 @@ export const DOMAINS = {
       // Identity profiles are edited in Settings but applied to every commit.
       "composables/useIdentity.ts",
       "composables/usePinnedBranches.ts",
+      // The registry of opened repositories, as the interface sees it.
+      "composables/useRepoAdmission.ts",
       "composables/useRepoPoller.ts",
       "composables/useRepoWatcher.ts",
       "composables/useRestackHost.ts",
@@ -95,6 +97,7 @@ export const DOMAINS = {
       "composables/useWatcherRefreshQueue.ts",
       // Monorepo scope of the sidebar; the File Explorer reads it too.
       "composables/useWorkspaceScope.ts",
+      "composables/workspaceAdmission.ts",
       "utils/branchSort.ts",
       "utils/branchSwitchDecision.ts",
       "utils/commitSignature.ts",
@@ -104,8 +107,10 @@ export const DOMAINS = {
       "utils/fetchRefresh.ts",
       "utils/pullDirtyDecision.ts",
       "utils/refspec.ts",
+      "utils/repoRefusal.ts",
       "utils/repoStats.ts",
       "utils/restackRefusal.ts",
+      "utils/sessionOnly.ts",
       "utils/stackOnError.ts",
     ],
     rustModules: [

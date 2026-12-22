@@ -41,21 +41,8 @@ export type { SecretFinding, SecretsScanConfig };
 // every browser provide localStorage synchronously, and src/test-setup.ts
 // shims it for the node test environment.
 import { useAccounts } from '../composables/useAccounts';
-
-/** Open a native folder picker (Tauri only). */
-async function tauriOpenFolder(): Promise<string | null> {
-  const internals = (window as any).__TAURI_INTERNALS__;
-  if (!internals?.invoke) return null;
-  // The dialog plugin is registered as a Tauri plugin command
-  try {
-    const result = await internals.invoke("plugin:dialog|open", {
-      options: { directory: true, multiple: false },
-    });
-    return result as string | null;
-  } catch {
-    return null;
-  }
-}
+import { useI18n } from '../composables/useI18n';
+import { reportSessionOnly } from './sessionOnly';
 
 // ─── Folder picker callback ─────────────────────────────
 
@@ -75,14 +62,22 @@ export function registerBrowserFolderPicker(
 
 // ─── Public API ──────────────────────────────────────────
 
+export type PickPurpose = RepoOpenPurpose | "parent";
+
 /**
- * Pick a folder. Tauri: native dialog. Browser: FolderPicker modal.
+ * Pick a folder, for one purpose: `repo` and `workspace-dir` open it for the
+ * backend, `scope` opens nothing, `parent` allows a clone or a fork into it
+ * until the app quits. The backend shows the native window; in the browser it
+ * is the FolderPicker modal. `null` when cancelled; throws when the folder
+ * could not be opened.
  */
-export async function pickFolder(_defaultPath?: string): Promise<string | null> {
-  if (isTauri()) {
-    return tauriOpenFolder();
-  }
-  return pickFolderInBrowser(_defaultPath);
+export async function pickFolder(purpose: PickPurpose, startDir?: string): Promise<string | null> {
+  const locale = useI18n().locale.value;
+  if (purpose === "parent") return repoPickParentDialog(locale, startDir);
+  const picked = await repoOpenDialog(purpose, locale, startDir);
+  if (!picked) return null;
+  reportSessionOnly(picked.sessionOnly);
+  return picked.path;
 }
 
 /** The FolderPicker modal, `dev:web`'s stand-in for the native dialog. */

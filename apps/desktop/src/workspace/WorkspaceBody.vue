@@ -26,6 +26,7 @@ import BaseModal from "../components/BaseModal.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
 import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
+import { onSessionOnly } from "../utils/sessionOnly";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
 import { useUpdateCheck } from "../composables/useUpdateCheck";
 import { useLaunchpadPins } from "../composables/useLaunchpadPins";
@@ -522,6 +523,8 @@ function dismissError(text: string) {
   errorLines.value = errorLines.value.filter((e) => e !== text);
 }
 setTasksReport(reportError);
+// A folder access that could not be saved (a pick, or the start's question).
+onSessionOnly((reason) => reportError(t("repoAccess.sessionOnly", reason)));
 onBeforeUnmount(() => setTasksReport(null));
 /** Informational lines beside the errors (an issue created), each gone after 8 s. */
 const { notices, push: pushNotice, dismiss: dismissNotice, pause: pauseNotice, resume: resumeNotice } = useWorkspaceNotices();
@@ -1505,7 +1508,7 @@ async function openRepo() {
   let path: string | null;
   picking = true;
   try {
-    path = await pickFolder();
+    path = await pickFolder("repo");
   } catch (err) {
     reportError(errorText(err));
     return;
