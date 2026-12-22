@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Removing a worktree names the ignored files it deletes for good.** The snapshot taken before a removal holds modified and untracked files, never the ones git ignores (`.env`, a local database, `node_modules`). The removal dialog only said so in general; it now gives their count and the first names, files before folders. After a merge-back, "Remove the worktree" no longer starts by itself when there are some (or when they could not be read): it asks first.
+
+### Fixed
+
+- **A Markdown merge no longer loses a section whose heading appears twice.** Sections were matched by their heading alone, so in a changelog with one `### Fixed` per version, one replaced the other and its entries vanished from a file reported as resolved. A section is now identified by its heading and its parent headings; when that is still ambiguous, or when the merge would put a section under another parent or lose a line, the conflict is left to you.
+- **The structural merge (TypeScript, JavaScript, Python, Go, Rust) no longer drops one side's additions.** When both sides had added code at the same place, ours was taken for the original text and discarded, with a "certain" confidence. It now declines a conflict that has no base section, a file where two declarations cannot be told apart, and any result missing a line that neither side removed. Reachable with `gitwand resolve --llm-fallback` and through `resolveAsync()`.
+- **Staging a hunk or lines works in CRLF files and on a last line without a final newline.** `git apply` refused the patch ("patch does not apply"), because GitWand rebuilt it without the `\r` or the `\ No newline at end of file` marker. Splitting a commit had the same problem. The user's `apply.whitespace` setting no longer alters what is staged.
+- **MCP: `gitwand://repo/conflicts` and `gitwand_explain_hunk` say what GitWand really settles.** The first always reported 0 auto-resolvable hunks, the second always `resolved: false`. Both now give the same answer as `gitwand_status`.
+
 ## [3.15.2] - 2026-12-10
 
 ### Added
