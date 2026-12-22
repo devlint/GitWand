@@ -253,6 +253,48 @@ describe("parity: registry of opened repositories", () => {
     });
   });
 
+  it("a HEAD on a commit that is not there is an error of its row; a branch without a commit is not", async () => {
+    const lost = initRepo(at("badhead/repo"));
+    const unborn = at("badhead/unborn");
+    git(box, "init", "-q", "-b", "main", unborn);
+    writeFileSync(join(unborn, "new.txt"), "new\n");
+    git(unborn, "add", "new.txt");
+    writeFileSync(join(lost, ".git/refs/heads/main"), `${"12".repeat(20)}\n`);
+    const repos = [lost, unborn].map((path) => ({ path, name: "r" }));
+    await withOpened([lost, unborn], async (dev, probe) => {
+      for (const command of ["workspace_status_all", "workspace_wip_all"]) {
+        const node = (await post(dev, `/api/${command.replaceAll("_", "-")}`, { repos })).body;
+        for (const [side, rows] of [["node", node], ["rust", probe(command, { repos })]]) {
+          const label = `${side} ${command}`;
+          expect(rows[0].error, label).toMatch(/bad object HEAD/);
+          expect([rows[0].branch, rows[0].modified ?? rows[0].staged_count ?? rows[0].stagedCount], label).toEqual(["", 0]);
+          expect(rows[1].error, label).toBeNull();
+          expect(rows[1].modified ?? rows[1].staged_count ?? rows[1].stagedCount, label).toBe(1);
+        }
+      }
+    });
+  });
+
+  it("pull without an upstream reads every remote when git would not know which one", async () => {
+    const src = initRepo(at("remotes/src"));
+    const dir = at("remotes/clone");
+    git(box, "clone", "-q", "-o", "one", src, dir);
+    git(dir, "remote", "add", "two", src);
+    git(dir, "checkout", "-q", "--no-track", "-b", "own");
+    const before = git(dir, "rev-parse", "one/main").trim();
+    git(src, "commit", "-q", "--allow-empty", "-m", "two");
+    const after = git(src, "rev-parse", "HEAD").trim();
+    const repos = [{ path: dir, name: "r" }];
+    await withOpened([dir], async (dev, probe) => {
+      for (const side of ["node", "rust"]) {
+        git(dir, "update-ref", "refs/remotes/one/main", before);
+        const rows = side === "node" ? (await post(dev, "/api/workspace-pull-all", { repos })).body : probe("workspace_pull_all", { repos });
+        expect(rows[0].error, side).toBeNull();
+        expect(["one", "two"].map((r) => git(dir, "rev-parse", `${r}/main`).trim()), side).toEqual([after, after]);
+      }
+    });
+  });
+
   it("a repository opened at a path that is now a link speaks for no worktree elsewhere", () => {
     // Its stored path decides before anything of it is read on disk.
     const repo = initRepo(at("moved/repo"));

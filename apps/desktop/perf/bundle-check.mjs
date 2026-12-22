@@ -235,7 +235,9 @@ const BUDGETS = {
   // Forgetting loses nothing: 1,044 KB (2026-12-22, same authorisation),
   // measured at 1,068,883 bytes (+3,032 B): what a project's tab still holds
   // (useProjectSessions), the shared Escape stack and their strings.
-  main_max_kb: 1044,
+  // 2026-12-22: 1045, which tab makes room for one more, the repository of each
+  // saved terminal, 1 string; measured, same authorisation.
+  main_max_kb: 1045,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -419,7 +421,9 @@ const BUDGETS = {
   // languages and 1 of the workspace; measured, same authorisation.
   // 2026-12-22: 5852, the same change, its strings in 5 languages included;
   // measured, same authorisation.
-  total_max_kb: 5_852,
+  // 2026-12-22: 5854, the same change and 1 string of the home, in 5 languages;
+  // measured, same authorisation.
+  total_max_kb: 5_854,
 };
 
 if (!safeStatDir(DIST)) {

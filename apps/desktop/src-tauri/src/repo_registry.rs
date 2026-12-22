@@ -2099,7 +2099,15 @@ mod tests {
         let store = repo.sandbox.join("opened-repos.json");
         for text in ["one", "two", "three"] {
             std::fs::write(&store, text).unwrap();
-            registry().init_store(store.clone());
+            let r = registry();
+            r.init_store(store.clone());
+            // A child that another test is just starting shares the lock's
+            // descriptor until it execs: moved at the next read, then.
+            let start = Instant::now();
+            while store.exists() && start.elapsed() < Duration::from_secs(5) {
+                assert_not_opened(r.admit(&repo.sandbox), &repo.sandbox);
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
         let read = |name: &str| std::fs::read_to_string(repo.sandbox.join(name)).unwrap();
         assert_eq!(read("opened-repos.json.corrupt"), "one");

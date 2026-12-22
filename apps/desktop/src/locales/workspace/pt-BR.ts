@@ -1007,6 +1007,7 @@ const dict: Record<WorkspaceKey, string> = {
   "home.makeTask": "Transformar em tarefa",
   "home.reading": "Lendo os pull requests…",
   "home.offline": "Sem conexão: os pull requests não são lidos.",
+  "home.blocked": "As pull requests não são lidas: nenhum dos repositórios abertos pode ser usado no momento.",
   "home.prsFailed": "Não foi possível ler os pull requests de {0}.",
   "home.running.minutes": "{0} min",
   "home.running.hours": "{0} h {1} min",

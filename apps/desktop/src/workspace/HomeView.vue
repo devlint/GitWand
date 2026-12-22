@@ -279,6 +279,8 @@ function noticeText(n: HomeNotice): string {
       return tw("home.reading");
     case "offline":
       return tw("home.offline");
+    case "blocked":
+      return tw("home.blocked");
     case "failed":
       return tw("home.prsFailed", n.repoName);
     default: {

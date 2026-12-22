@@ -126,6 +126,15 @@ function hasNoUpstream(git) {
 }
 
 /**
+ * Whether a plain `git fetch` would end well and fetch nothing. Mirrors
+ * `has_no_default_remote` in `commands/workspace.rs`.
+ */
+function hasNoDefaultRemote(git) {
+  const names = git("remote").split("\n");
+  return names.length > 1 && !names.includes("origin");
+}
+
+/**
  * The status rows of `workspace_status_all`, after `git <first(git)>` in each
  * repository when given. One that is not opened says so in its row; nothing
  * runs in it. A failure of `first` is said too, beside what could be read.
@@ -145,8 +154,10 @@ async function workspaceStatuses(req, res, first = null) {
     if (first) for (const row of rows) inOpened(row, (git) => git(...first(git)));
     for (const row of rows) {
       inOpened(row, (git) => {
-        row.branch = currentBranch(git);
+        const branch = currentBranch(git);
         row.modified = git("status", "--porcelain", "--untracked-files=no").split("\n").filter(Boolean).length;
+        // Named once the status could be read, as in Rust.
+        row.branch = branch;
         try {
           const ab = git("rev-list", "--left-right", "--count", "HEAD...@{upstream}").split(/\s+/);
           row.ahead = parseInt(ab[0]) || 0;
@@ -11809,7 +11820,10 @@ async function handleRequest(req, res) {
 
     // POST /api/workspace-pull-all  { repos }
     if (url.pathname === "/api/workspace-pull-all" && req.method === "POST") {
-      return workspaceStatuses(req, res, (git) => (hasNoUpstream(git) ? ["fetch"] : ["pull", "--ff-only"]));
+      return workspaceStatuses(req, res, (git) => {
+        if (!hasNoUpstream(git)) return ["pull", "--ff-only"];
+        return hasNoDefaultRemote(git) ? ["fetch", "--all"] : ["fetch"];
+      });
     }
 
     // POST /api/workspace-wip-all  { repos: [{ path, name }] }

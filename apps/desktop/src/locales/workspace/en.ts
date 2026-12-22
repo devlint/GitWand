@@ -1016,6 +1016,7 @@ const en = {
   "home.makeTask": "Make it a task",
   "home.reading": "Reading pull requests…",
   "home.offline": "Offline: pull requests are not read.",
+  "home.blocked": "Pull requests are not read: none of the open repositories can be used for now.",
   "home.prsFailed": "Could not read the pull requests of {0}.",
   "home.running.minutes": "{0} min",
   "home.running.hours": "{0} h {1} min",

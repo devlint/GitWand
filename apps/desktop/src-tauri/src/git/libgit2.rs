@@ -40,6 +40,19 @@ pub(crate) fn libgit2_branch_ab(repo: &git2::Repository) -> (String, u32, u32, b
     (branch, ahead, behind, no_upstream)
 }
 
+/// Fails as git does when HEAD names a commit that is not there: libgit2 would
+/// compare with nothing, and give every file as staged. A branch without a
+/// commit yet is fine.
+pub(crate) fn libgit2_check_head(repo: &git2::Repository) -> Result<(), git2::Error> {
+    let Some(oid) = repo.head().ok().and_then(|head| head.target()) else {
+        return Ok(());
+    };
+    match repo.find_commit(oid) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(git2::Error::from_str("fatal: bad object HEAD")),
+    }
+}
+
 /// Count tracked files with worktree or index changes (excluding untracked
 /// and ignored). Mirrors `git status --porcelain --untracked-files=no`.
 pub(crate) fn libgit2_modified_count(repo: &git2::Repository) -> Result<u32, git2::Error> {
@@ -461,6 +474,25 @@ mod tests {
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).to_string()
+    }
+
+    /// Git says "bad object HEAD"; without the check every file is staged.
+    #[test]
+    fn a_head_on_a_missing_commit_is_an_error_an_unborn_branch_is_not() {
+        let dir = temp_repo("bad-head");
+        let check = || libgit2_check_head(&git2::Repository::open(&dir).unwrap());
+        check().unwrap();
+        let head = std::fs::read_to_string(dir.join(".git/HEAD")).unwrap();
+        let branch = dir
+            .join(".git")
+            .join(head.trim().trim_start_matches("ref: "));
+        std::fs::write(&branch, format!("{}\n", "12".repeat(20))).unwrap();
+        assert_eq!(check().unwrap_err().message(), "fatal: bad object HEAD");
+        std::fs::remove_file(&branch).unwrap();
+        check().unwrap();
+        std::fs::write(dir.join(".git/HEAD"), format!("{}\n", "12".repeat(20))).unwrap();
+        assert!(check().is_err(), "detached");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The libgit2 patch must parse into the same hunks the CLI patch does.

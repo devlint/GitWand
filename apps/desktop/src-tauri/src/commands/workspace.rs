@@ -134,6 +134,16 @@ fn has_no_upstream(cwd: &str) -> bool {
     ask(&["config", "--get", &key]).is_some_and(|out| out.status.code() == NONE)
 }
 
+/// Whether a plain `git fetch` would end well and fetch nothing: without an
+/// upstream git takes `origin`, or the only remote there is.
+fn has_no_default_remote(cwd: &str) -> bool {
+    let Ok(out) = git_cmd().arg("remote").current_dir(cwd).output() else {
+        return false;
+    };
+    let names = String::from_utf8_lossy(&out.stdout);
+    names.lines().count() > 1 && !names.lines().any(|name| name == "origin")
+}
+
 fn libgit2_said(e: git2::Error) -> String {
     e.message().to_string()
 }
@@ -176,6 +186,7 @@ fn statuses(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceRepoStatus> {
     rows(repos, unread, |repo, cwd| {
         let read = || {
             let git = git2::Repository::open(cwd)?;
+            libgit2_check_head(&git)?;
             Ok((libgit2_branch_ab(&git), libgit2_modified_count(&git)?))
         };
         match read().map_err(libgit2_said) {
@@ -210,10 +221,12 @@ pub(crate) async fn workspace_fetch_all(repos: Vec<WorkspaceRepo>) -> Vec<Worksp
 #[tauri::command]
 pub(crate) async fn workspace_pull_all(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceRepoStatus> {
     status_after(repos, |cwd| {
-        if has_no_upstream(cwd) {
-            &["fetch"]
-        } else {
+        if !has_no_upstream(cwd) {
             &["pull", "--ff-only"]
+        } else if has_no_default_remote(cwd) {
+            &["fetch", "--all"]
+        } else {
+            &["fetch"]
         }
     })
 }
@@ -247,6 +260,7 @@ pub(crate) async fn workspace_wip_all(repos: Vec<WorkspaceRepo>) -> Vec<Workspac
     rows(repos, unread, |repo, cwd| {
         let read = || {
             let git = git2::Repository::open(cwd)?;
+            libgit2_check_head(&git)?;
             let last_commit_at = libgit2_last_commit_at(&git);
             Ok((
                 libgit2_branch_ab(&git),

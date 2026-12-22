@@ -1007,6 +1007,7 @@ const dict: Record<WorkspaceKey, string> = {
   "home.makeTask": "转为任务",
   "home.reading": "正在读取拉取请求…",
   "home.offline": "离线：未读取拉取请求。",
+  "home.blocked": "未读取拉取请求：已打开的仓库目前都无法使用。",
   "home.prsFailed": "无法读取 {0} 的拉取请求。",
   "home.running.minutes": "{0} 分钟",
   "home.running.hours": "{0} 小时 {1} 分钟",
