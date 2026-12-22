@@ -24,6 +24,8 @@ export function useNewTask(deps: {
   select(path: string, opts?: { refresh?: boolean; repoPath?: string }): void;
   /** Adds a message to the shell's error lines. */
   report(text: string): void;
+  /** A task was made from a pull request, and listed: its PR may be read again. */
+  madeFromPr?(): void;
 }) {
   const creation = useWorktreeCreation();
   const afterCreation = createAfterCreation({
@@ -125,6 +127,7 @@ export function useNewTask(deps: {
     opening++;
     repoPath.value = null;
     await afterCreation({ repo, created, decision, select: true });
+    if (source?.kind === "pr") deps.madeFromPr?.();
   }
 
   return { repoPath, repoName, baseLine, busy, error, picker, open, cancel, create };

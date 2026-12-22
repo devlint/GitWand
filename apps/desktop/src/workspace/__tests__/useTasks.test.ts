@@ -1057,6 +1057,25 @@ describe("the home: no task selected", () => {
     },
   );
 
+  it("from a task to another repository's: never the task left, under the other repository", async () => {
+    // Both repositories list /r-x: choosing in /a first would show it there for an instant.
+    const both = [entry("/r", { is_main: true, branch: "main" }), entry("/r-x", { branch: "x" })];
+    const s = setup(
+      [...repos, { path: "/a", name: "a" }],
+      { "/r": both, "/a": [entry("/a", { is_main: true, branch: "main" }), entry("/a-y", { branch: "y" }), entry("/r-x", { branch: "x" })] },
+      "t1",
+      [],
+      async (r) => (r === "/r" ? sync() : ({ ...(await sync()), tasks: [reg("a0", "/a"), reg("a1", "/a-y"), reg("a2", "/r-x")], commonDir: "/a/.git" })),
+    );
+    await s.tasks.refreshAll();
+    s.tasks.select("/r-x", { refresh: false, repoPath: "/r" });
+    const seen: Array<string | null> = [];
+    const stop = watch(s.tasks.selected, (t) => void seen.push(t ? `${t.repoPath} ${t.path}` : null), { flush: "sync" });
+    s.tasks.select("/a-y", { refresh: false });
+    stop();
+    expect(seen).toEqual(["/a /a-y"]);
+  });
+
   it("showHome keeps the key, and Resume names the task just left", async () => {
     const s = setup(repos, listing(), undefined, [], sync);
     await s.tasks.refreshAll();

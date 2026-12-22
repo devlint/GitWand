@@ -4,9 +4,10 @@ import { ref } from "vue";
 import { _resetPinsForTesting, LAUNCHPAD_PINS_STORAGE_KEY, useLaunchpadPins } from "../../composables/useLaunchpadPins";
 import type { MyPrsRepo } from "../../utils/backend-my-prs";
 import type { PullRequest } from "../../utils/backend-pr";
-import type { PolledRepoPrs } from "../prReads";
+import { homeModel } from "../homeItems";
+import { NO_GITHUB_ORIGIN, type PolledRepoPrs } from "../prReads";
 import { createPrFeedSink } from "../prFeedSink";
-import type { TaskGroup } from "../useTasks";
+import type { Task, TaskGroup } from "../useTasks";
 import { createWorkspacePrs, needsHomeRefresh, WORKSPACE_PR_POLL_MS, type WorkspacePrsDeps } from "../useWorkspacePrs";
 
 const NOW = 1_000_000;
@@ -18,6 +19,7 @@ const pr = (number: number, over: Partial<PullRequest> = {}): PullRequest =>
     url: `https://x/pr/${number}`,
     author: "bob",
     branch: `b${number}`,
+    labels: [],
     createdAt: "2026-01-01T00:00:00Z",
     reviewRequested: [],
     assignees: [],
@@ -483,6 +485,242 @@ describe("createWorkspacePrs — the open repositories change", () => {
     open.value = [repo(3)];
     await settle();
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("createWorkspacePrs — a repository opened beside others", () => {
+  it("what was read stays shown, but the read is no longer a fresh one", async () => {
+    const open = ref([repo(1)]);
+    const { calls, poll } = heldPoll();
+    const { store } = setup({ repos: () => open.value, poll });
+    store.start();
+    await settle();
+    calls[0]!.answer([polledOf(1)]);
+    await settle();
+    expect(store.lastReadAt.value).toBe(NOW);
+    open.value = [repo(1), repo(2)];
+    await settle();
+    expect(store.lastReadAt.value).toBeNull();
+    expect(store.state.value).toBe("ready");
+    calls[1]!.answer([polledOf(1), polledOf(2)]);
+    await settle();
+    expect(store.lastReadAt.value).toBe(NOW);
+    store.stop();
+  });
+
+  it("all swapped: reading again, until the new one is read", async () => {
+    const open = ref([repo(1)]);
+    const { calls, poll } = heldPoll();
+    const { store } = setup({ repos: () => open.value, poll });
+    store.start();
+    await settle();
+    calls[0]!.answer([polledOf(1)]);
+    await settle();
+    open.value = [repo(2)];
+    await settle();
+    expect(store.state.value).toBe("reading");
+    expect(store.lastReadAt.value).toBeNull();
+    calls[1]!.answer([polledOf(2)]);
+    await settle();
+    expect(store.state.value).toBe("ready");
+    store.stop();
+  });
+
+  it("a repository that was read but listed nothing (no forge) counts as read", async () => {
+    const open = ref([repo(1)]);
+    const { store } = setup({ repos: () => open.value, poll: async () => [] });
+    store.start();
+    await settle();
+    open.value = [repo(1), repo(2)];
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.state.value).toBe("ready");
+    store.stop();
+  });
+});
+
+describe("createWorkspacePrs — the task repositories change", () => {
+  const taskSet = (...paths: string[]): ReadonlySet<string> => new Set(paths);
+
+  it("a repository's first task is read at once, with its lists", async () => {
+    const tasks = ref(taskSet());
+    const { deps, store } = setup({ taskRepos: () => tasks.value });
+    store.start();
+    await settle();
+    expect(deps.poll).toHaveBeenCalledTimes(1);
+    tasks.value = taskSet("/r1");
+    await settle();
+    expect(deps.poll).toHaveBeenCalledTimes(2);
+    expect(deps.myPrs).toHaveBeenLastCalledWith(["/r1"], ["/r1"]);
+    // Nothing more until the next tick, whatever new set says the same.
+    tasks.value = taskSet("/r1");
+    await vi.advanceTimersByTimeAsync(WORKSPACE_PR_POLL_MS - 1);
+    expect(deps.poll).toHaveBeenCalledTimes(2);
+    store.stop();
+  });
+
+  it("worktrees listed while the launch poll runs are in that read: no second one", async () => {
+    const tasks = ref(taskSet());
+    const { calls, poll } = heldPoll();
+    const { deps, store } = setup({ taskRepos: () => tasks.value, poll });
+    store.start();
+    await settle();
+    tasks.value = taskSet("/r1");
+    await settle();
+    calls[0]!.answer([polledOf(1)]);
+    await settle();
+    expect(deps.myPrs).toHaveBeenCalledWith(["/r1"], ["/r1"]);
+    expect(calls).toHaveLength(1);
+    store.stop();
+  });
+
+  it("repositories listed one by one after the launch read took its list: one more read in all", async () => {
+    const tasks = ref(taskSet());
+    const gate = deferred<MyPrsRepo[]>();
+    const myPrs = vi.fn(async (): Promise<MyPrsRepo[]> => [mine()]).mockReturnValueOnce(gate.promise);
+    const { deps, store } = setup({ repos: () => [repo(1), repo(2), repo(3)], taskRepos: () => tasks.value, myPrs });
+    store.start();
+    await settle();
+    expect(myPrs).toHaveBeenCalledTimes(1);
+    for (const paths of [["/r1"], ["/r1", "/r2"], ["/r1", "/r2", "/r3"]]) {
+      tasks.value = taskSet(...paths);
+      await settle();
+    }
+    expect(deps.poll).toHaveBeenCalledTimes(1);
+    gate.resolve([mine()]);
+    await settle();
+    expect(deps.poll).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(WORKSPACE_PR_POLL_MS - 1);
+    expect(deps.poll).toHaveBeenCalledTimes(2);
+    store.stop();
+  });
+
+  it("a repository that loses its tasks, or a listing that fails and comes back, reads nothing", async () => {
+    const tasks = ref(taskSet("/r1"));
+    const { deps, store } = setup({ taskRepos: () => tasks.value });
+    store.start();
+    await settle();
+    for (let i = 0; i < 5; i++) {
+      tasks.value = taskSet();
+      await settle();
+      tasks.value = taskSet("/r1");
+      await settle();
+    }
+    expect(deps.poll).toHaveBeenCalledTimes(1);
+    store.stop();
+  });
+
+  it("taskCreated reads once, joining the read a first task has just started", async () => {
+    const tasks = ref(taskSet());
+    const { deps, store } = setup({ taskRepos: () => tasks.value });
+    store.start();
+    await settle();
+    // The repository had no task: both ask, one read.
+    tasks.value = taskSet("/r1");
+    await Promise.resolve();
+    store.taskCreated();
+    await settle();
+    expect(deps.poll).toHaveBeenCalledTimes(2);
+    // It has one already: only the creation asks.
+    store.taskCreated();
+    store.taskCreated();
+    await settle();
+    expect(deps.poll).toHaveBeenCalledTimes(3);
+    store.stop();
+  });
+
+  it("after stop, neither reads", async () => {
+    const tasks = ref(taskSet());
+    const { deps, store } = setup({ taskRepos: () => tasks.value });
+    store.start();
+    await settle();
+    store.stop();
+    tasks.value = taskSet("/r1");
+    store.taskCreated();
+    await settle();
+    expect(deps.poll).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("createWorkspacePrs — the network", () => {
+  it("reads at once when it comes back, not when it goes", async () => {
+    const online = ref(true);
+    const { deps, store } = setup({ online: () => online.value });
+    store.start();
+    await settle();
+    online.value = false;
+    await settle();
+    expect(deps.poll).toHaveBeenCalledTimes(1);
+    online.value = true;
+    await settle();
+    expect(deps.poll).toHaveBeenCalledTimes(2);
+    store.stop();
+  });
+
+  it("back during a read started before it went: one more follows", async () => {
+    const online = ref(true);
+    const { calls, poll } = heldPoll();
+    const { store } = setup({ online: () => online.value, poll });
+    store.start();
+    await settle();
+    online.value = false;
+    await settle();
+    online.value = true;
+    await settle();
+    expect(calls).toHaveLength(1);
+    calls[0]!.answer([polledOf(1)]);
+    await settle();
+    expect(calls).toHaveLength(2);
+    store.stop();
+  });
+});
+
+describe("a GitHub, a GitLab and a remote-less repository open together", () => {
+  it("each says what it is, from the reads to the home and the feed", async () => {
+    const repos = ["/gh", "/gl", "/none"].map((path) => ({ path, name: path.slice(1) }));
+    const at = (path: string, over: Partial<PolledRepoPrs>) => polledRepo([], { repoPath: path, repoName: path.slice(1), ...over });
+    const task = (repoPath: string, path: string, branch: string) =>
+      ({ repoPath, path, branch, isMain: path === repoPath, name: null, id: null, error: null }) as Task;
+    const groups = repos.map(({ path, name }) => ({
+      repoPath: path, name, defaultBranch: "main", tasks: [task(path, path, "main"), task(path, `${path}-x`, "fix")],
+    })) as unknown as TaskGroup[];
+    const url = (r: string, n: number) => ({ url: `https://${r}/${n}` });
+    let ghRows = [pr(1, { ...url("gh", 1), branch: "fix", author: "me", mergeStateStatus: "CLEAN" })];
+    let glRows = [pr(1, { ...url("gl", 1), branch: "fix", author: "me", reviewDecision: "APPROVED" })];
+    const record = vi.fn();
+    const sink = createPrFeedSink({ groups: () => groups, record, echo: () => {} });
+    const { store } = setup({
+      repos: () => repos,
+      taskRepos: () => new Set(repos.map((r) => r.path)),
+      poll: async () => [at("/gh", { prs: ghRows }), at("/gl", { forge: "gitlab", prs: glRows }), at("/none", { error: "Could not determine GitHub repo from git remote origin" })],
+      myPrs: async (paths) =>
+        paths.map((repoPath) =>
+          repoPath === "/none" ? mine({ repoPath, error: NO_GITHUB_ORIGIN }) : mine({ repoPath, authored: ghRows.filter((p) => p.author === "me"), detailed: true }),
+        ),
+      onRead: (events, prs, polled) => sink(events, prs, polled),
+    });
+    const home = () =>
+      homeModel({
+        groups, summaries: {}, requests: [], prs: store.prs.value, prRead: store.state.value, prRepos: store.repos.value,
+        me: store.me.value, feed: [], stats: new Map(),
+      });
+    await store.refresh();
+    expect(store.repos.value.map((r) => [r.repoPath, r.ok])).toEqual([["/gh", true], ["/gl", true], ["/none", true]]);
+    expect(home().notices).toEqual([]);
+    expect(home().count).toBe(0);
+    expect(record).not.toHaveBeenCalled();
+
+    // One PR and one merge request open, each naming "me" as a reviewer; CI fails on both tasks' own.
+    const failing = { checksRollup: "FAILURE" };
+    ghRows = [{ ...ghRows[0]!, ...failing }, pr(2, { ...url("gh", 2), reviewRequested: ["me"] })];
+    glRows = [{ ...glRows[0]!, ...failing }, pr(2, { ...url("gl", 2), reviewRequested: ["me"] })];
+    await store.refresh();
+    const m = home();
+    expect(m.notices).toEqual([]);
+    expect(m.forYou.map((g) => [g.taskPath, g.items.map((i) => (i.kind === "pr" ? i.case : i.kind))])).toEqual([["/gh-x", ["ci"]], ["/gl-x", ["ci"]]]);
+    expect(m.unowned.map((u) => [u.pr.repoPath, u.kind])).toEqual([["/gh", "review"]]);
+    expect(m.count).toBe(3);
+    const fed = record.mock.calls.map(([e]) => [e.repoPath, e.kind, e.prNumber]).sort();
+    expect(fed).toEqual([["/gh", "ci-failed", 1], ["/gh", "review-requested", 2], ["/gl", "ci-failed", 1], ["/gl", "pr-new", 2]]);
   });
 });
 

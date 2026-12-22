@@ -1604,6 +1604,8 @@ const newTask = useNewTask({
   refresh: tasks.refresh,
   select: tasks.select,
   report: reportError,
+  // The home shows that PR on its task at once, not at the next tick.
+  madeFromPr: () => workspacePrs.taskCreated(),
 });
 // The trust question of the worktree service (module state), above the dialog.
 const hookTrust = useWorktreeHookTrust();

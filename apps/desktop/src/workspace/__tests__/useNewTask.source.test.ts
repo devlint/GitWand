@@ -24,6 +24,7 @@ import { useNewTask } from "../useNewTask";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
+const madeFromPr = vi.fn();
 function make() {
   return useNewTask({
     groups: ref([
@@ -33,10 +34,12 @@ function make() {
     refresh: vi.fn(async () => {}),
     select: vi.fn(),
     report: vi.fn(),
+    madeFromPr,
   });
 }
 
 beforeEach(() => {
+  madeFromPr.mockReset();
   create.mockReset();
   create.mockResolvedValue({ created: { path: "/r.worktrees/x", name: "x", branch: "x" }, decision: { choice: "skip" } });
 });
@@ -82,6 +85,19 @@ describe("useNewTask — source", () => {
     await flush();
     await nt.create("Colleague fix");
     expect(create).toHaveBeenCalledWith("/r", { name: "Colleague fix", kind: "task", source: { kind: "pr", number: 812 } });
+  });
+
+  it("says when a task was made from a PR, and only then", async () => {
+    const nt = make();
+    const row = { number: 812, title: "Colleague fix", author: "a", head: "", draft: false, fork: false };
+    nt.open("/r");
+    await nt.create("x");
+    nt.open("/r", { pr: row });
+    create.mockRejectedValueOnce(new Error("no"));
+    await nt.create("y");
+    expect(madeFromPr).not.toHaveBeenCalled();
+    await nt.create("y");
+    expect(madeFromPr).toHaveBeenCalledTimes(1);
   });
 
   it("opening again starts from the default base", async () => {

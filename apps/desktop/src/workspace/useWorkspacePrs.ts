@@ -2,7 +2,10 @@
  * The workspace's open PRs: its own 60 s clock over the two reads (the poll of
  * each repository's latest PRs, and the targeted read of yours), merged,
  * diffed and handed on. It reads at launch and whatever the notification
- * settings are; the classic interface's poller is separate.
+ * settings are; the classic interface's poller is separate. Between two ticks it
+ * reads again when what it covers grows (a repository opened, a repository's
+ * first task, a task made from a PR) and when the network is back: never because
+ * of what a read brought.
  */
 import { readonly, ref, shallowRef, watch, type Ref, type ShallowRef } from "vue";
 import type { WorkspaceRepo } from "../utils/backend";
@@ -39,9 +42,11 @@ export interface WorkspacePrs {
    * repository. With none open, what was read is forgotten.
    */
   refresh(): Promise<void>;
+  /** A task was made from a PR: a read that takes the task list from now on (one already running may). */
+  taskCreated(): void;
   /**
    * Reads once at once, then every WORKSPACE_PR_POLL_MS, and whenever a
-   * repository is opened.
+   * repository is opened or gets its first task, or the network is back.
    */
   start(): void;
   stop(): void;
@@ -67,9 +72,13 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
   // Replaced, with the sink's memory, when the last repository closes.
   let diff = createPrDiff();
   let diffSeeded = false;
-  let unwatch: (() => void) | null = null;
-  // A repository was opened while a read ran: one more read follows it.
+  let unwatch: (() => void)[] = [];
+  // Something the running read may miss (a repository opened): one more read follows it.
   let again = false;
+  // The repositories the last completed read asked about, whatever they answered.
+  let readRepos: ReadonlySet<string> = new Set();
+  // The task repositories the last read asked with; null while a read runs that has not taken them yet.
+  let askedTasks: ReadonlySet<string> | null = new Set();
   let timer: ReturnType<typeof setInterval> | null = null;
   let inFlight: Promise<void> | null = null;
   // Bumped by stop(): a read started before it writes nothing.
@@ -80,6 +89,7 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     repos.value = [];
     lastReadAt.value = null;
     state.value = "reading";
+    readRepos = new Set();
     if (!diffSeeded) return;
     diffSeeded = false;
     diff = createPrDiff();
@@ -105,6 +115,7 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     // Taken once, after the poll (at launch the worktrees are listed by then):
     // what myPrs is asked and what the merge says it covered must agree.
     const taskRepos = new Set(deps.taskRepos());
+    askedTasks = taskRepos;
     const github = polledAll.filter((r) => r.forge === "github").map((r) => r.repoPath);
     const mine = github.length
       ? await deps
@@ -125,6 +136,7 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     me.value = login;
     prs.value = merged.prs;
     repos.value = merged.repos;
+    readRepos = readPaths;
     // Not a read of what is open if a repository was opened meanwhile.
     if ([...stillOpen].every((p) => readPaths.has(p))) {
       state.value = "ready";
@@ -147,6 +159,7 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     if (!deps.online()) return Promise.resolve();
     if (inFlight) return inFlight;
     again = false;
+    askedTasks = null;
     const run: Promise<void> = read(open, generation)
       // A background read: a failure keeps the last one, the next tick retries.
       .catch(() => {})
@@ -159,6 +172,18 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     return run;
   }
 
+  /** A read that starts from now on: at once, or after the one that runs (one, however often it is asked). */
+  function readAgain(): void {
+    if (inFlight) again = true;
+    else void refresh();
+  }
+
+  /** A read that takes the task repositories as they are now: a running one that has not taken them yet will. */
+  function readForTasks(): void {
+    if (timer === null || (inFlight && askedTasks === null)) return;
+    readAgain();
+  }
+
   /** The open repositories changed (`before`, `now`: their paths). */
   function onOpenChanged(now: string[], before: string[]): void {
     const open = new Set(now);
@@ -169,8 +194,10 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     }
     keep(open);
     if (now.every((p) => before.includes(p))) return;
-    if (inFlight) again = true;
-    else void refresh();
+    // What was read stays; it is no longer a read of everything open.
+    lastReadAt.value = null;
+    if (!now.some((p) => readRepos.has(p))) state.value = "reading";
+    readAgain();
   }
 
   function start(): void {
@@ -179,21 +206,38 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     timer = setInterval(() => void refresh(), WORKSPACE_PR_POLL_MS);
     // By path, sorted: a new array or a reordered one is the same set. Changes
     // made in one go (a restored session) arrive as one.
-    unwatch = watch(
-      () => JSON.stringify([...openPaths()].sort()),
-      (now, before) => onOpenChanged(JSON.parse(now), JSON.parse(before)),
-    );
+    unwatch = [
+      watch(
+        () => JSON.stringify([...openPaths()].sort()),
+        (now, before) => onOpenChanged(JSON.parse(now), JSON.parse(before)),
+      ),
+      // Your PRs are listed in full only for a repository with a task. Against the
+      // last read's set, not the previous one: a listing that fails and comes back reads nothing.
+      watch(
+        () => JSON.stringify([...deps.taskRepos()].sort()),
+        (now) => {
+          if ((JSON.parse(now) as string[]).some((p) => !askedTasks?.has(p))) readForTasks();
+        },
+      ),
+      // A read that was running when the network went may never answer: one from now.
+      watch(
+        () => deps.online(),
+        (online) => {
+          if (online) readAgain();
+        },
+      ),
+    ];
   }
 
   function stop(): void {
     if (timer !== null) clearInterval(timer);
     timer = null;
-    unwatch?.();
-    unwatch = null;
+    for (const off of unwatch) off();
+    unwatch = [];
     again = false;
     generation += 1;
     inFlight = null;
   }
 
-  return { prs, repos, me: readonly(me), state: readonly(state), lastReadAt: readonly(lastReadAt), refresh, start, stop };
+  return { prs, repos, me: readonly(me), state: readonly(state), lastReadAt: readonly(lastReadAt), refresh, taskCreated: readForTasks, start, stop };
 }
