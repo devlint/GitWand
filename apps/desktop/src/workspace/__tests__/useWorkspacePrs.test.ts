@@ -700,7 +700,7 @@ describe("a GitHub, a GitLab and a remote-less repository open together", () => 
     });
     const home = () =>
       homeModel({
-        groups, summaries: {}, requests: [], prs: store.prs.value, prRead: store.state.value, prRepos: store.repos.value,
+        groups, summaries: {}, tabs: {}, requests: [], prs: store.prs.value, prRead: store.state.value, prRepos: store.repos.value,
         me: store.me.value, feed: [], stats: new Map(),
       });
     await store.refresh();

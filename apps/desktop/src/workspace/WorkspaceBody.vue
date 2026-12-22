@@ -2265,6 +2265,7 @@ const home = computed(() =>
   composeHome({
     groups: groups.value,
     summaries: summaries.value,
+    tabs: Object.fromEntries(taskPaths.value.map((p) => [p, tabsOf(p)])),
     requests: panelRequests.value,
     prs: workspacePrs.prs.value,
     prRead: isOffline.value ? "offline" : workspacePrs.state.value,

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { FeedEntry } from "../activityFeed";
 import { HOME_SINCE_MAX, homeModel, prsOfTask, taskPrCase, type HomeInput } from "../homeItems";
 import type { WorkspacePr } from "../prDiff";
-import type { SessionSummary } from "../taskSummary";
+import { summarizeSessions, type SessionSummary } from "../taskSummary";
+import type { TerminalTab } from "../../composables/useTerminalSessions";
 import type { TaskStat } from "../taskStats";
 import type { PendingRequest } from "../usePermissionRequests";
 import type { Task, TaskGroup } from "../useTasks";
@@ -49,10 +50,10 @@ function request(scope: string, receivedAt: number, requestId = `req-${receivedA
 
 const stat = (over: Partial<TaskStat> = {}): TaskStat => ({ additions: 1, deletions: 1, files: 3, truncated: false, target: null, conflicts: 0, ...over });
 
-const entry = (id: string, at: number, taskPath = X, read = false): FeedEntry => ({ id, at, kind: "blocked", repoPath: MAIN, taskPath, title: id, body: "", read });
+const entry = (id: string, at: number, taskPath = X, read = false): FeedEntry => ({ id, at, kind: "ci-failed", repoPath: MAIN, taskPath, title: id, body: "", read });
 
 function input(over: Partial<HomeInput> = {}): HomeInput {
-  return { groups: [group(baseTasks())], summaries: {}, requests: [], prs: [], prRead: "ready", prRepos: [], me: ME, feed: [], stats: new Map(), ...over };
+  return { groups: [group(baseTasks())], summaries: {}, tabs: {}, requests: [], prs: [], prRead: "ready", prRepos: [], me: ME, feed: [], stats: new Map(), ...over };
 }
 
 const paths = (m: ReturnType<typeof homeModel>) => m.forYou.map((g) => g.taskPath);
@@ -102,6 +103,37 @@ describe("homeModel: For you", () => {
   it("one agent line per task, with the summary's status", () => {
     const m = homeModel(input({ summaries: { [X]: summary("blocked", 100, { live: 2, agents: ["claude", "codex"] }) } }));
     expect(m.forYou[0].items).toMatchObject([{ kind: "agent", status: "blocked" }]);
+  });
+
+  describe("an agent that waits on a permission card", () => {
+    const tab = (id: number, status: TerminalTab["status"], statusSince = 100) =>
+      ({ id, status, statusSince, alive: true, hasUnread: false, type: "claude", agentSeen: "claude" }) as TerminalTab;
+    const ask = (tabId: number | null, at = 100) => ({ ...request(X, at), tabId });
+    const waiting = (tabs: TerminalTab[], requests: PendingRequest[]) =>
+      homeModel(input({ requests, summaries: { [X]: summarizeSessions(tabs) }, tabs: { [X]: tabs } }));
+    const lines = (m: ReturnType<typeof homeModel>) => m.forYou.flatMap((g) => g.items).map((i) => (i.kind === "agent" ? [i.tabId, i.status] : i.kind));
+
+    it("shows once, as its card, and counts once", () => {
+      const m = waiting([tab(1, "blocked")], [ask(1)]);
+      expect(lines(m)).toEqual(["permission"]);
+      expect(m.count).toBe(1);
+      expect(m.running).toEqual([]);
+      expect(m.quiet.map((q) => q.taskPath)).not.toContain(X);
+    });
+
+    it("keeps its line when it waits for something else, or its request is in no tab", () => {
+      expect(lines(waiting([tab(1, "blocked")], []))).toEqual([[1, "blocked"]]);
+      expect(lines(waiting([tab(1, "blocked")], [ask(null)]))).toEqual([[1, "blocked"], "permission"]);
+    });
+
+    it("does not hide another tab of the task that waits too", () => {
+      const both = [tab(1, "blocked", 50), tab(2, "blocked", 90)];
+      expect(lines(waiting(both, [ask(1)]))).toEqual([[2, "blocked"], "permission"]);
+      expect(lines(waiting(both, [ask(2)]))).toEqual([[1, "blocked"], "permission"]);
+      expect(lines(waiting(both, [ask(1), ask(2, 101)]))).toEqual(["permission", "permission"]);
+      expect(lines(waiting([tab(1, "blocked"), tab(2, "yourTurn")], [ask(1)]))).toEqual([[2, "yourTurn"], "permission"]);
+      expect(lines(waiting([tab(1, "blocked"), tab(2, "working")], [ask(1)]))).toEqual(["permission"]);
+    });
   });
 
   it("no agent item for idle, null or a summary without a tab", () => {
@@ -402,6 +434,17 @@ describe("homeModel: running, since, quiet", () => {
     expect(m.since[0].id).toBe("e24");
     expect(m.sinceMore).toBe(5);
     expect(m.since.some((e) => e.id === "gone" || e.id === "seen")).toBe(false);
+  });
+
+  it("since: an agent that needed an answer is not news", () => {
+    const m = homeModel(input({ feed: [
+      ...Array.from({ length: 21 }, (_, i) => entry(`e${i}`, i)),
+      { ...entry("b", 100), kind: "blocked" as const },
+      { ...entry("t", 99), kind: "your-turn" as const },
+    ] }));
+    expect(m.since[0].id).toBe("t");
+    expect(m.since.map((e) => e.id)).not.toContain("b");
+    expect(m.sinceMore).toBe(2);
   });
 
   it("quiet line facts", () => {

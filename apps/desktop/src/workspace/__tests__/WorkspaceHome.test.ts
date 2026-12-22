@@ -551,6 +551,25 @@ describe("the home's view", () => {
     expect($(".ws-sidebar__home")!.getAttribute("aria-label")).toContain(twCount(2, "home.countOne", "home.countOther"));
   });
 
+  it("an agent waiting on a permission is one item: its card, one in the badge, unread in the bell only", async () => {
+    await mountShell();
+    await select(X);
+    const tab = await openTab(X, "claude");
+    await goHome();
+    await view();
+    handleHookEvent({ sessionId: tab.sessionId, event: "PermissionRequest", message: "Bash: ls" });
+    await settle();
+    const kinds = () => [...container.querySelectorAll<HTMLElement>(".ws-home__item")].map((e) => e.dataset.kind);
+    const badge = () => $(".ws-sidebar__home-badge")?.textContent?.trim();
+    // Blocked with no card (yet): its line.
+    expect(kinds()).toEqual(["agent"]);
+    await ask(tab.sessionId);
+    expect(kinds()).toEqual(["permission"]);
+    expect(badge()).toBe("1");
+    expect($(".ws-sidebar__activity-badge")?.textContent?.trim()).toBe("1");
+    expect($('[data-section="since"]')).toBeNull();
+  });
+
   it("Resume selects the remembered task", async () => {
     localStorage.setItem(SELECTED_TASK_KEY, "t1");
     await mountShell({ home: true });

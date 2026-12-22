@@ -3,12 +3,13 @@
  * what runs, what happened since, and the rest. Pure.
  */
 import { classifyInboxPr } from "../composables/useLaunchpadInbox";
+import type { TerminalTab } from "../composables/useTerminalSessions";
 import type { FeedEntry } from "./activityFeed";
 import type { WorkspacePr } from "./prDiff";
 import type { PrRepoRead } from "./prReads";
 import { taskTitle } from "./taskLabel";
 import type { TaskStat } from "./taskStats";
-import type { SessionSummary } from "./taskSummary";
+import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import type { PendingRequest } from "./usePermissionRequests";
 import type { Task, TaskGroup } from "./useTasks";
 
@@ -17,6 +18,8 @@ export type HomePrRead = "reading" | "ready" | "offline";
 export interface HomeInput {
   groups: readonly TaskGroup[];
   summaries: Readonly<Record<string, SessionSummary>>;
+  /** Each task's terminal tabs, by path: what `summaries` was made from. */
+  tabs: Readonly<Record<string, readonly TerminalTab[]>>;
   requests: readonly PendingRequest[];
   prs: readonly WorkspacePr[];
   prRead: HomePrRead;
@@ -78,6 +81,7 @@ export interface HomeModel {
   unowned: UnownedItem[];
   notices: HomeNotice[];
   running: RunningRow[];
+  /** Unread entries, without the agents that needed an answer: those still waiting are in For you. */
   since: FeedEntry[];
   sinceMore: number;
   quiet: QuietRow[];
@@ -164,6 +168,16 @@ function groupByTask(items: TaskItem[]): HomeTaskGroup[] {
   return [...groups.values()];
 }
 
+/**
+ * What the task's agent line is about: its summary. When that tab waits on a
+ * permission whose card is shown (`carded`), the card says it: the most urgent
+ * of the task's other tabs then, so none of them is hidden.
+ */
+function agentLine(s: SessionSummary | undefined, tabs: readonly TerminalTab[], carded: ReadonlySet<number>): SessionSummary | undefined {
+  if (s?.status !== "blocked" || s.tabId === null || !carded.has(s.tabId)) return s;
+  return summarizeSessions(tabs.filter((t) => t.status !== "blocked" || !carded.has(t.id)));
+}
+
 export function homeModel(input: HomeInput): HomeModel {
   const { groups, summaries, me, stats } = input;
   const ready = input.prRead === "ready";
@@ -187,10 +201,15 @@ export function homeModel(input: HomeInput): HomeModel {
   }
 
   const items: TaskItem[] = [];
+  /** The tabs with a permission card, by task. */
+  const carded = new Map<string, Set<number>>();
   for (const request of input.requests) {
     const found = request.scope === null ? undefined : tasks.get(request.scope);
     if (!found) continue;
     items.push({ ...found.at, kind: "permission", key: `perm:${request.requestId}`, request, at: request.receivedAt });
+    if (request.tabId === null) continue;
+    const { taskPath } = found.at;
+    carded.set(taskPath, (carded.get(taskPath) ?? new Set()).add(request.tabId));
   }
 
   const running: RunningRow[] = [];
@@ -198,8 +217,10 @@ export function homeModel(input: HomeInput): HomeModel {
     const s = summaries[path];
     if (s?.status === "working") {
       running.push({ ...at, since: s.since ?? 0, agents: s.agents });
-    } else if ((s?.status === "blocked" || s?.status === "yourTurn") && s.tabId !== null) {
-      items.push({ ...at, kind: "agent", key: `agent:${path}`, status: s.status, tabId: s.tabId, at: s.since ?? 0 });
+    }
+    const line = agentLine(s, input.tabs[path] ?? [], carded.get(path) ?? new Set());
+    if ((line?.status === "blocked" || line?.status === "yourTurn") && line.tabId !== null) {
+      items.push({ ...at, kind: "agent", key: `agent:${path}`, status: line.status, tabId: line.tabId, at: line.since ?? 0 });
     }
     const count = stats.get(path)?.conflicts ?? 0;
     if (count > 0) items.push({ ...at, kind: "conflicts", key: `conflicts:${path}`, count, at: null });
@@ -248,7 +269,7 @@ export function homeModel(input: HomeInput): HomeModel {
     });
   }
 
-  const unread = input.feed.filter((e) => !e.read && tasks.has(e.taskPath)).sort((a, b) => b.at - a.at);
+  const unread = input.feed.filter((e) => !e.read && e.kind !== "blocked" && tasks.has(e.taskPath)).sort((a, b) => b.at - a.at);
 
   return {
     forYou,
