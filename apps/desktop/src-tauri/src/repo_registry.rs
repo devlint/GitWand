@@ -217,6 +217,8 @@ struct Located {
     /// Root of the checkout the folder is in (`root`, or a linked worktree).
     top: PathBuf,
     linked: bool,
+    /// The git folder shared by every worktree of the repository.
+    git_dir: PathBuf,
 }
 
 /// Main root of the repository containing `dir`, `None` when there is none or
@@ -257,6 +259,7 @@ fn locate(canonical: &Path) -> Option<Located> {
                 root: dir.to_path_buf(),
                 top: dir.to_path_buf(),
                 linked: false,
+                git_dir: dir.to_path_buf(),
             });
         }
     }
@@ -304,17 +307,16 @@ fn is_git_dir(dir: &Path) -> bool {
 /// The repository of the checkout at `top`, `None` when `top` has no `.git` or
 /// a broken one.
 fn from_dot_git(top: &Path) -> Option<Located> {
+    let gitdir = dot_git_target(top)?;
     let itself = Located {
         root: top.to_path_buf(),
         top: top.to_path_buf(),
         linked: false,
+        git_dir: gitdir.clone(),
     };
-    let dot_git = top.join(".git");
-    if dot_git.metadata().ok()?.is_dir() {
+    if top.join(".git").metadata().ok()?.is_dir() {
         return Some(itself);
     }
-    let text = read_link_file(&dot_git).ok()?;
-    let gitdir = resolve_link(top, text.strip_prefix("gitdir: ")?)?;
 
     let common = match read_link_file(&gitdir.join("commondir")) {
         Ok(text) => resolve_link(&gitdir, &text)?,
@@ -339,12 +341,145 @@ fn from_dot_git(top: &Path) -> Option<Located> {
     let root = if common.file_name() == Some(".git".as_ref()) {
         common.parent()?.to_path_buf()
     } else {
-        common
+        common.clone()
     };
     Some(Located {
         root,
         top: top.to_path_buf(),
         linked: true,
+        git_dir: common,
+    })
+}
+
+/// The git folder the `.git` of `top` is, or names.
+fn dot_git_target(top: &Path) -> Option<PathBuf> {
+    let dot_git = top.join(".git");
+    if dot_git.metadata().ok()?.is_dir() {
+        return dot_git.canonicalize().ok();
+    }
+    let text = read_link_file(&dot_git).ok()?;
+    resolve_link(top, text.strip_prefix("gitdir: ")?)
+}
+
+/// `core.worktree` in the text of a git config.
+fn core_worktree_in(text: &str) -> Option<String> {
+    let mut in_core = false;
+    let mut found = None;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_core = line.eq_ignore_ascii_case("[core]");
+        }
+        let Some((name, given)) = line.split_once('=').filter(|_| in_core) else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("worktree") {
+            continue;
+        }
+        let (mut value, mut quoted) = (String::new(), false);
+        let mut chars = given.trim().chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => quoted = !quoted,
+                '\\' => value.extend(chars.next()),
+                '#' | ';' if !quoted => {
+                    value.truncate(value.trim_end().len());
+                    break;
+                }
+                c => value.push(c),
+            }
+        }
+        found = Some(value);
+    }
+    found
+}
+
+/// The checkout the config of `git_dir` names (`core.worktree`: git writes it
+/// for a submodule). By file reads, like every link here: git does not run in
+/// a folder before it is admitted.
+fn core_worktree(git_dir: &Path) -> Option<PathBuf> {
+    ["config.worktree", "config"].iter().find_map(|name| {
+        let text = read_link_file(&git_dir.join(name)).ok()?;
+        resolve_link(git_dir, &core_worktree_in(&text)?)
+    })
+}
+
+/// Whether the linked checkout `found` is one of the repository opened at
+/// `entry`: git reports the root of a submodule, or of a git folder kept under
+/// another name, as that folder. The entry's own `.git` may name it, but anyone
+/// can write such a file: the folder must be inside the entry, or point back at
+/// it. A repository also speaks for the submodules in its git folder, unless it
+/// is home-level.
+fn owns(entry: &OpenedRepo, found: &Located) -> bool {
+    if key(&found.root).is_some_and(|root| Some(root) == entry_key(entry)) {
+        return true;
+    }
+    let Ok(top) = Path::new(&entry.path).canonicalize() else {
+        return false;
+    };
+    let Some(own) = dot_git_target(&top) else {
+        return false;
+    };
+    let is_common = own
+        .join("commondir")
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == ErrorKind::NotFound);
+    if !is_git_root(&own) || !is_common {
+        return false;
+    }
+    if !own.starts_with(&top) && core_worktree(&own).as_ref() != Some(&top) {
+        return false;
+    }
+    if found.git_dir == own {
+        return true;
+    }
+    let Ok(below) = found.git_dir.strip_prefix(&own) else {
+        return false;
+    };
+    let names: Vec<_> = below.iter().collect();
+    let is = |at: usize, name: &str| names.get(at).is_some_and(|n| *n == name);
+    !entry.broad && (is(0, "modules") || (is(0, "worktrees") && is(2, "modules")))
+}
+
+/// For the main root git reports as a git folder (a submodule's): the
+/// outermost repository that keeps it, and its checkout.
+pub fn kept_in(main_root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let git_dir = main_root.canonicalize().ok()?;
+    if !is_git_root(&git_dir) {
+        return None;
+    }
+    let checkout = core_worktree(&git_dir)?;
+    let outermost = checkout
+        .ancestors()
+        .filter(|dir| dot_git_target(dir).is_some_and(|own| git_dir.starts_with(own)))
+        .last()?
+        .to_path_buf();
+    Some((outermost, checkout))
+}
+
+fn is_dot_git(name: &std::ffi::OsStr) -> bool {
+    let mut name = name.to_string_lossy().to_lowercase();
+    if cfg!(windows) {
+        // `.git::$INDEX_ALLOCATION`, `.git.` and `.git ` are `.git` there.
+        name.truncate(name.find(':').unwrap_or(name.len()));
+        name.truncate(name.trim_end_matches(['.', ' ']).len());
+    }
+    name == ".git"
+}
+
+/// Whether `dir` is a task GitWand 3.x made from a submodule: beside its git
+/// folder, so in the superproject's (`.git/modules/<sub>.worktrees/<task>`).
+fn is_task_in_git_folder(dir: &Path) -> bool {
+    let Some(store) = dir.parent() else {
+        return false;
+    };
+    let mut names = store.iter().skip_while(|name| !is_dot_git(name));
+    if names.next().is_none() || names.next() != Some("modules".as_ref()) {
+        return false;
+    }
+    from_dot_git(dir).is_some_and(|l| {
+        let mut expected = l.git_dir.into_os_string();
+        expected.push(".worktrees");
+        l.linked && expected == store.as_os_str()
     })
 }
 
@@ -367,16 +502,10 @@ pub fn in_git_folder(path: &Path) -> bool {
 
 /// `checkout`: `path` itself when a worktree is about to be made there.
 fn in_git_folder_with<'a>(path: &'a Path, mut checkout: Option<&'a Path>) -> bool {
-    let is_dot_git = |name: &std::ffi::OsStr| {
-        let mut name = name.to_string_lossy().to_lowercase();
-        if cfg!(windows) {
-            // `.git::$INDEX_ALLOCATION`, `.git.` and `.git ` are `.git` there.
-            name.truncate(name.find(':').unwrap_or(name.len()));
-            name.truncate(name.trim_end_matches(['.', ' ']).len());
-        }
-        name == ".git"
-    };
-    if path.iter().any(is_dot_git) {
+    // Such a task is the user's: only what is git's below it is refused.
+    let task = path.ancestors().find(|dir| is_task_in_git_folder(dir));
+    let below = task.and_then(|t| path.strip_prefix(t).ok()).unwrap_or(path);
+    if below.iter().any(is_dot_git) {
         return true;
     }
     // A bare repository's worktrees are often checked out inside it: their
@@ -402,6 +531,9 @@ fn in_git_folder_with<'a>(path: &'a Path, mut checkout: Option<&'a Path>) -> boo
         }
     };
     for dir in path.ancestors() {
+        if Some(dir) == task {
+            return false;
+        }
         if is_checkout(dir) {
             checkout = checkout.or(Some(dir));
         } else if is_git_dir(dir) {
@@ -1054,7 +1186,10 @@ fn admission_in(repos: &[OpenedRepo], dir: &Path, home: Option<&Path>) -> Option
         .filter(|l| l.linked)
         .find_map(|l| {
             let root = key(&l.root)?;
-            let (_, e) = roots.iter().find(|(k, _)| *k == root)?;
+            let (_, e) = roots
+                .iter()
+                .find(|(k, _)| *k == root)
+                .or_else(|| roots.iter().find(|(_, e)| owns(e, &l)))?;
             let e = entry_at(e, &l.top);
             (!e.broad || is_nearest(&l.top)).then_some(Admission::LinkedWorktree(e))
         })
@@ -1136,9 +1271,7 @@ impl RepoDir {
         let dir = Path::new(&self.canonical).canonicalize();
         dir.ok()
             .and_then(|dir| from_dot_git(&dir))
-            .is_some_and(|l| {
-                l.linked && key(&l.root).is_some_and(|root| Some(root) == entry_key(entry))
-            })
+            .is_some_and(|l| l.linked && owns(entry, &l))
     }
 
     /// What the webview sent: only for a command that stores the path for the
@@ -1403,6 +1536,45 @@ mod tests {
             // Picking such a folder must not open the repository it names.
             assert_ne!(repo_root_of(&evil), Some(repo.path.clone()));
         }
+    }
+
+    #[test]
+    fn core_worktree_is_read_as_git_writes_it() {
+        for (config, want) in [
+            ("[core]\n\tworktree = ../../sub\n", Some("../../sub")),
+            ("[CORE]\r\n\tWorkTree=a b\r\n", Some("a b")),
+            ("[core]\nworktree = \"a;b\\\\c\" ; note\n", Some("a;b\\c")),
+            ("[core]\nworktree = a\nworktree = b # last\n", Some("b")),
+            ("[other]\nworktree = a\n[core \"x\"]\nworktree = a\n", None),
+            ("[core]\nbare = false\n", None),
+        ] {
+            assert_eq!(core_worktree_in(config).as_deref(), want, "{config:?}");
+        }
+    }
+
+    #[test]
+    fn a_separate_git_folder_needs_a_link_back() {
+        let repo = TempRepo::new();
+        let wt = repo.sandbox.join("wt");
+        repo.git(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+        let apart = repo.sandbox.join("apart.git");
+        repo.git(&[
+            "init",
+            "-q",
+            &format!("--separate-git-dir={}", apart.display()),
+        ]);
+        let r = with_repo(&repo);
+        assert_not_opened(r.admit(&wt), &wt);
+        repo.git(&["config", "core.worktree", repo.path.to_str().unwrap()]);
+        assert!(matches!(r.admit(&wt), Ok(Admission::LinkedWorktree(_))));
+
+        // Another folder naming the same git folder gets nothing from it.
+        let evil = repo.sandbox.join("evil");
+        std::fs::create_dir_all(&evil).unwrap();
+        std::fs::write(evil.join(".git"), format!("gitdir: {}\n", apart.display())).unwrap();
+        let r = registry();
+        open(&r, &evil);
+        assert_not_opened(r.admit(&wt), &wt);
     }
 
     #[test]

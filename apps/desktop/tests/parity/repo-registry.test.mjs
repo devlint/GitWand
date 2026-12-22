@@ -765,6 +765,157 @@ async function expectFails(dev, probe, calls, why) {
   }
 }
 
+describe("parity: worktrees of submodules and of separate git folders", () => {
+  /** `<name>/sup` with the submodules `libs/in` and, in it, `deep`. */
+  function withSubmodules(name) {
+    const deep = initRepo(at(`${name}/deep-src`));
+    const inner = initRepo(at(`${name}/in-src`));
+    git(inner, "submodule", "add", "-q", deep, "deep");
+    git(inner, "commit", "-q", "-m", "deep");
+    const sup = initRepo(at(`${name}/sup`));
+    git(sup, "submodule", "add", "-q", inner, "libs/in");
+    git(sup, "submodule", "update", "-q", "--init", "--recursive");
+    git(sup, "commit", "-q", "-m", "in");
+    return { sup, sub: join(sup, "libs/in"), deep: join(sup, "libs/in/deep") };
+  }
+
+  const linked = (repo, path) => {
+    git(repo, "worktree", "add", "-q", "--detach", path);
+    return path;
+  };
+
+  /** Whether both backends admit each path, compared with `expected`. */
+  async function expectStates(dev, probe, expected) {
+    const paths = Object.keys(expected);
+    const states = (rows) => Object.fromEntries(rows.map((r) => [r.path, r.state === "admitted"]));
+    expect(states((await post(dev, "/api/repo-admission-check", { paths })).body)).toEqual(expected);
+    expect(states(probe("repo_admission_check", { paths }))).toEqual(expected);
+  }
+
+  it("are opened with the repository they belong to", async () => {
+    const { sup, sub, deep } = withSubmodules("sub-adm");
+    const subWt = linked(sub, at("sub-adm/sub-wt"));
+    const deepWt = linked(deep, at("sub-adm/deep-wt"));
+    const supWt = linked(sup, at("sub-adm/sup-wt"));
+    git(supWt, "submodule", "update", "-q", "--init");
+    const taskSubWt = linked(join(supWt, "libs/in"), at("sub-adm/task-sub-wt"));
+    await withOpened([sup], (dev, probe) =>
+      expectStates(dev, probe, { [subWt]: true, [deepWt]: true, [supWt]: true, [taskSubWt]: true }));
+    // The submodule alone does not open its superproject.
+    await withOpened([sub], (dev, probe) =>
+      expectStates(dev, probe, { [subWt]: true, [deepWt]: true, [supWt]: false, [sup]: false, [taskSubWt]: false }));
+    // git moves the back pointer there for `sparse-checkout`.
+    const config = join(sup, ".git/modules/libs/in/config");
+    git(sub, "config", "--unset", "core.worktree");
+    writeFileSync(`${config}.worktree`, '[core]\n\tworktree = "../../../../libs/in" ; back\n');
+    await withOpened([sub], (dev, probe) => expectStates(dev, probe, { [subWt]: true }));
+  });
+
+  it("are opened when the git folder is inside the repository or points back at it", async () => {
+    const proj = at("sep/proj");
+    git(box, "clone", "-q", "--bare", initRepo(at("sep/src")), join(proj, ".bare"));
+    writeFileSync(join(proj, ".git"), "gitdir: ./.bare\n");
+    const out = linked(proj, at("sep/out"));
+    const within = linked(proj, join(proj, "in"));
+    const apart = initRepo(at("sep/apart"));
+    git(apart, "init", "-q", `--separate-git-dir=${at("sep/apart.git")}`);
+    const apartWt = linked(apart, at("sep/apart-wt"));
+    await withOpened([proj, apart], async (dev, probe) => {
+      await expectStates(dev, probe, { [out]: true, [within]: true, [apartWt]: false });
+      expect((await post(dev, "/api/git-worktree-repair", { cwd: within, paths: [] })).status).toBe(200);
+      expect(probe("git_worktree_repair", { cwd: within, paths: [] })).toEqual({ ok: true });
+      // git writes no back pointer there: with one, the folder is this repository's.
+      git(apart, "config", "core.worktree", apart);
+      await expectStates(dev, probe, { [apartWt]: true });
+    });
+  });
+
+  it("a forged .git file opens nobody else's", async () => {
+    const other = initRepo(at("forge/other"));
+    const otherWt = linked(other, at("forge/other-wt"));
+    const { sub } = withSubmodules("forge/sm");
+    const subWt = linked(sub, at("forge/sub-wt"));
+    const forged = forge(at("forge/a"), join(other, ".git"));
+    const forgedSub = forge(at("forge/b"), realpathSync(join(sub, "../../.git/modules/libs/in")));
+    const plain = initRepo(at("forge/c"));
+    // Its own files, in a folder that only looks like git's.
+    mkdirSync(join(plain, "modules/x"), { recursive: true });
+    await withOpened([forged, forgedSub, plain], (dev, probe) =>
+      expectStates(dev, probe, { [otherWt]: false, [subWt]: false, [other]: false }));
+  });
+
+  it("a task made from a submodule goes beside the superproject, and can be used", async () => {
+    const { sup, sub, deep } = withSubmodules("sub-new");
+    await withOpened([sup], async (dev, probe) => {
+      for (const [cwd, dir] of [[sub, `${sup}-libs-in.worktrees`], [deep, `${sup}-libs-in-deep.worktrees`]]) {
+        expect((await post(dev, "/api/worktree-resolve-base", { cwd })).body.dir).toBe(dir);
+        expect(probe("worktree_resolve_base", { cwd }).dir).toBe(dir);
+        const node = await post(dev, "/api/worktree-create", { cwd, name: "one", kind: "task" });
+        expect([node.status, node.body.path]).toEqual([200, join(dir, "one")]);
+        expect(probe("worktree_create", { cwd, name: "two", kind: "task" }).path).toBe(join(dir, "two"));
+        // The form names its path itself.
+        const form = (n) => ({ cwd, path: join(dir, n), branch: "main", newBranch: n, new_branch: n });
+        expect((await post(dev, "/api/git-worktree-add", form("three"))).status).toBe(200);
+        expect(probe("git_worktree_add", form("four")).branch).toBe("four");
+        for (const n of ["one", "two", "three", "four"]) {
+          const read = { cwd: join(dir, n), path: "src/a.txt" };
+          expect((await post(dev, "/api/read-file", read)).body.content, n).toBe("a\n");
+          expect(probe("read_file", read), n).toBe("a\n");
+        }
+      }
+    });
+  });
+
+  it("the tasks 3.x made inside the superproject's git folder keep working", async () => {
+    const { sup, sub } = withSubmodules("legacy");
+    const store = join(sup, ".git/modules/libs");
+    const task = linked(sub, join(store, "in.worktrees/x"));
+    const elsewhere = linked(sub, join(store, "elsewhere/y"));
+    const bare = join(task, "planted.git");
+    git(box, "clone", "-q", "--bare", sub, bare);
+    mkdirSync(join(store, "in.worktrees/plain"));
+    writeFileSync(join(store, "in.worktrees/plain/f"), "x");
+    for (const opened of [sup, sub]) {
+      await withOpened([opened], async (dev, probe) => {
+        const read = { cwd: task, path: "src/a.txt" };
+        expect((await post(dev, "/api/read-file", read)).body.content).toBe("a\n");
+        expect(probe("read_file", read)).toBe("a\n");
+        const list = { cwd: task, dir: "", includeIgnored: false };
+        expect((await post(dev, "/api/list-repo-dir", list)).status).toBe(200);
+        expect(probe("list_repo_dir", list).entries.map((e) => e.name)).toContain("src");
+        await expectFails(dev, probe, [
+          ["read_file", { cwd: task, path: ".git" }],
+          ["write_file", { cwd: task, path: "deep/.git/config", content: "x" }],
+          ["read_file", { cwd: task, path: "planted.git/config" }],
+          ["read_file", { cwd: elsewhere, path: "src/a.txt" }],
+          ["git_worktree_add", { cwd: sub, path: join(store, "in.worktrees/z"), branch: "main" }],
+          ["worktree_create", { cwd: sub, name: "z", kind: "manual", path: join(store, "in.worktrees/z") }],
+        ], /git folder|reserved by Git/);
+      });
+    }
+    await withOpened([sup], (dev, probe) =>
+      expectFails(dev, probe, [
+        ["read_file", { cwd: join(store, "in.worktrees/plain"), path: "f" }],
+        ["read_file", { cwd: join(store, "in"), path: "config" }],
+      ], /git folder/));
+    // They can be written to and removed.
+    const second = linked(sub, join(store, "in.worktrees/w"));
+    rmSync(bare, { recursive: true });
+    await withOpened([sup], async (dev, probe) => {
+      const write = (cwd) => ({ cwd, path: "src/a.txt", content: "b\n" });
+      expect((await post(dev, "/api/write-file", write(task))).status).toBe(200);
+      probe("write_file", write(second));
+      expect([task, second].map((d) => readFileSync(join(d, "src/a.txt"), "utf8"))).toEqual(["b\n", "b\n"]);
+      for (const dir of [task, second]) git(dir, "checkout", "-q", "--", ".");
+      const opts = { removeAnyway: true, confirmNotOwned: true };
+      const { status, body } = await post(dev, "/api/worktree-remove", { cwd: sub, path: task, opts });
+      expect([status, body.error]).toEqual([200, undefined]);
+      probe("worktree_remove", { cwd: sub, path: second, opts });
+      expect([task, second].map((d) => existsSync(d))).toEqual([false, false]);
+    });
+  });
+});
+
 describe("parity: a hostile argument on an opened repository", () => {
   it("a revision or a branch is never read as an option", async () => {
     const repo = initRepo(at("arg/repo"));

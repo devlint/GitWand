@@ -2,6 +2,8 @@
 //! the **main** worktree. Same validity rules as `parseWorktreeConfig` in
 //! `packages/core/src/config.ts`: an invalid entry is dropped.
 
+use super::hooks::display_path;
+use crate::repo_registry::kept_in;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,12 +88,27 @@ pub(crate) fn read_settings(main_root: &Path) -> WorktreeSettings {
 }
 
 /// Where new worktrees go: an absolute `dir` as is, a relative one under the
-/// main worktree, otherwise the sibling `<main>.worktrees`.
+/// main worktree, otherwise the sibling `<main>.worktrees`. A submodule's main root is in the
+/// superproject's git folder: its worktrees go beside the outermost one, in
+/// `<super>-<sub>.worktrees`.
 pub(crate) fn worktrees_dir(main_root: &Path, s: &WorktreeSettings) -> PathBuf {
     match &s.dir {
         Some(d) if Path::new(d).is_absolute() => PathBuf::from(d),
         Some(d) => main_root.join(d),
         None => {
+            if let Some((outermost, checkout)) = kept_in(main_root) {
+                let below = checkout.strip_prefix(&outermost).unwrap_or(&checkout);
+                let names: Vec<_> = outermost
+                    .file_name()
+                    .into_iter()
+                    .chain(below.iter())
+                    .map(|n| n.to_string_lossy())
+                    .collect();
+                let beside = outermost.parent().unwrap_or(&outermost);
+                return PathBuf::from(display_path(
+                    &beside.join(format!("{}.worktrees", names.join("-"))),
+                ));
+            }
             let name = main_root
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())

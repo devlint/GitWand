@@ -149,20 +149,101 @@ function linkTarget(base, text) {
   return joined(base, target);
 }
 
+/** The git folder the `.git` of `top` is, or names. Mirrors `dot_git_target`. */
+function dotGitTarget(top) {
+  const dotGit = join(top, ".git");
+  if (statSync(dotGit).isDirectory()) return canonicalize(dotGit);
+  const text = readLink(dotGit);
+  if (!text?.startsWith("gitdir: ")) throw new Error("not a git link");
+  return canonicalize(linkTarget(top, text.slice("gitdir: ".length)));
+}
+
+/** `core.worktree` in the text of a git config. Mirrors `core_worktree_in`. */
+function coreWorktreeIn(text) {
+  let inCore = false;
+  let found = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line.startsWith("[")) inCore = line.toLowerCase() === "[core]";
+    const at = line.indexOf("=");
+    if (!inCore || at < 0 || line.slice(0, at).trim().toLowerCase() !== "worktree") continue;
+    let value = "";
+    let quoted = false;
+    const chars = [...line.slice(at + 1).trim()];
+    for (let i = 0; i < chars.length; i++) {
+      if (chars[i] === '"') quoted = !quoted;
+      else if (chars[i] === "\\") value += chars[++i] ?? "";
+      else if (!quoted && "#;".includes(chars[i])) {
+        value = value.trimEnd();
+        break;
+      } else value += chars[i];
+    }
+    found = value;
+  }
+  return found;
+}
+
 /**
- * The repository of the checkout at `top` as `{ root, top, linked }`, `null`
+ * The checkout the config of `gitDir` names (`core.worktree`: git writes it
+ * for a submodule), or null. Mirrors `core_worktree`.
+ */
+function coreWorktree(gitDir) {
+  for (const name of ["config.worktree", "config"]) {
+    try {
+      const value = coreWorktreeIn(readLink(join(gitDir, name)) ?? "");
+      if (value) return canonicalize(joined(gitDir, value));
+    } catch { /* unreadable: names nothing */ }
+  }
+  return null;
+}
+
+/**
+ * Whether the linked checkout `found` is one of the repository opened at
+ * `entry`: git reports the root of a submodule, or of a git folder kept under
+ * another name, as that folder. The entry's own `.git` may name it, but anyone
+ * can write such a file: the folder must be inside the entry, or point back at
+ * it. A repository also speaks for the submodules in its git folder, unless it
+ * is home-level. Mirrors `owns`.
+ */
+function owns(entry, found) {
+  if (key(found.root) === key(entry.path)) return true;
+  const top = tryCanonicalize(entry.path);
+  let own;
+  try { own = dotGitTarget(top); } catch { return false; }
+  if (!isGitRoot(own) || present(join(own, "commondir")) !== false) return false;
+  if (!isUnder(key(own), key(top)) && coreWorktree(own) !== top) return false;
+  if (found.gitDir === own) return true;
+  if (entry.broad || !isUnder(found.gitDir, own)) return false;
+  const [first, , third] = relative(own, found.gitDir).split(sep);
+  return first === "modules" || (first === "worktrees" && third === "modules");
+}
+
+/**
+ * For the main root git reports as a git folder (a submodule's): its checkout,
+ * and the outermost repository that keeps it. Mirrors `kept_in`.
+ */
+export function keptIn(mainRoot) {
+  const gitDir = tryCanonicalize(mainRoot);
+  if (gitDir === null || !isGitRoot(gitDir)) return null;
+  const checkout = coreWorktree(gitDir);
+  if (checkout === null) return null;
+  const keepers = [...ancestors(checkout)].filter((dir) => {
+    try { return isUnder(gitDir, dotGitTarget(dir)); } catch { return false; }
+  });
+  return keepers.length ? { outermost: keepers.at(-1), checkout } : null;
+}
+
+/**
+ * The repository of the checkout at `top` as `{ root, top, linked, gitDir }`, `null`
  * when it has no `.git` or a broken one. A linked worktree wrote its own link,
  * so that proves nothing: the repository must hold its admin folder, and that
  * folder must point back at `top`.
  */
 function fromDotGit(top) {
   try {
-    const itself = { root: top, top, linked: false };
-    const dotGit = join(top, ".git");
-    if (statSync(dotGit).isDirectory()) return itself;
-    const text = readLink(dotGit);
-    if (!text?.startsWith("gitdir: ")) return null;
-    const gitdir = canonicalize(linkTarget(top, text.slice("gitdir: ".length)));
+    const gitdir = dotGitTarget(top);
+    const itself = { root: top, top, linked: false, gitDir: gitdir };
+    if (statSync(join(top, ".git")).isDirectory()) return itself;
 
     const commonText = readLink(join(gitdir, "commondir"));
     // A submodule, or a git folder kept elsewhere: its own repository.
@@ -174,7 +255,7 @@ function fromDotGit(top) {
     if (backText === null) return null;
     const back = linkTarget(gitdir, backText);
     if (basename(back) !== ".git" || canonicalize(dirname(back)) !== top) return null;
-    return { root: basename(common) === ".git" ? dirname(common) : common, top, linked: true };
+    return { root: basename(common) === ".git" ? dirname(common) : common, top, linked: true, gitDir: common };
   } catch {
     return null;
   }
@@ -187,7 +268,7 @@ function locate(dir) {
     if (dotGit === null) return null;
     if (dotGit) return fromDotGit(d);
     // A `.git` folder belongs to the folder above it.
-    if (basename(d) !== ".git" && isGitRoot(d)) return { root: d, top: d, linked: false };
+    if (basename(d) !== ".git" && isGitRoot(d)) return { root: d, top: d, linked: false, gitDir: d };
   }
   return null;
 }
@@ -219,7 +300,19 @@ export function inGitFolder(path, checkout = null) {
     // `.git::$INDEX_ALLOCATION`, `.git.` and `.git ` are `.git` on Windows.
     return (WINDOWS ? n.split(":")[0].replace(/[. ]+$/, "") : n) === ".git";
   };
-  if (path.split(sep).some(isDotGit)) return true;
+  // GitWand 3.x made a submodule's tasks beside its git folder, so in the
+  // superproject's (`.git/modules/<sub>.worktrees/<task>`): such a checkout is
+  // the user's, and only what is git's below it is refused.
+  const task = [...ancestors(path)].find((dir) => {
+    const store = dirname(dir);
+    if (!store.endsWith(".worktrees") || !store.split(sep).some(isDotGit)) return false;
+    const found = fromDotGit(dir);
+    if (!found?.linked || `${found.gitDir}.worktrees` !== store) return false;
+    const names = store.split(sep);
+    return names[names.findIndex(isDotGit) + 1] === "modules";
+  });
+  const below = task === undefined ? path : relative(task, path);
+  if (below.split(sep).some(isDotGit)) return true;
   // A bare repository's worktrees are often checked out inside it: their files
   // are not git's, unless the checkout sits where git keeps its own.
   const gitOwn = ["worktrees", "modules", "hooks", "objects", "refs", "info", "logs"];
@@ -228,6 +321,7 @@ export function inGitFolder(path, checkout = null) {
     return isDir(dotGit) ? isGitDir(dotGit) : fromDotGit(dir) !== null;
   };
   for (const dir of ancestors(path)) {
+    if (dir === task) return false;
     if (isCheckout(dir)) checkout ??= dir;
     else if (isGitDir(dir)) {
       const place = checkout === null ? null : relative(dir, checkout).split(sep)[0];
@@ -363,7 +457,7 @@ export function newFolder(dest, { worktree, home = homedir() }) {
 export function isCheckoutOfEntry(dir) {
   if (dir.how !== "inside") return true;
   const found = locate(dir.path);
-  return Boolean(found?.linked && found.top === dir.path && key(found.root) === key(dir.entry.path));
+  return Boolean(found?.linked && found.top === dir.path && owns(dir.entry, found));
 }
 
 /** Mirrors `disguises`: a path that would fake, reorder or blank a line of a list. */
@@ -431,7 +525,7 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     for (const d of ancestors(dir)) {
       const found = fromDotGit(d);
       if (!found?.linked) continue;
-      const main = roots.find((e) => key(e.path) === key(found.root));
+      const main = roots.find((e) => key(e.path) === key(found.root)) ?? roots.find((e) => owns(e, found));
       const entry = main && entryAt(main, found.top);
       if (entry && (!entry.broad || nearest?.top === found.top)) {
         return { how: "linked-worktree", entry };

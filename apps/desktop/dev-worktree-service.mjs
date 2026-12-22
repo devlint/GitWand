@@ -18,8 +18,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, sep } from "node:path";
-import { newFolder } from "./devRepoRegistry.mjs";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { keptIn, newFolder } from "./devRepoRegistry.mjs";
 import { devAssertTrusted, devHooksFromRcText, mainWorktreeRoot, readRcText } from "./dev-worktree-trust.mjs";
 import {
   devLiftIfStale,
@@ -95,9 +95,16 @@ export function devReadSettings(mainRoot) {
   return { dir: nonBlank(wt?.dir), include };
 }
 
+/** Mirror of `settings::worktrees_dir`. */
 export function devWorktreesDir(mainRoot, settings) {
   if (settings.dir && isAbsolute(settings.dir)) return settings.dir;
   if (settings.dir) return join(mainRoot, settings.dir);
+  // A submodule's main root is in the superproject's git folder.
+  const kept = keptIn(mainRoot);
+  if (kept) {
+    const name = [basename(kept.outermost), ...relative(kept.outermost, kept.checkout).split(sep).filter(Boolean)].join("-");
+    return join(dirname(kept.outermost), `${name}.worktrees`);
+  }
   return join(dirname(mainRoot), `${basename(mainRoot)}.worktrees`);
 }
 

@@ -931,7 +931,7 @@ pub fn command_parity(
         ))
         .and_then(parity_json),
         "git_worktree_remove" => tauri::async_runtime::block_on(
-            commands::ops::git_worktree_remove(dir("cwd")?, s("path")?, None),
+            commands::ops::git_worktree_remove(dir("cwd")?, s("path")?, args["force"].as_bool()),
         )
         .map(parity_ok_marker),
         "git_worktree_prune" => {
