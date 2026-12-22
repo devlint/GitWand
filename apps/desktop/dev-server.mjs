@@ -112,7 +112,21 @@ function currentBranch(git) {
 }
 
 /**
- * The status rows of `workspace_status_all`, after `git <first>` in each
+ * Whether the checked-out branch has no upstream in the configuration, a
+ * detached HEAD included. Mirrors `has_no_upstream` in `commands/workspace.rs`.
+ */
+function hasNoUpstream(git) {
+  try {
+    git("config", "--get", `branch.${git("symbolic-ref", "-q", "--short", "HEAD")}.merge`);
+    return false;
+  } catch (e) {
+    // Git's "no such value", as opposed to a failure.
+    return e.status === 1;
+  }
+}
+
+/**
+ * The status rows of `workspace_status_all`, after `git <first(git)>` in each
  * repository when given. One that is not opened says so in its row; nothing
  * runs in it. A failure of `first` is said too, beside what could be read.
  */
@@ -128,7 +142,7 @@ async function workspaceStatuses(req, res, first = null) {
         row.error ??= gitSaid(e);
       }
     };
-    if (first) for (const row of rows) inOpened(row, (git) => git(...first));
+    if (first) for (const row of rows) inOpened(row, (git) => git(...first(git)));
     for (const row of rows) {
       inOpened(row, (git) => {
         row.branch = currentBranch(git);
@@ -11790,12 +11804,12 @@ async function handleRequest(req, res) {
 
     // POST /api/workspace-fetch-all  { repos }
     if (url.pathname === "/api/workspace-fetch-all" && req.method === "POST") {
-      return workspaceStatuses(req, res, ["fetch", "--all", "--prune"]);
+      return workspaceStatuses(req, res, () => ["fetch", "--all", "--prune"]);
     }
 
     // POST /api/workspace-pull-all  { repos }
     if (url.pathname === "/api/workspace-pull-all" && req.method === "POST") {
-      return workspaceStatuses(req, res, ["pull", "--ff-only"]);
+      return workspaceStatuses(req, res, (git) => (hasNoUpstream(git) ? ["fetch"] : ["pull", "--ff-only"]));
     }
 
     // POST /api/workspace-wip-all  { repos: [{ path, name }] }

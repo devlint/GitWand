@@ -1322,7 +1322,7 @@ const offWatcher = repoWatcher.on(["refs", "head"], () => {
   taskStats.onRefs();
   restoreCount.onRefs();
   const task = selected.value;
-  if (task) void tasks.refresh(task.repoPath);
+  if (task) void tasks.refreshAnswering(task.repoPath);
   refreshPane({ kind: "watcher" });
 });
 
@@ -1362,7 +1362,7 @@ watch(repoWatcher.restarting, (now, before) => {
 sessions.setMutationHandler((scope) => {
   taskStats.onOutput(scope);
   for (const g of groups.value) {
-    if (g.tasks.some((t) => t.path === scope)) void tasks.refresh(g.repoPath);
+    if (g.tasks.some((t) => t.path === scope)) void tasks.refreshAnswering(g.repoPath);
   }
   // The pane's task too: an agent's commit in a linked worktree moves no ref
   // the watcher sees. Output comes in bursts: one reload once it pauses.

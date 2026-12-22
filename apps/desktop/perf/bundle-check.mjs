@@ -405,7 +405,9 @@ const BUDGETS = {
   // Folders that do not answer: 5,826 KB (2026-12-22), the 2 KB of main above,
   // the lazy Open / Try again button, 5 strings in the 5 languages; measured,
   // same authorisation.
-  total_max_kb: 5_826,
+  // Last points of the repository states: 5,827 KB (2026-12-22), under 1 KB of
+  // code in the chunks that were there; measured, same authorisation.
+  total_max_kb: 5_827,
 };
 
 if (!safeStatDir(DIST)) {

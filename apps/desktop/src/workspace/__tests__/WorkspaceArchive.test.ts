@@ -52,6 +52,16 @@ vi.mock("../../utils/backend-tasks", () => ({
   taskDismissPr: vi.fn(async () => {}),
   worktreeAgentLock: vi.fn(async () => "unchanged"),
 }));
+/** The home's chunk, held until `land`: only the first import waits. */
+const homeChunk = vi.hoisted(() => {
+  let land!: () => void;
+  const landed = new Promise<void>((r) => (land = r));
+  return { land, landed };
+});
+vi.mock("../HomeView.vue", async (importOriginal) => {
+  await homeChunk.landed;
+  return importOriginal();
+});
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
 import WorkspaceShell from "../WorkspaceShell.vue";
@@ -221,8 +231,6 @@ async function mountShell() {
   app = createGitWandApp(WorkspaceShell);
   app.mount(container);
   await vi.waitFor(() => expect(container.querySelector(".ws-body")).not.toBeNull(), { timeout: 5000 });
-  // The home is a lazy chunk and takes the focus as it lands: a rename open by then would close.
-  await vi.waitFor(() => expect(document.activeElement?.className).toContain("ws-home__title"), { timeout: 5000 });
   await settle();
 }
 
@@ -239,6 +247,24 @@ async function menuAction(path: string, action: "rename" | "archive") {
 }
 
 describe("WorkspaceShell — archive and restore", () => {
+  // First: the chunk loads once for the file.
+  it("the home landing during a rename leaves the field open, its half-typed name unsaved", async () => {
+    await mountShell();
+    await menuAction(X, "rename");
+    const input = container.querySelector<HTMLInputElement>(".ws-row__rename")!;
+    input.value = "Fix the ex";
+    input.dispatchEvent(new Event("input"));
+    expect(document.activeElement).toBe(input);
+    expect(container.querySelector(".ws-home")).toBeNull();
+    homeChunk.land();
+    await vi.waitFor(() => expect(container.querySelector(".ws-home")).not.toBeNull(), { timeout: 5000 });
+    await settle();
+    expect(taskRename).not.toHaveBeenCalled();
+    expect(container.querySelector(".ws-row__rename")).toBe(input);
+    expect(input.value).toBe("Fix the ex");
+    expect(document.activeElement).toBe(input);
+  });
+
   it("shows the task's name; renaming it goes to the registry", async () => {
     await mountShell();
     expect(row(X)!.querySelector(".ws-row__label")!.textContent).toBe("Fix");

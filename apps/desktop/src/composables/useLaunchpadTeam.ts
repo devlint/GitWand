@@ -1,5 +1,6 @@
 import { ref } from "vue";
 import {
+  gitRemoteInfo,
   workspacePrsAll,
   workspaceWipAll,
   ghCurrentUser,
@@ -32,6 +33,22 @@ export interface TeamMemberActivity {
 // tests replace ghCurrentUser with a spy, bypassing the backend's cache. Without this
 // guard, each refresh() call would invoke the spy again and break the single-call test.
 let _currentUser: string | null = null;
+
+/**
+ * Whether the pull requests of `repoPath` are this tab's, which covers GitHub
+ * only: not those of a known other forge, nor of a repository without a remote.
+ * Asked once they could not be read. In doubt (a host nobody knows, as an SSH
+ * alias of GitHub is) they are, and the failure is said.
+ */
+async function isCovered(repoPath: string): Promise<boolean> {
+  try {
+    const { provider, url } = await gitRemoteInfo(repoPath);
+    // Without a remote, the dev-server's answer has no address.
+    return url !== "" && (provider === "github" || provider === "unknown");
+  } catch (e) {
+    return !/no remote found/i.test(String(e));
+  }
+}
 
 /** Reset identity cache. Call in tests between each test case. */
 export function _resetTeamForTesting(): void {
@@ -68,11 +85,16 @@ export function useLaunchpadTeam() {
 
       // 3. Collect my changed files from WIP
       const wipData = await workspaceWipAll(repos);
+      const wipErrors = new Map(wipData.map((w) => [w.path, w.error]));
+      const unreadPrs = await Promise.all(
+        allRepoPrs.map(async ({ repoPath: path, repoName: name, error: why }) => {
+          // A folder that cannot be read says so below: nothing is asked in it.
+          const listed = why && (wipErrors.get(path) || (await isCovered(path)));
+          return listed ? [{ path, name, error: why }] : [];
+        }),
+      );
       const failed = new Map<string, UnreadRepo>();
-      for (const { path, name, error: why } of [
-        ...allRepoPrs.map((r) => ({ path: r.repoPath, name: r.repoName, error: r.error })),
-        ...wipData,
-      ]) {
+      for (const { path, name, error: why } of [...unreadPrs.flat(), ...wipData]) {
         if (why && !failed.has(path)) failed.set(path, { path, name, error: why });
       }
       unread.value = [...failed.values()];

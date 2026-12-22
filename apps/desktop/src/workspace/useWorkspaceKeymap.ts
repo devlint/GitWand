@@ -1,6 +1,7 @@
 import { onBeforeUnmount, onMounted } from "vue";
 import { IS_MAC } from "../utils/platform";
 import { isTauri } from "../utils/backend";
+import { isField } from "../utils/focusVisible";
 import { resolveTerminalShortcut, useTerminalSessions, type TerminalShortcut } from "../composables/useTerminalSessions";
 import { leaveWarning, tw } from "../utils/workspaceStrings";
 import type { ConfirmOptions } from "./useConfirmDialog";
@@ -179,9 +180,7 @@ export function createCloseTab(
  */
 export function foreignTextFieldFocused(rootSelector: string, scope?: string): boolean {
   const el = document.activeElement as HTMLElement | null;
-  if (!el) return false;
-  const field = el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable === true;
-  if (!field) return false;
+  if (!el || !isField(el)) return false;
   const root = el.closest<HTMLElement>(rootSelector);
   // With a scope, another root of the same class (a hidden task's Files mode) is foreign too.
   // Compared through the dataset, never built into a selector from a path.

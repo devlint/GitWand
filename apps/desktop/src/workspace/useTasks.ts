@@ -197,6 +197,8 @@ export function createTasks(deps: {
    */
   refresh(repoPath: string): Promise<void>;
   refreshAll(): Promise<void>;
+  /** `refresh` for what nobody asked for (output, a moved ref): not a folder that did not answer. */
+  refreshAnswering(repoPath: string): Promise<void>;
   /** Each calls the registry, then lists the repository again. No-ops for a task without an id. */
   rename(task: Task, name: string | null): Promise<void>;
   archiveHidden(task: Task): Promise<void>;
@@ -524,8 +526,11 @@ export function createTasks(deps: {
    * A folder that did not answer waits for "Try again" (`useBlockedRecheck`).
    */
   async function refreshAll(): Promise<void> {
-    const silent = new Set(groups.value.filter((g) => g.blocked === "no-answer").map((g) => g.repoPath));
-    await Promise.all(repos.value.filter((r) => !silent.has(r.path)).map((r) => refresh(r.path)));
+    await Promise.all(repos.value.map((r) => refreshAnswering(r.path)));
+  }
+
+  async function refreshAnswering(repoPath: string): Promise<void> {
+    if (groups.value.find((g) => g.repoPath === repoPath)?.blocked !== "no-answer") await refresh(repoPath);
   }
 
   /** Calls a registry command for a task, then lists its repository again. */
@@ -624,6 +629,7 @@ export function createTasks(deps: {
     select,
     refresh,
     refreshAll,
+    refreshAnswering,
     rename,
     archiveHidden,
     restore,

@@ -73,9 +73,10 @@ fn rows<T: Send>(
         .collect()
 }
 
-/// The status of `repos` after `git <args>` in each opened one. What git said
-/// of a failure is on that repository's row, beside what could still be read.
-fn status_after(repos: Vec<WorkspaceRepo>, args: &[&str]) -> Vec<WorkspaceRepoStatus> {
+/// The status of `repos` after `git <args of its folder>` in each opened one.
+/// What git said of a failure is on that repository's row, beside what could
+/// still be read.
+fn status_after(repos: Vec<WorkspaceRepo>, args: ArgsFor) -> Vec<WorkspaceRepoStatus> {
     let failures = git_in_opened(&repos, args);
     let mut rows = statuses(repos);
     for (row, failure) in rows.iter_mut().zip(failures) {
@@ -84,8 +85,11 @@ fn status_after(repos: Vec<WorkspaceRepo>, args: &[&str]) -> Vec<WorkspaceRepoSt
     rows
 }
 
-/// Runs `git <args>` in each opened repository: why it failed, in order.
-fn git_in_opened(repos: &[WorkspaceRepo], args: &[&str]) -> Vec<Option<String>> {
+/// The arguments of the git command to run in a folder.
+type ArgsFor = fn(&str) -> &'static [&'static str];
+
+/// Runs git in each opened repository: why it failed, in order.
+fn git_in_opened(repos: &[WorkspaceRepo], args: ArgsFor) -> Vec<Option<String>> {
     let run = |repo: &WorkspaceRepo| {
         // Its row says it is refused.
         let dir = RepoDir::parse(&repo.path).ok()?;
@@ -94,6 +98,7 @@ fn git_in_opened(repos: &[WorkspaceRepo], args: &[&str]) -> Vec<Option<String>> 
         // of the same repo. Distinct repos map to distinct locks, so the rayon
         // parallelism is kept.
         let _repo = repo_lock::write(dir.as_str());
+        let args = args(dir.as_str());
         match git_cmd().args(args).current_dir(dir.as_str()).output() {
             Ok(out) if out.status.success() => None,
             Ok(out) => {
@@ -108,6 +113,25 @@ fn git_in_opened(repos: &[WorkspaceRepo], args: &[&str]) -> Vec<Option<String>> 
         }
     };
     repos.par_iter().map(run).collect()
+}
+
+/// Whether the checked-out branch has no upstream in the configuration, a
+/// detached HEAD included: a normal state, with nothing to pull. An upstream
+/// that is gone is one all the same, and so is anything git cannot tell: the
+/// pull then says why.
+fn has_no_upstream(cwd: &str) -> bool {
+    // Git's "no such value", as opposed to a failure.
+    const NONE: Option<i32> = Some(1);
+    let ask = |args: &[&str]| git_cmd().args(args).current_dir(cwd).output().ok();
+    let Some(head) = ask(&["symbolic-ref", "-q", "--short", "HEAD"]) else {
+        return false;
+    };
+    if !head.status.success() {
+        return head.status.code() == NONE;
+    }
+    let branch = String::from_utf8_lossy(&head.stdout);
+    let key = format!("branch.{}.merge", branch.trim_end());
+    ask(&["config", "--get", &key]).is_some_and(|out| out.status.code() == NONE)
 }
 
 fn libgit2_said(e: git2::Error) -> String {
@@ -174,16 +198,24 @@ fn statuses(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceRepoStatus> {
 /// N repos, total wall-clock is ~max(per-repo) instead of sum(per-repo).
 #[tauri::command]
 pub(crate) async fn workspace_fetch_all(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceRepoStatus> {
-    status_after(repos, &["fetch", "--all", "--prune"])
+    status_after(repos, |_| &["fetch", "--all", "--prune"])
 }
 
 /// Run `git pull --ff-only` on all repos (errors captured per-repo).
 ///
 /// Parallelized via rayon (P3.2). Each repo's pull is independent — different
 /// remotes, different working dirs — so concurrent execution is safe.
+/// Without an upstream only the fetch of that pull is made: `git pull` would
+/// end as a failure, and a remote that cannot be reached is still said.
 #[tauri::command]
 pub(crate) async fn workspace_pull_all(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceRepoStatus> {
-    status_after(repos, &["pull", "--ff-only"])
+    status_after(repos, |cwd| {
+        if has_no_upstream(cwd) {
+            &["fetch"]
+        } else {
+            &["pull", "--ff-only"]
+        }
+    })
 }
 
 /// Get detailed WIP status for all repos in a workspace.

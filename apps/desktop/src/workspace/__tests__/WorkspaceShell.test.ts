@@ -1135,6 +1135,29 @@ describe("WorkspaceShell — review follow-ups", () => {
       await vi.waitFor(() => expect(document.activeElement).toBe(group("/r2").querySelector(".ws-group__toggle")));
     });
 
+    it("its running session does not ask it again: neither what the terminal prints nor a moved ref", async () => {
+      await mountShell();
+      await launchShell();
+      const { sessionId } = useTerminalSessions().tabsFor("/r1")[0];
+      await vi.waitFor(() => expect(h.watch).not.toBeNull());
+      const asked = () => vi.mocked(repoAdmissionCheck).mock.calls.flat(2);
+      const printed = async () => {
+        vi.mocked(repoAdmissionCheck).mockClear();
+        h.outputs.get(sessionId)!("work\r\n");
+        h.watch!({ kinds: ["refs"], paths: [".git/refs/heads/x"], truncated: false });
+        // The output's burst is over after 800 ms.
+        await new Promise((r) => setTimeout(r, 900));
+        await settle();
+      };
+      await printed();
+      expect(asked()).toContain("/r1");
+      refused.set("/r1", "away");
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(notice("/r1")?.textContent).toContain(t("repoAccess.noAnswer")));
+      await printed();
+      expect(asked()).not.toContain("/r1");
+    });
+
     it("says it in a live region that was there before", async () => {
       await mountShell();
       const region = container.querySelector<HTMLElement>("[data-blocked-status]")!;

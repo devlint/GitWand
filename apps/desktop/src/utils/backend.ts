@@ -205,13 +205,14 @@ export async function repoAdmitListed(
   return devRegistryPost<ListedAnswer>("/api/repo-admit-listed", request);
 }
 
-/** Long enough for a sleeping disk to wake; a dead network one never answers. */
-const ADMISSION_CHECK_MS = 10_000;
-
-/** Whether the backend may work in each of `paths`. Asks and changes nothing. */
+/**
+ * Whether the backend may work in each of `paths`. Asks and changes nothing.
+ * Without a limit of its own, as a dead disk never answers: `useRepoAdmission`
+ * gives up in time, and hears of a disk that comes back.
+ */
 export async function repoAdmissionCheck(paths: string[]): Promise<AdmissionReport[]> {
   if (isTauri()) {
-    return tauriInvoke<AdmissionReport[]>("repo_admission_check", { paths }, ADMISSION_CHECK_MS);
+    return tauriInvoke<AdmissionReport[]>("repo_admission_check", { paths }, IPC_TIMEOUT.NONE);
   }
   const ask = () => devRegistryPost<AdmissionReport[]>("/api/repo-admission-check", { paths });
   const reports = await ask();

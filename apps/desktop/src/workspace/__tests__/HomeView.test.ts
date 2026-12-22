@@ -455,6 +455,28 @@ describe("HomeView: the heading's focus", () => {
     expect(document.activeElement).toBe(heading);
   });
 
+  it.each([
+    ["a rename", '<input class="ws-row__rename">', true],
+    ["a text being written", "<textarea></textarea>", true],
+    ["a dialog's button", '<div role="dialog" aria-modal="true"><button></button></div>', true],
+    ["a button", "<button></button>", false],
+    ["a field of a view that is hidden", '<div style="display: none"><textarea></textarea></div>', false],
+  ])("the home lands while the focus is on %s", async (_what, html, kept) => {
+    const other = document.createElement("div");
+    other.innerHTML = html;
+    document.body.append(other);
+    const el = other.querySelector<HTMLElement>("input, textarea, button")!;
+    el.focus();
+    expect(document.activeElement).toBe(el);
+    const v = render(model(), { focusHeading: true });
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(kept ? el : v.$(".ws-home__title"));
+    // Settled either way: the heading does not take it later.
+    expect(v.events).toEqual([["focused"]]);
+    other.remove();
+  });
+
   it("not asked: the focus is left alone", async () => {
     render(model());
     await nextTick();

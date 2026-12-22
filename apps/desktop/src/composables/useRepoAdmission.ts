@@ -23,6 +23,8 @@ export type BlockedState = Exclude<AdmissionState, "admitted" | "unknown">;
 const MAX_LISTED = 25;
 /** Between two tries while a question is already on screen. */
 const RETRY_MS = 500;
+/** Long enough for a sleeping disk to wake; a dead network one never answers. */
+const CHECK_MS = 10_000;
 /** A picker that closes gives the window its focus back: not a return to it. */
 const PICK_ECHO_MS = 1_000;
 
@@ -70,8 +72,10 @@ function isLooking(path: string): boolean {
 /**
  * Checks one folder: a disk that does not answer holds up its own check, not
  * those of the others. Ends with the answer of the latest check of `path`.
+ * A call given up on that ends later (a network share after a sleep) says the
+ * disk is back: the folder still without an answer is checked again, once.
  */
-function check(path: string): Promise<Report> {
+function check(path: string, again = true): Promise<Report> {
   const id = ++checks;
   let look = looks.get(path);
   if (!look) {
@@ -81,11 +85,25 @@ function check(path: string): Promise<Report> {
   }
   const mine = look;
   mine.id = id;
-  const ask = async () => {
-    const [report] = await repoAdmissionCheck([path]);
-    if (!report) throw new Error("no answer");
-    return report;
+  const back = () => {
+    if (!again || looks.has(path) || stateOf(path) !== "no-answer") return;
+    again = false;
+    void check(path, false);
   };
+  const ask = () =>
+    new Promise<AdmissionReport>((resolve, reject) => {
+      let late = false;
+      const timer = setTimeout(() => {
+        late = true;
+        reject(new Error("no answer"));
+      }, CHECK_MS);
+      repoAdmissionCheck([path])
+        .then(([report]) => (report ? resolve(report) : reject(new Error("no answer"))), reject)
+        .finally(() => {
+          clearTimeout(timer);
+          if (late) back();
+        });
+    });
   void ask()
     // Once more, unless a newer check answers in its place.
     .catch(() => (mine.id === id ? ask() : null))
@@ -103,7 +121,7 @@ function check(path: string): Promise<Report> {
 }
 
 async function refresh(paths: string[]): Promise<void> {
-  await Promise.all(paths.map(check));
+  await Promise.all(paths.map((p) => check(p)));
 }
 
 /**

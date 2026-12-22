@@ -22,6 +22,7 @@ export const quietOpen = ref(false);
  */
 import { computed, nextTick, onBeforeUpdate, onUpdated, reactive, watch } from "vue";
 import { useI18n } from "../composables/useI18n";
+import { isDisplayed, isField } from "../utils/focusVisible";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import PermissionCard from "./PermissionCard.vue";
 import { activityTone, type ActivityTone } from "./activityChrome";
@@ -176,6 +177,16 @@ onUpdated(() => {
   held = null;
   (item?.isConnected ? item : heading.value)?.focus({ preventScroll: true });
 });
+/**
+ * What the user is busy with outside the home: a dialog, or a field on screen
+ * (a rename, whose text is saved when the focus goes). Not a task's field: its
+ * view is hidden by the home.
+ */
+function busyElsewhere(): boolean {
+  const el = document.activeElement;
+  if (!el || root.value?.contains(el)) return false;
+  return !!el.closest(MODAL_OPEN) || (isField(el) && isDisplayed(el));
+}
 /** Goes up when the page is scrolled back to the top: the cards move. */
 const toTop = ref(0);
 watch(
@@ -185,6 +196,8 @@ watch(
     await nextTick();
     // Withdrawn meanwhile (a dialog opened, the home left).
     if (!props.focusHeading || !heading.value) return;
+    // The home's chunk lands late: the focus may be in use by then.
+    if (busyElsewhere()) return void emit("focused");
     if (root.value && root.value.scrollTop !== 0) {
       root.value.scrollTop = 0;
       toTop.value++;

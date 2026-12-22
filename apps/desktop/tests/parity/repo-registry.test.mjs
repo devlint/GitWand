@@ -180,17 +180,30 @@ describe("parity: registry of opened repositories", () => {
     git(box, "init", "-q", "-b", "main", empty);
     git(offline, "remote", "set-url", "origin", at("said/nowhere"));
     rmSync(join(broken, ".git/HEAD"));
-    const all = [ok, offline, broken, empty];
+    // No upstream (a branch of one's own, a detached HEAD): nothing to pull, nothing wrong.
+    const [own, detached, ownOffline, gone] = ["own", "detached", "own-offline", "gone"].map((name) => {
+      git(box, "clone", "-q", src, at("said", name));
+      git(at("said", name), "config", "pull.rebase", "false");
+      return at("said", name);
+    });
+    for (const dir of [own, ownOffline, gone]) git(dir, "checkout", "-q", "--no-track", "-b", "own");
+    git(detached, "checkout", "-q", "--detach");
+    git(ownOffline, "remote", "set-url", "origin", at("said/nowhere"));
+    // An upstream that is no longer there is a failure.
+    git(gone, "config", "branch.own.remote", "origin");
+    git(gone, "config", "branch.own.merge", "refs/heads/deleted-there");
+    const all = [ok, offline, broken, empty, own, detached, ownOffline, gone];
     const repos = all.map((path) => ({ path, name: "r" }));
     const noError = [null, "main"];
-    const reads = [noError, noError, [/repository/, ""], [null, ""]];
+    const others = [[null, "own"], [null, "HEAD"], [null, "own"], [null, "own"]];
+    const reads = [noError, noError, [/repository/, ""], [null, ""], ...others];
     const unreachable = [/nowhere/, "main"];
     await withOpened(all, async (dev, probe) => {
       for (const [command, want] of [
         ["workspace_status_all", reads],
         ["workspace_wip_all", reads],
-        ["workspace_fetch_all", [noError, unreachable, reads[2], reads[3]]],
-        ["workspace_pull_all", [noError, unreachable, reads[2], [/./, ""]]],
+        ["workspace_fetch_all", [noError, unreachable, reads[2], reads[3], others[0], others[1], [/nowhere/, "own"], others[3]]],
+        ["workspace_pull_all", [noError, unreachable, reads[2], reads[3], others[0], others[1], [/nowhere/, "own"], [/deleted-there/, "own"]]],
       ]) {
         const node = (await post(dev, `/api/${command.replaceAll("_", "-")}`, { repos })).body;
         for (const [side, rows] of [["node", node], ["rust", probe(command, { repos })]]) {

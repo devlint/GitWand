@@ -1,4 +1,4 @@
-import { getCurrentScope, nextTick, onScopeDispose, shallowRef } from "vue";
+import { getCurrentScope, nextTick, onScopeDispose, shallowRef, watch } from "vue";
 import { t } from "../composables/useI18n";
 
 /** The options `askConfirm` takes in both interfaces: what `HooksPanel` injects. */
@@ -20,7 +20,7 @@ export interface PendingConfirm {
 
 interface Question {
   options: ConfirmOptions;
-  /** Whether it still has an object, once its turn comes. */
+  /** Whether it still has an object, when its turn comes and while it is shown (reactive). */
   still: () => boolean;
   resolve: (ok: boolean) => void;
 }
@@ -36,7 +36,9 @@ export function useConfirmDialog() {
   const waiting: Question[] = [];
   let resolvePending: ((ok: boolean) => void) | null = null;
 
-  function show({ options, resolve }: Question): void {
+  let unwatch = () => {};
+
+  function show({ options, still, resolve }: Question): void {
     resolvePending = resolve;
     pending.value = {
       title: options.title,
@@ -45,10 +47,12 @@ export function useConfirmDialog() {
       cancelLabel: options.cancelLabel || t("common.cancel"),
       danger: options.danger ?? false,
     };
+    unwatch = watch(still, (has) => has || settle(false));
   }
 
   function answer(ok: boolean): void {
     const resolve = resolvePending;
+    unwatch();
     resolvePending = null;
     pending.value = null;
     resolve?.(ok);

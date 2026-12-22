@@ -221,6 +221,82 @@ describe("refresh and stateOf", () => {
     expect(a.blockOf("/b")).toBe("no-answer");
   });
 
+  describe("a disk slower than the time a check has", () => {
+    /** The calls sent, each answered by hand. */
+    let calls: Array<{ answer(state: string): void; fail(): void }>;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      calls = [];
+      backend.repoAdmissionCheck.mockImplementation((paths) => new Promise((resolve, reject) => {
+        calls.push({
+          answer: (state) => resolve(paths.map((path) => ({ path, state })) as never),
+          fail: () => reject(new Error("away")),
+        });
+      }));
+    });
+    afterEach(() => vi.useRealTimers());
+    const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+    it("a check has 10 s, and 10 s once more; then the folder is asked nothing while it stays silent", async () => {
+      const a = useRepoAdmission();
+      void a.refresh(["/a"]);
+      await pass(9_999);
+      expect([calls.length, a.stateOf("/a")]).toEqual([1, "unknown"]);
+      await pass(10_001);
+      expect([calls.length, a.stateOf("/a")]).toEqual([2, "no-answer"]);
+      await pass(3_600_000);
+      expect(calls).toHaveLength(2);
+    });
+
+    it("it answers at last: the folder is checked again, once for both calls", async () => {
+      const a = useRepoAdmission();
+      void a.refresh(["/a"]);
+      await pass(20_000);
+      calls[0].answer("admitted");
+      calls[1].answer("admitted");
+      await pass(0);
+      expect([calls.length, a.isLooking("/a")]).toEqual([3, true]);
+      calls[2].answer("admitted");
+      await pass(0);
+      expect([calls.length, a.stateOf("/a")]).toEqual([3, "admitted"]);
+    });
+
+    it("that check gets no answer in time either: it is the last one, whatever answers later", async () => {
+      const a = useRepoAdmission();
+      void a.refresh(["/a"]);
+      await pass(20_000);
+      calls[0].answer("admitted");
+      await pass(20_000);
+      const sent = calls.length;
+      expect(a.stateOf("/a")).toBe("no-answer");
+      for (const c of calls) c.answer("admitted");
+      await pass(60_000);
+      expect([calls.length, a.stateOf("/a")]).toEqual([sent, "no-answer"]);
+      // "Try again" starts afresh.
+      void a.refresh(["/a"]);
+      calls[calls.length - 1].answer("admitted");
+      await pass(0);
+      expect(a.stateOf("/a")).toBe("admitted");
+    });
+
+    it("nothing is checked again when the folder answered meanwhile, is being looked at, or was forgotten", async () => {
+      const a = useRepoAdmission();
+      void a.refresh(["/a", "/b"]);
+      await pass(20_000);
+      void a.refresh(["/a", "/b"]);
+      expect(calls).toHaveLength(6);
+      calls[0].answer("admitted");
+      await pass(0);
+      expect(calls).toHaveLength(6);
+      calls[4].answer("not-opened");
+      calls[5].answer("admitted");
+      await pass(0);
+      for (const c of calls) c.fail();
+      await pass(0);
+      expect([calls.length, a.stateOf("/a"), a.stateOf("/b")]).toEqual([6, "not-opened", "admitted"]);
+    });
+  });
+
   it("a late answer does not replace a newer one", async () => {
     const a = useRepoAdmission();
     let late!: (v: { path: string; state: "not-opened" }[]) => void;
