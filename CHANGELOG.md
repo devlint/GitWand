@@ -92,6 +92,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The file explorer no longer marks keystrokes typed during a save as saved.** A save recorded the buffer as it was after the write, so text typed while the write was in flight looked saved and could be lost; it now stays unsaved.
 - **A failed save is reported.** It was an unhandled rejection with no message. Files mode logs it in the workspace log; the classic file explorer only writes it to the console.
 
+### Security
+
+- **Patched development dependencies**: `vite` 6.4.6, `parse5` 8.1.1 (denial of service, through jsdom and vsce) and `semver` 7.8.6 (ReDoS, through vsce). None of them ships in the app or the npm packages. `cargo deny` ignores RUSTSEC-2026-0706 (`git2` 0.20, `DiffBinaryFile::data()`), which GitWand never calls.
+
 ## [3.15.3] - 2026-12-22
 
 ### Changed
