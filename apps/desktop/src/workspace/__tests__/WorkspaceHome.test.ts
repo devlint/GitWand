@@ -108,7 +108,7 @@ import { gitAheadBehind } from "../../utils/backend-integration";
 import { _resetRepoFetch } from "../useRepoFetchPoller";
 import { t } from "../../composables/useI18n";
 import { IS_MAC } from "../../utils/platform";
-import { tw } from "../../utils/workspaceStrings";
+import { tw, twCount } from "../../utils/workspaceStrings";
 
 useShellHarness();
 /** Every ResizeObserver callback of the page: jsdom lays nothing out, the tests fire them. */
@@ -533,6 +533,23 @@ describe("the home's view", () => {
   }
   const heading = () => $(".ws-home__title");
 
+  it("the sidebar's Home row counts what the home lists, once the pull requests are read", async () => {
+    github([light812]);
+    const mine = vi.mocked(ghMyPrs).getMockImplementation()!;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.mocked(ghMyPrs).mockImplementation(async (...a) => (await held, mine(...a)));
+    await mountShell();
+    await select(X);
+    const tab = await openTab(X, "claude");
+    await ask(tab.sessionId);
+    const badge = () => $(".ws-sidebar__home-badge");
+    expect(badge()).toBeNull();
+    release();
+    await vi.waitFor(() => expect(badge()?.textContent?.trim()).toBe("2"));
+    expect($(".ws-sidebar__home")!.getAttribute("aria-label")).toContain(twCount(2, "home.countOne", "home.countOther"));
+  });
+
   it("Resume selects the remembered task", async () => {
     localStorage.setItem(SELECTED_TASK_KEY, "t1");
     await mountShell({ home: true });
@@ -700,5 +717,82 @@ describe("the home's view", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("ways to the home", () => {
+  const homeKey = () => key({ code: "Digit0", key: "0", metaKey: IS_MAC, ctrlKey: !IS_MAC });
+  const homeRow = () => $(".ws-sidebar__home")!;
+
+  it("Cmd+0 / Ctrl+0 from a task shows the home", async () => {
+    await mountShell();
+    await select(X);
+    const ev = homeKey();
+    await settle();
+    expect(ev.defaultPrevented).toBe(true);
+    onHome();
+  });
+
+  it("on the home already, the shortcut and the row give the focus back to the heading", async () => {
+    await mountShell({ home: true });
+    await view();
+    const heading = () => $(".ws-home__title");
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading()));
+    for (const go of [homeKey, () => homeRow().click()]) {
+      row(X)!.focus();
+      go();
+      await settle();
+      expect(document.activeElement).toBe(heading());
+    }
+    onHome();
+  });
+
+  it("from a focused terminal: Cmd+0 shows the home; Ctrl+0 elsewhere stays the terminal's", async () => {
+    await mountShell();
+    await select(X);
+    await openTab(X);
+    $(`.ws-surface[data-scope="${X}"] .gw-vt-input`)!.focus();
+    expect(useTerminalSessions().terminalFocused.value).toBe(true);
+    const ev = homeKey();
+    await settle();
+    expect(useTasks().home.value).toBe(IS_MAC);
+    if (IS_MAC) expect(ev.defaultPrevented).toBe(true);
+  });
+
+  it("the palette's Go to Home shows the home", async () => {
+    await mountShell();
+    await select(X);
+    key({ key: "k", metaKey: IS_MAC, ctrlKey: !IS_MAC });
+    const entry = await vi.waitFor(() => {
+      const el = [...document.querySelectorAll<HTMLElement>(".palette-item")].find((o) => o.textContent?.includes(tw("palette.home")));
+      expect(el).toBeDefined();
+      return el!;
+    }, { timeout: 5000 });
+    entry.click();
+    await settle();
+    onHome();
+  });
+
+  it("the sidebar row shows the home and is current", async () => {
+    await mountShell();
+    await select(X);
+    expect(homeRow().hasAttribute("aria-current")).toBe(false);
+    homeRow().click();
+    await settle();
+    onHome();
+    expect(homeRow().getAttribute("aria-current")).toBe("page");
+  });
+
+  it("Cmd+1 still switches terminal tabs", async () => {
+    await mountShell();
+    await select(X);
+    const first = await openTab(X);
+    const second = await openTab(X);
+    expect(useTerminalSessions().activeTabId(X)).toBe(second.id);
+    $(`.ws-surface[data-scope="${X}"] .gw-vt-input`)!.focus();
+    key({ key: "1", code: "Digit1", metaKey: IS_MAC, ctrlKey: !IS_MAC });
+    await settle();
+    expect(useTasks().home.value).toBe(false);
+    expect(useTerminalSessions().activeTabId(X)).toBe(first.id);
   });
 });

@@ -470,6 +470,7 @@ const dict: Record<WorkspaceKey, string> = {
   "rail.withShortcut": "{0}（{1}）",
   "rail.view.tree": "Git 树图",
   "rail.view.pr": "拉取请求",
+  "palette.home": "前往主页",
   "palette.newTask": "新建任务…",
   "palette.openRepo": "打开仓库…",
   "palette.backToClassic": "返回经典界面",
@@ -982,6 +983,10 @@ const dict: Record<WorkspaceKey, string> = {
   "help.bots.note7": "与 Bot 无关，当合并留下冲突时，集成模式会提供“把剩下的交给代理…”。这是由你自己启动的运行，它工作期间，冲突文件无法编辑、完成或中止。",
   // The home screen.
   "home.title": "主页",
+  "home.row": "主页",
+  "home.rowTip": "主页（{0}）",
+  "home.countOne": "{0} 项需要你处理",
+  "home.countOther": "{0} 项需要你处理",
   "home.resume": "继续 {0}",
   "home.section.forYou": "等你处理",
   "home.section.running": "进行中",

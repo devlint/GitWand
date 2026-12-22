@@ -7,23 +7,34 @@ const label = (id: WsPaletteId) => `L:${id}`;
 const ready: RailState = { disabledReason: null, issueAvailable: true, releaseNotesAvailable: true };
 
 describe("workspacePaletteActions", () => {
-  it("view:tree listed first with icon tree when a task is selected", () => {
-    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
-    expect(list[0]).toEqual({ id: "view:tree", label: "L:view:tree", icon: "tree" });
+  it("home is first when a repository is open", () => {
+    const list = workspacePaletteActions({ rail: { ...ready, disabledReason: "no task" }, hasTask: false, hasRepo: true, label });
+    expect(list[0]).toEqual({ id: "home", label: "L:home", icon: "home" });
+    expect(workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label })[0].id).toBe("home");
   });
 
-  it("view:pr listed second with icon pr when a task is selected", () => {
-    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
-    expect(list[1]).toEqual({ id: "view:pr", label: "L:view:pr", icon: "pr" });
+  it("home is absent with no repository", () => {
+    const list = workspacePaletteActions({ rail: { ...ready, disabledReason: "no task" }, hasTask: false, hasRepo: false, label });
+    expect(list.some((a) => a.id === "home")).toBe(false);
   });
 
-  it("view:restore listed third with icon restore when a task is selected", () => {
+  it("view:tree listed after home with icon tree when a task is selected", () => {
     const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
-    expect(list[2]).toEqual({ id: "view:restore", label: "L:view:restore", icon: "restore" });
+    expect(list[1]).toEqual({ id: "view:tree", label: "L:view:tree", icon: "tree" });
+  });
+
+  it("view:pr listed third with icon pr when a task is selected", () => {
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
+    expect(list[2]).toEqual({ id: "view:pr", label: "L:view:pr", icon: "pr" });
+  });
+
+  it("view:restore listed fourth with icon restore when a task is selected", () => {
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
+    expect(list[3]).toEqual({ id: "view:restore", label: "L:view:restore", icon: "restore" });
   });
 
   it("routeWorkspacePaletteAction(\"view:restore\") calls toggleRestore", () => {
-    const t = { rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(), settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn() };
+    const t = { rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(), settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(), home: vi.fn() };
     routeWorkspacePaletteAction("view:restore", t);
     expect(t.toggleRestore).toHaveBeenCalledTimes(1);
     expect(t.togglePr).not.toHaveBeenCalled();
@@ -37,7 +48,7 @@ describe("workspacePaletteActions", () => {
   });
 
   it("rail actions next, with their icons", () => {
-    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label }).slice(3);
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label }).slice(4);
     expect(list.slice(0, 6).map((a) => a.id)).toEqual([
       "rail:stash", "rail:tags", "rail:worktrees", "rail:submodules", "rail:issue", "rail:release-notes",
     ]);
@@ -76,7 +87,7 @@ describe("workspacePaletteActions", () => {
 
   it("no rail or mode entries without a task", () => {
     const list = workspacePaletteActions({ rail: { disabledReason: "no task", issueAvailable: false, releaseNotesAvailable: false }, hasTask: false, hasRepo: true, label });
-    expect(list.map((a) => a.id)).toEqual(["new-task", "open-repo", "settings", "back-to-classic", "toggle-theme"]);
+    expect(list.map((a) => a.id)).toEqual(["home", "new-task", "open-repo", "settings", "back-to-classic", "toggle-theme"]);
   });
 
   it("keeps the modes but not the rail when the task's worktree cannot be read", () => {
@@ -111,7 +122,7 @@ describe("workspacePaletteActions", () => {
 
   it("every entry has an icon", () => {
     const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
-    expect(list).toHaveLength(21);
+    expect(list).toHaveLength(22);
     for (const a of list) {
       expect(a.icon, a.id).toBeDefined();
       expect(TOOL_ICONS[a.icon!], a.id).toBeDefined();
@@ -123,7 +134,7 @@ describe("workspacePaletteActions", () => {
 describe("routeWorkspacePaletteAction", () => {
   const targets = () => ({
     rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(),
-    settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(),
+    settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(), home: vi.fn(),
   });
 
   it("routes each id to the same function as its button", () => {
@@ -163,6 +174,13 @@ describe("routeWorkspacePaletteAction", () => {
     const u = targets();
     routeWorkspacePaletteAction("help:nope", u);
     for (const fn of Object.values(u)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("routes home", () => {
+    const t = targets();
+    routeWorkspacePaletteAction("home", t);
+    expect(t.home).toHaveBeenCalledTimes(1);
+    for (const [k, fn] of Object.entries(t)) if (k !== "home") expect(fn, k).not.toHaveBeenCalled();
   });
 
   it("ignores an unknown id, a rail action or mode that does not exist", () => {

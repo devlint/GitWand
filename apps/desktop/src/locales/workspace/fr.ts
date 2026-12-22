@@ -470,6 +470,7 @@ const dict: Record<WorkspaceKey, string> = {
   "rail.withShortcut": "{0} ({1})",
   "rail.view.tree": "Arbre Git",
   "rail.view.pr": "Pull request",
+  "palette.home": "Aller à l'accueil",
   "palette.newTask": "Nouvelle tâche…",
   "palette.openRepo": "Ouvrir un dépôt…",
   "palette.backToClassic": "Revenir à l'interface classique",
@@ -982,6 +983,10 @@ const dict: Record<WorkspaceKey, string> = {
   "help.bots.note7": "Indépendamment des Bots, le mode Intégration propose « Confier le reste à l'agent… » quand une fusion laisse des conflits. C'est une exécution que vous lancez vous-même, et les fichiers en conflit ne peuvent ni être modifiés, ni terminés, ni abandonnés pendant qu'elle travaille.",
   // The home screen.
   "home.title": "Accueil",
+  "home.row": "Accueil",
+  "home.rowTip": "Accueil ({0})",
+  "home.countOne": "{0} élément vous attend",
+  "home.countOther": "{0} éléments vous attendent",
   "home.resume": "Reprendre {0}",
   "home.section.forYou": "Pour vous",
   "home.section.running": "En cours",

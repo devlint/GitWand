@@ -82,6 +82,17 @@ export function resolveModeShortcut(e: ModeKeyLike, isMac: boolean): "mode-sessi
   return null;
 }
 
+/**
+ * The home chord: Cmd+0 on macOS, always; Ctrl+0 elsewhere, only outside a
+ * terminal (as Ctrl+K: there the key is the program's). Matched on `code` (the
+ * physical key: on AZERTY, 0 is behind Shift and the key types `à`).
+ */
+export function resolveHomeShortcut(e: ModeKeyLike, isMac: boolean, terminalFocused: boolean): boolean {
+  if (e.code !== "Digit0" || e.altKey || e.shiftKey || e.getModifierState?.("AltGraph")) return false;
+  if (isMac) return e.metaKey && !e.ctrlKey;
+  return e.ctrlKey && !e.metaKey && !terminalFocused;
+}
+
 const MODE_OF_SHORTCUT = {
   "mode-session": "session",
   "mode-files": "files",
@@ -183,6 +194,8 @@ export function useWorkspaceKeymap(handlers: {
   terminal(action: Exclude<TerminalShortcut, null>): void;
   /** Ctrl+Cmd+1/2/3 (Ctrl+Shift+1/2/3): switch the selected task's mode. */
   mode(mode: TaskMode): void;
+  /** Cmd+0 (Ctrl+0 outside a terminal): shows the home, or refocuses it. */
+  home(): void;
   /** The selected task shows Files mode: Cmd+W then belongs to its file tabs, never a terminal's. */
   filesShown(): boolean;
   /** Cmd+W in Files mode (the host closes the active file tab, if any). */
@@ -244,6 +257,12 @@ export function useWorkspaceKeymap(handlers: {
       e.preventDefault();
       e.stopPropagation();
       handlers.mode(MODE_OF_SHORTCUT[mode]);
+      return;
+    }
+    if (resolveHomeShortcut(e, IS_MAC, terminalFocused.value)) {
+      e.preventDefault();
+      e.stopPropagation();
+      handlers.home();
       return;
     }
     if (isClose && handlers.filesShown()) {

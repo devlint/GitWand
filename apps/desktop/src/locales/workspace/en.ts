@@ -477,6 +477,7 @@ const en = {
   "rail.withShortcut": "{0} ({1})",
   "rail.view.tree": "Git Tree",
   "rail.view.pr": "Pull request",
+  "palette.home": "Go to Home",
   "palette.newTask": "New task…",
   "palette.openRepo": "Open repository…",
   "palette.backToClassic": "Back to the classic interface",
@@ -991,6 +992,10 @@ const en = {
   "help.bots.note7": "Separately from Bots, the Integration mode offers “Give the rest to the agent…” when a merge leaves conflicts. That is a run you start yourself, and the conflicted files cannot be edited, finished or aborted while it works.",
   // The home screen.
   "home.title": "Home",
+  "home.row": "Home",
+  "home.rowTip": "Home ({0})",
+  "home.countOne": "{0} item needs you",
+  "home.countOther": "{0} items need you",
   "home.resume": "Resume {0}",
   "home.section.forYou": "For you",
   "home.section.running": "Running",

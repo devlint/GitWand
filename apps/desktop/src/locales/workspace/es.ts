@@ -470,6 +470,7 @@ const dict: Record<WorkspaceKey, string> = {
   "rail.withShortcut": "{0} ({1})",
   "rail.view.tree": "Árbol Git",
   "rail.view.pr": "Pull request",
+  "palette.home": "Ir a Inicio",
   "palette.newTask": "Nueva tarea…",
   "palette.openRepo": "Abrir repositorio…",
   "palette.backToClassic": "Volver a la interfaz clásica",
@@ -982,6 +983,10 @@ const dict: Record<WorkspaceKey, string> = {
   "help.bots.note7": "Aparte de los Bots, el modo Integración ofrece «Dejar el resto al agente…» cuando una fusión deja conflictos. Es una ejecución que inicias tú, y los archivos en conflicto no se pueden editar, terminar ni abortar mientras trabaja.",
   // The home screen.
   "home.title": "Inicio",
+  "home.row": "Inicio",
+  "home.rowTip": "Inicio ({0})",
+  "home.countOne": "{0} elemento requiere tu atención",
+  "home.countOther": "{0} elementos requieren tu atención",
   "home.resume": "Retomar {0}",
   "home.section.forYou": "Para ti",
   "home.section.running": "En curso",

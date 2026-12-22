@@ -1414,6 +1414,7 @@ useWorkspaceKeymap({
     else dispatchTerminalShortcut(action, selectedPath.value, () => void launch());
   },
   mode: chooseMode,
+  home: goHome,
   filesShown,
   closeFile: () => closeTab.fromKey(),
   noteClose: () => closeTab.noteKey(),
@@ -2015,6 +2016,7 @@ function paletteLabel(id: WsPaletteId): string {
     case "mode:session": return tw(MODE_LABEL.session);
     case "mode:files": return tw(MODE_LABEL.files);
     case "mode:integration": return tw(MODE_LABEL.integration);
+    case "home": return tw("palette.home");
     case "new-task": return tw("palette.newTask");
     case "open-repo": return tw("palette.openRepo");
     case "settings": return tw("settings");
@@ -2044,6 +2046,7 @@ function onPaletteAction(id: string): void {
     togglePr: togglePrView,
     toggleRestore: toggleRestoreView,
     mode: chooseMode,
+    home: goHome,
     newTask: () => {
       if (newTaskRepo.value !== null) newTask.open(newTaskRepo.value);
     },
@@ -2306,6 +2309,15 @@ watch(tasks.home, (shown) => {
   // At launch the store's own start reads.
   if (shown && needsHomeRefresh(workspacePrs.lastReadAt.value, Date.now())) void workspacePrs.refresh();
 });
+/** The Home row, the palette and Cmd/Ctrl+0. Already there, only the focus moves (P19). */
+function goHome(): void {
+  if (tasks.home.value) homeFocusAsk.value = true;
+  else tasks.showHome();
+}
+/** The sidebar's count: none until the first read has ended (offline, there is none to wait for). */
+const homeCount = computed(() =>
+  workspacePrs.state.value === "ready" || isOffline.value ? home.value.count : 0,
+);
 /** On the home, a task or repository that leaves the sidebar can take the focus with it: the heading gets it. */
 async function thenFocusHome(leaving: Promise<unknown>): Promise<void> {
   await leaving;
@@ -2402,6 +2414,9 @@ async function backToClassic() {
     <TaskSidebar
       class="ws-body__sidebar"
       :groups="sidebarGroups"
+      :home-shown="tasks.home.value && !noRepo"
+      :home-count="homeCount"
+      @home="goHome"
       :selected="selectedPath"
       :selected-repo="selected?.repoPath ?? null"
       :loading="loadingRepos"
