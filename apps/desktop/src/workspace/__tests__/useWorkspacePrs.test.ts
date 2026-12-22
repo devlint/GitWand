@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ref } from "vue";
 import { _resetPinsForTesting, LAUNCHPAD_PINS_STORAGE_KEY, useLaunchpadPins } from "../../composables/useLaunchpadPins";
 import type { MyPrsRepo } from "../../utils/backend-my-prs";
 import type { PullRequest } from "../../utils/backend-pr";
@@ -341,6 +342,147 @@ describe("createWorkspacePrs", () => {
     expect(store.me.value).toBe("");
     expect(deps.onRead).not.toHaveBeenCalled();
     if (slow === "poll") expect(deps.myPrs).not.toHaveBeenCalled();
+  });
+});
+
+const repo = (n: number) => ({ path: `/r${n}`, name: `r${n}` });
+const polledOf = (n: number, number = n) => polledRepo([pr(number)], { repoPath: `/r${n}`, repoName: `r${n}` });
+
+/** A poll that answers when the test says so, one call at a time. */
+function heldPoll() {
+  const calls: { paths: string[]; answer(prs: PolledRepoPrs[]): void }[] = [];
+  const poll = vi.fn((open: { path: string }[]) => {
+    const gate = deferred<PolledRepoPrs[]>();
+    calls.push({ paths: open.map((r) => r.path), answer: gate.resolve });
+    return gate.promise;
+  });
+  return { calls, poll };
+}
+
+describe("createWorkspacePrs — the open repositories change", () => {
+  it.each([
+    ["all swapped", [repo(2)]],
+    ["one gained", [repo(1), repo(2)]],
+  ])("a read is not a fresh one when the set is %s while it runs", async (_name, after) => {
+    let open = [repo(1)];
+    const { calls, poll } = heldPoll();
+    const { store } = setup({ repos: () => open, poll });
+    const reading = store.refresh();
+    open = after;
+    calls[0]!.answer([polledOf(1)]);
+    await reading;
+    expect(store.state.value).toBe("reading");
+    expect(store.lastReadAt.value).toBeNull();
+    expect(store.prs.value.map((p) => p.repoPath)).toEqual(after.length === 2 ? ["/r1"] : []);
+  });
+
+  it("a read sharing nothing with what is open leaves the diff and the sink alone", async () => {
+    let open = [repo(1)];
+    const { calls, poll } = heldPoll();
+    const { deps, store } = setup({ repos: () => open, poll });
+    const reading = store.refresh();
+    open = [repo(2)];
+    calls[0]!.answer([polledOf(1)]);
+    await reading;
+    expect(deps.onRead).not.toHaveBeenCalled();
+  });
+
+  it("closing every repository forgets the diff and the sink's memory", async () => {
+    let open = [repo(1)];
+    let rows = [pr(1)];
+    const onRead = vi.fn<WorkspacePrsDeps["onRead"]>();
+    const { record, store } = withFeed({ repos: () => open, poll: async () => [polledRepo(rows)] });
+    const spied = setup({ repos: () => open, poll: async () => [polledRepo(rows)], onRead });
+    for (const s of [store, spied.store]) await s.refresh();
+    open = [];
+    for (const s of [store, spied.store]) await s.refresh();
+    expect(onRead).toHaveBeenLastCalledWith([], [], []);
+    await spied.store.refresh();
+    expect(onRead).toHaveBeenCalledTimes(2);
+    open = [repo(1)];
+    rows = [pr(1, { checksRollup: "FAILURE", commentCount: 3 }), pr(2)];
+    for (const s of [store, spied.store]) await s.refresh();
+    expect(onRead.mock.calls[2]![0]).toEqual([]);
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it("reads at once when a repository is opened", async () => {
+    const open = ref([repo(1)]);
+    const { deps, store } = setup({ repos: () => open.value });
+    store.start();
+    await settle();
+    open.value = [repo(1), repo(2)];
+    await settle();
+    expect(deps.poll).toHaveBeenCalledTimes(2);
+    expect(deps.poll).toHaveBeenLastCalledWith([repo(1), repo(2)]);
+    store.stop();
+  });
+
+  it("reads once more, after the running read, for repositories opened during it", async () => {
+    const open = ref([repo(1)]);
+    const { calls, poll } = heldPoll();
+    const { store } = setup({ repos: () => open.value, poll });
+    store.start();
+    await settle();
+    open.value = [repo(1), repo(2)];
+    await settle();
+    open.value = [repo(1), repo(2), repo(3)];
+    await settle();
+    expect(calls).toHaveLength(1);
+    calls[0]!.answer([polledOf(1)]);
+    await settle();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.paths).toEqual(["/r1", "/r2", "/r3"]);
+    calls[1]!.answer([polledOf(1), polledOf(2), polledOf(3)]);
+    await settle();
+    expect(calls).toHaveLength(2);
+    expect(store.state.value).toBe("ready");
+    expect(store.prs.value).toHaveLength(3);
+    store.stop();
+  });
+
+  it("drops a closed repository's rows without reading", async () => {
+    const open = ref([repo(1), repo(2)]);
+    const { deps, store } = setup({ repos: () => open.value, poll: vi.fn(async () => [polledOf(1), polledOf(2)]) });
+    store.start();
+    await settle();
+    open.value = [repo(2)];
+    await settle();
+    expect(deps.poll).toHaveBeenCalledTimes(1);
+    expect(store.prs.value.map((p) => p.repoPath)).toEqual(["/r2"]);
+    expect(store.repos.value.map((r) => r.repoPath)).toEqual(["/r2"]);
+    open.value = [];
+    await settle();
+    expect(store.lastReadAt.value).toBeNull();
+    expect(deps.onRead).toHaveBeenLastCalledWith([], [], []);
+    store.stop();
+  });
+
+  it("the same repositories in a new array, or reordered, read nothing", async () => {
+    const open = ref([repo(1), repo(2)]);
+    const { deps, store } = setup({ repos: () => open.value });
+    store.start();
+    await settle();
+    open.value = [repo(2), repo(1)];
+    await settle();
+    expect(deps.poll).toHaveBeenCalledTimes(1);
+    store.stop();
+  });
+
+  it("stops watching on stop, with a read still to come", async () => {
+    const open = ref([repo(1)]);
+    const { calls, poll } = heldPoll();
+    const { store } = setup({ repos: () => open.value, poll });
+    store.start();
+    await settle();
+    open.value = [repo(1), repo(2)];
+    await settle();
+    store.stop();
+    calls[0]!.answer([polledOf(1)]);
+    await settle();
+    open.value = [repo(3)];
+    await settle();
+    expect(calls).toHaveLength(1);
   });
 });
 

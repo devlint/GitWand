@@ -4,7 +4,7 @@
  * diffed and handed on. It reads at launch and whatever the notification
  * settings are; the classic interface's poller is separate.
  */
-import { readonly, ref, shallowRef, type Ref, type ShallowRef } from "vue";
+import { readonly, ref, shallowRef, watch, type Ref, type ShallowRef } from "vue";
 import type { WorkspaceRepo } from "../utils/backend";
 import type { MyPrsRepo } from "../utils/backend-my-prs";
 import { createPrDiff, type WorkspacePr, type WorkspacePrEvent } from "./prDiff";
@@ -39,7 +39,10 @@ export interface WorkspacePrs {
    * repository. With none open, what was read is forgotten.
    */
   refresh(): Promise<void>;
-  /** Reads once at once, then every WORKSPACE_PR_POLL_MS. */
+  /**
+   * Reads once at once, then every WORKSPACE_PR_POLL_MS, and whenever a
+   * repository is opened.
+   */
   start(): void;
   stop(): void;
 }
@@ -61,7 +64,12 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
   const me = ref("");
   const state = ref<PrReadState>("reading");
   const lastReadAt = ref<number | null>(null);
-  const diff = createPrDiff();
+  // Replaced, with the sink's memory, when the last repository closes.
+  let diff = createPrDiff();
+  let diffSeeded = false;
+  let unwatch: (() => void) | null = null;
+  // A repository was opened while a read ran: one more read follows it.
+  let again = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   let inFlight: Promise<void> | null = null;
   // Bumped by stop(): a read started before it writes nothing.
@@ -72,6 +80,17 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     repos.value = [];
     lastReadAt.value = null;
     state.value = "reading";
+    if (!diffSeeded) return;
+    diffSeeded = false;
+    diff = createPrDiff();
+    // The sink forgets too: what moved while nothing was open is not news.
+    deps.onRead([], [], []);
+  }
+
+  /** Drops the rows of repositories that are not in `open`. */
+  function keep(open: ReadonlySet<string>): void {
+    prs.value = prs.value.filter((p) => open.has(p.repoPath));
+    repos.value = repos.value.filter((r) => open.has(r.repoPath));
   }
 
   const openPaths = () => new Set(deps.repos().map((r) => r.path));
@@ -96,45 +115,82 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     // A repository closed while this read ran takes its rows with it.
     const stillOpen = openPaths();
     if (stillOpen.size === 0) return forget();
+    const readPaths = new Set(open.map((r) => r.path));
+    // Every repository swapped: nothing here is about what is open.
+    if (![...stillOpen].some((p) => readPaths.has(p))) return;
     const poll = polledAll.filter((r) => stillOpen.has(r.repoPath));
     const merged = mergePrReads(poll, mine, login, taskRepos);
     const events = diff(merged.prs, login);
+    diffSeeded = true;
     me.value = login;
     prs.value = merged.prs;
     repos.value = merged.repos;
-    state.value = "ready";
-    lastReadAt.value = deps.now();
+    // Not a read of what is open if a repository was opened meanwhile.
+    if ([...stillOpen].every((p) => readPaths.has(p))) {
+      state.value = "ready";
+      lastReadAt.value = deps.now();
+    }
     deps.onRead(events, merged.prs, merged.polled);
   }
 
   function refresh(): Promise<void> {
     const open = deps.repos();
     if (open.length === 0) {
-      forget();
+      try {
+        forget();
+      } catch {
+        // As a failed read: refresh() never rejects.
+      }
       return Promise.resolve();
     }
     // Offline before joining: a read in flight may be waiting on the network.
     if (!deps.online()) return Promise.resolve();
     if (inFlight) return inFlight;
+    again = false;
     const run: Promise<void> = read(open, generation)
       // A background read: a failure keeps the last one, the next tick retries.
       .catch(() => {})
       .finally(() => {
-        if (inFlight === run) inFlight = null;
+        if (inFlight !== run) return;
+        inFlight = null;
+        if (again) void refresh();
       });
     inFlight = run;
     return run;
+  }
+
+  /** The open repositories changed (`before`, `now`: their paths). */
+  function onOpenChanged(now: string[], before: string[]): void {
+    const open = new Set(now);
+    if (open.size === 0) {
+      again = false;
+      void refresh();
+      return;
+    }
+    keep(open);
+    if (now.every((p) => before.includes(p))) return;
+    if (inFlight) again = true;
+    else void refresh();
   }
 
   function start(): void {
     if (timer !== null) return;
     void refresh();
     timer = setInterval(() => void refresh(), WORKSPACE_PR_POLL_MS);
+    // By path, sorted: a new array or a reordered one is the same set. Changes
+    // made in one go (a restored session) arrive as one.
+    unwatch = watch(
+      () => JSON.stringify([...openPaths()].sort()),
+      (now, before) => onOpenChanged(JSON.parse(now), JSON.parse(before)),
+    );
   }
 
   function stop(): void {
     if (timer !== null) clearInterval(timer);
     timer = null;
+    unwatch?.();
+    unwatch = null;
+    again = false;
     generation += 1;
     inFlight = null;
   }
