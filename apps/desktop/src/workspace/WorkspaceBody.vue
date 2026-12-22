@@ -28,6 +28,7 @@ import { useI18n } from "../composables/useI18n";
 import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
 import { useUpdateCheck } from "../composables/useUpdateCheck";
+import { useLaunchpadPins } from "../composables/useLaunchpadPins";
 import { useLaunchpadPrs } from "../composables/useLaunchpadPrs";
 import { notifyBody, notifyEventAllowed } from "../composables/usePrActivityNotifications";
 import { useLogs } from "../composables/useLogs";
@@ -2090,6 +2091,7 @@ const prSink = createPrFeedSink({
 });
 const { entries: logEntries, log } = useLogs();
 const launchpadPrs = useLaunchpadPrs();
+const { isSnoozed } = useLaunchpadPins();
 const workspacePrs = createWorkspacePrs({
   repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
   taskRepos: () => new Set(groups.value.filter((g) => g.tasks.some((t) => !t.isMain)).map((g) => g.repoPath)),
@@ -2102,7 +2104,9 @@ const workspacePrs = createWorkspacePrs({
   myPrs: ghMyPrs,
   currentUser: ghCurrentUser,
   onRead: (events, prs, polled) => {
-    const allowed = events.filter((ev) => notifyEventAllowed(ev, settings.value));
+    // A PR snoozed in the classic Today stays muted. Filtered here, not in the
+    // poll: the diff must keep seeing it, or unsnoozing would announce it as new.
+    const allowed = events.filter((ev) => !isSnoozed(ev.prUrl) && notifyEventAllowed(ev, settings.value));
     for (const ev of allowed) log("info", `${ev.repoName}: ${notifyBody(ev)}`, "notifications");
     // The sink also needs the call with no event: it remembers the PRs.
     prSink(allowed, prs, polled);

@@ -34,6 +34,15 @@ export const menu = { actions: null as null | { closeTab(): void } };
 /** The permission event listener the shell subscribed with. */
 export const perm = { emit: null as ((e: unknown) => void) | null };
 
+// No shell suite reaches a dev server for what the PR store reads at mount (who
+// you are, a repository's remote, its PRs, yours). Each answers as a server
+// that cannot, to every caller, whatever else a suite mocks.
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) =>
+  /\/api\/(gh-current-user|git-remote-info|gh-list-prs|gh-my-prs)\b/.test(String(input))
+    ? new Response(JSON.stringify({ error: "no dev server in tests" }), { status: 503 })
+    : realFetch(input, init);
+
 /** Every shared record back to its start (each test's beforeEach). */
 export function resetShellFakes(): void {
   fakeFiles.mounts = [];

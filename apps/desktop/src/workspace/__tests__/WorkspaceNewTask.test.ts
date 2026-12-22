@@ -7,6 +7,7 @@
  * from then on.
  */
 
+import "./workspaceShellMocks"; // no dev-server request for the PR reads
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { nextTick, type App } from "vue";
 

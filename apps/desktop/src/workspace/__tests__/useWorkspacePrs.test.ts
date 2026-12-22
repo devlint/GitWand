@@ -269,6 +269,64 @@ describe("createWorkspacePrs", () => {
     expect(store.lastReadAt.value).toBe(NOW + 1);
   });
 
+  it("asks who you are alongside the poll, and merges once it knows", async () => {
+    const gate = deferred<string>();
+    const { deps, store } = setup({ currentUser: () => gate.promise });
+    const reading = store.refresh();
+    await settle();
+    expect(deps.poll).toHaveBeenCalledTimes(1);
+    expect(store.state.value).toBe("reading");
+    gate.resolve("me");
+    await reading;
+    expect(store.me.value).toBe("me");
+    expect(deps.myPrs).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])("with no repository open any more it forgets what it read (online: %s)", async (online) => {
+    let open = [{ path: "/r1", name: "r1" }];
+    let isOnline = true;
+    const { deps, store } = setup({ repos: () => open, online: () => isOnline });
+    await store.refresh();
+    expect(store.prs.value).toHaveLength(1);
+    open = [];
+    isOnline = online;
+    await store.refresh();
+    expect(store.prs.value).toEqual([]);
+    expect(store.repos.value).toEqual([]);
+    expect(store.lastReadAt.value).toBeNull();
+    expect(store.state.value).toBe("reading");
+    expect(deps.poll).toHaveBeenCalledTimes(1);
+  });
+
+  it("a read drops the rows of a repository closed while it ran", async () => {
+    let open = [
+      { path: "/r1", name: "r1" },
+      { path: "/r2", name: "r2" },
+    ];
+    const gate = deferred<PolledRepoPrs[]>();
+    const { deps, store } = setup({ repos: () => open, poll: () => gate.promise });
+    const reading = store.refresh();
+    open = open.slice(0, 1);
+    gate.resolve([polledRepo([pr(1)]), polledRepo([pr(2)], { repoPath: "/r2", repoName: "r2" })]);
+    await reading;
+    expect(store.prs.value.map((p) => p.number)).toEqual([1]);
+    expect(store.repos.value.map((r) => r.repoPath)).toEqual(["/r1"]);
+    expect(vi.mocked(deps.onRead).mock.calls[0]![2].map((r) => r.repoPath)).toEqual(["/r1"]);
+  });
+
+  it("a read ending with every repository closed leaves nothing", async () => {
+    let open = [{ path: "/r1", name: "r1" }];
+    const gate = deferred<PolledRepoPrs[]>();
+    const { deps, store } = setup({ repos: () => open, poll: () => gate.promise });
+    const reading = store.refresh();
+    open = [];
+    gate.resolve([polledRepo([pr(1)])]);
+    await reading;
+    expect(store.prs.value).toEqual([]);
+    expect(store.lastReadAt.value).toBeNull();
+    expect(deps.onRead).not.toHaveBeenCalled();
+  });
+
   it.each(["poll", "myPrs"] as const)("a %s answering after stop writes nothing and feeds nothing", async (slow) => {
     const gate = deferred<never[]>();
     const { deps, store } = setup({ [slow]: vi.fn(() => gate.promise) });

@@ -34,7 +34,10 @@ export interface WorkspacePrs {
   me: Readonly<Ref<string>>;
   state: Readonly<Ref<PrReadState>>;
   lastReadAt: Readonly<Ref<number | null>>;
-  /** Reads now; joins a read in flight; resolves at once offline or with no repository. */
+  /**
+   * Reads now; joins a read in flight; resolves at once offline or with no
+   * repository. With none open, what was read is forgotten.
+   */
   refresh(): Promise<void>;
   /** Reads once at once, then every WORKSPACE_PR_POLL_MS. */
   start(): void;
@@ -64,21 +67,36 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
   // Bumped by stop(): a read started before it writes nothing.
   let generation = 0;
 
+  function forget(): void {
+    prs.value = [];
+    repos.value = [];
+    lastReadAt.value = null;
+    state.value = "reading";
+  }
+
+  const openPaths = () => new Set(deps.repos().map((r) => r.path));
+
   async function read(open: WorkspaceRepo[], started: number): Promise<void> {
-    const login = me.value || (await deps.currentUser().catch(() => ""));
-    if (started !== generation) return;
-    const poll = await deps.poll(open);
+    // Side by side: a slow `gh` does not hold the poll back.
+    const [login, polledAll] = await Promise.all([
+      me.value || deps.currentUser().catch(() => ""),
+      deps.poll(open),
+    ]);
     if (started !== generation) return;
     // Taken once, after the poll (at launch the worktrees are listed by then):
     // what myPrs is asked and what the merge says it covered must agree.
     const taskRepos = new Set(deps.taskRepos());
-    const github = poll.filter((r) => r.forge === "github").map((r) => r.repoPath);
+    const github = polledAll.filter((r) => r.forge === "github").map((r) => r.repoPath);
     const mine = github.length
       ? await deps
           .myPrs(github, github.filter((p) => taskRepos.has(p)))
           .catch((e: unknown) => failedRead(github, e))
       : null;
     if (started !== generation) return;
+    // A repository closed while this read ran takes its rows with it.
+    const stillOpen = openPaths();
+    if (stillOpen.size === 0) return forget();
+    const poll = polledAll.filter((r) => stillOpen.has(r.repoPath));
     const merged = mergePrReads(poll, mine, login, taskRepos);
     const events = diff(merged.prs, login);
     me.value = login;
@@ -90,11 +108,14 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
   }
 
   function refresh(): Promise<void> {
-    // Offline first: a read in flight may be waiting on the network.
+    const open = deps.repos();
+    if (open.length === 0) {
+      forget();
+      return Promise.resolve();
+    }
+    // Offline before joining: a read in flight may be waiting on the network.
     if (!deps.online()) return Promise.resolve();
     if (inFlight) return inFlight;
-    const open = deps.repos();
-    if (open.length === 0) return Promise.resolve();
     const run: Promise<void> = read(open, generation)
       // A background read: a failure keeps the last one, the next tick retries.
       .catch(() => {})
