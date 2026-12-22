@@ -109,6 +109,8 @@ export const DOMAINS = {
       "utils/stackOnError.ts",
     ],
     rustModules: [
+      // The registry of opened repositories and its native dialogs.
+      "commands/repo_registry.rs",
       "commands/secrets.rs",
       // Time Machine, including the v4 restore points (snapshot_capture_turn,
       // snapshot_compare, snapshot_compare_many): filed as a whole module.
@@ -184,10 +186,10 @@ export const DOMAINS = {
     ],
     tests: {
       unit: "useGitRepo-*, useRepoPoller, useRepoWatcher, useStacks*, useTimeMachine*, useSnapshots, useSyncAction, useForcePush, StashManager-date, the Stack* components; real-repo suites discardPlan.git, pullAutostash.git, upstreamRewrite.git.",
-      parity: "git-status, git-branches, git-fast-forward, git-pull-autostash, git-push-force, git-remote-info, git-stash-list, git-commit-submodule-changes, git-submodule-branches, git-tracked-ignored, read-commit-template, scan-secrets, snapshot-list, snapshot-restore, stack.",
+      parity: "git-status, git-branches, git-fast-forward, git-pull-autostash, git-push-force, git-remote-info, git-stash-list, git-commit-submodule-changes, git-submodule-branches, git-tracked-ignored, read-commit-template, repo-registry, scan-secrets, snapshot-list, snapshot-restore, stack.",
       devWeb: "Status, staging, commit, branches, stash, submodules, stacks, Time Machine and the secrets scan run against a real repository through dev-server routes.",
-      devWebCannot: "watch_repo_* are served by the dev-server's own watcher, so the Rust watcher (the #287 Linux reload loop) is not exercised; get_command_log (desktop only) and git_autocomplete have no route; fetch and push to a real remote with credentials are outside the parity suite.",
-      packagedOnly: "The watcher on Linux (#287 reload loop) and Windows; Credential Manager on push (#314); the Windows hook commands through cmd /D /C.",
+      devWebCannot: "A browser has no native dialog: the page is the trust root, so repo-open, repo-pick-parent and repo-admit-listed take the folder the page names without a question (the refusal of a folder nobody opened is the same); watch_repo_* are served by the dev-server's own watcher, so the Rust watcher (the #287 Linux reload loop) is not exercised; get_command_log (desktop only) and git_autocomplete have no route; fetch and push to a real remote with credentials are outside the parity suite.",
+      packagedOnly: "The registry's native windows: the folder picker, the questions about a home-level repository, the folders of an earlier version and a workspace file's repositories, their parent window on Windows, and opened-repos.json; the watcher on Linux (#287 reload loop) and Windows; Credential Manager on push (#314); the Windows hook commands through cmd /D /C.",
     },
   },
 

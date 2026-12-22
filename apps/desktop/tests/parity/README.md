@@ -39,6 +39,12 @@ l'app livrée : la commande Tauri n'a pas de paramètre de budget). La suite
 `git-combined-diff` le passe via `startDevServer({ env })` et
 `assertParity(..., { probeEnv })`.
 
+Dépôts ouverts : les deux backends n'acceptent que les dossiers ouverts par
+l'utilisateur (`repo_registry.rs`, `devRepoRegistry.mjs`). Le harness ouvre le
+dossier temporaire, où vivent les fixtures, via `GITWAND_DEV_OPEN_REPOS`
+(chemins séparés comme dans `PATH`, en mémoire seulement). Une suite qui teste
+un refus passe `GITWAND_DEV_OPEN_REPOS: ""`.
+
 ## Exécution
 
 ```sh

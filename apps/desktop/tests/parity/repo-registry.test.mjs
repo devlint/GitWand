@@ -1,0 +1,395 @@
+/**
+ * Parity: the registry of opened repositories (`repo_registry.rs`) and its
+ * dev-server twin (`devRepoRegistry.mjs`).
+ *
+ * The admission rule is written twice, and a folder the dev-server admits but
+ * the app refuses (or the reverse) makes manual QA test another product: each
+ * shape of folder is asked to both. The native dialogs have no counterpart in
+ * a browser, so the routes that open folders are tested on the Node side only
+ * (their Rust rules have unit tests).
+ */
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { startDevServer } from "./dev-server-runner.mjs";
+import { runProbe } from "./probe.mjs";
+import { createRepoRegistry } from "../../devRepoRegistry.mjs";
+
+let box;
+const at = (...p) => join(box, ...p);
+
+function git(cwd, ...args) {
+  execFileSync(
+    "git",
+    ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always", ...args],
+    { cwd, stdio: "pipe" },
+  );
+}
+
+function initRepo(dir) {
+  mkdirSync(join(dir, "src"), { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  writeFileSync(join(dir, "src", "a.txt"), "a\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "init");
+  return dir;
+}
+
+/** A folder whose `.git` file names `gitdir`, without that repository's consent. */
+function forge(dir, gitdir) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, ".git"), `gitdir: ${gitdir}\n`);
+  return dir;
+}
+
+beforeAll(() => {
+  box = realpathSync.native(mkdtempSync(join(tmpdir(), "gitwand-registry-")));
+});
+afterAll(() => rmSync(box, { recursive: true, force: true }));
+
+async function post(dev, route, body, headers = {}) {
+  const res = await dev.fetch(route, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+/** Runs `fn` against a dev-server and a probe that opened exactly `repos`. */
+async function withOpened(repos, fn, extraEnv = {}) {
+  const env = { ...extraEnv, GITWAND_DEV_OPEN_REPOS: repos.join(delimiter) };
+  const dev = await startDevServer({ env });
+  try {
+    await fn(dev, (command, args = {}) => {
+      const r = runProbe("command-parity", { command, args }, env);
+      if (!r.ok) throw new Error(r.error);
+      return r.value;
+    });
+  } finally {
+    await dev.stop();
+  }
+}
+
+/** Both sides give `expected`, a list of `[path, state]`. */
+async function expectStates(dev, probe, expected) {
+  const want = expected.map(([path, state]) => ({ path, state }));
+  const paths = expected.map(([path]) => path);
+  expect(probe("repo_admission_check", { paths })).toEqual(want);
+  expect((await post(dev, "/api/repo-admission-check", { paths })).body).toEqual(want);
+}
+
+const withoutDate = (rows) =>
+  rows.map(({ addedAt, ...row }) => {
+    expect(Number.isInteger(addedAt) && addedAt > 1.7e9).toBe(true);
+    return row;
+  });
+
+describe("parity: registry of opened repositories", () => {
+  it("lists the same rows, a missing folder included", async () => {
+    const a = initRepo(at("list-a"));
+    const b = initRepo(at("list-b"));
+    await withOpened([a, b], async (dev, probe) => {
+      const node = withoutDate(await (await dev.fetch("/api/repo-registry")).json());
+      expect(node).toEqual(withoutDate(probe("repo_registry_list")));
+      expect(node).toEqual(
+        [a, b].map((path) => ({ path, kind: "repo", broad: false, via: "dialog", missing: false })),
+      );
+      rmSync(b, { recursive: true });
+      const after = await (await dev.fetch("/api/repo-registry")).json();
+      expect(after.map((r) => r.missing)).toEqual([false, true]);
+    });
+  });
+
+  it("forgets the same way", async () => {
+    const a = initRepo(at("forget-a"));
+    const b = initRepo(at("forget-b"));
+    for (const [path, forgotten] of [[a, true], [join(a, "src"), false], ["/gitwand-nope", false]]) {
+      await withOpened([a, b], async (dev, probe) => {
+        const rust = probe("repo_registry_forget", { path });
+        const node = {
+          forgotten: (await post(dev, "/api/repo-registry-forget", { path })).body,
+          left: await (await dev.fetch("/api/repo-registry")).json(),
+        };
+        expect(node.forgotten).toBe(forgotten);
+        expect(rust.forgotten).toBe(forgotten);
+        expect(withoutDate(node.left)).toEqual(withoutDate(rust.left));
+        const { body } = await post(dev, "/api/repo-admission-check", { paths: [a] });
+        expect(body[0].state).toBe(forgotten ? "not-opened" : "admitted");
+      });
+    }
+  });
+
+  it("admits a repository, what is in it and its worktrees, and nothing else", async () => {
+    const repo = initRepo(at("main"));
+    const lib = initRepo(at("lib"));
+    git(repo, "submodule", "add", "-q", lib, "sub");
+    git(repo, "commit", "-q", "-m", "sub");
+    const wt = at("wt");
+    git(repo, "worktree", "add", "-q", wt);
+    git(wt, "submodule", "update", "-q", "--init");
+    const nested = initRepo(join(wt, "nested"));
+    const rel = at("rel");
+    git(repo, "worktree", "add", "-q", rel);
+    writeFileSync(join(rel, ".git"), "gitdir: ../main/.git/worktrees/rel\n");
+    writeFileSync(join(repo, ".git/worktrees/rel/gitdir"), "../../../../rel/.git\n");
+
+    const other = initRepo(at("other"));
+    const otherWt = at("other-wt");
+    git(other, "worktree", "add", "-q", otherWt);
+    const sibling = initRepo(at("main-2"));
+
+    const forgedMain = forge(at("forged-main"), join(repo, ".git"));
+    const forgedWt = forge(at("forged-wt"), join(repo, ".git/worktrees/wt"));
+    mkdirSync(join(forgedWt, "below"));
+    // Links that agree with each other, but not with the repository.
+    const forgedAdmin = forge(at("forged-admin"), "admin");
+    mkdirSync(join(forgedAdmin, "admin"));
+    writeFileSync(join(forgedAdmin, "admin/gitdir"), "../.git\n");
+    writeFileSync(join(forgedAdmin, "admin/commondir"), join(repo, ".git"));
+    const broken = at("broken");
+    git(repo, "worktree", "add", "-q", broken);
+    rmSync(join(repo, ".git/worktrees/broken/gitdir"));
+    const noLink = at("no-link");
+    mkdirSync(noLink);
+    writeFileSync(join(noLink, ".git"), "not a link");
+    const plain = at("plain");
+    mkdirSync(plain);
+
+    const links = [];
+    if (process.platform !== "win32") {
+      symlinkSync(repo, at("alias"));
+      symlinkSync(other, join(repo, "way-out"));
+      links.push([at("alias", "src"), "admitted"], [join(repo, "way-out"), "not-opened"]);
+    }
+
+    await withOpened([repo], (dev, probe) =>
+      expectStates(dev, probe, [
+        [repo, "admitted"],
+        [join(repo, "src"), "admitted"],
+        [join(repo, "sub"), "admitted"],
+        [wt, "admitted"],
+        [join(wt, "src"), "admitted"],
+        [join(wt, "sub"), "admitted"],
+        [nested, "admitted"],
+        [rel, "admitted"],
+        [other, "not-opened"],
+        [otherWt, "not-opened"],
+        [sibling, "not-opened"],
+        [forgedMain, "not-opened"],
+        [forgedWt, "not-opened"],
+        [join(forgedWt, "below"), "not-opened"],
+        [forgedAdmin, "not-opened"],
+        [broken, "not-opened"],
+        [noLink, "not-opened"],
+        [plain, "not-opened"],
+        [box, "not-opened"],
+        [at("absent"), "missing"],
+        [join(repo, "absent"), "missing"],
+        ["main", "missing"],
+        ["", "missing"],
+        ...links,
+      ]));
+  });
+
+  it("a bare repository is its own root", async () => {
+    const repo = initRepo(at("for-bare"));
+    const bare = at("bare.git");
+    git(box, "clone", "-q", "--bare", repo, bare);
+    const wt = at("bare-wt");
+    git(bare, "worktree", "add", "-q", wt, "main");
+    await withOpened([bare], (dev, probe) =>
+      expectStates(dev, probe, [[bare, "admitted"], [join(bare, "refs"), "admitted"], [wt, "admitted"]]));
+  });
+
+  // The home directory comes from $HOME on Unix only.
+  it.skipIf(process.platform === "win32")("a home-level repository speaks only for its own checkout", async () => {
+    const home = initRepo(at("home"));
+    const project = initRepo(join(home, "projects/x"));
+    const wt = at("home-wt");
+    git(home, "worktree", "add", "-q", wt);
+    const inWt = initRepo(join(wt, "nested"));
+    const states = [
+      [home, "admitted"],
+      [join(home, "src"), "admitted"],
+      [join(home, "projects"), "admitted"],
+      [project, "not-opened"],
+      [join(project, "src"), "not-opened"],
+      [wt, "admitted"],
+      [join(wt, "src"), "admitted"],
+      [inWt, "not-opened"],
+    ];
+    await withOpened([home], async (dev, probe) => {
+      await expectStates(dev, probe, states);
+      expect(probe("repo_registry_list")[0].broad).toBe(true);
+      expect((await (await dev.fetch("/api/repo-registry")).json())[0].broad).toBe(true);
+    }, { HOME: home });
+    // Opened by name, the nested one answers for itself.
+    await withOpened([home, project], (dev, probe) =>
+      expectStates(dev, probe, [[join(project, "src"), "admitted"]]), { HOME: home });
+  });
+
+  it("nothing is open without a seed, and the harness opens the temporary folder", async () => {
+    const repo = initRepo(at("seedless"));
+    await withOpened([], (dev, probe) => expectStates(dev, probe, [[repo, "not-opened"]]));
+    const dev = await startDevServer();
+    try {
+      const paths = [repo];
+      const { body } = await post(dev, "/api/repo-admission-check", { paths });
+      expect(body[0].state).toBe("admitted");
+      const rust = runProbe("command-parity", { command: "repo_admission_check", args: { paths } });
+      expect(rust.value).toEqual(body);
+    } finally {
+      await dev.stop();
+    }
+  });
+});
+
+describe("dev-server: opening folders", () => {
+  it("a page opens a repository through the picker's route", async () => {
+    const repo = initRepo(at("open"));
+    const wt = at("open-wt");
+    git(repo, "worktree", "add", "-q", wt);
+    const plain = at("open-plain");
+    mkdirSync(plain);
+    await withOpened([], async (dev) => {
+      const open = (path, purpose = "repo") => post(dev, "/api/repo-open", { purpose, path });
+      expect((await open(repo, "scope")).body).toEqual({ path: repo, registered: false, sessionOnly: null });
+      expect((await open(plain)).body.registered).toBe(false);
+      expect((await open(wt)).body).toEqual({ path: wt, registered: true, sessionOnly: null });
+      const rows = await (await dev.fetch("/api/repo-registry")).json();
+      expect(rows.map((r) => [r.path, r.via])).toEqual([[repo, "dialog"]]);
+      expect((await open(at("absent"))).status).toBe(400);
+      expect((await open(repo, "parent")).status).toBe(400);
+    });
+  });
+
+  it("refuses a foreign page on every route, and changes nothing", async () => {
+    const repo = initRepo(at("origin"));
+    await withOpened([repo], async (dev) => {
+      const evil = { Origin: "https://evil.example" };
+      for (const [route, body] of [
+        ["/api/repo-open", { purpose: "repo", path: repo }],
+        ["/api/repo-pick-parent", { path: box }],
+        ["/api/repo-admit-listed", { reason: "migration", paths: [] }],
+        ["/api/repo-admission-check", { paths: [repo] }],
+        ["/api/repo-registry-forget", { path: repo }],
+      ]) {
+        expect((await post(dev, route, body, evil)).status, route).toBe(403);
+      }
+      expect((await dev.fetch("/api/repo-registry", { headers: evil })).status).toBe(403);
+      const rows = await (await dev.fetch("/api/repo-registry")).json();
+      expect(rows).toHaveLength(1);
+    });
+  });
+
+  it("clones only into a picked parent, and opens the clone", async () => {
+    const source = initRepo(at("source"));
+    const parent = at("parent");
+    mkdirSync(parent);
+    await withOpened([], async (dev) => {
+      const clone = (url, dest) => post(dev, "/api/git-clone", { url, dest });
+      const refused = await clone(source, join(parent, "new"));
+      expect(refused.status).toBe(400);
+      expect(refused.body.error).toBe(
+        `choose the destination folder again: ${parent} was not picked in this session`,
+      );
+      const stream = await dev.fetch(
+        `/api/git-clone-stream?${new URLSearchParams({ url: source, dest: join(parent, "new") })}`,
+      );
+      // The stream's client reads messages only: the refusal is one of them.
+      expect(await stream.text()).toContain("was not picked in this session");
+      const fork = await post(dev, "/api/gh-fork", { url: source, parentDir: parent });
+      expect([fork.status, fork.body.error]).toEqual([400, refused.body.error]);
+
+      expect((await post(dev, "/api/repo-pick-parent", { path: parent })).body).toBe(parent);
+      expect((await clone(at("absent"), join(parent, "failed"))).status).toBe(500);
+      expect((await clone(source, join(parent, "new"))).body).toEqual({ dest: join(parent, "new") });
+      const streamed = await dev.fetch(
+        `/api/git-clone-stream?${new URLSearchParams({ url: source, dest: join(parent, "streamed") })}`,
+      );
+      expect(await streamed.text()).toContain('"done"');
+      const rows = await (await dev.fetch("/api/repo-registry")).json();
+      expect(rows.map((r) => [r.path, r.via])).toEqual([
+        [join(parent, "new"), "clone"],
+        [join(parent, "streamed"), "clone"],
+      ]);
+    });
+  });
+});
+
+describe("devRepoRegistry", () => {
+  const registry = (seed = [], home = at("no-home")) => createRepoRegistry({ seed, home });
+
+  /** The exact message `fn` throws. */
+  function message(fn) {
+    try { fn(); } catch (e) { return e.message; }
+    throw new Error("nothing was thrown");
+  }
+
+  it("requireOpened throws the backend's strings", () => {
+    const repo = initRepo(at("strings"));
+    const r = registry();
+    expect(message(() => r.requireOpened(repo))).toBe(`repo-not-opened: ${repo}`);
+    expect(() => r.requireOpened(at("absent"))).toThrow(/^cwd does not resolve: /);
+    expect(message(() => r.requireOpened(" "))).toBe("cwd must not be empty");
+    expect(message(() => r.requireOpened("a"))).toBe("cwd must be absolute (got: a)");
+    r.register(repo, "repo", "dialog");
+    expect(r.requireOpened(join(repo, "src"))).toMatchObject({ path: join(repo, "src"), how: "inside" });
+    expect(message(() => r.requireOpened(join(repo, "src/a.txt")))).toBe("not a directory");
+  });
+
+  it("migration runs once, with at most 25 paths, and leaves out what it cannot open", () => {
+    const home = initRepo(at("mig-home"));
+    const repo = initRepo(at("mig"));
+    const odd = initRepo(at("mig\u202ex"));
+    const r = registry([], home);
+    expect(() => r.admitListed("migration", { paths: Array(26).fill(repo) })).toThrow(/^too many folders: 26/);
+    expect(() => r.admitListed("migration", { dir: repo })).toThrow("migration takes paths");
+    expect(() => r.admitListed("other", { paths: [] })).toThrow("unknown reason: other");
+    const src = join(repo, "src");
+    expect(r.admitListed("migration", { paths: [home, src, odd, at("absent"), repo] })).toEqual({
+      admitted: [src, repo],
+      leftOut: [home, odd, at("absent")],
+      remaining: 0,
+      sessionOnly: null,
+    });
+    expect(r.list().map((e) => [e.path, e.via])).toEqual([[repo, "migration"]]);
+    expect(() => r.admitListed("migration", { paths: [] })).toThrow(/already asked/);
+  });
+
+  it("a workspace file is read from an opened workspace folder, 25 repositories at a time", () => {
+    const dir = at("ws");
+    mkdirSync(dir);
+    const repos = Array.from({ length: 27 }, (_, i) => {
+      const p = join(dir, `r${i}`);
+      mkdirSync(p);
+      git(p, "init", "-q");
+      return p;
+    });
+    writeFileSync(
+      join(dir, ".gitwand-workspace.json"),
+      JSON.stringify({ name: "w", repos: repos.map((path) => ({ path, name: "x" })) }),
+    );
+    const r = registry();
+    const ask = () => r.admitListed("workspace-file", { dir });
+    expect(message(ask)).toBe(`repo-not-opened: ${dir}`);
+    r.register(dir, "workspace-dir", "dialog");
+    expect(() => r.admitListed("workspace-file", { dir, paths: repos })).toThrow("workspace-file takes dir");
+    expect(ask()).toMatchObject({ admitted: repos.slice(0, 25), leftOut: [], remaining: 2 });
+    expect(ask()).toMatchObject({ admitted: repos, leftOut: [], remaining: 0 });
+  });
+
+  it("opens a submodule's worktree by its own folder", () => {
+    const repo = initRepo(at("sup"));
+    git(repo, "submodule", "add", "-q", initRepo(at("sup-lib")), "sub");
+    const wt = at("sup-sub-wt");
+    git(join(repo, "sub"), "worktree", "add", "-q", wt);
+    const r = registry();
+    expect(r.open("repo", wt).registered).toBe(true);
+    expect(r.list().map((e) => e.path)).toEqual([wt]);
+  });
+});

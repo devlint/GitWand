@@ -514,6 +514,15 @@ fn parity_ok_marker<T>(_: T) -> serde_json::Value {
     serde_json::json!({ "ok": true })
 }
 
+/// Opens the probe's own folders, which no user picked: `list` is separated
+/// like `PATH`. Memory-only, and never called by the app: it refuses a
+/// registry backed by the user's file.
+pub fn seed_opened_repos_parity(list: &std::ffi::OsStr) -> Result<(), String> {
+    std::env::split_paths(list)
+        .filter(|p| !p.as_os_str().is_empty())
+        .try_for_each(|p| repo_registry::seed_in_memory(&p))
+}
+
 /// Parity entry point for commands that would otherwise each need their own
 /// wrapper and probe arm.
 ///
@@ -807,6 +816,26 @@ pub fn command_parity(
             s("branch")?,
         ))
         .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        "repo_registry_list" => {
+            tauri::async_runtime::block_on(commands::repo_registry::repo_registry_list())
+                .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+        }
+        // The probe runs one command per process: the list is read here too.
+        "repo_registry_forget" => tauri::async_runtime::block_on(async {
+            let forgotten = commands::repo_registry::repo_registry_forget(s("path")?).await?;
+            let left = commands::repo_registry::repo_registry_list().await?;
+            Ok(serde_json::json!({ "forgotten": forgotten, "left": left }))
+        }),
+        "repo_admission_check" => {
+            let paths = args
+                .get("paths")
+                .cloned()
+                .ok_or_else(|| format!("missing required arg 'paths' for {}", command))?;
+            let paths =
+                serde_json::from_value(paths).map_err(|e| format!("invalid arg 'paths': {e}"))?;
+            tauri::async_runtime::block_on(commands::repo_registry::repo_admission_check(paths))
+                .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+        }
         other => Err(format!("command-parity does not know '{}'", other)),
     }
 }
@@ -1378,6 +1407,12 @@ pub fn run() {
             commands::ops::git_hook_create,
             commands::ops::git_hook_delete,
             commands::ops::shell_exec,
+            commands::repo_registry::repo_open_dialog,
+            commands::repo_registry::repo_pick_parent_dialog,
+            commands::repo_registry::repo_admit_listed,
+            commands::repo_registry::repo_admission_check,
+            commands::repo_registry::repo_registry_list,
+            commands::repo_registry::repo_registry_forget,
             commands::workspace::workspace_read,
             commands::workspace::workspace_write,
             commands::workspace::path_exists,

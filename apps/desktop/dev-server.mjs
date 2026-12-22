@@ -11,7 +11,7 @@
 import { createServer } from "node:http";
 import { execSync, execFileSync, spawnSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, existsSync, unlinkSync, realpathSync, renameSync, mkdirSync, mkdtempSync, rmSync, rmdirSync, copyFileSync, utimesSync, chmodSync, watch, openSync, fstatSync, readSync, closeSync, constants as fsConstants } from "node:fs";
-import { resolve, join, dirname, basename, sep, isAbsolute, relative } from "node:path";
+import { resolve, join, dirname, basename, delimiter, sep, isAbsolute, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { Socket } from "node:net";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -35,6 +35,7 @@ import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestac
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
+import { createRepoRegistry } from "./devRepoRegistry.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
@@ -49,6 +50,12 @@ process.on("uncaughtException", (err) => {
 });
 process.on("unhandledRejection", (reason) => {
   console.error("[dev-server] unhandledRejection — server kept alive:", reason);
+});
+
+/** The repositories opened in this run: see `devRepoRegistry.mjs`. */
+const repoRegistry = createRepoRegistry({
+  seed: (process.env.GITWAND_DEV_OPEN_REPOS ?? "").split(delimiter).filter(Boolean),
+  home: homedir(),
 });
 
 /**
@@ -4592,6 +4599,20 @@ function serveRunDirListing(req, res, url, lister) {
 function jsonResponse(req, res, data, status = 200) {
   res.writeHead(status, corsHeaders(req));
   res.end(JSON.stringify(data));
+}
+
+/**
+ * One route of the repository registry: refuses a foreign page, then answers
+ * what `handler` returns, or its error.
+ */
+async function serveRegistry(req, res, handler) {
+  if (rejectCrossOrigin(req, res)) return;
+  try {
+    const body = req.method === "POST" ? await readBody(req) : {};
+    return jsonResponse(req, res, handler(body));
+  } catch (e) {
+    return jsonResponse(req, res, { error: e.message }, 400);
+  }
 }
 
 function readBody(req) {
@@ -11504,6 +11525,40 @@ async function handleRequest(req, res) {
       }
     }
 
+    // ─── Opened repositories ────────────────────────────────────
+    // `commands/repo_registry.rs`. No dialog here: the page passes the folder
+    // its own picker returned.
+
+    // POST /api/repo-open  { purpose, path }
+    if (url.pathname === "/api/repo-open" && req.method === "POST") {
+      return serveRegistry(req, res, (b) => repoRegistry.open(b.purpose, b.path));
+    }
+
+    // POST /api/repo-pick-parent  { path }
+    if (url.pathname === "/api/repo-pick-parent" && req.method === "POST") {
+      return serveRegistry(req, res, (b) => repoRegistry.pickParent(b.path));
+    }
+
+    // POST /api/repo-admit-listed  { reason, paths | dir }
+    if (url.pathname === "/api/repo-admit-listed" && req.method === "POST") {
+      return serveRegistry(req, res, (b) => repoRegistry.admitListed(b.reason, b));
+    }
+
+    // POST /api/repo-admission-check  { paths }
+    if (url.pathname === "/api/repo-admission-check" && req.method === "POST") {
+      return serveRegistry(req, res, (b) => repoRegistry.check(b.paths));
+    }
+
+    // GET /api/repo-registry
+    if (url.pathname === "/api/repo-registry" && req.method === "GET") {
+      return serveRegistry(req, res, () => repoRegistry.list());
+    }
+
+    // POST /api/repo-registry-forget  { path }
+    if (url.pathname === "/api/repo-registry-forget" && req.method === "POST") {
+      return serveRegistry(req, res, (b) => repoRegistry.forget(b.path));
+    }
+
     // ─── Workspaces ─────────────────────────────────────────────
 
     // GET /api/workspace-read?path=<dir>
@@ -12836,12 +12891,16 @@ async function handleRequest(req, res) {
       if (!u) return jsonResponse(req, res, { error: "Empty URL" }, 400);
       if (!d) return jsonResponse(req, res, { error: "Empty destination" }, 400);
       if (!isValidCloneUrl(u)) return jsonResponse(req, res, { error: "Unsupported clone URL" }, 400);
+      let target;
+      try { target = repoRegistry.cloneDestination(d); }
+      catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
       // `--`: see the git-clone-stream route below.
-      const r = spawnSync(GIT, ["clone", "--", u, d], { encoding: "utf-8" });
+      const r = spawnSync(GIT, ["clone", "--", u, target], { encoding: "utf-8" });
       if (r.status !== 0) {
         const detail = (r.stderr || r.stdout || "").trim() || "git clone failed";
         return jsonResponse(req, res, { error: detail }, 500);
       }
+      repoRegistry.registerClone(target);
       return jsonResponse(req, res, { dest: d });
     }
 
@@ -12868,9 +12927,16 @@ async function handleRequest(req, res) {
         Connection: "keep-alive",
         ...(sseAllowOrigin ? { "Access-Control-Allow-Origin": sseAllowOrigin, Vary: "Origin" } : {}),
       });
+      let target;
+      try { target = repoRegistry.cloneDestination(d); }
+      catch (e) {
+        // An `EventSource` client cannot read a failing status: say it here.
+        res.end(`data: ${JSON.stringify({ error: e.message })}\n\n`);
+        return;
+      }
       // `--` before the positionals: without it a URL like
       // `--upload-pack=<cmd>` is parsed as an option, not as a repository.
-      const proc = spawn(GIT, ["clone", "--progress", "--", u, d], { stdio: ["ignore", "ignore", "pipe"] });
+      const proc = spawn(GIT, ["clone", "--progress", "--", u, target], { stdio: ["ignore", "ignore", "pipe"] });
       let allStderr = "";
       let carry = "";
       // See the git-fetch-stream route above for why this uses StringDecoder
@@ -12894,6 +12960,8 @@ async function handleRequest(req, res) {
         const prog = devParseCloneProgress(carry);
         if (prog) res.write(`data: ${JSON.stringify(prog)}\n\n`);
         if (code === 0) {
+          // Before "done": the page opens the folder as soon as it hears it.
+          repoRegistry.registerClone(target);
           res.write(`data: ${JSON.stringify({ done: d })}\n\n`);
         } else {
           const detail = allStderr.trim() || "git clone failed";
@@ -12911,6 +12979,7 @@ async function handleRequest(req, res) {
       const u = (ghUrl || "").trim();
       const parent = (parentDir || "").trim();
       if (!u) return jsonResponse(req, res, { error: "Empty URL" }, 400);
+      if (u.startsWith("-")) return jsonResponse(req, res, { error: "Invalid URL" }, 400);
       if (!parent) return jsonResponse(req, res, { error: "Empty destination" }, 400);
       // Mirror of Rust `repo_name_from_url`: strip trailing slash + .git, then
       // take the last segment after `/` or `:`. Lets us return the final path
@@ -12920,16 +12989,20 @@ async function handleRequest(req, res) {
       if (!repoName) {
         return jsonResponse(req, res, { error: "Could not derive repo name from URL" }, 400);
       }
+      const finalPath = `${parent.replace(/\/+$/, "")}/${repoName}`;
+      let target;
+      try { target = repoRegistry.cloneDestination(finalPath); }
+      catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
       const r = spawnSync(
         GH,
         ["repo", "fork", u, "--clone", "--remote-name=upstream"],
-        { cwd: resolve(parent), encoding: "utf-8" },
+        { cwd: dirname(target), encoding: "utf-8" },
       );
       if (r.status !== 0) {
         const detail = (r.stderr || r.stdout || "").trim() || "gh repo fork failed";
         return jsonResponse(req, res, { error: detail }, 500);
       }
-      const finalPath = `${parent.replace(/\/+$/, "")}/${repoName}`;
+      repoRegistry.registerClone(target);
       return jsonResponse(req, res, { dest: finalPath });
     }
 

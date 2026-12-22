@@ -28,6 +28,7 @@ mod ops_fast_forward_tests;
 pub(crate) mod pr_edit;
 pub(crate) mod read;
 pub(crate) mod render_fallback;
+pub(crate) mod repo_registry;
 pub(crate) mod run_actions;
 pub(crate) mod run_push_block;
 pub(crate) mod scratch;

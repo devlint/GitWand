@@ -115,6 +115,20 @@ pub fn store_path() -> Option<PathBuf> {
     )
 }
 
+/// The registry of this process.
+pub fn global() -> &'static Registry {
+    &REGISTRY
+}
+
+/// Opens `path` for the parity probe, which has no user to ask. The app never
+/// calls it, and it refuses a registry that a file backs.
+pub fn seed_in_memory(path: &Path) -> Result<(), String> {
+    if REGISTRY.state().store.is_some() {
+        return Err("the registry is backed by a file".to_string());
+    }
+    REGISTRY.register(path, Kind::Repo, Via::Dialog).map(|_| ())
+}
+
 /// Backs the registry with a file. Called by the app only (`run()`): tests
 /// and the parity probe stay in memory and never see the user's file.
 pub fn init_store(path: PathBuf) {
@@ -132,9 +146,9 @@ pub fn register(path: &Path, kind: Kind, via: Via) -> Result<Saved, String> {
     REGISTRY.register(path, kind, via)
 }
 
-/// Removes the entries for `path`. `false` when there is none, or when the
-/// file could not be rewritten (the removal then lasts for the session).
-pub fn forget(path: &str) -> bool {
+/// Removes the entries for `path`, `false` when there is none. An error when
+/// the file could not be rewritten: the removal then lasts for the session.
+pub fn forget(path: &str) -> Result<bool, String> {
     REGISTRY.forget(path)
 }
 
@@ -196,6 +210,12 @@ struct Located {
 /// its `.git` links do not hold together.
 pub fn repo_root_of(dir: &Path) -> Option<PathBuf> {
     locate(&dir.canonicalize().ok()?).map(|l| l.root)
+}
+
+/// Root of the checkout containing `dir`: a linked worktree's own folder
+/// where `repo_root_of` gives its repository.
+pub fn checkout_root_of(dir: &Path) -> Option<PathBuf> {
+    locate(&dir.canonicalize().ok()?).map(|l| l.top)
 }
 
 fn locate(canonical: &Path) -> Option<Located> {
@@ -388,31 +408,36 @@ fn same_entry(a: &OpenedRepo, b: &OpenedRepo) -> bool {
     a.kind == b.kind && entry_key(a) == entry_key(b)
 }
 
-struct Registry {
+pub struct Registry {
     home: Option<PathBuf>,
     state: Mutex<State>,
 }
 
 impl Registry {
-    fn new(home: Option<PathBuf>) -> Self {
+    pub fn new(home: Option<PathBuf>) -> Self {
         Registry {
             home,
             state: Mutex::default(),
         }
     }
 
+    /// `is_broad` against this registry's home directory.
+    pub fn is_broad(&self, root: &Path) -> bool {
+        is_broad(root, self.home.as_deref())
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn init_store(&self, path: PathBuf) {
+    pub fn init_store(&self, path: PathBuf) {
         let mut s = self.state();
         s.unsaved = s.repos.clone();
         s.store = Some(path);
         s.read();
     }
 
-    fn admit(&self, dir: &Path) -> Result<Admission, AdmitError> {
+    pub fn admit(&self, dir: &Path) -> Result<Admission, AdmitError> {
         self.resolve(dir).map(|(_, admission)| admission)
     }
 
@@ -447,7 +472,7 @@ impl Registry {
         admission_in(&repos, dir)
     }
 
-    fn register(&self, path: &Path, kind: Kind, via: Via) -> Result<Saved, String> {
+    pub fn register(&self, path: &Path, kind: Kind, via: Via) -> Result<Saved, String> {
         let canonical = path
             .canonicalize()
             .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
@@ -460,7 +485,7 @@ impl Registry {
         let entry = OpenedRepo {
             path: display_path(&canonical),
             kind,
-            broad: is_broad(&canonical, self.home.as_deref()),
+            broad: self.is_broad(&canonical),
             via,
             added_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -481,9 +506,9 @@ impl Registry {
         })
     }
 
-    fn forget(&self, path: &str) -> bool {
+    pub fn forget(&self, path: &str) -> Result<bool, String> {
         let Some(target) = key(Path::new(path)) else {
-            return false;
+            return Ok(false);
         };
         let mut s = self.state();
         s.refresh();
@@ -491,36 +516,30 @@ impl Registry {
         s.repos.retain(|e| entry_key(e).as_ref() != Some(&target));
         s.unsaved.retain(|e| entry_key(e).as_ref() != Some(&target));
         if s.repos.len() == before {
-            return false;
+            return Ok(false);
         }
-        match s.save() {
-            Ok(()) => true,
-            Err(why) => {
-                eprintln!("[gitwand] a forgotten repository is still saved: {why}");
-                false
-            }
-        }
+        s.save().map(|()| true)
     }
 
-    fn list(&self) -> Vec<OpenedRepo> {
+    pub fn list(&self) -> Vec<OpenedRepo> {
         let mut s = self.state();
         s.refresh();
         s.repos.clone()
     }
 
-    fn has_workspace_dir(&self, canonical: &Path) -> bool {
+    pub fn has_workspace_dir(&self, canonical: &Path) -> bool {
         self.list()
             .iter()
             .any(|e| e.kind == Kind::WorkspaceDir && entry_key(e) == key(canonical))
     }
 
-    fn migrated(&self) -> bool {
+    pub fn migrated(&self) -> bool {
         let mut s = self.state();
         s.refresh();
         s.migrated
     }
 
-    fn set_migrated(&self) {
+    pub fn set_migrated(&self) {
         let mut s = self.state();
         s.refresh();
         s.migrated = true;
@@ -1151,8 +1170,8 @@ mod tests {
         assert!(again.migrated());
         assert!(again.admit(&repo.path).is_ok());
 
-        assert!(again.forget(&plain_path(&repo.path)));
-        assert!(!again.forget(&plain_path(&repo.path)));
+        assert!(again.forget(&plain_path(&repo.path)).unwrap());
+        assert!(!again.forget(&plain_path(&repo.path)).unwrap());
         assert_not_opened(again.admit(&repo.path), &repo.path);
         let third = registry();
         third.init_store(store);
@@ -1170,7 +1189,7 @@ mod tests {
         std::fs::remove_dir_all(&gone).unwrap();
         assert_eq!(r.list()[0].path, path);
         assert!(matches!(r.admit(&gone), Err(AdmitError::Missing(_))));
-        assert!(r.forget(&path));
+        assert!(r.forget(&path).unwrap());
         assert!(r.list().is_empty());
     }
 
@@ -1257,7 +1276,7 @@ mod tests {
         r.set_migrated();
         assert!(r.migrated());
         assert!(r.admit(&repo.path).is_ok());
-        assert!(r.forget(&plain_path(&repo.path)));
+        assert!(r.forget(&plain_path(&repo.path)).unwrap());
         assert_eq!(std::fs::read_dir(&repo.sandbox).unwrap().count(), before);
         assert_eq!(r.store_file(), None);
     }
@@ -1520,6 +1539,6 @@ mod tests {
         register(&repo.path, Kind::Repo, Via::Dialog).unwrap();
         assert_eq!(invoke(path.clone().into()), Ok(path.clone()));
         assert_eq!(BODY_RUNS.load(Ordering::SeqCst), 1);
-        assert!(forget(&path));
+        assert!(forget(&path).unwrap());
     }
 }

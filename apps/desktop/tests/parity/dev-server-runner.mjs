@@ -21,6 +21,7 @@ import { spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { OPENED_FOR_TESTS } from "./probe.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** `apps/desktop/dev-server.mjs` — résolu depuis ce fichier. */
@@ -55,7 +56,8 @@ async function waitForPort(port, deadline) {
  *
  * `env` s'ajoute à l'environnement du dev-server (hooks de test, ex.
  * `GITWAND_COMBINED_BUDGET_BYTES`) ; avec `inherit: false`, il le remplace
- * (voir `isolatedEnv` dans probe.mjs).
+ * (voir `isolatedEnv` dans probe.mjs). Le dossier temporaire est ouvert dans
+ * les deux cas ; `GITWAND_DEV_OPEN_REPOS: ""` teste les refus.
  */
 export async function startDevServer({ env, inherit = true } = {}) {
   // On demande l'allocation d'un port libre via un listener éphémère, qu'on
@@ -80,7 +82,7 @@ export async function startDevServer({ env, inherit = true } = {}) {
 
   const child = spawn("node", [DEV_SERVER, "--port", String(port)], {
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...(inherit ? process.env : {}), NO_COLOR: "1", ...env },
+    env: { ...(inherit ? process.env : {}), NO_COLOR: "1", ...OPENED_FOR_TESTS, ...env },
   });
 
   // Collecte les logs pour diagnostic si le process meurt avant d'être prêt.

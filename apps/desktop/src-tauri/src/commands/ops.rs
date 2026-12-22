@@ -3563,12 +3563,15 @@ pub(crate) async fn git_clone(
         return Err("Invalid URL".to_string());
     }
 
+    let target = crate::commands::repo_registry::clone_destination(&dest_trim)?;
+
     let _t0 = Instant::now();
 
     // --progress forces git to emit progress even when stderr is not a tty.
     // `--` keeps a `-`-prefixed URL or destination positional.
     let mut child = git_cmd()
-        .args(["clone", "--progress", "--", &url_trim, &dest_trim])
+        .args(["clone", "--progress", "--", &url_trim])
+        .arg(crate::worktree::hooks::display_path(&target))
         .stderr(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .spawn()
@@ -3598,6 +3601,9 @@ pub(crate) async fn git_clone(
             stderr_text
         });
     }
+
+    // Before "done": the frontend opens the folder as soon as it hears it.
+    crate::commands::repo_registry::register_clone(&target);
 
     // Send final "done" event
     let _ = on_progress.send(CloneProgress {
@@ -3914,6 +3920,7 @@ mod clone_fetch_channel_tests {
             n
         ));
 
+        crate::commands::repo_registry::remember_parent(&std::env::temp_dir()).unwrap();
         let (channel, received) = collecting_channel();
         let result = tauri::async_runtime::block_on(git_clone(
             bare.to_str().unwrap().to_string(),
@@ -3938,10 +3945,96 @@ mod clone_fetch_channel_tests {
         let _ = std::fs::remove_dir_all(&bare);
         let _ = std::fs::remove_dir_all(&dest);
     }
+
+    /// How the process-wide registry holds exactly `dir`, if it does.
+    fn opened_via(dir: &std::path::Path) -> Option<crate::repo_registry::Via> {
+        let path = crate::repo_registry::plain_path(dir);
+        crate::repo_registry::list()
+            .into_iter()
+            .find(|e| e.path == path)
+            .map(|e| e.via)
+    }
+
+    #[test]
+    fn git_clone_writes_and_opens_only_under_a_picked_parent() {
+        use crate::repo_registry::Via;
+        let source = crate::worktree::test_support::TempRepo::new();
+        let parent = source.sandbox.join("parent");
+        std::fs::create_dir(&parent).unwrap();
+        let clone = |url: &std::path::Path, name: &str| {
+            tauri::async_runtime::block_on(git_clone(
+                url.to_str().unwrap().to_string(),
+                parent.join(name).to_str().unwrap().to_string(),
+                collecting_channel().0,
+            ))
+        };
+
+        let err = clone(&source.path, "new").unwrap_err();
+        assert!(err.contains("was not picked in this session"), "{err}");
+        assert!(!parent.join("new").exists());
+
+        crate::commands::repo_registry::remember_parent(&parent).unwrap();
+        clone(&source.path, "new").unwrap();
+        assert_eq!(opened_via(&parent.join("new")), Some(Via::Clone));
+
+        // A failed clone opens nothing, even over an empty folder.
+        std::fs::create_dir(parent.join("failed")).unwrap();
+        clone(&source.sandbox.join("absent"), "failed").unwrap_err();
+        assert_eq!(opened_via(&parent.join("failed")), None);
+    }
+
+    #[test]
+    fn gh_fork_writes_and_opens_only_under_a_picked_parent() {
+        use crate::repo_registry::Via;
+        let source = crate::worktree::test_support::TempRepo::new();
+        let parent = source.sandbox.join("parent");
+        std::fs::create_dir(&parent).unwrap();
+        let given = parent.to_str().unwrap();
+        // Stands for `gh`: clones what the URL names into its working folder.
+        let gh = |url: &str, cwd: &str| {
+            Command::new(git_binary())
+                .args(["clone", "-q", "--", url])
+                .current_dir(cwd)
+                .output()
+        };
+        let never = |_: &str, _: &str| -> std::io::Result<std::process::Output> {
+            panic!("gh was started")
+        };
+        let url = source.path.to_str().unwrap();
+
+        let err = gh_fork_inner(url, given, never).unwrap_err();
+        assert!(err.contains("was not picked in this session"), "{err}");
+
+        crate::commands::repo_registry::remember_parent(&parent).unwrap();
+        assert!(gh_fork_inner("--help/x", given, never).is_err());
+        assert!(gh_fork_inner("https://h/..", given, never).is_err());
+        gh_fork_inner("/gitwand-nope/failed", given, gh).unwrap_err();
+        assert_eq!(opened_via(&parent.join("failed")), None);
+
+        let dest = gh_fork_inner(url, given, gh).unwrap();
+        assert_eq!(dest, format!("{given}/repo"));
+        assert_eq!(opened_via(&parent.join("repo")), Some(Via::Clone));
+        // Already there: `gh` could only clone elsewhere.
+        assert!(gh_fork_inner(url, given, never).is_err());
+    }
 }
 
 #[tauri::command]
 pub(crate) async fn gh_fork(url: String, parent_dir: String) -> Result<String, String> {
+    gh_fork_inner(&url, &parent_dir, |url, parent| {
+        hidden_cmd("gh")
+            .args(["repo", "fork", url, "--clone", "--remote-name=upstream"])
+            .current_dir(parent)
+            .output()
+    })
+}
+
+/// `fork` runs `gh` for a URL in a folder (a stand-in in the tests).
+fn gh_fork_inner(
+    url: &str,
+    parent_dir: &str,
+    fork: impl FnOnce(&str, &str) -> std::io::Result<std::process::Output>,
+) -> Result<String, String> {
     let url_trim = url.trim();
     let parent_trim = parent_dir.trim();
     if url_trim.is_empty() {
@@ -3951,19 +4044,21 @@ pub(crate) async fn gh_fork(url: String, parent_dir: String) -> Result<String, S
         return Err("Empty destination".to_string());
     }
 
+    // Never let gh parse the URL as an option, as in `git_clone`.
+    if url_trim.starts_with('-') {
+        return Err("Invalid URL".to_string());
+    }
+
     let repo_name = repo_name_from_url(url_trim)
         .ok_or_else(|| "Could not derive repo name from URL".to_string())?;
+    let dest = format!("{}/{}", parent_trim.trim_end_matches('/'), repo_name);
+    let target = crate::commands::repo_registry::clone_destination(&dest)?;
+    let parent = target
+        .parent()
+        .map(crate::worktree::hooks::display_path)
+        .ok_or_else(|| "Invalid destination".to_string())?;
 
-    let output = hidden_cmd("gh")
-        .args([
-            "repo",
-            "fork",
-            url_trim,
-            "--clone",
-            "--remote-name=upstream",
-        ])
-        .current_dir(parent_trim)
-        .output()
+    let output = fork(url_trim, &parent)
         .map_err(|e| format!("Failed to spawn gh: {} (is GitHub CLI installed?)", e))?;
 
     if !output.status.success() {
@@ -3979,11 +4074,8 @@ pub(crate) async fn gh_fork(url: String, parent_dir: String) -> Result<String, S
         return Err(detail);
     }
 
-    Ok(format!(
-        "{}/{}",
-        parent_trim.trim_end_matches('/'),
-        repo_name
-    ))
+    crate::commands::repo_registry::register_clone(&target);
+    Ok(dest)
 }
 
 // ─── Git hooks ─────────────────────────────────────────────

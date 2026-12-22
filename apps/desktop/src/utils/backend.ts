@@ -82,6 +82,11 @@ export async function pickFolder(_defaultPath?: string): Promise<string | null> 
   if (isTauri()) {
     return tauriOpenFolder();
   }
+  return pickFolderInBrowser(_defaultPath);
+}
+
+/** The FolderPicker modal, `dev:web`'s stand-in for the native dialog. */
+async function pickFolderInBrowser(_defaultPath?: string): Promise<string | null> {
   if (_browserFolderPicker) {
     return _browserFolderPicker();
   }
@@ -90,6 +95,142 @@ export async function pickFolder(_defaultPath?: string): Promise<string | null> 
     "Chemin du repo avec des conflits Git :",
     _defaultPath ?? "~/Documents/GitHub/Dendreo",
   );
+}
+
+// ─── Opened repositories ─────────────────────────────────
+//
+// The backend works only in folders the user opened through a native window.
+// These commands show those windows and read the list; none lets the page add
+// a folder by itself. In `dev:web` there is no native window: the page's own
+// picker stands in for it, and a listed folder is opened without a question.
+
+/** `scope`: a sub-folder of an opened repository, registers nothing. */
+export type RepoOpenPurpose = "repo" | "workspace-dir" | "scope";
+
+export interface PickedFolder {
+  path: string;
+  /** `false`: no repository there (or a `scope`), so nothing was opened. */
+  registered: boolean;
+  /** Why access ends when the app quits; `null` when it was saved. */
+  sessionOnly: string | null;
+}
+
+export interface ListedAnswer {
+  admitted: string[];
+  /** Missing, no repository, home-level, not displayable, or declined. */
+  leftOut: string[];
+  /** Repositories the question had no room for: ask again for those. */
+  remaining: number;
+  sessionOnly: string | null;
+}
+
+export interface AdmissionReport {
+  path: string;
+  state: "admitted" | "not-opened" | "missing";
+}
+
+export interface RegistryRow {
+  path: string;
+  kind: "repo" | "workspace-dir";
+  /** Home-level: raw file access is limited to the files git tracks. */
+  broad: boolean;
+  via: "dialog" | "clone" | "migration" | "workspace-file";
+  /** Seconds since the Unix epoch. */
+  addedAt: number;
+  missing: boolean;
+}
+
+/** POST to a registry route; an error answer throws with its message. */
+async function devRegistryPost<T>(route: string, body: Record<string, unknown>): Promise<T> {
+  const res = await devFetch(`${DEV_SERVER}${route}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data?.error ?? `Dev server error: ${res.status}`);
+  return data as T;
+}
+
+/**
+ * Show the folder picker and open what the user picks. `null` when they
+ * cancel. `locale` is the language of the second question a home-level
+ * repository asks.
+ */
+export async function repoOpenDialog(
+  purpose: RepoOpenPurpose,
+  locale?: string,
+  startDir?: string,
+): Promise<PickedFolder | null> {
+  if (isTauri()) {
+    return tauriInvoke<PickedFolder | null>(
+      "repo_open_dialog",
+      { purpose, locale, startDir },
+      IPC_TIMEOUT.NONE,
+    );
+  }
+  const path = await pickFolderInBrowser(startDir);
+  return path ? devRegistryPost<PickedFolder>("/api/repo-open", { purpose, path }) : null;
+}
+
+/**
+ * Show the folder picker for the folder a clone or a fork goes into. The
+ * backend remembers it until the app quits, and refuses any other.
+ */
+export async function repoPickParentDialog(locale?: string, startDir?: string): Promise<string | null> {
+  if (isTauri()) {
+    return tauriInvoke<string | null>(
+      "repo_pick_parent_dialog",
+      { locale, startDir },
+      IPC_TIMEOUT.NONE,
+    );
+  }
+  const path = await pickFolderInBrowser(startDir);
+  return path ? devRegistryPost<string>("/api/repo-pick-parent", { path }) : null;
+}
+
+/**
+ * Ask once to open several folders: those known before the registry existed
+ * (`migration`, accepted a single time, at most 25), or the repositories named
+ * by the workspace file of an opened workspace folder, which the backend reads.
+ */
+export async function repoAdmitListed(
+  request: { reason: "migration"; paths: string[] } | { reason: "workspace-file"; dir: string },
+  locale?: string,
+): Promise<ListedAnswer> {
+  if (isTauri()) {
+    return tauriInvoke<ListedAnswer>("repo_admit_listed", { ...request, locale }, IPC_TIMEOUT.NONE);
+  }
+  return devRegistryPost<ListedAnswer>("/api/repo-admit-listed", request);
+}
+
+/** Whether the backend may work in each of `paths`. Asks and changes nothing. */
+export async function repoAdmissionCheck(paths: string[]): Promise<AdmissionReport[]> {
+  if (isTauri()) {
+    return tauriInvoke<AdmissionReport[]>("repo_admission_check", { paths });
+  }
+  return devRegistryPost<AdmissionReport[]>("/api/repo-admission-check", { paths });
+}
+
+/** The folders the user opened, those that are gone included. */
+export async function repoRegistryList(): Promise<RegistryRow[]> {
+  if (isTauri()) {
+    return tauriInvoke<RegistryRow[]>("repo_registry_list");
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/repo-registry`);
+  if (!res.ok) throw new Error(`Failed to list opened repositories: ${res.status}`);
+  return res.json();
+}
+
+/**
+ * Remove access to a folder, spelled as `repoRegistryList` gives it. `false`
+ * when it was not in the list; throws when the removal could not be saved.
+ */
+export async function repoRegistryForget(path: string): Promise<boolean> {
+  if (isTauri()) {
+    return tauriInvoke<boolean>("repo_registry_forget", { path });
+  }
+  return devRegistryPost<boolean>("/api/repo-registry-forget", { path });
 }
 
 /**
@@ -3043,7 +3184,9 @@ export interface CloneProgress {
 
 /**
  * Run `git clone <url> <dest>`. Returns the destination path on success.
- * `dest` must be absolute and not yet exist; git refuses otherwise.
+ * `dest` must be absolute, not yet exist (or be an empty folder), and sit
+ * directly in a folder picked through `repoPickParentDialog`: the backend
+ * refuses any other. The clone is then an opened repository.
  * `onProgress` receives live updates over a scoped IPC channel (v3.10.0),
  * replacing the app-wide `clone-progress` broadcast: two concurrent clones
  * no longer share one event stream.
@@ -3066,6 +3209,7 @@ export async function gitClone(
  * Run `gh repo fork <url> --clone --remote-name=upstream` inside `parentDir`.
  * Returns the absolute path of the cloned directory (parentDir + /repoName).
  * Requires the GitHub CLI (`gh`) to be installed and authenticated.
+ * `parentDir` must come from `repoPickParentDialog`, as for `gitClone`.
  */
 export async function ghFork(url: string, parentDir: string): Promise<string> {
   if (isTauri()) {

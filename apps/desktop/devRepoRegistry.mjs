@@ -1,0 +1,403 @@
+/**
+ * The dev-server's registry of opened repositories: the twin of
+ * `src-tauri/src/repo_registry.rs` (admission) and of
+ * `src-tauri/src/commands/repo_registry.rs` (what the dialogs decide), same
+ * rules and same messages. A change on one side is made on the other;
+ * `tests/parity/repo-registry.test.mjs` compares them.
+ *
+ * What it does not protect: in `pnpm dev:web` THE PAGE IS THE TRUST ROOT. A
+ * browser has no native dialog, so the folder the page names is taken as the
+ * user's answer, where the app shows a window the page can neither draw nor
+ * answer. What `dev:web` does prove is the refusal: a folder nobody opened is
+ * refused here as it is in the app.
+ *
+ * In memory only, seeded from `GITWAND_DEV_OPEN_REPOS`: the user's own
+ * registry file is never read or written. Admission starts no process.
+ */
+
+import { isUtf8 } from "node:buffer";
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
+
+const MAX_LISTED = 25;
+const WINDOWS = process.platform === "win32";
+
+/** A folder no entry covers. Its message is parsed by the frontend. */
+export class RepoNotOpened extends Error {
+  constructor(path) {
+    super(`repo-not-opened: ${path}`);
+    this.path = path;
+  }
+}
+
+// ─── Paths ────────────────────────────────────────────────────
+
+/** Canonical path, as the OS resolves it (never folded lexically). */
+function canonicalize(p) {
+  const bytes = realpathSync.native(p, "buffer");
+  // Decoded with replacements, it could equal another folder's path.
+  if (!isUtf8(bytes)) throw new Error("this path is not valid UTF-8");
+  return bytes.toString("utf8");
+}
+
+function tryCanonicalize(p) {
+  try { return canonicalize(p); } catch { return null; }
+}
+
+/** Joined like Rust's `Path::join`: an absolute `rel` replaces `base`. */
+const joined = (base, rel) =>
+  isAbsolute(rel) ? rel : base.endsWith(sep) ? base + rel : base + sep + rel;
+
+/** Comparison key of a canonical path. Mirrors `record_key`. */
+const key = (p) => (WINDOWS ? p.replaceAll("/", "\\").toLowerCase() : p);
+
+/** Whether `p` is `root` or lies below it, both as keys. */
+const isUnder = (p, root) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
+
+function* ancestors(dir) {
+  for (;;) {
+    yield dir;
+    const up = dirname(dir);
+    if (up === dir) return;
+    dir = up;
+  }
+}
+
+function isDir(p) {
+  try { return statSync(p).isDirectory(); } catch { return false; }
+}
+
+/** `true`, `false` when it is absent, `null` when that cannot be told. */
+function present(p) {
+  try {
+    lstatSync(p);
+    return true;
+  } catch (e) {
+    return e.code === "ENOENT" || e.code === "ENOTDIR" ? false : null;
+  }
+}
+
+// ─── Finding a folder's repository by file reads ──────────────
+
+const isGitDir = (dir) =>
+  present(join(dir, "HEAD")) === true && isDir(join(dir, "objects")) && isDir(join(dir, "refs"));
+
+/** Text of a git link file: `null` when it is absent, throws when unusable. */
+function readLink(file) {
+  let bytes;
+  try { bytes = readFileSync(file); }
+  catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
+  if (!isUtf8(bytes)) throw new Error("not UTF-8");
+  return bytes.toString("utf8");
+}
+
+function linkTarget(base, text) {
+  const target = text.replace(/[\r\n]+$/, "");
+  if (!target) throw new Error("empty link");
+  return joined(base, target);
+}
+
+/**
+ * The repository of the checkout at `top` as `{ root, top, linked }`, `null`
+ * when it has no `.git` or a broken one. A linked worktree wrote its own link,
+ * so that proves nothing: the repository must hold its admin folder, and that
+ * folder must point back at `top`.
+ */
+function fromDotGit(top) {
+  try {
+    const itself = { root: top, top, linked: false };
+    const dotGit = join(top, ".git");
+    if (statSync(dotGit).isDirectory()) return itself;
+    const text = readLink(dotGit);
+    if (!text?.startsWith("gitdir: ")) return null;
+    const gitdir = canonicalize(linkTarget(top, text.slice("gitdir: ".length)));
+
+    const commonText = readLink(join(gitdir, "commondir"));
+    // A submodule, or a git folder kept elsewhere: its own repository.
+    if (commonText === null) return isGitDir(gitdir) ? itself : null;
+    const common = canonicalize(linkTarget(gitdir, commonText));
+    if (!isGitDir(common) || dirname(gitdir) !== join(common, "worktrees")) return null;
+
+    const backText = readLink(join(gitdir, "gitdir"));
+    if (backText === null) return null;
+    const back = linkTarget(gitdir, backText);
+    if (basename(back) !== ".git" || canonicalize(dirname(back)) !== top) return null;
+    return { root: basename(common) === ".git" ? dirname(common) : common, top, linked: true };
+  } catch {
+    return null;
+  }
+}
+
+/** The checkout the canonical folder `dir` is in, or `null`. */
+function locate(dir) {
+  for (const d of ancestors(dir)) {
+    const dotGit = present(join(d, ".git"));
+    if (dotGit === null) return null;
+    if (dotGit) return fromDotGit(d);
+    // A `.git` folder looks bare but belongs to the folder above it.
+    if (basename(d) !== ".git" && isGitDir(d)) return { root: d, top: d, linked: false };
+  }
+  return null;
+}
+
+/** Mirrors `root_to_open`: a submodule's worktree is opened by its own folder. */
+function rootToOpen(path) {
+  const dir = tryCanonicalize(path);
+  const found = dir && locate(dir);
+  if (!found) return null;
+  return found.root.split(sep).includes(".git") ? found.top : found.root;
+}
+
+/** Mirrors `disguises`: a path that would fake or reorder a line of a list. */
+const disguises = (path) =>
+  /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(path);
+
+// ─── Registry ─────────────────────────────────────────────────
+
+/**
+ * @param {{ seed?: string[], home?: string | null }} opts `seed`: folders open
+ *   from the start; `home`: what makes a repository home-level (`broad`).
+ */
+export function createRepoRegistry({ seed = [], home = null } = {}) {
+  /** @type {{ path: string, kind: string, broad: boolean, via: string, addedAt: number }[]} */
+  let entries = [];
+  let migrated = false;
+  /** Parents picked for a clone in this session. */
+  const parents = new Set();
+
+  function isBroad(root) {
+    if (dirname(root) === root) return true;
+    return home !== null && isUnder(key(tryCanonicalize(home) ?? home), key(root));
+  }
+
+  /** The entry that covers the canonical folder `dir`. Mirrors `admission_in`. */
+  function admission(dir) {
+    const k = key(dir);
+    // The nearest root first: it answers without a home-level one's limits.
+    const roots = entries
+      .filter((e) => e.kind === "repo")
+      .sort((a, b) => b.path.length - a.path.length);
+    const exact = roots.find((e) => key(e.path) === k);
+    if (exact) return { how: "root", entry: exact };
+
+    // A home-level root speaks for its own checkout only, not for the
+    // repositories below it.
+    const nearest = locate(dir);
+    const inside = roots.find(
+      (e) =>
+        isUnder(k, key(e.path)) &&
+        (!e.broad || (nearest && !nearest.linked && key(nearest.root) === key(e.path))),
+    );
+    if (inside) return { how: "inside", entry: inside };
+
+    // Every checkout above, not only the nearest: a submodule in a task's
+    // worktree is as open as the worktree.
+    for (const d of ancestors(dir)) {
+      const found = fromDotGit(d);
+      if (!found?.linked) continue;
+      const entry = roots.find((e) => key(e.path) === key(found.root));
+      if (entry && (!entry.broad || nearest?.top === found.top)) {
+        return { how: "linked-worktree", entry };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * `{ path, how, entry }` for a folder the backend may work in, `path` being
+   * canonical. Throws `RepoNotOpened`, or another error when it is missing.
+   */
+  function admit(dir) {
+    let path;
+    try {
+      if (!isAbsolute(dir)) throw new Error("not an absolute path");
+      path = canonicalize(dir);
+    } catch (e) {
+      throw new Error(`cwd does not resolve: ${e.message}`);
+    }
+    const found = admission(path);
+    if (!found) throw new RepoNotOpened(path);
+    return { path, ...found };
+  }
+
+  function isAdmitted(path) {
+    try { return Boolean(admit(path)); } catch { return false; }
+  }
+
+  /** `admit` for a route's `cwd`. Mirrors `RepoDir::parse`. */
+  function requireOpened(cwd) {
+    if (typeof cwd !== "string" || !cwd.trim()) throw new Error("cwd must not be empty");
+    if (!isAbsolute(cwd)) throw new Error(`cwd must be absolute (got: ${cwd})`);
+    const admitted = admit(cwd);
+    if (!isDir(admitted.path)) throw new Error("not a directory");
+    return admitted;
+  }
+
+  function register(path, kind, via) {
+    let canonical;
+    try { canonical = canonicalize(path); }
+    catch (e) { throw new Error(`cannot open ${path}: ${e.message}`); }
+    if (!isDir(canonical)) throw new Error(`not a directory: ${path}`);
+    if (entries.some((e) => e.kind === kind && key(e.path) === key(canonical))) return;
+    entries.push({
+      path: canonical,
+      kind,
+      broad: isBroad(canonical),
+      via,
+      addedAt: Math.floor(Date.now() / 1000),
+    });
+  }
+
+  function forget(path) {
+    const before = entries.length;
+    entries = entries.filter((e) => key(e.path) !== key(path));
+    return entries.length < before;
+  }
+
+  const list = () => entries.map((e) => ({ ...e, missing: !isDir(e.path) }));
+
+  const check = (paths) =>
+    paths.map((path) => {
+      try {
+        admit(path);
+        return { path, state: "admitted" };
+      } catch (e) {
+        return { path, state: e instanceof RepoNotOpened ? "not-opened" : "missing" };
+      }
+    });
+
+  /** Opens what the page's picker returned. Mirrors `open_picked`. */
+  function open(purpose, path) {
+    const answer = (registered) => ({ path, registered, sessionOnly: null });
+    if (!["repo", "workspace-dir", "scope"].includes(purpose)) {
+      throw new Error(`unknown purpose: ${purpose}`);
+    }
+    if (typeof path !== "string" || !isAbsolute(path)) throw new Error("path must be absolute");
+    if (purpose === "scope") return answer(false);
+    if (purpose === "workspace-dir") {
+      register(path, "workspace-dir", "dialog");
+      return answer(true);
+    }
+    try {
+      admit(path);
+    } catch (e) {
+      if (!(e instanceof RepoNotOpened)) throw e;
+      const root = rootToOpen(path);
+      if (root === null) return answer(false);
+      register(root, "repo", "dialog");
+      admit(path);
+    }
+    return answer(true);
+  }
+
+  /** The repositories the workspace file of an opened workspace folder names. */
+  function workspaceRepos(dir) {
+    if (!isAbsolute(dir)) throw new Error(`dir must be absolute (got: ${dir})`);
+    let canonical;
+    try { canonical = canonicalize(dir); }
+    catch (e) { throw new Error(`cwd does not resolve: ${e.message}`); }
+    if (!entries.some((e) => e.kind === "workspace-dir" && key(e.path) === key(canonical))) {
+      throw new RepoNotOpened(canonical);
+    }
+    const file = canonicalize(join(canonical, ".gitwand-workspace.json"));
+    if (!isUnder(key(file), key(canonical))) throw new Error("the workspace file leads out of its folder");
+    let repos;
+    try { repos = JSON.parse(readFileSync(file, "utf-8")).repos.map((r) => r.path); }
+    catch (e) { throw new Error(`Failed to parse workspace: ${e.message}`); }
+    if (!repos.every((p) => typeof p === "string")) {
+      throw new Error("Failed to parse workspace: a path is not a string");
+    }
+    return repos;
+  }
+
+  /** Mirrors `admit_listed`, without the question. */
+  function admitListed(reason, { paths, dir } = {}) {
+    const migration = reason === "migration";
+    let given;
+    if (migration) {
+      if (!Array.isArray(paths) || dir != null) throw new Error("migration takes paths");
+      if (migrated) throw new Error("the folders opened before were already asked about");
+      if (paths.length > MAX_LISTED) {
+        throw new Error(`too many folders: ${paths.length} (at most ${MAX_LISTED})`);
+      }
+      given = paths;
+    } else if (reason === "workspace-file") {
+      if (typeof dir !== "string" || paths != null) throw new Error("workspace-file takes dir");
+      given = workspaceRepos(dir);
+    } else {
+      throw new Error(`unknown reason: ${reason}`);
+    }
+
+    /** Repositories to open, each with the given paths it covers. */
+    const roots = new Map();
+    for (const path of given) {
+      if (isAdmitted(path) || !isAbsolute(path) || disguises(path)) continue;
+      const root = rootToOpen(path);
+      if (root === null || disguises(root) || isBroad(root)) continue;
+      roots.set(root, [...(roots.get(root) ?? []), path]);
+    }
+    const all = [...roots.keys()];
+    const waiting = new Set(all.slice(MAX_LISTED).flatMap((root) => roots.get(root)));
+    for (const root of all.slice(0, MAX_LISTED)) register(root, "repo", reason);
+
+    const answer = {
+      admitted: [],
+      leftOut: [],
+      remaining: Math.max(0, all.length - MAX_LISTED),
+      sessionOnly: null,
+    };
+    for (const path of given) {
+      if (isAdmitted(path)) answer.admitted.push(path);
+      else if (!waiting.has(path)) answer.leftOut.push(path);
+    }
+    if (migration) migrated = true;
+    return answer;
+  }
+
+  /** Remembers a parent folder for the clones of this session. */
+  function pickParent(path) {
+    if (typeof path !== "string" || !isAbsolute(path)) throw new Error("path must be absolute");
+    try { parents.add(canonicalize(path)); }
+    catch (e) { throw new Error(`cannot open ${path}: ${e.message}`); }
+    return path;
+  }
+
+  /** Where a clone to `dest` may be written. Mirrors `clone_destination`. */
+  function cloneDestination(dest) {
+    if (!isAbsolute(dest)) throw new Error(`destination must be absolute (got: ${dest})`);
+    const name = basename(dest);
+    if (!name || name === "." || name === "..") throw new Error(`invalid destination: ${dest}`);
+    let parent;
+    try { parent = canonicalize(dirname(dest)); }
+    catch (e) { throw new Error(`destination does not resolve: ${e.message}`); }
+    if (!parents.has(parent)) {
+      throw new Error(`choose the destination folder again: ${parent} was not picked in this session`);
+    }
+    const target = join(parent, name);
+    let free = true;
+    if (present(target)) {
+      try { free = lstatSync(target).isDirectory() && readdirSync(target).length === 0; }
+      catch { free = false; }
+    }
+    if (!free) {
+      throw new Error(`destination path '${dest}' already exists and is not an empty directory`);
+    }
+    return target;
+  }
+
+  /** Opens the repository just cloned to `target`, if one was made there. */
+  function registerClone(target) {
+    const own = tryCanonicalize(target);
+    if (own !== null && locate(own)?.root === own) register(own, "repo", "clone");
+  }
+
+  for (const path of seed) register(path, "repo", "dialog");
+
+  return {
+    admit, requireOpened, register, forget, list, check, open, admitListed,
+    pickParent, cloneDestination, registerClone,
+  };
+}
