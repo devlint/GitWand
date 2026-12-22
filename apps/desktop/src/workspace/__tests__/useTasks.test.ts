@@ -50,6 +50,7 @@ function setup(
   sync: (repoPath: string, listed: string[]) => Promise<TasksSnapshot> = async () => {
     throw new Error("no registry");
   },
+  startOnHome?: boolean,
 ) {
   const storage = memoryStorage();
   if (stored) storage.map.set(SELECTED_TASK_KEY, stored);
@@ -81,6 +82,7 @@ function setup(
     sync: syncSpy,
     report,
     registry,
+    startOnHome,
   });
   return { tasks, repos: reposRef, list, disposeScope, storage, listing, sessions, report, syncSpy, registry };
 }
@@ -934,5 +936,126 @@ describe("registry", () => {
     s.registry.rename.mockRejectedValueOnce(new Error("nope"));
     await s.tasks.rename(s.tasks.groups.value[0].tasks[0], "Y");
     expect(s.report).toHaveBeenCalledWith("nope");
+  });
+});
+
+describe("the home: no task selected", () => {
+  const repos = [{ path: "/r", name: "r" }];
+  const listing = () => ({ "/r": [entry("/r", { is_main: true, branch: "main" }), entry("/r-x", { branch: "x" })] });
+  const reg = (id: string, path: string): TaskEntry =>
+    ({ id, path, name: null, state: "active", createdAt: 1, archivedAt: null, removed: false, snapshotId: null, dismissedPr: null });
+  const sync = async (): Promise<TasksSnapshot> =>
+    ({ tasks: [reg("t0", "/r"), reg("t1", "/r-x")], owned: [], defaultBranch: "main", commonDir: "/r/.git", readonlyError: null }) as TasksSnapshot;
+
+  it("startOnHome: selected is null once listed", async () => {
+    const s = setup(repos, listing(), undefined, [], sync, true);
+    await s.tasks.refreshAll();
+    expect(s.tasks.groups.value[0].tasks).toHaveLength(2);
+    expect(s.tasks.home.value).toBe(true);
+    expect(s.tasks.selected.value).toBeNull();
+    expect(s.tasks.resumeTask.value).toBeNull();
+    expect(s.storage.map.has(SELECTED_TASK_KEY)).toBe(false);
+  });
+
+  it("default startOnHome false keeps today's behaviour", async () => {
+    const s = setup(repos, listing(), undefined, [], sync);
+    await s.tasks.refreshAll();
+    expect(s.tasks.home.value).toBe(false);
+    expect(s.tasks.selected.value?.path).toBe("/r");
+  });
+
+  it("launch keeps the raw key while on home", async () => {
+    const s = setup(repos, listing(), "t1", [], sync, true);
+    expect(s.tasks.resumeTask.value).toBeNull(); // not listed yet
+    await s.tasks.refreshAll();
+    expect(s.storage.map.get(SELECTED_TASK_KEY)).toBe("t1");
+    expect(s.storage.setItem).not.toHaveBeenCalled();
+    expect(s.tasks.resumeTask.value).toMatchObject({ repoPath: "/r", task: { path: "/r-x", id: "t1" } });
+  });
+
+  it("a key stored as a path names its task too", async () => {
+    const s = setup(repos, listing(), "/r-x", [], sync, true);
+    await s.tasks.refreshAll();
+    expect(s.tasks.resumeTask.value?.task.id).toBe("t1");
+    expect(s.storage.map.get(SELECTED_TASK_KEY)).toBe("/r-x");
+  });
+
+  it("a deleted remembered task draws no Resume", async () => {
+    const s = setup(repos, listing(), "gone", [], sync, true);
+    await s.tasks.refreshAll();
+    expect(s.tasks.resumeTask.value).toBeNull();
+    expect(s.storage.map.get(SELECTED_TASK_KEY)).toBe("gone");
+  });
+
+  it("the remembered task's repository listed last: the key waits, then Resume names it", async () => {
+    const s = setup(
+      [{ path: "/a", name: "a" }, ...repos],
+      { ...listing(), "/a": [entry("/a", { is_main: true, branch: "main" })] },
+      "t1",
+      [],
+      async (r) => (r === "/r" ? sync() : ({ ...(await sync()), tasks: [reg("a0", "/a")], commonDir: "/a/.git" })),
+      true,
+    );
+    await s.tasks.refresh("/a");
+    expect(s.tasks.resumeTask.value).toBeNull();
+    expect(s.storage.map.get(SELECTED_TASK_KEY)).toBe("t1");
+    await s.tasks.refresh("/r");
+    expect(s.tasks.resumeTask.value?.task.path).toBe("/r-x");
+    // Its repository closed: no Resume, the key kept, still the home; opened again, Resume is back.
+    s.repos.value = [{ path: "/a", name: "a" }];
+    expect(s.tasks.resumeTask.value).toBeNull();
+    expect(s.tasks.home.value).toBe(true);
+    expect(s.tasks.selected.value).toBeNull();
+    expect(s.storage.map.get(SELECTED_TASK_KEY)).toBe("t1");
+    s.repos.value = [{ path: "/a", name: "a" }, ...repos];
+    await vi.waitFor(() => expect(s.tasks.resumeTask.value?.task.path).toBe("/r-x"));
+    expect(s.storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it("Resume follows the last known id while the registry is unreadable", async () => {
+    let fail = false;
+    const s = setup(repos, listing(), "t1", [], async () => {
+      if (fail) throw new Error("disk full");
+      return sync();
+    }, true);
+    await s.tasks.refreshAll();
+    fail = true;
+    await s.tasks.refresh("/r");
+    expect(s.tasks.groups.value[0].tasks[1].id).toBeNull();
+    expect(s.tasks.resumeTask.value?.task.path).toBe("/r-x");
+  });
+
+  it("select leaves the home and persists", async () => {
+    const s = setup(repos, listing(), "t1", [], sync, true);
+    await s.tasks.refreshAll();
+    s.tasks.select("/nowhere"); // not a task: the home stays
+    expect(s.tasks.home.value).toBe(true);
+    s.tasks.select("/r", { refresh: false });
+    expect(s.tasks.home.value).toBe(false);
+    expect(s.tasks.selected.value?.path).toBe("/r");
+    expect(s.storage.map.get(SELECTED_TASK_KEY)).toBe("t0");
+  });
+
+  it("showHome keeps the key, and Resume names the task just left", async () => {
+    const s = setup(repos, listing(), undefined, [], sync);
+    await s.tasks.refreshAll();
+    s.tasks.select("/r-x", { refresh: false });
+    s.storage.setItem.mockClear();
+    s.tasks.showHome();
+    expect(s.tasks.selected.value).toBeNull();
+    await s.tasks.refreshAll();
+    expect(s.tasks.selected.value).toBeNull();
+    expect(s.storage.setItem).not.toHaveBeenCalled();
+    expect(s.storage.map.get(SELECTED_TASK_KEY)).toBe("t1");
+    expect(s.tasks.resumeTask.value?.task.path).toBe("/r-x");
+  });
+
+  it("a worktree two repositories list resumes in the row it was picked in", async () => {
+    const both = [entry("/r", { is_main: true, branch: "main" }), entry("/r-x", { branch: "x" })];
+    const s = setup([{ path: "/r", name: "r" }, { path: "/r-x", name: "x" }], { "/r": both, "/r-x": both }, undefined, [], sync);
+    await s.tasks.refreshAll();
+    s.tasks.select("/r-x", { refresh: false, repoPath: "/r-x" });
+    s.tasks.showHome();
+    expect(s.tasks.resumeTask.value?.repoPath).toBe("/r-x");
   });
 });

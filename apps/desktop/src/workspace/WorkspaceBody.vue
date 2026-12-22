@@ -273,7 +273,7 @@ const waitingFirst = useWaitingFirst();
 const waitingNow = useWaitingClock(() =>
   Object.values(summaries.value).some((s) => s.status === "blocked" || s.status === "yourTurn"),
 );
-/** One surface per task that has tabs; it stays mounted (hidden) while another task is selected. */
+/** One surface per task that has tabs; it stays mounted (hidden) while another task, or the home, is shown. */
 const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).length > 0));
 const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(selectedPath.value).length > 0);
 
@@ -1482,7 +1482,8 @@ watch(
   (group) => {
     if (!group) return;
     selectWhenListed.value = null;
-    selectMainTask(group, true);
+    // The home shown meanwhile: it stays.
+    if (!tasks.home.value) selectMainTask(group, true);
   },
 );
 
@@ -1504,7 +1505,11 @@ async function openRepo() {
   if (path) openRepoAt(path);
 }
 
-/** Opens `path` as a repository (picked, or a submodule from its panel) and selects its main task. */
+/**
+ * Opens `path` as a repository (picked, or a submodule from its panel) and
+ * selects its main task. On the home nothing is selected: the user asked for
+ * the repository, not for a task, and the home stays.
+ */
 function openRepoAt(path: string) {
   // Already open under another spelling (a trailing separator, `\` for `/`,
   // a drive letter's case): reuse that tab rather than open a second one.
@@ -1521,12 +1526,12 @@ function openRepoAt(path: string) {
   const group = groups.value.find((g) => g.repoPath === tab.path);
   if (wasOpen && group) {
     // Already there: keep the selection when it is one of its tasks.
-    if (!group.tasks.some((t) => t.path === selectedPath.value)) {
+    if (!tasks.home.value && !group.tasks.some((t) => t.path === selectedPath.value)) {
       selectMainTask(group);
     }
     return;
   }
-  selectWhenListed.value = tab.path;
+  if (!tasks.home.value) selectWhenListed.value = tab.path;
 }
 
 async function closeRepo(repoPath: string) {
@@ -1620,6 +1625,7 @@ const archiver = createTaskArchive({
   unsavedOf: (path) => fileExplorer.unsavedPaths(path).length,
   discarding: (path, on) => void (on ? discarding.add(path) : discarding.delete(path)),
   selectedPath: () => selectedPath.value,
+  homeShown: () => tasks.home.value,
 });
 const removal = archiver.removal;
 /** Archive from the Integration mode: the same task object the sidebar passes. */
@@ -2413,84 +2419,90 @@ async function backToClassic() {
       <WorkspaceEmpty v-if="noRepo" class="ws-centre__empty ws-centre__norepo" icon="folder" :line="tw('noRepoLine')">
         <button type="button" class="btn ws-btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
       </WorkspaceEmpty>
-      <div v-else-if="!selected" class="ws-centre__empty ws-centre__loading" role="status">
-        {{ tw("loadingTasks") }}
-      </div>
       <template v-else>
-        <header class="ws-centre__head">
-          <span v-if="headerAgentType" class="ws-centre__agent" aria-hidden="true"><AgentIcon :agent="headerAgentType" :size="16" /></span>
-          <div class="ws-centre__title">
-            <span class="ws-centre__branch">{{ taskTitle(selected) }}</span>
-            <span v-if="selectedSubtitle" class="ws-centre__subtitle">{{ selectedSubtitle }}</span>
-          </div>
-          <div class="ws-modes" :aria-label="tw('modes')" role="radiogroup" data-keeps-focus @keydown="onModeKeydown">
-            <template v-for="(m, i) in MODES" :key="m">
-              <span v-if="i > 0" class="ws-modes__chev" aria-hidden="true">›</span>
-              <button
-                type="button"
-                role="radio"
-                class="ws-mode"
-                :class="{ 'ws-mode--current': selectedMode === m }"
-                :data-mode="m"
-                :aria-checked="selectedMode === m"
-                :tabindex="selectedMode === m ? 0 : -1"
-                @click="chooseMode(m)"
-              ><span class="ws-mode__label">{{ tw(MODE_LABEL[m]) }}</span><template v-if="m === 'files' && filesCount !== null"><span class="ws-mode__count" aria-hidden="true">{{ filesCount }}</span><span class="ws-mode__sr">{{ tw("status.sep") }}{{ twCount(filesCount, "mode.filesCountOne", "mode.filesCountOther") }}</span></template></button>
-            </template>
-          </div>
-        </header>
-        <ClaudeHooksBanner
-          v-if="sessionShown && showHooksBanner && hooksConsent.status.value"
-          :status="hooksConsent.status.value"
-          :error="hooksConsent.error.value"
-          :busy="hooksConsent.busy.value"
-          :done="hooksNoteHere"
-          @install="afterHooksChoice(installHooks)"
-          @close="afterHooksChoice(hooksConsent.closeInstalled)"
-          @not-now="afterHooksChoice(hooksConsent.notNow)"
-          @never="afterHooksChoice(hooksConsent.never)"
-        />
-        <RunResumeStrip
-          v-if="sessionShown && resumable.length > 0"
-          class="ws-centre__resume"
-          :runs="resumable"
-          @continue="(r: RunRecord) => openRunForm(r)"
-          @dismiss="dismissRun"
-        />
-        <!-- The cards show in one place only: here, or in the terminal frame (Session with tabs). -->
-        <div v-if="tabRequests.length > 0 && !permsInFrame" class="ws-perms">
-          <PermissionCard
-            v-for="(r, i) in tabRequests"
-            :key="r.requestId"
-            :request="r"
-            :position="i"
-            :agent-name="agentNameOf(r)"
-            :agent="agentOfRequest(r)"
-            :layout="cardsShapeKey"
-            :tab-label="sessionShown ? undefined : tabLabelOf(r)"
-            :busy="permAnswers.busy.value.has(r.requestId)"
-            :stale="permAnswers.stale.value.has(r.requestId)"
-            @answer="(decision, reason) => void perm.send(r, decision, reason)"
-            @shape="(shape) => onCardShape(r, shape)"
-          />
+        <div v-if="!selected && (!tasks.home.value || loadingRepos.length > 0)" class="ws-centre__empty ws-centre__loading" role="status">
+          {{ tw("loadingTasks") }}
         </div>
-        <!-- No tab yet: the launcher, and under it the bar, so the branch's freshness reads
-             before an agent starts. With tabs, the one bar sits in the terminal frame. -->
-        <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
-          <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" />
-          <SessionStatusBar
-            v-if="barShown"
-            class="ws-launch__bar"
-            :chips="selectedChips"
-            :restore-opens="railState.disabledReason === null"
-            :freshness="freshnessView"
-            @restore="showRestoreView"
-            @refresh="freshness.refresh"
-            @pull="freshness.doPull"
-            @push="freshness.doPush"
-            @open-integration="openIntegrationFromBar"
+        <!-- The home's place: no task is selected, everything below stays mounted, hidden. -->
+        <div v-else-if="tasks.home.value" class="ws-centre__main ws-home-slot" />
+        <template v-if="selected">
+          <header class="ws-centre__head">
+            <span v-if="headerAgentType" class="ws-centre__agent" aria-hidden="true"><AgentIcon :agent="headerAgentType" :size="16" /></span>
+            <div class="ws-centre__title">
+              <span class="ws-centre__branch">{{ taskTitle(selected) }}</span>
+              <span v-if="selectedSubtitle" class="ws-centre__subtitle">{{ selectedSubtitle }}</span>
+            </div>
+            <div class="ws-modes" :aria-label="tw('modes')" role="radiogroup" data-keeps-focus @keydown="onModeKeydown">
+              <template v-for="(m, i) in MODES" :key="m">
+                <span v-if="i > 0" class="ws-modes__chev" aria-hidden="true">›</span>
+                <button
+                  type="button"
+                  role="radio"
+                  class="ws-mode"
+                  :class="{ 'ws-mode--current': selectedMode === m }"
+                  :data-mode="m"
+                  :aria-checked="selectedMode === m"
+                  :tabindex="selectedMode === m ? 0 : -1"
+                  @click="chooseMode(m)"
+                ><span class="ws-mode__label">{{ tw(MODE_LABEL[m]) }}</span><template v-if="m === 'files' && filesCount !== null"><span class="ws-mode__count" aria-hidden="true">{{ filesCount }}</span><span class="ws-mode__sr">{{ tw("status.sep") }}{{ twCount(filesCount, "mode.filesCountOne", "mode.filesCountOther") }}</span></template></button>
+              </template>
+            </div>
+          </header>
+          <ClaudeHooksBanner
+            v-if="sessionShown && showHooksBanner && hooksConsent.status.value"
+            :status="hooksConsent.status.value"
+            :error="hooksConsent.error.value"
+            :busy="hooksConsent.busy.value"
+            :done="hooksNoteHere"
+            @install="afterHooksChoice(installHooks)"
+            @close="afterHooksChoice(hooksConsent.closeInstalled)"
+            @not-now="afterHooksChoice(hooksConsent.notNow)"
+            @never="afterHooksChoice(hooksConsent.never)"
           />
-        </div>
+          <RunResumeStrip
+            v-if="sessionShown && resumable.length > 0"
+            class="ws-centre__resume"
+            :runs="resumable"
+            @continue="(r: RunRecord) => openRunForm(r)"
+            @dismiss="dismissRun"
+          />
+          <!-- The cards show in one place only: here, or in the terminal frame (Session with tabs). -->
+          <div v-if="tabRequests.length > 0 && !permsInFrame" class="ws-perms">
+            <PermissionCard
+              v-for="(r, i) in tabRequests"
+              :key="r.requestId"
+              :request="r"
+              :position="i"
+              :agent-name="agentNameOf(r)"
+              :agent="agentOfRequest(r)"
+              :layout="cardsShapeKey"
+              :tab-label="sessionShown ? undefined : tabLabelOf(r)"
+              :busy="permAnswers.busy.value.has(r.requestId)"
+              :stale="permAnswers.stale.value.has(r.requestId)"
+              @answer="(decision, reason) => void perm.send(r, decision, reason)"
+              @shape="(shape) => onCardShape(r, shape)"
+            />
+          </div>
+          <!-- No tab yet: the launcher, and under it the bar, so the branch's freshness reads
+               before an agent starts. With tabs, the one bar sits in the terminal frame. -->
+          <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
+            <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" />
+            <SessionStatusBar
+              v-if="barShown"
+              class="ws-launch__bar"
+              :chips="selectedChips"
+              :restore-opens="railState.disabledReason === null"
+              :freshness="freshnessView"
+              @restore="showRestoreView"
+              @refresh="freshness.refresh"
+              @pull="freshness.doPull"
+              @push="freshness.doPush"
+              @open-integration="openIntegrationFromBar"
+            />
+          </div>
+        </template>
+        <!-- From here on, never under a condition on the selected task: a surface unmounted loses
+             its terminals' view, a Files mode its tabs. Each hides itself (v-show, `shown`). -->
         <div
           v-show="selectedHasTabs && sessionShown"
           class="ws-centre__main ws-surfaces"

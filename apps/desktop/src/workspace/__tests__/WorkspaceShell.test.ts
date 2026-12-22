@@ -142,7 +142,7 @@ vi.mock("../usePermissionRequests", async (importOriginal) => {
 
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
-import { __resetTasksForTests, useTasks } from "../useTasks";
+import { __resetTasksForTests, __setStartOnHomeForTests, useTasks } from "../useTasks";
 import { MAX_TABS, useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
 import { __resetOutputForTests } from "../../composables/terminalOutput";
@@ -203,6 +203,8 @@ function openRepos(paths: string[]) {
 
 beforeEach(() => {
   __resetTasksForTests();
+  // These tests start on a task (the launch on the home: WorkspaceHome.test.ts).
+  __setStartOnHomeForTests(false);
   __resetForTests();
   __resetOutputForTests();
   vi.clearAllMocks();

@@ -53,7 +53,7 @@ vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(asy
 
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
-import { __resetTasksForTests, useTasks } from "../useTasks";
+import { __resetTasksForTests, __setStartOnHomeForTests, useTasks } from "../useTasks";
 import { useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
 import { __resetOutputForTests } from "../../composables/terminalOutput";
@@ -123,6 +123,8 @@ let container: HTMLElement;
 
 beforeEach(() => {
   __resetTasksForTests();
+  // These tests start on a task (the launch on the home: WorkspaceHome.test.ts).
+  __setStartOnHomeForTests(false);
   __resetForTests();
   __resetOutputForTests();
   vi.clearAllMocks();

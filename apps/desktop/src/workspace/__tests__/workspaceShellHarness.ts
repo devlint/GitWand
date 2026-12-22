@@ -14,7 +14,7 @@ import { afterEach, beforeEach, expect, vi } from "vitest";
 import { nextTick, type App } from "vue";
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
-import { __resetTasksForTests } from "../useTasks";
+import { __resetTasksForTests, __setStartOnHomeForTests } from "../useTasks";
 import { useRepoTabs } from "../../composables/useRepoTabs";
 import { __resetForTests } from "../../composables/useTerminalSessions";
 import { __resetOutputForTests } from "../../composables/terminalOutput";
@@ -81,6 +81,8 @@ function paint() {
 export function useShellHarness(): void {
   beforeEach(() => {
     __resetTasksForTests();
+    // The suites start on a task; `mountShell({ home: true })` is the real launch.
+    __setStartOnHomeForTests(false);
     __resetTaskModesForTests();
     resetShellFakes();
     __resetForTests();
@@ -143,7 +145,9 @@ export async function settle() {
   paint();
 }
 
-export async function mountShell() {
+/** `home`: launches on the home, as the app does (default: on a task). */
+export async function mountShell(opts: { home?: boolean } = {}) {
+  if (opts.home) __setStartOnHomeForTests(true);
   document.body.appendChild(container);
   app = createGitWandApp(WorkspaceShell);
   app.mount(container);
