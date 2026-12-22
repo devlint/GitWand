@@ -21,7 +21,7 @@
  *  - Pas de merge sémantique du contenu riche (listes, tableaux, code)
  */
 
-import { findLostLine } from "../resolver/lost-lines.js";
+import { findMiscountedLine } from "../resolver/lost-lines.js";
 
 // ─── Types internes ───────────────────────────────────────
 
@@ -278,13 +278,13 @@ export function tryResolveMarkdownConflict(
     };
   }
 
-  const lost = findLostLine(baseLines, oursLines, theirsLines, mergedLines);
-  if (lost !== null) {
+  const wrong = findMiscountedLine(baseLines, oursLines, theirsLines, mergedLines);
+  if (wrong !== null) {
     return {
       mergedLines: null,
       conflictedSections: [],
       resolvedSections: 0,
-      reason: `The Markdown merge would lose a line ("${lost.trim()}"): manual merging required.`,
+      reason: `The Markdown merge would lose or bring back a line ("${wrong.trim()}"): manual merging required.`,
     };
   }
 

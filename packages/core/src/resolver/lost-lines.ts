@@ -1,6 +1,7 @@
 /**
- * Loss guard for merges that move whole blocks verbatim (Markdown sections,
- * structural entities): what neither side removed must be in the result.
+ * Content check for merges that move whole blocks verbatim (Markdown sections,
+ * structural entities): each line must be in the result as many times as the
+ * three versions call for. Fewer is an addition lost, more is a deletion undone.
  *
  * Not for resolvers that rewrite lines (imports, JSON, CSS…), where a
  * reformatted line would be a false alarm, nor for patterns that pick a side.
@@ -16,23 +17,29 @@ function countLines(lines: string[]): Map<string, number> {
 }
 
 /**
- * The first line of `ours` or `theirs` that `merged` no longer holds although
- * the other side did not remove it, or null when nothing is lost. Counted, so
- * one of two identical lines going missing is seen; blank lines and trailing
- * whitespace are ignored.
+ * The first line `merged` holds too few or too many times, or null. Blank
+ * lines and trailing whitespace are ignored.
+ *
+ * A line both sides added is either one addition or two, which the counts
+ * cannot tell: both are accepted, unless `sameAdditions` is `"count-twice"`.
  */
-export function findLostLine(
+export function findMiscountedLine(
   base: string[],
   ours: string[],
   theirs: string[],
   merged: string[],
+  sameAdditions: "either" | "count-twice" = "either",
 ): string | null {
   const [b, o, t, m] = [base, ours, theirs, merged].map(countLines);
-  for (const [side, other] of [[o, t], [t, o]]) {
-    for (const [line, count] of side) {
-      const removedByOther = Math.max(0, (b.get(line) ?? 0) - (other.get(line) ?? 0));
-      if ((m.get(line) ?? 0) < count - removedByOther) return line;
-    }
+  for (const line of new Set([...o.keys(), ...t.keys(), ...m.keys()])) {
+    const [nb, no, nt, nm] = [b, o, t, m].map((counts) => counts.get(line) ?? 0);
+    // Both sides' changes applied to the base.
+    const all = Math.max(0, no + nt - nb);
+    let min = all;
+    let max = all;
+    if (no > nb && nt > nb && sameAdditions === "either") min = Math.max(no, nt);
+    if (no < nb && nt < nb) max = Math.min(no, nt);
+    if (nm < min || nm > max) return line;
   }
   return null;
 }

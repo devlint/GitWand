@@ -35,7 +35,7 @@ describe("reconstructFile", () => {
   it("emits a single entity verbatim", () => {
     const source = "function foo() {}";
     const e = makeEntity("function:foo", "function foo() {}", 0);
-    const result = reconstructFile([included("function:foo", "function foo() {}")], [e], [], source);
+    const result = reconstructFile([included("function:foo", "function foo() {}")], [e], [], source, "");
     expect(result).toBe("function foo() {}");
   });
 
@@ -51,6 +51,7 @@ describe("reconstructFile", () => {
       [foo, bar],
       [],
       source,
+      "",
     );
     expect(result).toBe(source);
   });
@@ -63,6 +64,7 @@ describe("reconstructFile", () => {
       [e],
       [],
       source,
+      "",
     );
     expect(result).toBe("function foo() { return 42; }");
   });
@@ -77,6 +79,7 @@ describe("reconstructFile", () => {
       [foo, bar],
       [],
       source,
+      "",
     );
     // The gap "\n\n" before bar is emitted, but bar's text is omitted
     expect(result).toBe("function foo() {}\n\n");
@@ -95,6 +98,7 @@ describe("reconstructFile", () => {
       [theirsFoo],
       [oursBar],
       theirsSource,
+      "",
     );
     expect(result).toContain("function foo() {}");
     expect(result).toContain("function bar() {}");
@@ -108,12 +112,13 @@ describe("reconstructFile", () => {
       [e],
       [],
       source,
+      "",
     );
     expect(result).toBe("function foo() {}\n// EOF\n");
   });
 
   it("handles empty entity list", () => {
-    const result = reconstructFile([], [], [], "");
+    const result = reconstructFile([], [], [], "", "");
     expect(result).toBe("");
   });
 
@@ -125,6 +130,7 @@ describe("reconstructFile", () => {
       [e],
       [e], // same entity in ours
       source,
+      "",
     );
     // Should appear exactly once
     const count = (result.match(/function foo/g) ?? []).length;
@@ -145,6 +151,7 @@ describe("reconstructFile", () => {
       [bar, foo], // theirs order
       [foo, bar], // ours order (reversed)
       source,
+      "",
     );
     // Result should follow theirs order (bar before foo)
     const barIdx = result.indexOf("function bar");

@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { resolve } from "../resolver/index.js";
-import { findLostLine } from "../resolver/lost-lines.js";
+import { findMiscountedLine } from "../resolver/lost-lines.js";
 
 const conflict = (ours: string, base: string | null, theirs: string) =>
   `<<<<<<< ours\n${ours}${base === null ? "" : `||||||| base\n${base}`}=======\n${theirs}>>>>>>> theirs\n`;
@@ -53,14 +53,48 @@ describe("Markdown sections with the same heading", () => {
   });
 });
 
-describe("findLostLine", () => {
+describe("a Markdown merge does not undo a deletion", () => {
+  const merged = (ours: string, base: string, theirs: string) => {
+    const r = resolve(`## [Unreleased]\n${conflict(ours, base, theirs)}## [1.0]\n`, "CHANGELOG.md");
+    return r.mergedContent;
+  };
+
+  it("when ours released the version theirs removed an entry from", () => {
+    const entry = "### Fixed\n- wrong entry\n";
+    expect(merged(`## [1.1]\n${entry}`, entry, "") ?? "").not.toContain("wrong entry");
+  });
+
+  it("when ours extends, under a new version, a section theirs removed", () => {
+    const section = "### Changed\n- a\n- b\n";
+    expect(merged(`## [2.0]\n${section}- c\n`, section, "")).toBeNull();
+  });
+
+  it("when both sides renamed the parent: no entry twice", () => {
+    const doc = (v: string, extra: string) => `## [${v}]\n### Fixed\n- x\n${extra}`;
+    const r = resolve(conflict(doc("1.1", "- a\n"), doc("Next", ""), doc("1.2", "- b\n")), "CHANGELOG.md");
+    expect((r.mergedContent ?? "").split("- x").length).toBeLessThanOrEqual(2);
+  });
+
+  it("when ours replaced a bullet theirs kept", () => {
+    const doc = (bullets: string) => `## A\n${bullets}`;
+    const r = resolve(conflict(doc("- three\n"), doc("- two\n"), doc("- two\n- four\n")), "README.md");
+    expect(r.mergedContent ?? "").not.toContain("- two");
+  });
+});
+
+describe("findMiscountedLine", () => {
   it("accepts a line the other side removed, and one added identically by both", () => {
-    expect(findLostLine(["a", "b"], ["a", "b", "o"], ["a"], ["a", "o"])).toBeNull();
-    expect(findLostLine([], ["x"], ["x"], ["x"])).toBeNull();
+    expect(findMiscountedLine(["a", "b"], ["a", "b", "o"], ["a"], ["a", "o"])).toBeNull();
+    expect(findMiscountedLine([], ["x"], ["x"], ["x"])).toBeNull();
+    expect(findMiscountedLine([], ["x"], ["x"], ["x"], "count-twice")).toBe("x");
   });
   it("names an addition or a common line that is missing, even one of two copies", () => {
-    expect(findLostLine(["a"], ["a", "o"], ["a", "t"], ["a", "t"])).toBe("o");
-    expect(findLostLine(["a"], ["a"], ["a", "t"], ["t"])).toBe("a");
-    expect(findLostLine([], ["d", "d"], [], ["d"])).toBe("d");
+    expect(findMiscountedLine(["a"], ["a", "o"], ["a", "t"], ["a", "t"])).toBe("o");
+    expect(findMiscountedLine(["a"], ["a"], ["a", "t"], ["t"])).toBe("a");
+    expect(findMiscountedLine([], ["d", "d"], [], ["d"])).toBe("d");
+  });
+  it("names a line that came back, or is there twice", () => {
+    expect(findMiscountedLine(["a"], ["a"], [], ["a"])).toBe("a");
+    expect(findMiscountedLine(["a"], ["a"], ["a"], ["a", "a"])).toBe("a");
   });
 });

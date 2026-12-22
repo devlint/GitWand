@@ -39,4 +39,28 @@ describe("structural merge", () => {
     const src = `export const z = 0;\n${conflict("// why a is 1\nexport const a = 1;\n", "", "export const b = 2;\n")}`;
     expect((await resolveAsync(src, "r.ts")).mergedContent ?? src).toContain("// why a is 1");
   });
+
+  it("does not drop an identical attribute both sides added above their function", async () => {
+    const src = `fn z() {}\n${conflict("#[test]\nfn a() {}\n", "", "#[test]\nfn b() {}\n")}`;
+    const out = (await resolveAsync(src, "a.rs")).mergedContent;
+    if (out !== null) expect(out.split("#[test]")).toHaveLength(3);
+  });
+
+  it("keeps ours' additions before the code that follows them", async () => {
+    const js = `const a = 1;\n${conflict("const b = 2;\nexport const last = a + b;\n", "export const last = a;\n", "const c = 2;\nexport const last = a;\n")}`;
+    expect(await tryStructuralMergeResolve(js, "r.ts")).toBe(
+      "const a = 1;\nconst b = 2;\nconst c = 2;\nexport const last = a + b;\n",
+    );
+    const main = `if __name__ == "__main__":\n    run()\n`;
+    const py = `def z():\n    pass\n\n${conflict("def a():\n    return 1\n\n", "", "def b():\n    return 2\n\n")}${main}`;
+    const out = await tryStructuralMergeResolve(py, "r.py");
+    expect(out).not.toBeNull();
+    expect(out!.endsWith(main)).toBe(true);
+    expect(out).toContain("def a()");
+  });
+
+  it("keeps an addition ours made before everything else", async () => {
+    const src = `${conflict("const first = 0;\n", "", "")}const a = 1;\nconst b = 2;\n`;
+    expect(await tryStructuralMergeResolve(src, "r.ts")).toBe("const first = 0;\nconst a = 1;\nconst b = 2;\n");
+  });
 });

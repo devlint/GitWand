@@ -15,14 +15,14 @@
  * - The grammar WASM file is unavailable
  * - Any version has parse errors
  * - A conflict has no base section (diff2), or two entities share a signature
- * - The merged file would miss a line neither side removed
+ * - The merged file would lose a line, or bring a removed one back
  * - Any entity has a real (both-changed-diff) conflict
  *
  * In all these cases the caller falls back to the standard hunk-based resolver.
  */
 
 import { parseConflictMarkers } from "../parser.js";
-import { findLostLine } from "../resolver/lost-lines.js";
+import { findMiscountedLine } from "../resolver/lost-lines.js";
 import { validateMergedContent } from "../resolver/validation.js";
 import type { MergeResult, ValidationResult, ConflictHunk, HunkResolution, MergeStats } from "../types.js";
 import { loadGrammarForFile } from "./parsers/grammars/ts.js";
@@ -155,12 +155,13 @@ export async function tryStructuralMergeResolve(
   if (hasEntityConflict(merges)) return null;
 
   // Reconstruct the merged file
-  const mergedContent = reconstructFile(merges, theirsEntities, oursEntities, theirs);
+  const mergedContent = reconstructFile(merges, theirsEntities, oursEntities, theirs, ours);
 
   // Comments between entities come from theirs only, and an entity matcher can
-  // be wrong: never return a file missing what neither side removed.
+  // be wrong: never return a file that lost or brought back a line. A line both
+  // sides added (`#[test]` above two functions) must be there twice.
   const [b, o, t, m] = [base, ours, theirs, mergedContent].map((text) => text.split("\n"));
-  if (findLostLine(b, o, t, m) !== null) return null;
+  if (findMiscountedLine(b, o, t, m, "count-twice") !== null) return null;
 
   return mergedContent;
 }
