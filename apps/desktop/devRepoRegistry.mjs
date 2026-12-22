@@ -198,15 +198,28 @@ function coreWorktree(gitDir) {
 }
 
 /**
+ * The checkouts, as keys, that the git folders holding `found` point back at,
+ * read once for a check. Mirrors `Located::named`.
+ */
+const namedCheckouts = (found) =>
+  (found.named ??= [...ancestors(found.gitDir)]
+    .filter(isGitRoot)
+    .map(coreWorktree)
+    .filter((checkout) => checkout !== null)
+    .map(key));
+
+/**
  * Whether the linked checkout `found` is one of the repository opened at
  * `entry`: git reports the root of a submodule, or of a git folder kept under
  * another name, as that folder. The entry's own `.git` may name it, but anyone
  * can write such a file: the folder must be inside the entry, or point back at
  * it. A repository also speaks for the submodules in its git folder, unless it
- * is home-level. Mirrors `owns`.
+ * is home-level. The entry's stored path decides first: nothing is read of one
+ * it rules out, whose disk may not answer. Mirrors `owns`.
  */
 function owns(entry, found) {
   if (key(found.root) === key(entry.path)) return true;
+  if (!isUnder(key(found.gitDir), key(entry.path)) && !namedCheckouts(found).includes(key(entry.path))) return false;
   const top = tryCanonicalize(entry.path);
   let own;
   try { own = dotGitTarget(top); } catch { return false; }

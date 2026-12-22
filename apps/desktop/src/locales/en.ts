@@ -2177,6 +2177,7 @@ const en = {
     issueMenuLabel: "Actions for issue #{0}",
     teamTab: "Team",
     noTeamActivity: "No team activity on this workspace.",
+    unread: "{0} could not be read: {1}",
     teamOverlaps: "Overlaps ({0})",
     teamMembers: "Team",
     teamOverlapFiles: "{0} shared file(s)",

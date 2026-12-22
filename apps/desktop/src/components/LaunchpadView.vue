@@ -174,6 +174,7 @@ function relativeTime(iso: string): string {
 }
 const {
   teamActivity,
+  unread: teamUnread,
   loading: teamLoading,
   error: teamError,
   refresh: refreshTeam,
@@ -465,7 +466,7 @@ watch(scopedRepos, () => {
           @click.stop="openSettingsAccounts()"
         >{{ t("forgeConnect.action") }}</button>
       </div>
-      <div v-for="w in unread" :key="w.path" class="launchpad-view__error">{{ w.name }}: {{ w.error }}</div>
+      <div v-for="w in unread" :key="w.path" class="launchpad-view__error">{{ t("launchpad.unread", w.name, w.error ?? "") }}</div>
       <div v-if="prsError" class="launchpad-view__error">
         {{ t("launchpad.errorFetch", prsError ?? "") }}
       </div>
@@ -708,6 +709,9 @@ watch(scopedRepos, () => {
           <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="14 42"></circle>
         </svg>
       </span>
+      <template v-if="teamLoaded">
+        <div v-for="r in teamUnread" :key="r.path" class="launchpad-view__error">{{ t("launchpad.unread", r.name, r.error) }}</div>
+      </template>
       <!-- Loading (initial / empty cache) -->
       <div v-if="teamLoading && teamActivity.length === 0" class="launchpad-view__loading-block">
         <span class="launchpad-view__spinner" aria-hidden="true">
@@ -725,9 +729,9 @@ watch(scopedRepos, () => {
 
       <!-- Empty state — only after a successful load, so we don't show
            "no activity" while the placeholder is also showing. -->
-      <div v-else-if="teamLoaded && teamActivity.length === 0" class="launchpad-view__empty">
-        {{ t("launchpad.noTeamActivity") }}
-      </div>
+      <template v-else-if="teamLoaded && teamActivity.length === 0">
+        <p v-if="teamUnread.length === 0" class="launchpad-view__empty">{{ t("launchpad.noTeamActivity") }}</p>
+      </template>
 
       <!-- Content -->
       <template v-else-if="teamLoaded">

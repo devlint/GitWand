@@ -747,6 +747,36 @@ mod tests {
         assert_eq!(PathBuf::from(&c.path), repo.path.join("wt").join("x"));
     }
 
+    #[test]
+    fn a_branch_to_work_on_is_never_an_option_nor_a_refspec() {
+        let repo = TempRepo::new();
+        repo.add_bare_origin();
+        repo.git(&["branch", "work"]);
+        // A refspec would move `work` to what the remote gained.
+        repo.commit("more.txt", "more", "more");
+        repo.git(&["push", "-q", "origin", "main"]);
+        let ran = repo.sandbox.join("ran");
+        let upload = format!("--upload-pack=touch {};", ran.display());
+        let refs = || repo.git(&["for-each-ref"]);
+        let before = refs();
+        for name in [
+            "origin/+main:refs/heads/work",
+            "origin/main:work",
+            &format!("origin/{upload}"),
+            &upload,
+            "origin/-f",
+            "origin/",
+            "",
+            "+main:refs/heads/work",
+        ] {
+            assert!(resolve_work_target(&repo.path, name).is_err(), "{name}");
+        }
+        assert!(!ran.exists());
+        assert_eq!(refs(), before);
+        let ok = resolve_work_target(&repo.path, "work").unwrap();
+        assert_eq!((ok.branch.as_str(), ok.track), ("work", None));
+    }
+
     /// A clone must not choose where its files go without the user's word.
     #[test]
     fn a_folder_set_by_the_repository_elsewhere_is_confirmed_first() {

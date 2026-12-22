@@ -1078,7 +1078,10 @@ pub fn command_parity(
             parity_opt(&args, "branch"),
             parity_opt(&args, "path"),
             s("kind")?,
-            None,
+            match args.get("source") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(_) => Some(parity_arg(&args, "source")?),
+            },
             parity_opt(&args, "confirmedDir"),
             args.get("pathFromSettings").and_then(|v| v.as_bool()),
         ))

@@ -12,6 +12,7 @@ vi.mock("../../utils/backend", async (orig) => ({
   workspaceRead: vi.fn(),
   workspaceWrite: vi.fn(async () => {}),
   workspaceStatusAll: vi.fn(async () => []),
+  workspaceFetchAll: vi.fn(async () => []),
   repoAdmissionCheck: vi.fn(),
   repoAdmitListed: vi.fn(),
 }));
@@ -199,6 +200,21 @@ describe("WorkspacePanel", () => {
     await openPicked();
     expect($(".wp-badge--error").title).toBe(row.error);
     expect(document.body.querySelector(".wp-badge--clean")).toBeNull();
+  });
+
+  it("one repository that cannot be fetched says so on its row only", async () => {
+    const row = { path: "/a", branch: "main", ahead: 0, behind: 0, modified: 0, error: null };
+    await openPicked();
+    vi.mocked(backend.workspaceFetchAll).mockResolvedValueOnce([
+      { ...row, error: "fatal: no route to host" },
+      { ...row, path: "/b" },
+    ] as never);
+    await click(button(t("workspace.fetchAll")));
+    const errors = [...document.body.querySelectorAll(".wp-repo-error")];
+    expect(errors.map((e) => e.textContent?.trim())).toEqual(["fatal: no route to host"]);
+    expect(document.body.querySelectorAll(".wp-badge--error")).toHaveLength(1);
+    expect(document.body.querySelectorAll(".wp-badge--clean")).toHaveLength(1);
+    expect(document.body.querySelector(".wp-error")).toBeNull();
   });
 
   it("creates a workspace only in a picked folder", async () => {

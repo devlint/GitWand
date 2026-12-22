@@ -14,6 +14,7 @@
 use crate::worktree::hooks::{display_path, renamed_without_verbatim};
 use crate::worktree::record::record_key;
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -211,6 +212,23 @@ struct Located {
     linked: bool,
     /// The git folder shared by every worktree of the repository.
     git_dir: PathBuf,
+    /// See `named_checkouts`.
+    named: OnceCell<Vec<PathBuf>>,
+}
+
+impl Located {
+    /// The checkouts, as keys, that the git folders holding this one point
+    /// back at (`core.worktree`), read once for a check: files of its own
+    /// repository only.
+    fn named_checkouts(&self) -> &[PathBuf] {
+        self.named.get_or_init(|| {
+            self.git_dir
+                .ancestors()
+                .filter(|dir| is_git_root(dir))
+                .filter_map(|dir| key(&core_worktree(dir)?))
+                .collect()
+        })
+    }
 }
 
 /// Main root of the repository containing `dir`, `None` when there is none or
@@ -252,6 +270,7 @@ fn locate(canonical: &Path) -> Option<Located> {
                 top: dir.to_path_buf(),
                 linked: false,
                 git_dir: dir.to_path_buf(),
+                named: OnceCell::new(),
             });
         }
     }
@@ -305,6 +324,7 @@ fn from_dot_git(top: &Path) -> Option<Located> {
         top: top.to_path_buf(),
         linked: false,
         git_dir: gitdir.clone(),
+        named: OnceCell::new(),
     };
     if top.join(".git").metadata().ok()?.is_dir() {
         return Some(itself);
@@ -335,6 +355,7 @@ fn from_dot_git(top: &Path) -> Option<Located> {
         top: top.to_path_buf(),
         linked: true,
         git_dir: common,
+        named: OnceCell::new(),
     })
 }
 
@@ -404,9 +425,19 @@ fn core_worktree(git_dir: &Path) -> Option<PathBuf> {
 /// can write such a file: the folder must be inside the entry, or point back at
 /// it. A repository also speaks for the submodules in its git folder, unless it
 /// is home-level.
+///
+/// The entry's stored path decides first: nothing is read of an entry it rules
+/// out, whose disk may not answer. What it lets through is checked in full.
 fn owns(entry: &OpenedRepo, found: &Located) -> bool {
-    if key(&found.root).is_some_and(|root| Some(root) == entry_key(entry)) {
+    let Some(stored) = entry_key(entry) else {
+        return false;
+    };
+    if key(&found.root).as_ref() == Some(&stored) {
         return true;
+    }
+    let holds = key(&found.git_dir).is_some_and(|dir| dir.starts_with(&stored));
+    if !holds && !found.named_checkouts().contains(&stored) {
+        return false;
     }
     let Ok(top) = Path::new(&entry.path).canonicalize() else {
         return false;
@@ -936,6 +967,7 @@ impl Registry {
             top: target,
             linked: true,
             git_dir: repo.git_dir,
+            named: OnceCell::new(),
         };
         let covers = |e: &OpenedRepo| {
             let holds = || {
@@ -1621,6 +1653,31 @@ mod tests {
         std::fs::write(evil.join(".git"), format!("gitdir: {}\n", apart.display())).unwrap();
         let r = registry();
         open(&r, &evil);
+        assert_not_opened(r.admit(&wt), &wt);
+    }
+
+    /// The stored path decides first: nothing is read of an entry it rules
+    /// out, whose disk may not answer. Seen here through a link put at that
+    /// path, which reading it would follow to the owner.
+    #[cfg(unix)]
+    #[test]
+    fn an_entry_ruled_out_by_its_path_is_not_read() {
+        let repo = TempRepo::new();
+        let wt = repo.sandbox.join("wt");
+        repo.git(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+        let apart = repo.sandbox.join("apart.git");
+        let separate = format!("--separate-git-dir={}", apart.display());
+        repo.git(&["init", "-q", &separate]);
+        repo.git(&["config", "core.worktree", repo.path.to_str().unwrap()]);
+        let r = with_repo(&repo);
+        assert!(matches!(r.admit(&wt), Ok(Admission::LinkedWorktree(_))));
+        let moved = repo.sandbox.join("moved");
+        std::fs::rename(&repo.path, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &repo.path).unwrap();
+        git_at(
+            &moved,
+            &["config", "core.worktree", moved.to_str().unwrap()],
+        );
         assert_not_opened(r.admit(&wt), &wt);
     }
 

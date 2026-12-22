@@ -1,6 +1,10 @@
 /** A run that is cut leaves no dev-server behind, though nothing calls `stop()`. */
 import { expect, it } from "vitest";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startDevServer } from "./dev-server-runner.mjs";
 import { createConnection } from "node:net";
 import { once } from "node:events";
 
@@ -28,5 +32,25 @@ it.each([true, false])("the dev-server ends with a killed worker (inherited envi
   } finally {
     worker.kill("SIGKILL");
     try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+  }
+});
+
+it.skipIf(process.platform === "win32")("what the dev-server starts does not inherit that order", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "gw-runner-"));
+  const out = join(cwd, "env.txt");
+  const git = (...args) => execFileSync("git", args, { cwd });
+  git("init", "-q");
+  // git runs it for a status.
+  writeFileSync(join(cwd, "monitor.sh"), `#!/bin/sh\nenv > '${out}'\n`, { mode: 0o755 });
+  git("config", "core.fsmonitor", join(cwd, "monitor.sh"));
+  const dev = await startDevServer();
+  try {
+    await dev.fetch(`/api/git-status?${new URLSearchParams({ cwd })}`);
+    const env = readFileSync(out, "utf-8");
+    expect(env).toContain("PATH=");
+    expect(env).not.toContain("GITWAND_DEV_EXIT_WITH_STDIN");
+  } finally {
+    await dev.stop();
+    rmSync(cwd, { recursive: true, force: true });
   }
 });

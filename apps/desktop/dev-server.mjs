@@ -56,6 +56,8 @@ process.on("unhandledRejection", (reason) => {
 // The parity runner holds the other end: when it is killed, nothing else ends
 // this process.
 if (process.env.GITWAND_DEV_EXIT_WITH_STDIN) process.stdin.on("close", () => process.exit(0)).resume();
+// For this process only: nothing it starts inherits the order.
+delete process.env.GITWAND_DEV_EXIT_WITH_STDIN;
 
 /** The repositories opened in this run: see `devRepoRegistry.mjs`. */
 const repoRegistry = createRepoRegistry({
@@ -95,10 +97,24 @@ function checkWorktreePlace(cwd, req) {
   devRequestedPlace(main, settings, req);
 }
 
+/** What git said of a command that failed, or why it could not run. */
+const gitSaid = (e) => e.stderr?.toString().trim() || e.message;
+
+/** The current branch: empty before the first commit, `HEAD` when detached. */
+function currentBranch(git) {
+  try {
+    return git("rev-parse", "--abbrev-ref", "HEAD");
+  } catch (e) {
+    // A branch without a commit has a name; an unreadable HEAD has none.
+    try { git("symbolic-ref", "-q", "HEAD"); } catch { throw e; }
+    return "";
+  }
+}
+
 /**
  * The status rows of `workspace_status_all`, after `git <first>` in each
  * repository when given. One that is not opened says so in its row; nothing
- * runs in it.
+ * runs in it. A failure of `first` is said too, beside what could be read.
  */
 async function workspaceStatuses(req, res, first = null) {
   try {
@@ -107,16 +123,15 @@ async function workspaceStatuses(req, res, first = null) {
     const inOpened = (row, run) => {
       try {
         const cwd = repoRegistry.requireOpened(row.path).path;
-        run((...args) => execFileSync(GIT, args, { cwd, encoding: "utf-8" }).trim());
+        run((...args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim());
       } catch (e) {
-        row.error = e.message;
+        row.error ??= gitSaid(e);
       }
     };
-    if (first) for (const row of rows) inOpened(row, (git) => { try { git(...first); } catch { /* best effort */ } });
+    if (first) for (const row of rows) inOpened(row, (git) => git(...first));
     for (const row of rows) {
-      row.error = null;
       inOpened(row, (git) => {
-        row.branch = git("rev-parse", "--abbrev-ref", "HEAD");
+        row.branch = currentBranch(git);
         row.modified = git("status", "--porcelain", "--untracked-files=no").split("\n").filter(Boolean).length;
         try {
           const ab = git("rev-list", "--left-right", "--count", "HEAD...@{upstream}").split(/\s+/);
@@ -11790,7 +11805,8 @@ async function handleRequest(req, res) {
         const items = repos.map(repo => {
           try {
             const cwd = repoRegistry.requireOpened(repo.path).path;
-            const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd, encoding: "utf-8" }).trim();
+            const branch = currentBranch((...args) =>
+              execFileSync(GIT, args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim());
 
             let ahead = 0, behind = 0, has_no_upstream = false;
             try {
@@ -11851,7 +11867,7 @@ async function handleRequest(req, res) {
               staged_count: 0, unstaged_count: 0, untracked_count: 0,
               last_commit_at: "", has_no_upstream: false,
               changed_files: [],
-              error: e.message,
+              error: gitSaid(e),
             };
           }
         });

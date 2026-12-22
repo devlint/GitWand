@@ -2153,6 +2153,7 @@ const fr: Locale = {
     issueMenuLabel: "Actions pour l'issue #{0}",
     teamTab: "Équipe",
     noTeamActivity: "Aucune activité d'équipe sur ce workspace.",
+    unread: "Impossible de lire {0} : {1}",
     teamOverlaps: "Chevauchements ({0})",
     teamMembers: "Équipe",
     teamOverlapFiles: "{0} fichier(s) en commun",

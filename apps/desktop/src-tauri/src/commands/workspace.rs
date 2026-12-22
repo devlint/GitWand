@@ -73,19 +73,45 @@ fn rows<T: Send>(
         .collect()
 }
 
-/// Runs `git <args>` in each opened repository, best-effort.
-fn git_in_opened(repos: &[WorkspaceRepo], args: &[&str]) {
-    repos.par_iter().for_each(|repo| {
-        let Ok(dir) = RepoDir::parse(&repo.path) else {
-            return;
-        };
+/// The status of `repos` after `git <args>` in each opened one. What git said
+/// of a failure is on that repository's row, beside what could still be read.
+fn status_after(repos: Vec<WorkspaceRepo>, args: &[&str]) -> Vec<WorkspaceRepoStatus> {
+    let failures = git_in_opened(&repos, args);
+    let mut rows = statuses(repos);
+    for (row, failure) in rows.iter_mut().zip(failures) {
+        row.error = failure.or(row.error.take());
+    }
+    rows
+}
+
+/// Runs `git <args>` in each opened repository: why it failed, in order.
+fn git_in_opened(repos: &[WorkspaceRepo], args: &[&str]) -> Vec<Option<String>> {
+    let run = |repo: &WorkspaceRepo| {
+        // Its row says it is refused.
+        let dir = RepoDir::parse(&repo.path).ok()?;
         // Per-repo write guard: fetch and pull mutate refs, the index or the
         // worktree, and can collide on `.git/index.lock` with a single-repo view
         // of the same repo. Distinct repos map to distinct locks, so the rayon
         // parallelism is kept.
         let _repo = repo_lock::write(dir.as_str());
-        let _ = git_cmd().args(args).current_dir(dir.as_str()).output();
-    });
+        match git_cmd().args(args).current_dir(dir.as_str()).output() {
+            Ok(out) if out.status.success() => None,
+            Ok(out) => {
+                let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                Some(if said.is_empty() {
+                    format!("git {} failed ({})", args[0], out.status)
+                } else {
+                    said
+                })
+            }
+            Err(e) => Some(format!("Failed to run git: {e}")),
+        }
+    };
+    repos.par_iter().map(run).collect()
+}
+
+fn libgit2_said(e: git2::Error) -> String {
+    e.message().to_string()
 }
 
 /// The GitWand account's token, not read when no repository of the list is opened.
@@ -104,6 +130,10 @@ fn rest_token_for(repos: &[WorkspaceRepo]) -> Option<String> {
 /// because `Vec<T>::into_par_iter()` is an `IndexedParallelIterator`.
 #[tauri::command]
 pub(crate) async fn workspace_status_all(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceRepoStatus> {
+    statuses(repos)
+}
+
+fn statuses(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceRepoStatus> {
     let row = |repo: WorkspaceRepo| WorkspaceRepoStatus {
         path: repo.path,
         name: repo.name,
@@ -115,44 +145,45 @@ pub(crate) async fn workspace_status_all(repos: Vec<WorkspaceRepo>) -> Vec<Works
         conflicted: 0, // non calculé dans la vue workspace (libgit2 ne distingue pas les conflits ici)
         error: None,
     };
-    rows(
-        repos,
-        |repo, e| WorkspaceRepoStatus {
-            error: Some(e),
-            ..row(repo)
-        },
-        |repo, cwd| {
-            let (branch, ahead, behind, no_upstream) = libgit2_branch_ab(cwd);
-            WorkspaceRepoStatus {
+    let unread = |repo: WorkspaceRepo, e| WorkspaceRepoStatus {
+        error: Some(e),
+        ..row(repo)
+    };
+    rows(repos, unread, |repo, cwd| {
+        let read = || {
+            let git = git2::Repository::open(cwd)?;
+            Ok((libgit2_branch_ab(&git), libgit2_modified_count(&git)?))
+        };
+        match read().map_err(libgit2_said) {
+            Ok(((branch, ahead, behind, no_upstream), modified)) => WorkspaceRepoStatus {
                 branch,
                 ahead,
                 behind,
                 has_upstream: !no_upstream,
-                modified: libgit2_modified_count(cwd),
+                modified,
                 ..row(repo)
-            }
-        },
-    )
+            },
+            Err(e) => unread(repo, e),
+        }
+    })
 }
 
-/// Run `git fetch` on all repos in a workspace (best-effort; errors captured per-repo).
+/// Run `git fetch` on all repos in a workspace (errors captured per-repo).
 ///
 /// Network operations parallelized via rayon (P3.2): for a workspace with
 /// N repos, total wall-clock is ~max(per-repo) instead of sum(per-repo).
 #[tauri::command]
 pub(crate) async fn workspace_fetch_all(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceRepoStatus> {
-    git_in_opened(&repos, &["fetch", "--all", "--prune"]);
-    workspace_status_all(repos).await
+    status_after(repos, &["fetch", "--all", "--prune"])
 }
 
-/// Run `git pull --ff-only` on all repos (best-effort).
+/// Run `git pull --ff-only` on all repos (errors captured per-repo).
 ///
 /// Parallelized via rayon (P3.2). Each repo's pull is independent — different
 /// remotes, different working dirs — so concurrent execution is safe.
 #[tauri::command]
 pub(crate) async fn workspace_pull_all(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceRepoStatus> {
-    git_in_opened(&repos, &["pull", "--ff-only"]);
-    workspace_status_all(repos).await
+    status_after(repos, &["pull", "--ff-only"])
 }
 
 /// Get detailed WIP status for all repos in a workspace.
@@ -177,30 +208,40 @@ pub(crate) async fn workspace_wip_all(repos: Vec<WorkspaceRepo>) -> Vec<Workspac
         error: None,
         changed_files: Vec::new(),
     };
-    rows(
-        repos,
-        |repo, e| WorkspaceWipItem {
-            error: Some(e),
-            ..row(repo)
-        },
-        |repo, cwd| {
-            let (branch, ahead, behind, has_no_upstream) = libgit2_branch_ab(cwd);
-            let (staged_count, unstaged_count, untracked_count, changed_files) =
-                libgit2_wip_status(cwd);
-            WorkspaceWipItem {
+    let unread = |repo: WorkspaceRepo, e| WorkspaceWipItem {
+        error: Some(e),
+        ..row(repo)
+    };
+    rows(repos, unread, |repo, cwd| {
+        let read = || {
+            let git = git2::Repository::open(cwd)?;
+            let last_commit_at = libgit2_last_commit_at(&git);
+            Ok((
+                libgit2_branch_ab(&git),
+                libgit2_wip_status(&git)?,
+                last_commit_at,
+            ))
+        };
+        match read().map_err(libgit2_said) {
+            Ok((
+                (branch, ahead, behind, has_no_upstream),
+                (staged_count, unstaged_count, untracked_count, changed_files),
+                last_commit_at,
+            )) => WorkspaceWipItem {
                 branch,
                 ahead,
                 behind,
                 staged_count,
                 unstaged_count,
                 untracked_count,
-                last_commit_at: libgit2_last_commit_at(cwd),
+                last_commit_at,
                 has_no_upstream,
                 changed_files,
                 ..row(repo)
-            }
-        },
-    )
+            },
+            Err(e) => unread(repo, e),
+        }
+    })
 }
 
 /// Aggregate open PRs from all repos in a workspace (via `gh pr list`).

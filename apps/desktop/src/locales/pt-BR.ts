@@ -2144,6 +2144,7 @@ const ptBR: Locale = {
     issueMenuLabel: "Ações para issue #{0}",
     teamTab: "Equipe",
     noTeamActivity: "Nenhuma atividade da equipe neste workspace.",
+    unread: "Não foi possível ler {0}: {1}",
     teamOverlaps: "Sobreposições ({0})",
     teamMembers: "Equipe",
     teamOverlapFiles: "{0} arquivo(s) em comum",

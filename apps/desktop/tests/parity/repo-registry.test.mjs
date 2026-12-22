@@ -11,7 +11,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
@@ -167,6 +167,61 @@ describe("parity: registry of opened repositories", () => {
         }
       }
     });
+  });
+
+  it("a view over several repositories says which one git could not read or reach", async () => {
+    const src = initRepo(at("said/src"));
+    const [ok, offline, broken] = ["ok", "offline", "broken"].map((name) => {
+      git(box, "clone", "-q", src, at("said", name));
+      git(at("said", name), "config", "pull.rebase", "false");
+      return at("said", name);
+    });
+    const empty = at("said/empty");
+    git(box, "init", "-q", "-b", "main", empty);
+    git(offline, "remote", "set-url", "origin", at("said/nowhere"));
+    rmSync(join(broken, ".git/HEAD"));
+    const all = [ok, offline, broken, empty];
+    const repos = all.map((path) => ({ path, name: "r" }));
+    const noError = [null, "main"];
+    const reads = [noError, noError, [/repository/, ""], [null, ""]];
+    const unreachable = [/nowhere/, "main"];
+    await withOpened(all, async (dev, probe) => {
+      for (const [command, want] of [
+        ["workspace_status_all", reads],
+        ["workspace_wip_all", reads],
+        ["workspace_fetch_all", [noError, unreachable, reads[2], reads[3]]],
+        ["workspace_pull_all", [noError, unreachable, reads[2], [/./, ""]]],
+      ]) {
+        const node = (await post(dev, `/api/${command.replaceAll("_", "-")}`, { repos })).body;
+        for (const [side, rows] of [["node", node], ["rust", probe(command, { repos })]]) {
+          rows.forEach((row, i) => {
+            const label = `${side} ${command} ${all[i]}`;
+            const [error, branch] = want[i];
+            if (error) expect(row.error, label).toMatch(error);
+            else expect(row.error, label).toBeNull();
+            expect(row.error ?? "", label).not.toMatch(/Command failed/);
+            expect(row.branch, label).toBe(branch);
+          });
+        }
+      }
+    });
+  });
+
+  it("a repository opened at a path that is now a link speaks for no worktree elsewhere", () => {
+    // Its stored path decides before anything of it is read on disk.
+    const repo = initRepo(at("moved/repo"));
+    git(repo, "init", "-q", `--separate-git-dir=${at("moved/apart.git")}`);
+    git(repo, "config", "core.worktree", repo);
+    const wt = at("moved/wt");
+    git(repo, "worktree", "add", "-q", "-b", "wt", wt);
+    // The entry is opened, then replaced: one process, so the Rust side is a
+    // unit test (`an_entry_ruled_out_by_its_path_is_not_read`).
+    const registry = createRepoRegistry({ seed: [repo] });
+    expect(registry.requireOpened(wt).path).toBe(wt);
+    renameSync(repo, at("moved/new"));
+    symlinkSync(at("moved/new"), repo);
+    git(at("moved/apart.git"), "config", "core.worktree", at("moved/new"));
+    expect(() => registry.requireOpened(wt)).toThrow(/^repo-not-opened: /);
   });
 
   it("forgets the same way", async () => {
@@ -1412,6 +1467,19 @@ describe("parity: a hostile argument on an opened repository", () => {
         await expectFails(dev, probe, [create(args)], new RegExp(`^worktree-dir-unconfirmed: ${folder}$`));
       }
       expect(tree(home)).toEqual(before);
+
+      // A branch to start from is a name, never an option nor a refspec.
+      settings("wt");
+      git(repo, "branch", "work");
+      const start = tree(home);
+      const ran = at("asked/ran");
+      for (const ref of ["origin/+main:refs/heads/work", `origin/--upload-pack=touch ${ran};`, "--upload-pack=x"]) {
+        for (const mode of ["work", "new"]) {
+          await expectFails(dev, probe, [create({ source: { kind: "branch", ref, mode } })], /^Not a valid (branch|base)|was not found/);
+        }
+      }
+      expect(existsSync(ran)).toBe(false);
+      expect(tree(home)).toEqual(start);
 
       // The answer is about the usual place only: these stay closed.
       const gitDir = join(repo, ".git");

@@ -289,6 +289,7 @@ function statusFor(path: string): WorkspaceRepoStatus | undefined {
             <div class="wp-repo-info">
               <button class="wp-repo-name" @click="emit('open-tab', repo.path)">{{ repo.name }}</button>
               <span class="wp-repo-path">{{ repo.path }}</span>
+              <span v-if="statusFor(repo.path)?.error" class="wp-repo-error">{{ statusFor(repo.path)!.error }}</span>
             </div>
           </div>
 
@@ -566,6 +567,12 @@ function statusFor(path: string): WorkspaceRepoStatus | undefined {
   text-decoration: underline;
 }
 
+.wp-repo-error {
+  font-size: 10px;
+  color: var(--color-danger, #e53e3e);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 .wp-repo-path {
   font-size: 10px;
   color: var(--color-text-muted);

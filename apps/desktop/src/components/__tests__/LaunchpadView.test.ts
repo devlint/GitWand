@@ -41,6 +41,7 @@ const allIssuesRef = ref<unknown[]>([]);
 const issuesLoadingRef = ref(false);
 
 const teamActivityRef = ref<unknown[]>([]);
+const teamUnreadRef = ref<unknown[]>([]);
 const teamLoadingRef = ref(false);
 const teamErrorRef = ref<string | null>(null);
 
@@ -67,7 +68,7 @@ vi.mock("../../composables/useSettings", () => ({
 }));
 
 vi.mock("../../composables/useI18n", () => ({
-  useI18n: () => ({ t: (key: string) => key }),
+  useI18n: () => ({ t: (key: string, ...args: unknown[]) => (key === "launchpad.unread" ? `${key} ${args.join(": ")}` : key) }),
 }));
 
 vi.mock("../../composables/useLaunchpadWip", () => ({
@@ -98,6 +99,7 @@ vi.mock("../../composables/useLaunchpadIssues", () => ({
 vi.mock("../../composables/useLaunchpadTeam", () => ({
   useLaunchpadTeam: () => ({
     teamActivity: teamActivityRef,
+    unread: teamUnreadRef,
     loading: teamLoadingRef,
     error: teamErrorRef,
     refresh: refreshTeamMock,
@@ -233,6 +235,7 @@ beforeEach(() => {
   allIssuesRef.value = [];
   issuesLoadingRef.value = false;
   teamActivityRef.value = [];
+  teamUnreadRef.value = [];
   teamLoadingRef.value = false;
   teamErrorRef.value = null;
   inboxTotalRef.value = 0;
@@ -259,12 +262,28 @@ describe("LaunchpadView: a repository that was not read", () => {
     const mounted = mountLaunchpad();
     await nextTick();
     expect(mounted.container.textContent).not.toContain("launchpad.inboxEmpty");
-    expect(mounted.container.querySelector(".launchpad-view__error")?.textContent).toContain("closed: not opened /r");
+    expect(mounted.container.querySelector(".launchpad-view__error")?.textContent).toContain("launchpad.unread closed: not opened /r");
     expect(mounted.container.querySelector(".launchpad-view__loading-block")).toBeNull();
 
     wipRef.value = [{ path: "/s", name: "clean", error: null }];
     await nextTick();
     expect(mounted.container.textContent).toContain("launchpad.inboxEmpty");
+    unmount(mounted);
+  });
+
+  it("is named in the Team tab too, instead of no activity", async () => {
+    settingsRef.value.launchpadActiveTab = "team";
+    teamUnreadRef.value = [{ path: "/r", name: "closed", error: "not opened /r" }];
+    const mounted = mountLaunchpad();
+    await nextTick();
+    const load = [...mounted.container.querySelectorAll("button")].find((b) => b.textContent?.includes("launchpad.teamLoadButton"));
+    load?.click();
+    await nextTick();
+    expect(mounted.container.querySelector(".launchpad-view__error")?.textContent).toContain("launchpad.unread closed: not opened /r");
+    expect(mounted.container.textContent).not.toContain("launchpad.noTeamActivity");
+    teamUnreadRef.value = [];
+    await nextTick();
+    expect(mounted.container.textContent).toContain("launchpad.noTeamActivity");
     unmount(mounted);
   });
 });

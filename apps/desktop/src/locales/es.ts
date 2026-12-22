@@ -2144,6 +2144,7 @@ const es: Locale = {
     issueMenuLabel: "Acciones para issue #{0}",
     teamTab: "Equipo",
     noTeamActivity: "Sin actividad del equipo en este workspace.",
+    unread: "No se pudo leer {0}: {1}",
     teamOverlaps: "Solapamientos ({0})",
     teamMembers: "Equipo",
     teamOverlapFiles: "{0} archivo(s) en común",

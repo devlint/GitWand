@@ -14,6 +14,13 @@ export interface OverlappingPr extends PrWithRepo {
   myContext: "wip" | "branch";
 }
 
+/** A repository whose pull requests or changes could not be read, and why. */
+export interface UnreadRepo {
+  path: string;
+  name: string;
+  error: string;
+}
+
 export interface TeamMemberActivity {
   login: string;
   prs: PrWithRepo[];
@@ -39,6 +46,7 @@ export function _resetTeamForTesting(): void {
  */
 export function useLaunchpadTeam() {
   const teamActivity = ref<readonly TeamMemberActivity[]>([]);
+  const unread = ref<readonly UnreadRepo[]>([]);
   const loading = ref(false);
   const error = ref<string | null>(null);
 
@@ -60,6 +68,14 @@ export function useLaunchpadTeam() {
 
       // 3. Collect my changed files from WIP
       const wipData = await workspaceWipAll(repos);
+      const failed = new Map<string, UnreadRepo>();
+      for (const { path, name, error: why } of [
+        ...allRepoPrs.map((r) => ({ path: r.repoPath, name: r.repoName, error: r.error })),
+        ...wipData,
+      ]) {
+        if (why && !failed.has(path)) failed.set(path, { path, name, error: why });
+      }
+      unread.value = [...failed.values()];
       let myFiles: string[] = wipData.flatMap((w) => w.changedFiles);
       let myContext: "wip" | "branch" = "wip";
 
@@ -122,5 +138,5 @@ export function useLaunchpadTeam() {
     }
   }
 
-  return { teamActivity, loading, error, refresh };
+  return { teamActivity, unread, loading, error, refresh };
 }

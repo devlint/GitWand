@@ -73,6 +73,28 @@ beforeEach(() => {
 });
 
 describe("useLaunchpadTeam", () => {
+  it("names each repository that was not read once, and forgets it when it is", async () => {
+    mockPrsAll.mockResolvedValue([
+      { repoPath: "/repo/a", repoName: "alpha", prs: [], error: "not opened /repo/a" },
+      { repoPath: "/repo/b", repoName: "beta", prs: [], error: null },
+    ]);
+    mockWipAll.mockResolvedValue([
+      { ...EMPTY_WIP[0], error: "not opened /repo/a" },
+      { ...EMPTY_WIP[0], path: "/repo/b", name: "beta", error: "no HEAD" },
+    ]);
+    const { unread, error, refresh } = useLaunchpadTeam();
+    await refresh(REPOS);
+    expect(error.value).toBeNull();
+    expect(unread.value).toEqual([
+      { path: "/repo/a", name: "alpha", error: "not opened /repo/a" },
+      { path: "/repo/b", name: "beta", error: "no HEAD" },
+    ]);
+    mockPrsAll.mockResolvedValue([]);
+    mockWipAll.mockResolvedValue(EMPTY_WIP);
+    await refresh(REPOS);
+    expect(unread.value).toEqual([]);
+  });
+
   it("excludes PRs authored by the current user", async () => {
     mockPrsAll.mockResolvedValue([
       {

@@ -2155,6 +2155,7 @@ const zhCN: Locale = {
     issueMenuLabel: "Issue #{0} 的操作",
     teamTab: "团队",
     noTeamActivity: "此工作区无团队活动。",
+    unread: "无法读取 {0}：{1}",
     teamOverlaps: "文件冲突 ({0})",
     teamMembers: "团队",
     teamOverlapFiles: "{0} 个共同文件",
