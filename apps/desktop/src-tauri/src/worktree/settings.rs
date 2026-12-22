@@ -2,7 +2,7 @@
 //! the **main** worktree. Same validity rules as `parseWorktreeConfig` in
 //! `packages/core/src/config.ts`: an invalid entry is dropped.
 
-use super::hooks::display_path;
+use super::hooks::{display_path, renamed_without_verbatim, strip_verbatim};
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,13 +109,30 @@ pub(crate) fn worktrees_dir(main_root: &Path, s: &WorktreeSettings) -> PathBuf {
 /// followed by that folder. The frontend reads it (`worktreeDirConsent.ts`).
 pub(crate) const UNCONFIRMED_DIR: &str = "worktree-dir-unconfirmed: ";
 
+/// A resolved folder as git, `cmd.exe` and the user can read it: without the
+/// `\\?\` that `canonicalize` adds on Windows. A name that only that prefix
+/// allows is refused: without it, another folder would be used than the one
+/// that was checked.
+fn plain_spelling(p: &Path, windows: bool) -> Result<PathBuf, String> {
+    if !windows {
+        return Ok(p.to_path_buf());
+    }
+    let given = p.to_string_lossy();
+    let plain = strip_verbatim(&given);
+    if plain != given && renamed_without_verbatim(&given) {
+        return Err(format!("Not a usable folder: {plain}"));
+    }
+    Ok(PathBuf::from(plain))
+}
+
 /// Where `d` leads from the main worktree, links followed. What does not
-/// exist yet is kept as written: there is no link in it.
+/// exist yet is kept as written: there is no link in it. Looked up and returned
+/// in its plain spelling, the one git gets.
 fn resolve_dir(main_root: &Path, d: &Path) -> Result<PathBuf, String> {
     let mut out = if d.is_absolute() {
         PathBuf::new()
     } else {
-        main_root.to_path_buf()
+        plain_spelling(main_root, cfg!(windows))?
     };
     for c in d.components() {
         match c {
@@ -130,15 +147,16 @@ fn resolve_dir(main_root: &Path, d: &Path) -> Result<PathBuf, String> {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     // A link that leads nowhere is an error here.
                     _ => {
-                        out = out
+                        let real = out
                             .canonicalize()
-                            .map_err(|e| format!("cannot resolve {}: {e}", out.display()))?
+                            .map_err(|e| format!("cannot resolve {}: {e}", out.display()))?;
+                        out = plain_spelling(&real, cfg!(windows))?;
                     }
                 }
             }
         }
     }
-    Ok(out)
+    plain_spelling(&out, cfg!(windows))
 }
 
 /// Whether a resolved folder is git's own: named like one, or below a folder
@@ -172,7 +190,7 @@ pub(crate) fn shown_dir(main_root: &Path, s: &WorktreeSettings) -> String {
         .and_then(|d| resolve_dir(main_root, Path::new(d)).ok());
     match resolved {
         Some(dir) => display_path(&dir),
-        None => worktrees_dir(main_root, s).to_string_lossy().to_string(),
+        None => display_path(&worktrees_dir(main_root, s)),
     }
 }
 
@@ -188,17 +206,22 @@ pub(crate) struct DirConsent {
 /// `worktree.dir` comes with the clone: resolves it, and refuses a git folder,
 /// or an unusual place the user has not confirmed. `filled` is a worktree path
 /// filled in from the setting: it is checked and returned instead of the
-/// folder. Without the setting, nothing to check.
+/// folder. Without the setting, which may be gone since, a `filled` path is
+/// checked against the default folder; that one is not the repository's choice.
 pub(crate) fn checked_dir(
     main_root: &Path,
     s: &WorktreeSettings,
     filled: Option<&Path>,
     confirmed: Option<&str>,
 ) -> Result<PathBuf, String> {
-    let Some(d) = &s.dir else {
-        return Ok(filled.map_or_else(|| worktrees_dir(main_root, s), Path::to_path_buf));
+    let main_root = &plain_spelling(main_root, cfg!(windows))?;
+    if s.dir.is_none() && filled.is_none() {
+        return Ok(worktrees_dir(main_root, s));
+    }
+    let dir = match &s.dir {
+        Some(d) => resolve_dir(main_root, Path::new(d))?,
+        None => resolve_dir(main_root, &worktrees_dir(main_root, s))?,
     };
-    let dir = resolve_dir(main_root, Path::new(d))?;
     let path = match filled {
         Some(p) => resolve_dir(main_root, p)?,
         None => dir.clone(),
@@ -208,14 +231,16 @@ pub(crate) fn checked_dir(
         Some(parent) if !path.starts_with(&dir) => parent,
         _ => &dir,
     };
-    if in_git_folder(&path) {
+    let default = s.dir.is_none() && place == dir;
+    // A submodule's default folder is in the git folder of the repository above.
+    if in_git_folder(&path) && !(default && in_git_folder(&dir)) {
         return Err(format!(
             "The worktree folder set by this repository is in a git folder: {}",
             display_path(place)
         ));
     }
     let asked = display_path(place);
-    if !is_usual_place(main_root, place) && confirmed != Some(asked.as_str()) {
+    if !default && !is_usual_place(main_root, place) && confirmed != Some(asked.as_str()) {
         return Err(format!("{UNCONFIRMED_DIR}{asked}"));
     }
     Ok(path)
@@ -399,6 +424,81 @@ mod tests {
                 repo.sandbox.join("a/b").display()
             ))
         );
+    }
+
+    /// The setting may be gone since the path was filled in from it.
+    #[test]
+    fn a_filled_path_is_checked_without_the_setting() {
+        let repo = TempRepo::new();
+        let none = WorktreeSettings::default();
+        let filled = |p: &Path| checked_dir(&repo.path, &none, Some(p), None);
+        for path in [
+            repo.sandbox.join("repo.worktrees/feature/x"),
+            repo.path.join("wt/x"),
+        ] {
+            assert_eq!(filled(&path), Ok(path));
+        }
+        let folder = repo.sandbox.join("a/b");
+        let path = folder.join("x");
+        let shown = display_path(&folder);
+        assert_eq!(
+            filled(&path),
+            Err(format!("worktree-dir-unconfirmed: {shown}"))
+        );
+        assert_eq!(
+            checked_dir(&repo.path, &none, Some(&path), Some(&shown)),
+            Ok(path)
+        );
+        assert!(filled(&repo.path.join(".git/x"))
+            .unwrap_err()
+            .contains("in a git folder"));
+    }
+
+    /// A submodule's main root is in the git folder of the repository above.
+    #[test]
+    fn the_default_folder_of_a_submodule_keeps_working() {
+        let repo = TempRepo::new();
+        let root = repo.path.join(".git/modules/sub");
+        std::fs::create_dir_all(&root).unwrap();
+        let none = WorktreeSettings::default();
+        let path = repo.path.join(".git/modules/sub.worktrees/x");
+        assert_eq!(checked_dir(&root, &none, Some(&path), None), Ok(path));
+        let hooks = repo.path.join(".git/hooks/x");
+        assert!(checked_dir(&root, &none, Some(&hooks), None).is_err());
+    }
+
+    /// The user's own link, not one of the repository's.
+    #[cfg(unix)]
+    #[test]
+    fn the_default_folder_may_be_a_link() {
+        let repo = TempRepo::new();
+        let elsewhere = repo.sandbox.join("disk/trees");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let default = repo.sandbox.join("repo.worktrees");
+        std::os::unix::fs::symlink(&elsewhere, &default).unwrap();
+        let none = WorktreeSettings::default();
+        assert_eq!(
+            checked_dir(&repo.path, &none, Some(&default.join("x")), None),
+            Ok(elsewhere.join("x"))
+        );
+    }
+
+    #[test]
+    fn a_resolved_folder_has_no_verbatim_prefix() {
+        let plain = |p: &str| plain_spelling(Path::new(p), true);
+        for (given, expected) in [
+            (r"\\?\C:\r\wt", r"C:\r\wt"),
+            (r"\\?\UNC\srv\share\wt", r"\\srv\share\wt"),
+            (r"C:\r\wt", r"C:\r\wt"),
+            (r"\\srv\share\wt", r"\\srv\share\wt"),
+        ] {
+            assert_eq!(plain(given), Ok(PathBuf::from(expected)));
+        }
+        // Without the prefix, Windows would name another folder.
+        assert!(plain(r"\\?\C:\r\link.").is_err());
+        assert!(plain(r"\\?\C:\r\a \b").is_err());
+        let unix = Path::new("/r/a ./b");
+        assert_eq!(plain_spelling(unix, false), Ok(unix.to_path_buf()));
     }
 
     #[test]

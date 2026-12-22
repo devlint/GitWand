@@ -157,15 +157,19 @@ const isUsualPlace = (mainRoot, dir) =>
 
 /** Mirror of `settings::checked_dir`. */
 function devCheckedDir(mainRoot, settings, filled, confirmed) {
-  if (!settings.dir) return filled ?? devWorktreesDir(mainRoot, settings);
-  const dir = resolveDir(mainRoot, settings.dir);
+  if (!settings.dir && !filled) return devWorktreesDir(mainRoot, settings);
+  // The setting may be gone since the path was filled in from it.
+  const dir = resolveDir(mainRoot, settings.dir ?? devWorktreesDir(mainRoot, settings));
   const path = filled ? resolveDir(mainRoot, filled) : dir;
   // One question for the whole folder, unless a link below it leads out.
   const place = isInside(path, dir) ? dir : dirname(path);
-  if (inGitFolder(path)) {
+  // The default folder is not the repository's choice. A submodule's is in the
+  // git folder of the repository above.
+  const isDefault = !settings.dir && place === dir;
+  if (inGitFolder(path) && !(isDefault && inGitFolder(dir))) {
     throw new Error(`The worktree folder set by this repository is in a git folder: ${place}`);
   }
-  if (!isUsualPlace(mainRoot, place) && confirmed !== place) throw new Error(`${UNCONFIRMED_DIR}${place}`);
+  if (!isDefault && !isUsualPlace(mainRoot, place) && confirmed !== place) throw new Error(`${UNCONFIRMED_DIR}${place}`);
   return path;
 }
 
@@ -240,6 +244,26 @@ export function devResolveExplicitBase(root, base) {
 
 const escapes = (rel) => isAbsolute(rel) || rel.split(/[\\/]/).includes("..");
 
+const isThere = (p) => {
+  try {
+    lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Mirror of `include::leads_inside`. */
+function leadsInside(worktree, dir) {
+  let nearest = dir;
+  while (!isThere(nearest) && nearest !== dirname(nearest)) nearest = dirname(nearest);
+  try {
+    return isInside(realpathSync.native(nearest), realpathSync.native(worktree));
+  } catch {
+    return false; // a link that leads nowhere
+  }
+}
+
 /** Links are recreated, never followed; one that cannot be is skipped. */
 function copyTree(src, dst, skipped) {
   const st = lstatSync(src);
@@ -302,13 +326,22 @@ export function devApplyInclude(mainRoot, worktree, entries) {
         continue;
       }
       const dst = join(worktree, rel);
-      if (existsSync(dst)) {
+      if (isThere(dst)) {
         warn(rel, "exists");
+        continue;
+      }
+      // Before any folder is created, and again once they are.
+      if (!leadsInside(worktree, dirname(dst))) {
+        warn(rel, "outside");
         continue;
       }
       const skipped = [];
       try {
         mkdirSync(dirname(dst), { recursive: true });
+        if (!leadsInside(worktree, dirname(dst))) {
+          warn(rel, "outside");
+          continue;
+        }
         if (entry.mode === "symlink") {
           try {
             symlinkSync(target, dst, isDir ? "dir" : "file");

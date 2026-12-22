@@ -5716,6 +5716,7 @@ async function handleRequest(req, res) {
       if (!cwd || !branch) return jsonResponse(req, res, { success: false, message: "Missing cwd or branch" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
+        checkRevision(branch);
         // --no-ff always creates a merge commit, which otherwise opens an
         // editor for the commit message; --no-edit keeps it non-interactive.
         const args = noFf ? ["merge", branch, "--no-ff", "--no-edit"] : ["merge", branch];
@@ -6738,7 +6739,8 @@ async function handleRequest(req, res) {
       if (!cwd || !name) return jsonResponse(req, res, { error: "Missing cwd or name" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        const sp = startPoint ? [startPoint] : [];
+        checkRevision(name);
+        const sp = startPoint ? [checkRevision(startPoint)] : [];
         if (checkout) {
           execFileSync(GIT, ["checkout", "-b", name, ...sp], { cwd: resolvedCwd });
         } else {
@@ -6756,6 +6758,8 @@ async function handleRequest(req, res) {
       if (!cwd || !name) return jsonResponse(req, res, { error: "Missing cwd or name" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
+        // `origin/-f` is listed as `-f`, which drops uncommitted changes.
+        checkRevision(name);
         const snapshot = snapshotBefore(resolvedCwd, snapshotsEnabled, "checkout", `Switch to ${name}`);
         execFileSync(GIT, ["checkout", name], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true, snapshot });
@@ -6770,6 +6774,7 @@ async function handleRequest(req, res) {
       if (!cwd || !name) return jsonResponse(req, res, { error: "Missing cwd or name" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
+        checkRevision(name);
         const flag = force ? "-D" : "-d";
         execFileSync(GIT, ["branch", flag, name], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
@@ -6800,7 +6805,7 @@ async function handleRequest(req, res) {
       if (!cwd || !oldName || !newName) return jsonResponse(req, res, { error: "Missing cwd, oldName or newName" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        execFileSync(GIT, ["branch", "-m", oldName, newName], { cwd: resolvedCwd, encoding: "utf-8" });
+        execFileSync(GIT, ["branch", "-m", checkRevision(oldName), checkRevision(newName)], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -9732,6 +9737,7 @@ async function handleRequest(req, res) {
           return jsonResponse(req, res, { error: "Missing cwd, base, or todoLines" }, 400);
         }
         const resolvedCwd = resolve(cwd);
+        checkRevision(base);
         const todoContent = todoLines.join("\n") + "\n";
         const tmpFile = join(tmpdir(), `gitwand-rebase-todo-${Date.now()}.txt`);
         writeFileSync(tmpFile, todoContent, "utf-8");
@@ -10585,6 +10591,7 @@ async function handleRequest(req, res) {
         const resolvedCwd = resolve(cwd);
         const reserved = newFolderNameError(wtPath);
         if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
+        checkRevision(branch);
 
         // Ensure parent directories exist
         const parentDir = dirname(wtPath);
@@ -11077,6 +11084,7 @@ async function handleRequest(req, res) {
       const { cwd, sha, snapshotsEnabled } = await readBody(req);
       if (!cwd || !sha) return jsonResponse(req, res, { error: "Missing cwd or sha" }, 400);
       try {
+        checkRevision(sha);
         const snapshot = snapshotBefore(resolve(cwd), snapshotsEnabled, "checkout", `Checkout ${sha}`);
         execFileSync(GIT, ["checkout", sha], { cwd: resolve(cwd) });
         return jsonResponse(req, res, { ok: true, snapshot });

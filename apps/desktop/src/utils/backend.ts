@@ -4722,8 +4722,8 @@ export interface SubmoduleUpdate {
 
 /**
  * Fetch each initialized submodule and report those whose tracked branch has
- * new commits ahead of the checked-out one. Network-bound — call on demand
- * (panel open), never on a poll.
+ * new commits ahead of the checked-out one. Network-bound: called each time a
+ * repository is opened and on an explicit refresh, never on a poll.
  */
 export async function gitSubmoduleCheckUpdates(cwd: string): Promise<SubmoduleUpdate[]> {
   if (isTauri()) {

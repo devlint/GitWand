@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -51,6 +51,37 @@ function repo(): { sandbox: string; path: string } {
 
 // Real git repos: several spawns per test, slow under a parallel monorepo run.
 describe("dev-server worktree service", { timeout: 30_000 }, () => {
+  it.skipIf(process.platform === "win32")("includes nothing through a link out of the new worktree", () => {
+    const { sandbox, path } = repo();
+    const g = (...a: string[]) => execFileSync("git", a, { cwd: path, encoding: "utf-8" });
+    const outside = join(sandbox, "outside");
+    mkdirSync(outside);
+    const paths = ["out/x/a.local", "dead/b.local", "c.local"];
+    const entries = paths.map((p) => ({ path: p, mode: "copy" }));
+    writeFileSync(join(path, ".gitignore"), "*.local\n");
+    writeFileSync(join(path, ".gitwandrc"), JSON.stringify({ worktree: { include: [...entries, "ok/d.local"] } }));
+    symlinkSync(outside, join(path, "out"));
+    symlinkSync(join(outside, "nowhere"), join(path, "dead"));
+    symlinkSync(join(outside, "file"), join(path, "c.local"));
+    g("add", "-f", ".gitignore", "out", "dead", "c.local");
+    g("commit", "-q", "-m", "links");
+    // The main worktree moved on to real folders.
+    g("rm", "-q", "out", "dead", "c.local");
+    g("commit", "-q", "-m", "folders");
+    for (const p of [...paths, "ok/d.local"]) {
+      mkdirSync(join(path, p, ".."), { recursive: true });
+      writeFileSync(join(path, p), "x");
+    }
+    const made = devCreateWorktree(path, { name: "w", kind: "manual", base: "HEAD~1" });
+    expect(readdirSync(outside)).toEqual([]);
+    expect(made.warnings).toEqual([
+      { path: "out/x/a.local", reason: "outside", detail: null },
+      { path: "dead/b.local", reason: "outside", detail: null },
+      { path: "c.local", reason: "exists", detail: null },
+    ]);
+    expect(existsSync(join(made.path, "ok", "d.local"))).toBe(true);
+  });
+
   it("slugifies like the backend", () => {
     expect(devSlugify("Fix Login!")).toBe("fix-login");
     expect(devSlugify("--a--b--")).toBe("a-b");
@@ -319,6 +350,31 @@ describe("dev-server worktree service", { timeout: 30_000 }, () => {
       expect(create(path, { path: filled, pathFromSettings: true, confirmedDir: folder }).path).toBe(filled);
       const typed = join(folder, "typed");
       expect(create(path, { name: "typed", path: typed }).path).toBe(typed);
+    });
+
+    it("concerns a path filled in from it when the setting is gone", () => {
+      const { sandbox, path } = repo();
+      const folder = join(sandbox, "a", "b");
+      const filled = { path: join(folder, "x"), pathFromSettings: true };
+      expect(() => create(path, filled)).toThrow(`worktree-dir-unconfirmed: ${folder}`);
+      expect(existsSync(join(sandbox, "a"))).toBe(false);
+      expect(() => create(path, { path: join(path, ".git", "x"), pathFromSettings: true })).toThrow(/is in a git folder/);
+
+      // The default folder, even through the user's own link.
+      mkdirSync(join(sandbox, "disk", "trees"), { recursive: true });
+      symlinkSync(join(sandbox, "disk", "trees"), `${path}.worktrees`);
+      const usual = { path: join(`${path}.worktrees`, "x"), pathFromSettings: true };
+      expect(create(path, usual).path).toBe(join(sandbox, "disk", "trees", "x"));
+    });
+
+    it("leaves the default folder of a submodule alone", () => {
+      const { path } = repo();
+      const lib = repo();
+      const g = (...a: string[]) => execFileSync("git", ["-c", "protocol.file.allow=always", ...a], { cwd: path, stdio: "pipe" });
+      g("submodule", "add", "-q", lib.path, "sub");
+      const trees = join(path, ".git", "modules", "sub.worktrees");
+      const filled = join(trees, "x");
+      expect(create(join(path, "sub"), { path: filled, pathFromSettings: true }).path).toBe(filled);
     });
 
     it("is asked about by a restore too", () => {

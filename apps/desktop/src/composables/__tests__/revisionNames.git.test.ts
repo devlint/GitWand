@@ -25,6 +25,7 @@ vi.mock("../../utils/backend", async (original) => ({
 }));
 
 import { useInteractiveRebase } from "../useInteractiveRebase";
+import { usePrDescription } from "../usePrDescription";
 import { usePrSummary } from "../usePrSummary";
 import { useReleaseNotes } from "../useReleaseNotes";
 import { useTagSuggestion } from "../useTagSuggestion";
@@ -54,6 +55,7 @@ describe("a name that reads as an option of git log", () => {
     ["release notes from an ordinary ref to it", () => useReleaseNotes().generate(cwd, "HEAD~1", NAME)],
     ["a tag suggestion after it", () => useTagSuggestion().suggest(cwd)],
     ["the summary of a PR onto it", () => usePrSummary().generate({ cwd, base: NAME, head: "main", files: [{ path: "a.txt", raw: "+x" }] })],
+    ["the description of a PR onto it", () => usePrDescription().generate(cwd, "main", NAME)],
     ["the commits to rebase on it", () => useInteractiveRebase().listCommits(cwd, NAME)],
   ])("%s writes no file", async (_what, run) => {
     await run().catch(() => {});

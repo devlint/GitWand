@@ -917,6 +917,7 @@ pub(crate) async fn git_merge(
     branch: String,
     no_ff: Option<bool>,
 ) -> Result<GitPushPullResult, String> {
+    check_revision(&branch)?;
     let _repo = repo_lock::write(&cwd);
     let _t0 = Instant::now();
     let mut args: Vec<&str> = vec!["merge", &branch];
@@ -1291,6 +1292,7 @@ pub(crate) async fn git_interactive_rebase(
     base: String,
     todo_lines: Vec<String>,
 ) -> Result<InteractiveRebaseResult, String> {
+    check_revision(&base)?;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let _repo = repo_lock::write(&cwd);
@@ -1719,6 +1721,10 @@ pub(crate) async fn git_create_branch(
     checkout: bool,
     start_point: Option<String>,
 ) -> Result<(), String> {
+    check_revision(&name)?;
+    if let Some(start) = &start_point {
+        check_revision(start)?;
+    }
     let _repo = repo_lock::write(&cwd);
     if checkout {
         let mut args = vec!["checkout", "-b", &name];
@@ -1772,6 +1778,8 @@ pub(crate) async fn git_switch_branch(
     name: String,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
+    // `origin/-f` is listed as `-f`, which drops uncommitted changes.
+    check_revision(&name)?;
     let _repo = repo_lock::write(&cwd);
     let snapshot = snapshot_before(
         &cwd,
@@ -1804,6 +1812,7 @@ pub(crate) async fn git_delete_branch(
     name: String,
     force: bool,
 ) -> Result<(), String> {
+    check_revision(&name)?;
     let _repo = repo_lock::write(&cwd);
     let flag = if force { "-D" } else { "-d" };
     let _t0 = Instant::now();
@@ -1862,6 +1871,8 @@ pub(crate) async fn git_rename_branch(
     old_name: String,
     new_name: String,
 ) -> Result<(), String> {
+    check_revision(&old_name)?;
+    check_revision(&new_name)?;
     let output = git_cmd()
         .args(["branch", "-m", &old_name, &new_name])
         .current_dir(&cwd)
@@ -2131,6 +2142,7 @@ pub(crate) async fn git_checkout_commit(
     sha: String,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
+    check_revision(&sha)?;
     let _repo = repo_lock::write(&cwd);
     let snapshot = snapshot_before(
         &cwd,
@@ -2680,8 +2692,9 @@ pub(crate) async fn git_submodule_list(cwd: String) -> Result<Vec<SubmoduleEntry
 /// Fetch each initialized submodule's remote and report those whose tracked
 /// branch tip is ahead of the currently checked-out commit ("New update").
 ///
-/// This performs network I/O (one `git fetch` per submodule) and is intended
-/// to be called on demand (when the Submodules hub opens), never on a poll.
+/// This performs network I/O (one `git fetch` per submodule). `App.vue` calls
+/// it each time a repository is opened, and on an explicit refresh, never on a
+/// poll: what `.gitmodules` says reaches git without the user asking.
 /// Submodules that are offline / unreachable are skipped silently.
 #[tauri::command]
 pub(crate) async fn git_submodule_check_updates(
@@ -3191,6 +3204,7 @@ pub(crate) async fn git_worktree_add(
     new_branch: Option<String>,
 ) -> Result<WorktreeEntry, String> {
     check_new_folder_name(&path)?;
+    check_revision(&branch)?;
     // Note, create folders if they dont exist.
     let target_path = std::path::Path::new(&path);
     if let Some(parent) = target_path.parent() {

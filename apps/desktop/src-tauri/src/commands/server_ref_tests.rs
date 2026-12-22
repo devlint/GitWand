@@ -321,3 +321,64 @@ fn the_default_branch_is_never_an_option() {
     // Nor a configured name `git rev-parse` would answer as an option.
     assert_eq!(resolve_default_branch(&dir, Some("--all")), "main");
 }
+
+/// `origin/-f` is listed like any branch, and switching to it asks for `-f`.
+#[test]
+fn a_listed_branch_is_never_an_option_of_checkout() {
+    let repo = TempRepo::new();
+    let dir = cwd(&repo);
+    repo.git(&["update-ref", "refs/heads/-f", "HEAD"]);
+    repo.write("README.md", "not committed\n");
+    let refused = |r: Result<(), String>, what: &str| {
+        let err = r.expect_err(what);
+        assert!(err.starts_with("not a revision"), "{what}: {err}");
+    };
+    let switched = block_on(ops::git_switch_branch(dir.clone(), "-f".into(), None));
+    let kept = || std::fs::read_to_string(repo.path.join("README.md")).unwrap();
+    assert_eq!(kept(), "not committed\n", "switch");
+    refused(switched.map(|_| ()), "switch");
+    let checked_out = block_on(ops::git_checkout_commit(dir.clone(), "-f".into(), None));
+    assert_eq!(kept(), "not committed\n", "checkout");
+    refused(checked_out.map(|_| ()), "checkout");
+}
+
+#[test]
+fn a_listed_branch_is_never_an_option_of_the_branch_commands() {
+    let repo = TempRepo::new();
+    let dir = cwd(&repo);
+    repo.git(&["branch", "work"]);
+    let refused = |r: Result<(), String>, what: &str| {
+        let err = r.expect_err(what);
+        assert!(err.starts_with("not a revision"), "{what}: {err}");
+    };
+    let opt = || "--quiet".to_string();
+    let merged = block_on(ops::git_merge(dir.clone(), opt(), None));
+    refused(merged.map(|_| ()), "merge");
+    for checkout in [false, true] {
+        for (name, start) in [("new".to_string(), Some(opt())), (opt(), None)] {
+            let made = block_on(ops::git_create_branch(dir.clone(), name, checkout, start));
+            refused(made, "create");
+        }
+    }
+    let deleted = block_on(ops::git_delete_branch(dir.clone(), opt(), true));
+    refused(deleted, "delete");
+    for (old, new) in [(opt(), "work2".to_string()), ("work".to_string(), opt())] {
+        refused(
+            block_on(ops::git_rename_branch(dir.clone(), old, new)),
+            "rename",
+        );
+    }
+    let rebased = block_on(ops::git_interactive_rebase(
+        dir.clone(),
+        "--exec=touch ran".into(),
+        vec!["noop".into()],
+    ));
+    refused(rebased.map(|_| ()), "rebase");
+    let tree = repo.sandbox.join("tree").to_string_lossy().to_string();
+    let added = block_on(ops::git_worktree_add(dir.clone(), tree, opt(), None));
+    refused(added.map(|_| ()), "worktree add");
+    assert_eq!(
+        repo.git(&["branch", "--format=%(refname:short)"]),
+        "main\nwork"
+    );
+}

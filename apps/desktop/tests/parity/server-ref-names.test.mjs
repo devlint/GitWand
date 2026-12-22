@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
@@ -128,6 +128,40 @@ describe.skipIf(process.platform === "win32")("a name a remote gives", () => {
     const authors = await (await get("/api/git-branch-top-authors", { cwd, branches: `main,${name}` })).json();
     expect(authors.map((a) => a.branch)).toEqual(["main"]);
     expect(written()).toBe(false);
+  });
+
+  it("is never an option of checkout", async () => {
+    const { cwd } = repo();
+    git(cwd, "update-ref", "refs/heads/-f", "HEAD");
+    const file = join(cwd, "README.md");
+    writeFileSync(file, "not committed\n");
+    const switched = await post("/api/git-switch-branch", { cwd, name: "-f" });
+    expect(readFileSync(file, "utf-8"), "switch").toBe("not committed\n");
+    await refused(switched, "switch");
+    const checkedOut = await post("/api/git-checkout-commit", { cwd, sha: "-f" });
+    expect(readFileSync(file, "utf-8"), "checkout").toBe("not committed\n");
+    await refused(checkedOut, "checkout");
+  });
+
+  it("is never an option of the branch commands", async () => {
+    const { cwd } = repo();
+    git(cwd, "branch", "work");
+    const name = "--quiet";
+    const not = async (route, body) => {
+      const json = await (await post(route, { cwd, ...body })).json();
+      expect(json.error ?? json.message, `${route} ${JSON.stringify(body)}`).toMatch(/^not a revision/);
+    };
+    await not("/api/git-merge", { branch: name });
+    for (const checkout of [false, true]) {
+      await not("/api/git-create-branch", { name: "new", checkout, startPoint: name });
+      await not("/api/git-create-branch", { name, checkout });
+    }
+    await not("/api/git-delete-branch", { name, force: true });
+    await not("/api/git-rename-branch", { oldName: name, newName: "work2" });
+    await not("/api/git-rename-branch", { oldName: "work", newName: name });
+    await not("/api/git-interactive-rebase", { base: "--exec=touch ran", todoLines: ["noop"] });
+    await not("/api/git-worktree-add", { path: join(cwd, "../tree"), branch: name });
+    expect(git(cwd, "branch", "--format=%(refname:short)")).toBe("main\nwork");
   });
 
   it("is never the default branch when it reads as an option", async () => {

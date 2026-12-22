@@ -4,6 +4,7 @@ import { useAIProvider } from "./useAIProvider";
 import { localeToAiLanguage } from "./prAiLocale";
 import { t } from "./useI18n";
 import { maskMedia, restoreMedia } from "../utils/prBodyMedia";
+import { checkRevision } from "../utils/revision";
 import { applyLang, applyLangStrict, DEFAULT_TEMPLATE_PROMPTS, withExtraContext } from "./aiTemplateDefaults";
 import { getActiveTemplate } from "./useAiTemplates";
 
@@ -188,12 +189,13 @@ async function collectRange(
   maxCommits: number,
   maxStatChars: number,
 ): Promise<{ commits: string; diffstat: string }> {
-  const range = `${baseRef}..${headRef}`;
+  // A branch name may start with `-`: `git log --output=…` writes a file.
+  const range = checkRevision(`${baseRef}..${headRef}`);
   // The diffstat uses the merge base (three dots): if the base branch moved on
   // since the PR branched off, `base..head` would count the base's own new
   // changes as if the PR made them. The commit list is already "in head, not
   // in base", which `..` expresses correctly.
-  const statRange = `${baseRef}...${headRef}`;
+  const statRange = checkRevision(`${baseRef}...${headRef}`);
   let logRes, statRes;
   try {
     [logRes, statRes] = await Promise.all([
