@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildPatch, selectWholeHunk } from "../../src/utils/patchBuilder.ts";
 import { startDevServer } from "./dev-server-runner.mjs";
@@ -123,6 +123,92 @@ describe("staging lines keeps line endings", () => {
       await stage[side](cwd, patch);
       for (const [f, [, after]] of Object.entries(files)) expect(git(cwd, ["show", `:${f}`]), `${side} ${f}`).toBe(after);
       git(cwd, ["commit", "-q", "-m", side]);
+    }
+  });
+
+  // The diff is text: a byte that is not UTF-8 shows as U+FFFD, and a patch
+  // rebuilt from it would write that character to the index.
+  describe("a file that is not UTF-8 (Latin-1)", () => {
+    const latin1Repo = () => {
+      const cwd = mkTempRepo("gw-parity-latin1-");
+      git(cwd, ["config", "core.autocrlf", "false"]);
+      const write = (text) => writeFileSync(join(cwd, "f.txt"), Buffer.from(text, "latin1"));
+      write("a\nb\nc\n");
+      git(cwd, ["add", "-A"]);
+      git(cwd, ["commit", "-q", "-m", "base"]);
+      return { cwd, write };
+    };
+    const indexBytes = (cwd) => execFileSync("git", ["-C", cwd, "show", ":f.txt"]).toString("latin1");
+    const diffOf = async (cwd, staged) => {
+      const res = await dev.fetch(`/api/git-diff?cwd=${encodeURIComponent(cwd)}&path=f.txt&staged=${staged}`);
+      return res.json();
+    };
+    const run = {
+      rust: async (cwd, command, args) => {
+        const r = runProbe("command-parity", { command, args: { cwd, ...args } });
+        if (!r.ok) throw new Error(r.error);
+      },
+      node: async (cwd, command, args) => {
+        const res = await dev.fetch(`/api/${command.replaceAll("_", "-")}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd, ...args }),
+        });
+        if (!res.ok) throw new Error((await res.json()).error);
+      },
+    };
+
+    for (const side of ["rust", "node"]) {
+      it(`${side}: refuses to stage an accented line, stages the others`, async () => {
+        const { cwd, write } = latin1Repo();
+        write("a\nB\nc\n\u00e9t\u00e9\n");
+        const diff = await diffOf(cwd, false);
+        const at = (content) => diff.hunks[0].lines.findIndex((l) => l.type === "add" && l.content === content);
+        const pick = (i) => buildPatch(diff, new Map([[0, new Set([i])]]));
+        const accented = diff.hunks[0].lines.findIndex((l) => l.content.includes("\ufffd"));
+        await expect(run[side](cwd, "git_stage_patch", { patch: pick(accented) })).rejects.toThrow(/UTF-8/);
+        expect(indexBytes(cwd)).toBe("a\nb\nc\n");
+        await run[side](cwd, "git_stage_patch", { patch: pick(at("B")) });
+        expect(indexBytes(cwd)).toBe("a\nb\nB\nc\n");
+      });
+
+      it(`${side}: refuses to unstage the removal of an accented line`, async () => {
+        const { cwd, write } = latin1Repo();
+        write("a\n\u00e9\nc\n");
+        git(cwd, ["commit", "-q", "-am", "accent"]);
+        write("a\nc\n");
+        git(cwd, ["add", "-A"]);
+        const diff = await diffOf(cwd, true);
+        const patch = buildPatch(diff, selectWholeHunk(diff.hunks[0], 0));
+        await expect(run[side](cwd, "git_unstage_patch", { patch })).rejects.toThrow(/UTF-8/);
+        expect(indexBytes(cwd)).toBe("a\nc\n");
+      });
+
+      it(`${side}: refuses to split a commit on an accented line, and leaves the commit alone`, async () => {
+        const { cwd, write } = latin1Repo();
+        write("a\n\u00e9\nc\n");
+        git(cwd, ["commit", "-q", "-am", "accent"]);
+        const head = git(cwd, ["rev-parse", "HEAD"]);
+        const patch = "diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+\ufffd\n c\n";
+        await expect(
+          run[side](cwd, "git_split_commit", { firstPatch: patch, firstMessage: "1", secondMessage: "2" }),
+        ).rejects.toThrow(/UTF-8/);
+        expect(git(cwd, ["rev-parse", "HEAD"])).toBe(head);
+        expect(indexBytes(cwd)).toBe("a\n\u00e9\nc\n");
+      });
+
+      it(`${side}: adding to a Latin-1 .gitignore keeps what it holds`, async () => {
+        const { cwd } = latin1Repo();
+        const file = join(cwd, ".gitignore");
+        writeFileSync(file, Buffer.from("# g\u00e9n\u00e9r\u00e9\r\ndist/\r\n", "latin1"));
+        const command = side === "rust" ? "git_add_to_gitignore" : "git_gitignore";
+        await run[side](cwd, command, { path: "dist/" });
+        await run[side](cwd, command, { path: "\u00e9t\u00e9/" });
+        expect(readFileSync(file).equals(Buffer.concat([
+          Buffer.from("# g\u00e9n\u00e9r\u00e9\r\ndist/\r\n", "latin1"),
+          Buffer.from("\u00e9t\u00e9/\n", "utf-8"),
+        ]))).toBe(true);
+      });
     }
   });
 });

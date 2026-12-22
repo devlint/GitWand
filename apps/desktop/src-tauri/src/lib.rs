@@ -582,6 +582,13 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::ops::git_unstage_patch(s("cwd")?, s("patch")?))
                 .map(parity_ok_marker)
         }
+        "git_split_commit" => tauri::async_runtime::block_on(commands::ops::git_split_commit(
+            s("cwd")?,
+            s("firstPatch")?,
+            s("firstMessage")?,
+            s("secondMessage")?,
+        ))
+        .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         "git_stash_clear" => {
             tauri::async_runtime::block_on(commands::ops::git_stash_clear(s("cwd")?))
                 .map(parity_ok_marker)

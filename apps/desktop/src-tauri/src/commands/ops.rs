@@ -74,8 +74,28 @@ pub(crate) async fn git_unstage(cwd: String, paths: Vec<String>) -> Result<(), S
     Ok(())
 }
 
+/// Refuse a patch that would write U+FFFD to the index. The diff the UI works
+/// on is text: a byte that is not UTF-8 (a Latin-1 accent) is shown as U+FFFD,
+/// and git would store that character instead of the byte. `written` is the
+/// sign of the lines that get written: `+`, or `-` for a patch applied in
+/// reverse. (A lossy line on the other side only makes git refuse the patch.)
+fn refuse_lossy_patch(patch: &str, written: char) -> Result<(), String> {
+    if patch
+        .lines()
+        .any(|l| l.starts_with(written) && l.contains('\u{FFFD}'))
+    {
+        return Err(
+            "The selection has characters that are not valid UTF-8, and staging part of the file \
+             would alter them. Stage or unstage the whole file instead."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn git_stage_patch(cwd: String, patch: String) -> Result<(), String> {
+    refuse_lossy_patch(&patch, '+')?;
     let _repo = repo_lock::write(&cwd);
     let mut cmd = git_cmd();
     cmd.args([
@@ -108,6 +128,7 @@ pub(crate) async fn git_stage_patch(cwd: String, patch: String) -> Result<(), St
 
 #[tauri::command]
 pub(crate) async fn git_unstage_patch(cwd: String, patch: String) -> Result<(), String> {
+    refuse_lossy_patch(&patch, '-')?;
     let _repo = repo_lock::write(&cwd);
     let mut cmd = git_cmd();
     cmd.args([
@@ -237,6 +258,8 @@ pub(crate) async fn git_split_commit(
     first_message: String,
     second_message: String,
 ) -> Result<GitSplitCommitResult, String> {
+    refuse_lossy_patch(&first_patch, '+')?;
+
     // Step 1: save original HEAD SHA for rollback
     let original_sha = {
         let output = git_cmd()
@@ -1426,18 +1449,26 @@ pub(crate) async fn git_add_to_gitignore(cwd: String, path: String) -> Result<()
 
     let _repo = repo_lock::write(&cwd);
     let file = safe_repo_path(&cwd, ".gitignore")?;
-    let existing = std::fs::read_to_string(&file).unwrap_or_default();
+    // Bytes, not text: a file that is not UTF-8 must not read as empty, or the
+    // write below would replace everything it holds.
+    let mut next = match std::fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("Failed to read .gitignore: {}", e)),
+    };
 
-    if existing.lines().any(|l| l == entry) {
+    if next
+        .split(|b| *b == b'\n')
+        .any(|l| l.strip_suffix(b"\r").unwrap_or(l) == entry.as_bytes())
+    {
         return Ok(());
     }
 
-    let mut next = existing;
-    if !next.is_empty() && !next.ends_with('\n') {
-        next.push('\n');
+    if !next.is_empty() && !next.ends_with(b"\n") {
+        next.push(b'\n');
     }
-    next.push_str(&entry);
-    next.push('\n');
+    next.extend_from_slice(entry.as_bytes());
+    next.push(b'\n');
 
     std::fs::write(&file, next).map_err(|e| format!("Failed to write .gitignore: {}", e))
 }

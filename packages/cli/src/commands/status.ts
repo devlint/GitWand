@@ -10,12 +10,12 @@
  * conflit retournée par Git.
  */
 
-import { readFile } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
 import { resolve } from "@gitwand/core";
 
 import { c, printBanner } from "../ui.js";
 import { getConflictedFiles } from "../git.js";
+import { NotUtf8Error, readUtf8 } from "../read-text.js";
 import { parseConcurrency, runPool } from "../concurrency.js";
 
 export async function cmdStatus(
@@ -51,7 +51,7 @@ export async function cmdStatus(
   const outcomes = await runPool<string, StatusOutcome>(files, concurrency, async (file) => {
     const filePath = resolvePath(file);
     try {
-      const content = await readFile(filePath, "utf-8");
+      const content = await readUtf8(filePath);
       const result = resolve(content, file);
       const resolvable = result.stats.autoResolved;
       const total = result.stats.totalConflicts;
@@ -63,10 +63,11 @@ export async function cmdStatus(
         entry,
         printLine: `  ${color}${file}${c.reset} — ${resolvable}/${total} resolvable (${pct}%)`,
       };
-    } catch {
+    } catch (err) {
+      const why = err instanceof NotUtf8Error ? "not valid UTF-8, resolve it by hand" : "read error";
       return {
         entry: null,
-        printLine: isCIMode ? null : `  ${c.red}${file}${c.reset} — read error`,
+        printLine: isCIMode ? null : `  ${c.red}${file}${c.reset} — ${why}`,
       };
     }
   });

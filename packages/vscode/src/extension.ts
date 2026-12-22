@@ -8,6 +8,7 @@
  * - Commandes resolveFile et resolveAll
  */
 
+import { isUtf8 } from "node:buffer";
 import * as vscode from "vscode";
 import {
   resolve,
@@ -339,6 +340,7 @@ async function cmdResolveAll() {
     try {
       const bytes = await vscode.workspace.fs.readFile(uri);
       if (bytes.length > MAX_FILE_SIZE) continue;
+      if (!isUtf8(bytes)) continue; // decoded, its invalid bytes would be lost
       content = Buffer.from(bytes).toString("utf8");
     } catch {
       continue;
@@ -410,6 +412,7 @@ async function cmdStatus() {
     try {
       const bytes = await vscode.workspace.fs.readFile(uri);
       if (bytes.length > MAX_FILE_SIZE) continue;
+      if (!isUtf8(bytes)) continue; // decoded, its invalid bytes would be lost
       content = Buffer.from(bytes).toString("utf8");
     } catch {
       continue;

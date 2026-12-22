@@ -7,6 +7,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { readFailure, readUtf8 } from "../read-text.js";
 import { conflictedFiles } from "../repo-config.js";
 import { resolve as resolvePath, join } from "node:path";
 import { resolve } from "@gitwand/core";
@@ -75,7 +76,7 @@ async function readConflictsResource(cwd: string) {
   const conflicts = files.map((file) => {
     const filePath = resolvePath(cwd, file);
     try {
-      const content = readFileSync(filePath, "utf-8");
+      const content = readUtf8(filePath, file);
       const result = resolve(content, file, options);
       return {
         path: file,
@@ -134,13 +135,13 @@ async function readHunkResource(cwd: string, file: string, targetLine: number) {
   const filePath = resolvePath(cwd, file);
   let content: string;
   try {
-    content = readFileSync(filePath, "utf-8");
-  } catch {
+    content = readUtf8(filePath, file);
+  } catch (err) {
     return {
       contents: [{
         uri: `gitwand://hunk/${file}/${targetLine}`,
         mimeType: "application/json",
-        text: JSON.stringify({ error: `File not found: ${file}` }),
+        text: JSON.stringify({ error: readFailure(err, file) }),
       }],
     };
   }

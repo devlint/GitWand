@@ -13,7 +13,8 @@
  *                                 origin or its fork parent, after a secrets scan
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
+import { readFailure, readUtf8 } from "../read-text.js";
 import { execFileSync } from "node:child_process";
 import { resolve as resolvePath } from "node:path";
 import { resolve, summarizeTiers, validateMergedContent, type MergeResult, type ConflictType, type GitWandOptions } from "@gitwand/core";
@@ -521,7 +522,7 @@ async function toolStatus(cwd: string, args: Record<string, unknown> = {}) {
   const conflicts = files.map((file) => {
     const filePath = resolvePath(cwd, file);
     try {
-      const content = readFileSync(filePath, "utf-8");
+      const content = readUtf8(filePath, file);
       // NOT `explainOnly`: that flag short-circuits `resolveHunk` before the
       // format-aware dispatch and the confidence gate, so every hunk comes back
       // unresolved and `stats.autoResolved` is always 0. This is a prediction on
@@ -619,7 +620,7 @@ async function toolResolve(cwd: string, args: Record<string, unknown>) {
   const results = files.map((file) => {
     const filePath = resolvePath(cwd, file);
     try {
-      const content = readFileSync(filePath, "utf-8");
+      const content = readUtf8(filePath, file);
       const result = resolve(content, file, {
         ...(policy ? { policy: policy as any } : {}),
         // accuracy lot C — l'opération en cours rend déterministes les décisions qui en
@@ -719,7 +720,7 @@ async function toolPreview(cwd: string, args: Record<string, unknown>) {
   const previews = files.map((file) => {
     const filePath = resolvePath(cwd, file);
     try {
-      const content = readFileSync(filePath, "utf-8");
+      const content = readUtf8(filePath, file);
       // NOT `explainOnly`: that flag short-circuits `resolveHunk` before the
       // format-aware dispatch and the confidence gate, so every hunk comes back
       // unresolved and `stats.autoResolved` is always 0. This is a prediction on
@@ -976,9 +977,9 @@ async function toolExplain(cwd: string, args: Record<string, unknown>) {
   const filePath = resolvePath(cwd, file);
   let content: string;
   try {
-    content = readFileSync(filePath, "utf-8");
-  } catch {
-    return { content: [{ type: "text" as const, text: `File not found: ${file}` }], isError: true };
+    content = readUtf8(filePath, file);
+  } catch (err) {
+    return { content: [{ type: "text" as const, text: readFailure(err, file) }], isError: true };
   }
 
   // NOT `explainOnly`: it resolves nothing, so `resolved` was always false and
@@ -1044,9 +1045,9 @@ async function toolApply(cwd: string, args: Record<string, unknown>) {
   const filePath = resolvePath(cwd, file);
   let fileContent: string;
   try {
-    fileContent = readFileSync(filePath, "utf-8");
-  } catch {
-    return { content: [{ type: "text" as const, text: `File not found: ${file}` }], isError: true };
+    fileContent = readUtf8(filePath, file);
+  } catch (err) {
+    return { content: [{ type: "text" as const, text: readFailure(err, file) }], isError: true };
   }
 
   const lines = fileContent.split("\n");
@@ -1138,10 +1139,10 @@ async function toolResolvHunkLlm(cwd: string, args: Record<string, unknown>) {
   const filePath = resolvePath(cwd, file);
   let fileContent: string;
   try {
-    fileContent = readFileSync(filePath, "utf-8");
-  } catch {
+    fileContent = readUtf8(filePath, file);
+  } catch (err) {
     return {
-      content: [{ type: "text" as const, text: `File not found: ${file}` }],
+      content: [{ type: "text" as const, text: readFailure(err, file) }],
       isError: true,
     };
   }

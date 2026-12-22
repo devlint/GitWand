@@ -281,6 +281,15 @@ function loadDevCore() {
   return devCorePromise;
 }
 
+/** Mirror of `refuse_lossy_patch` (ops.rs): the error to answer, or null. */
+function lossyPatchError(patch, written) {
+  if (!patch.split("\n").some((l) => l.startsWith(written) && l.includes("\ufffd"))) return null;
+  return (
+    "The selection has characters that are not valid UTF-8, and staging part of the file " +
+    "would alter them. Stage or unstage the whole file instead."
+  );
+}
+
 /**
  * Parse one file's unified diff into hunks — the dev-server twin of Rust's
  * `parse_diff_hunks` (src-tauri/src/git/parse.rs). `core` is the module from
@@ -5299,6 +5308,8 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-stage-patch" && req.method === "POST") {
       const { cwd, patch } = await readBody(req);
       if (!cwd || !patch) return jsonResponse(req, res, { error: "Missing cwd or patch" }, 400);
+      const lossy = lossyPatchError(patch, "+");
+      if (lossy) return jsonResponse(req, res, { error: lossy }, 400);
       try {
         const resolvedCwd = resolve(cwd);
         execSync("git apply --cached --unidiff-zero --whitespace=nowarn -", {
@@ -5316,6 +5327,8 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-unstage-patch" && req.method === "POST") {
       const { cwd, patch } = await readBody(req);
       if (!cwd || !patch) return jsonResponse(req, res, { error: "Missing cwd or patch" }, 400);
+      const lossy = lossyPatchError(patch, "-");
+      if (lossy) return jsonResponse(req, res, { error: lossy }, 400);
       try {
         const resolvedCwd = resolve(cwd);
         execSync("git apply --cached --reverse --unidiff-zero --whitespace=nowarn -", {
@@ -5387,6 +5400,8 @@ async function handleRequest(req, res) {
       if (!cwd || !firstPatch || !firstMessage || !secondMessage) {
         return jsonResponse(req, res, { error: "Missing cwd, firstPatch, firstMessage, or secondMessage" }, 400);
       }
+      const lossy = lossyPatchError(firstPatch, "+");
+      if (lossy) return jsonResponse(req, res, { error: lossy }, 400);
       const resolvedCwd = resolve(cwd);
       let originalSha = null;
       const rollback = () => {
@@ -6525,15 +6540,19 @@ async function handleRequest(req, res) {
         const resolvedCwd = resolve(cwd);
         const gitignorePath = join(resolvedCwd, ".gitignore");
         // Lire le .gitignore existant (ou créer vide)
+        // latin1 maps each byte to one character and back: a file that is not
+        // UTF-8 keeps its bytes. Mirrors the Rust side.
+        const entry = Buffer.from(filePath, "utf-8").toString("latin1");
         let existing = "";
-        try { existing = readFileSync(gitignorePath, "utf-8"); } catch {}
+        try { existing = readFileSync(gitignorePath, "latin1"); }
+        catch (e) { if (e.code !== "ENOENT") throw e; }
         // Vérifier si l'entrée existe déjà
-        const lines = existing.split("\n");
-        if (!lines.includes(filePath)) {
+        const lines = existing.split(/\r?\n/);
+        if (!lines.includes(entry)) {
           const newContent = existing.endsWith("\n") || existing === ""
-            ? existing + filePath + "\n"
-            : existing + "\n" + filePath + "\n";
-          writeFileSync(gitignorePath, newContent, "utf-8");
+            ? existing + entry + "\n"
+            : existing + "\n" + entry + "\n";
+          writeFileSync(gitignorePath, newContent, "latin1");
         }
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
