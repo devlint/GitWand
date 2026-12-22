@@ -236,7 +236,14 @@ pub fn git_log_parity(
     // wrappers are sync entry points for the parity-probe example, so block on
     // the future here to keep their signatures unchanged.
     tauri::async_runtime::block_on(commands::read::git_log(
-        cwd, count, all, author, None, None, None, None,
+        RepoDir::parse(&cwd)?,
+        count,
+        all,
+        author,
+        None,
+        None,
+        None,
+        None,
     ))
 }
 
@@ -641,8 +648,8 @@ pub fn command_parity(
         "git_create_branch" => tauri::async_runtime::block_on(commands::ops::git_create_branch(
             s("cwd")?,
             s("name")?,
-            false,
-            None,
+            args["checkout"].as_bool().unwrap_or(false),
+            parity_opt(&args, "startPoint"),
         ))
         .map(parity_ok_marker),
         "git_delete_branch" => tauri::async_runtime::block_on(commands::ops::git_delete_branch(
@@ -651,10 +658,14 @@ pub fn command_parity(
             false,
         ))
         .map(parity_ok_marker),
-        "git_interactive_rebase" => tauri::async_runtime::block_on(
-            commands::ops::git_interactive_rebase(s("cwd")?, s("base")?, vec![]),
-        )
-        .map(|r| serde_json::json!({ "conflict": r.conflict })),
+        "git_interactive_rebase" => {
+            tauri::async_runtime::block_on(commands::ops::git_interactive_rebase(
+                dir("cwd")?,
+                s("base")?,
+                parity_arg::<Option<_>>(&args, "todoLines")?.unwrap_or_default(),
+            ))
+            .map(|r| serde_json::json!({ "conflict": r.conflict }))
+        }
         "git_pull" => tauri::async_runtime::block_on(commands::ops::git_pull(
             s("cwd")?,
             s("strategy")?,
@@ -822,6 +833,93 @@ pub fn command_parity(
             parity_arg(&args, "workspace")?,
         ))
         .map(parity_ok_marker),
+        "git_log" => tauri::async_runtime::block_on(commands::read::git_log(
+            dir("cwd")?,
+            None,
+            Some(false),
+            None,
+            None,
+            parity_opt(&args, "branch"),
+            None,
+            None,
+        ))
+        .and_then(parity_json),
+        "git_rev_count" => tauri::async_runtime::block_on(commands::read::git_rev_count(
+            s("cwd")?,
+            parity_opt(&args, "branch"),
+            None,
+            None,
+        ))
+        .and_then(parity_json),
+        "git_merge_base" => tauri::async_runtime::block_on(commands::ops::git_merge_base(
+            s("cwd")?,
+            s("ref1")?,
+            s("ref2")?,
+        ))
+        .and_then(parity_json),
+        "git_conflict_check" => tauri::async_runtime::block_on(commands::ops::git_conflict_check(
+            s("cwd")?,
+            s("branch")?,
+        ))
+        .and_then(parity_json),
+        "git_branch_top_authors" => tauri::async_runtime::block_on(
+            commands::ops::git_branch_top_authors(s("cwd")?, vec![s("branches")?], None),
+        )
+        .and_then(parity_json),
+        "git_push_tags" => tauri::async_runtime::block_on(commands::ops::git_push_tags(
+            dir("cwd")?,
+            s("remote")?,
+            s("mode")?,
+            parity_opt(&args, "tagName"),
+        ))
+        .map(parity_ok_marker),
+        "git_unpushed_tags" => tauri::async_runtime::block_on(commands::ops::git_unpushed_tags(
+            dir("cwd")?,
+            s("remote")?,
+        ))
+        .and_then(parity_json),
+        "git_delete_remote_tag" => tauri::async_runtime::block_on(
+            commands::ops::git_delete_remote_tag(dir("cwd")?, s("remote")?, s("name")?),
+        )
+        .map(parity_ok_marker),
+        "git_delete_remote_branch" => tauri::async_runtime::block_on(
+            commands::ops::git_delete_remote_branch(dir("cwd")?, s("remote")?, s("name")?),
+        )
+        .map(parity_ok_marker),
+        "git_create_tag" => tauri::async_runtime::block_on(commands::ops::git_create_tag(
+            s("cwd")?,
+            s("name")?,
+            s("sha")?,
+            None,
+        ))
+        .map(parity_ok_marker),
+        "git_delete_tag" => {
+            tauri::async_runtime::block_on(commands::ops::git_delete_tag(s("cwd")?, s("name")?))
+                .map(parity_ok_marker)
+        }
+        "git_rename_branch" => tauri::async_runtime::block_on(commands::ops::git_rename_branch(
+            s("cwd")?,
+            s("oldName")?,
+            s("newName")?,
+        ))
+        .map(parity_ok_marker),
+        "git_submodule_check_updates" => {
+            tauri::async_runtime::block_on(commands::ops::git_submodule_check_updates(s("cwd")?))
+                .and_then(parity_json)
+        }
+        "preview_merge" => tauri::async_runtime::block_on(commands::read::preview_merge(
+            s("cwd")?,
+            s("sourceBranch")?,
+        ))
+        .and_then(parity_json),
+        "preview_rebase" => {
+            tauri::async_runtime::block_on(commands::read::preview_rebase(s("cwd")?, s("onto")?))
+                .and_then(parity_json)
+        }
+        "preview_cherry_pick" => tauri::async_runtime::block_on(
+            commands::read::preview_cherry_pick(s("cwd")?, s("commit")?),
+        )
+        .and_then(parity_json),
         "git_exec" => tauri::async_runtime::block_on(commands::ops::git_exec(
             dir("cwd")?,
             parity_arg(&args, "args")?,

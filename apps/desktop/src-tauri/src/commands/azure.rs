@@ -34,7 +34,7 @@
 //! token is never logged or returned to the frontend.
 
 use super::curl_util::{bearer_config, curl_with_status, run_curl};
-use crate::git::{git_cmd, hidden_cmd, PATCH_CONFIG, PATCH_FLAGS};
+use crate::git::{check_revision, git_cmd, hidden_cmd, PATCH_CONFIG, PATCH_FLAGS};
 use crate::types::*;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -860,6 +860,9 @@ fn diff_numstat(cwd: &str, source: &str, target: &str) -> (i64, i64, i64) {
 /// Diff is produced locally: fetch both PR branches from origin and diff the
 /// merge base. Azure DevOps has no single unified-patch endpoint.
 fn fetch_pr_branches(cwd: &str, source: &str, target: &str) -> Result<(), String> {
+    // The names come from the server.
+    check_revision(source)?;
+    check_revision(target)?;
     // Write guard: fetching the PR branches updates remote-tracking refs and can
     // race the single-repo view of the same repo on `index.lock`. None of the
     // three callers (`rest_pr_detail`/`rest_pr_diff`/`rest_pr_files`) hold a repo
@@ -1249,6 +1252,7 @@ fn rest_pr_edit(
 fn rest_checkout_pr(cwd: &str, number: i64) -> Result<(), String> {
     let (_r, pr) = get_pr_json(cwd, number)?;
     let source = short_ref(&js(&pr, "sourceRefName"));
+    check_revision(&source)?;
     // Write guard: fetch + checkout mutate refs and the worktree, colliding on
     // `.git/index.lock` with a single-repo view of the same repo. Acquired after
     // the network `get_pr_json` above so the lock isn't held during the REST

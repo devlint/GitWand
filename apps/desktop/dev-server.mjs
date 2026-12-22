@@ -35,8 +35,8 @@ import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestac
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
-import { createRepoRegistry, inGitFolder, isCheckoutOfEntry, newFolder, openedFile } from "./devRepoRegistry.mjs";
-import { checkGitExec, checkRevision } from "./dev-git-exec.mjs";
+import { createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, newFolder, openedFile } from "./devRepoRegistry.mjs";
+import { checkGitExec, checkRebaseStep, checkRemote, checkRevision } from "./dev-git-exec.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
@@ -71,6 +71,13 @@ function orRefuse(req, res, find) {
     return null;
   }
 }
+
+/** Whether one of `revs` was refused: see `checkRevision`. */
+const refusedRef = (req, res, ...revs) =>
+  orRefuse(req, res, () => revs.map((rev) => checkRevision(String(rev)))) === null;
+
+/** Whether `remote` was refused: see `checkRemote`. */
+const refusedRemote = (req, res, remote) => orRefuse(req, res, () => checkRemote(String(remote))) === null;
 
 /** The opened folder of a route's `cwd` (`RepoDir`), or null once refused. */
 const openedDir = (req, res, cwd) => orRefuse(req, res, () => repoRegistry.requireOpened(cwd));
@@ -2504,7 +2511,7 @@ async function devCombinedDiff(cwdIn, hashesIn, pathsIn) {
  */
 function resolveDefaultBranchName(resolvedCwd, configured) {
   const verify = (name) => {
-    if (!name) return false;
+    if (!name || name.startsWith("-")) return false;
     const r = spawnSync(GIT, ["rev-parse", "--verify", name], { cwd: resolvedCwd, encoding: "utf-8" });
     return r.status === 0;
   };
@@ -5433,6 +5440,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/preview-merge" && req.method === "POST") {
       const { cwd, sourceBranch } = await readBody(req);
       if (!cwd || !sourceBranch) return jsonResponse(req, res, { error: "Missing cwd or sourceBranch" }, 400);
+      if (refusedRef(req, res, sourceBranch)) return;
       const resolvedCwd = resolve(cwd);
       // A git that cannot start (missing cwd) is a refused merge-base (400), as
       // spawnSync's null status was.
@@ -5452,6 +5460,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/preview-rebase" && req.method === "POST") {
       const { cwd, onto } = await readBody(req);
       if (!cwd || !onto) return jsonResponse(req, res, { error: "Missing cwd or onto" }, 400);
+      if (refusedRef(req, res, onto)) return;
       const resolvedCwd = resolve(cwd);
       try {
         const ontoSha = await devRevParseVerify(resolvedCwd, onto);
@@ -5498,6 +5507,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/preview-cherry-pick" && req.method === "POST") {
       const { cwd, commit } = await readBody(req);
       if (!cwd || !commit) return jsonResponse(req, res, { error: "Missing cwd or commit" }, 400);
+      if (refusedRef(req, res, commit)) return;
       const resolvedCwd = resolve(cwd);
       try {
         const commitSha = await devRevParseVerify(resolvedCwd, commit);
@@ -6246,7 +6256,9 @@ async function handleRequest(req, res) {
             }).status === 0;
           // `--no-index` reads the file itself: the rules of `read_file`.
           if (!tracked && openedFileOf(req, res, cwd, path) === null) return;
-          if (!tracked && existsSync(absFile) && !statSync(absFile).isDirectory()) {
+          // The link itself, not what it leads to: that may be nothing.
+          const found = lstatSync(absFile, { throwIfNoEntry: false });
+          if (!tracked && found && !found.isDirectory()) {
             // Raw bytes, no maxBuffer cap: like the Rust side, read it all,
             // then truncate the same way as the plain diff. The repo-relative
             // path (as in Rust) keeps the header, hence the byte count and the
@@ -6395,9 +6407,11 @@ async function handleRequest(req, res) {
       const since = url.searchParams.get("since") || "";
 
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd param" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir || refusedRef(req, res, branch)) return;
 
       try {
-        const resolvedCwd = resolve(cwd);
+        const resolvedCwd = dir.path;
         const format = "%h%x1f%H%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b%x1f%P%x1f%D%x1e";
         const args = ["log"];
         // `--exclude` before `--all`: keep v3.8 snapshot refs out of history.
@@ -6456,6 +6470,7 @@ async function handleRequest(req, res) {
       const pathspec = url.searchParams.get("pathspec") || "";
 
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd param" }, 400);
+      if (refusedRef(req, res, branch)) return;
 
       try {
         const resolvedCwd = resolve(cwd);
@@ -6543,12 +6558,8 @@ async function handleRequest(req, res) {
         const resolvedCwd = resolve(cwd);
         // Remove stale index.lock if present (can happen after a crash)
         const lockFile = `${resolvedCwd}/.git/index.lock`;
-        try { execSync(`rm -f "${lockFile}"`, { shell: true }); } catch { /* ignore */ }
-        execSync(`git add -- ${paths.map((p) => `"${p}"`).join(" ")}`, {
-          cwd: resolvedCwd,
-          encoding: "utf-8",
-          shell: true,
-        });
+        try { rmSync(lockFile, { force: true }); } catch { /* ignore */ }
+        execFileSync(GIT, ["add", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         const detail = err.stderr?.toString().trim() || err.stdout?.toString().trim() || err.message;
@@ -6562,11 +6573,7 @@ async function handleRequest(req, res) {
       if (!cwd || !paths) return jsonResponse(req, res, { error: "Missing cwd or paths" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        execSync(`git reset HEAD -- ${paths.map((p) => `"${p}"`).join(" ")}`, {
-          cwd: resolvedCwd,
-          encoding: "utf-8",
-          shell: true,
-        });
+        execFileSync(GIT, ["reset", "HEAD", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         const detail = err.stderr?.toString().trim() || err.stdout?.toString().trim() || err.message;
@@ -7021,6 +7028,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-merge" && req.method === "POST") {
       const { cwd, branch, noFf } = await readBody(req);
       if (!cwd || !branch) return jsonResponse(req, res, { success: false, message: "Missing cwd or branch" }, 400);
+      if (refusedRef(req, res, branch)) return;
       try {
         const resolvedCwd = resolve(cwd);
         // --no-ff always creates a merge commit, which otherwise opens an
@@ -7054,6 +7062,7 @@ async function handleRequest(req, res) {
       const { cwd, hashes, noCommit } = await readBody(req);
       if (!cwd || !Array.isArray(hashes) || hashes.length === 0)
         return jsonResponse(req, res, { success: false, message: "Missing cwd or hashes" }, 400);
+      if (refusedRef(req, res, ...hashes)) return;
       try {
         const resolvedCwd = resolve(cwd);
         const { spawnSync } = await import("child_process");
@@ -7809,18 +7818,10 @@ async function handleRequest(req, res) {
         const snapshot = snapshotBefore(resolvedCwd, snapshotsEnabled, "discard", `Discard ${paths.length} file(s)`);
         if (untracked) {
           // Fichiers non-suivis → git clean -f
-          execSync(`git clean -f -- ${paths.map((p) => `"${p}"`).join(" ")}`, {
-            cwd: resolvedCwd,
-            encoding: "utf-8",
-            shell: true,
-          });
+          execFileSync(GIT, ["clean", "-f", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
         } else {
           // Fichiers suivis modifiés → git restore
-          execSync(`git restore -- ${paths.map((p) => `"${p}"`).join(" ")}`, {
-            cwd: resolvedCwd,
-            encoding: "utf-8",
-            shell: true,
-          });
+          execFileSync(GIT, ["restore", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
           // A submodule pointer change is not reset by `git restore`; reset the
           // submodule's working HEAD to the index SHA for any declared submodule.
           let subPaths = new Set();
@@ -8054,6 +8055,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-create-branch" && req.method === "POST") {
       const { cwd, name, checkout, startPoint } = await readBody(req);
       if (!cwd || !name) return jsonResponse(req, res, { error: "Missing cwd or name" }, 400);
+      if (refusedRef(req, res, name, startPoint ?? "")) return;
       try {
         const resolvedCwd = resolve(cwd);
         const sp = startPoint ? [startPoint] : [];
@@ -8072,10 +8074,11 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-switch-branch" && req.method === "POST") {
       const { cwd, name, snapshotsEnabled } = await readBody(req);
       if (!cwd || !name) return jsonResponse(req, res, { error: "Missing cwd or name" }, 400);
+      if (refusedRef(req, res, name)) return;
       try {
         const resolvedCwd = resolve(cwd);
         const snapshot = snapshotBefore(resolvedCwd, snapshotsEnabled, "checkout", `Switch to ${name}`);
-        execSync(`git checkout "${name}"`, { cwd: resolvedCwd, encoding: "utf-8", shell: true });
+        execFileSync(GIT, ["checkout", name], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true, snapshot });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -8086,10 +8089,11 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-delete-branch" && req.method === "POST") {
       const { cwd, name, force } = await readBody(req);
       if (!cwd || !name) return jsonResponse(req, res, { error: "Missing cwd or name" }, 400);
+      if (refusedRef(req, res, name)) return;
       try {
         const resolvedCwd = resolve(cwd);
         const flag = force ? "-D" : "-d";
-        execSync(`git branch ${flag} "${name}"`, { cwd: resolvedCwd, encoding: "utf-8", shell: true });
+        execFileSync(GIT, ["branch", flag, name], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -8100,8 +8104,10 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-delete-remote-branch" && req.method === "POST") {
       const { cwd, remote, name } = await readBody(req);
       if (!cwd || !remote || !name) return jsonResponse(req, res, { error: "Missing cwd, remote, or name" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir || refusedRemote(req, res, remote) || refusedRef(req, res, name)) return;
       try {
-        const resolvedCwd = resolve(cwd);
+        const resolvedCwd = dir.path;
         execFileSync("git", ["push", remote, "--delete", name], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
@@ -8113,9 +8119,10 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-rename-branch" && req.method === "POST") {
       const { cwd, oldName, newName } = await readBody(req);
       if (!cwd || !oldName || !newName) return jsonResponse(req, res, { error: "Missing cwd, oldName or newName" }, 400);
+      if (refusedRef(req, res, oldName, newName)) return;
       try {
         const resolvedCwd = resolve(cwd);
-        execSync(`git branch -m "${oldName}" "${newName}"`, { cwd: resolvedCwd, encoding: "utf-8", shell: true });
+        execFileSync(GIT, ["branch", "-m", oldName, newName], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11119,8 +11126,12 @@ async function handleRequest(req, res) {
         if (!cwd || !base || !todoLines) {
           return jsonResponse(req, res, { error: "Missing cwd, base, or todoLines" }, 400);
         }
-        const resolvedCwd = resolve(cwd);
-        const todoContent = todoLines.join("\n") + "\n";
+        const dir = openedDir(req, res, cwd);
+        if (!dir || refusedRef(req, res, base)) return;
+        const lines = orRefuse(req, res, () => todoLines.map((line) => (checkRebaseStep(line), line)));
+        if (lines === null) return;
+        const resolvedCwd = dir.path;
+        const todoContent = lines.join("\n") + "\n";
         const tmpFile = join(tmpdir(), `gitwand-rebase-todo-${Date.now()}.txt`);
         writeFileSync(tmpFile, todoContent, "utf-8");
 
@@ -11200,6 +11211,10 @@ async function handleRequest(req, res) {
         if (!dir) return;
         const remotes = () => execFileSync(GIT, ["remote"], { cwd: dir.path, encoding: "utf-8" }).split("\n").filter(Boolean);
         if (orRefuse(req, res, () => checkGitExec(args, remotes) ?? true) === null) return;
+        // Without a repository `git diff` compares any two files it is given.
+        if (args.includes("diff") && !isInRepository(dir.path)) {
+          return jsonResponse(req, res, { error: `not a git repository: ${dir.path}` }, 400);
+        }
         // 20 MiB per stream, as before: past it the answer is exitCode -1.
         return jsonResponse(req, res, await gitSpawnCapped(args, dir.path, 20 * 1024 * 1024));
       } catch (err) {
@@ -12339,6 +12354,8 @@ async function handleRequest(req, res) {
           try {
             let upstream;
             if (branch) {
+              // `.gitmodules` comes with the clone.
+              checkRevision(branch);
               spawnSync(GIT, ["fetch", "--quiet", "origin", branch], { cwd: subDir, encoding: "utf-8" });
               upstream = `origin/${branch}`;
             } else {
@@ -12410,7 +12427,10 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-submodule-add" && req.method === "POST") {
       try {
         const { cwd, url: smUrl, path: smPath } = await readBody(req);
-        execSync(`git submodule add "${smUrl}" "${smPath}"`, { cwd: resolve(cwd), encoding: "utf-8", shell: true });
+        for (const [what, arg] of [["url", smUrl], ["path", smPath]]) {
+          if (String(arg).startsWith("-")) return jsonResponse(req, res, { error: `invalid submodule ${what}: ${arg}` }, 400);
+        }
+        execFileSync(GIT, ["submodule", "add", "--", smUrl, smPath], { cwd: resolve(cwd), encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -12606,6 +12626,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-checkout-commit" && req.method === "POST") {
       const { cwd, sha, snapshotsEnabled } = await readBody(req);
       if (!cwd || !sha) return jsonResponse(req, res, { error: "Missing cwd or sha" }, 400);
+      if (refusedRef(req, res, sha)) return;
       try {
         const snapshot = snapshotBefore(resolve(cwd), snapshotsEnabled, "checkout", `Checkout ${sha}`);
         execFileSync(GIT, ["checkout", sha], { cwd: resolve(cwd) });
@@ -12619,6 +12640,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-reset-to-commit" && req.method === "POST") {
       const { cwd, sha, mode, snapshotsEnabled } = await readBody(req);
       if (!cwd || !sha) return jsonResponse(req, res, { error: "Missing cwd or sha" }, 400);
+      if (refusedRef(req, res, sha)) return;
       const RESET_FLAGS = { soft: "--soft", mixed: "--mixed", hard: "--hard", keep: "--keep" };
       const flag = RESET_FLAGS[mode];
       if (!flag) return jsonResponse(req, res, { error: `Unknown reset mode: ${mode}` }, 400);
@@ -12761,6 +12783,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-revert-commit" && req.method === "POST") {
       const { cwd, sha, mainline } = await readBody(req);
       if (!cwd || !sha) return jsonResponse(req, res, { error: "Missing cwd or sha" }, 400);
+      if (refusedRef(req, res, sha)) return;
       try {
         const args = ["revert", "--no-edit"];
         if (mainline != null) { args.push("-m", String(mainline)); }
@@ -12781,6 +12804,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-create-tag" && req.method === "POST") {
       const { cwd, name, sha, message } = await readBody(req);
       if (!cwd || !name || !sha) return jsonResponse(req, res, { error: "Missing cwd, name, or sha" }, 400);
+      if (refusedRef(req, res, name, sha)) return;
       try {
         const args = message?.trim()
           ? ["tag", "-a", name, sha, "-m", message.trim()]
@@ -12837,8 +12861,10 @@ async function handleRequest(req, res) {
       const cwd = url.searchParams.get("cwd");
       const remote = url.searchParams.get("remote") || "origin";
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir || refusedRemote(req, res, remote)) return;
       try {
-        const repoCwd = resolve(cwd);
+        const repoCwd = dir.path;
         // local tags
         const localR = spawnSync(GIT, ["tag", "-l"], { cwd: repoCwd, encoding: "utf-8" });
         const localTags = new Set(
@@ -12864,6 +12890,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-delete-tag" && req.method === "POST") {
       const { cwd, name } = await readBody(req);
       if (!cwd || !name) return jsonResponse(req, res, { error: "Missing cwd or name" }, 400);
+      if (refusedRef(req, res, name)) return;
       try {
         execFileSync(GIT, ["tag", "-d", name], { cwd: resolve(cwd) });
         return jsonResponse(req, res, { ok: true });
@@ -12876,12 +12903,14 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-push-tags" && req.method === "POST") {
       const { cwd, remote, mode, tagName } = await readBody(req);
       if (!cwd || !remote) return jsonResponse(req, res, { error: "Missing cwd or remote" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir || refusedRemote(req, res, remote) || refusedRef(req, res, tagName ?? "")) return;
       try {
         const args = ["push", remote];
         if (mode === "single" && tagName) { args.push(tagName); }
         else if (mode === "follow") { args.push("--follow-tags"); }
         else { args.push("--tags"); }
-        execFileSync(GIT, args, { cwd: resolve(cwd) });
+        execFileSync(GIT, args, { cwd: dir.path });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -12892,8 +12921,10 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-delete-remote-tag" && req.method === "POST") {
       const { cwd, remote, name } = await readBody(req);
       if (!cwd || !remote || !name) return jsonResponse(req, res, { error: "Missing cwd, remote, or name" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir || refusedRemote(req, res, remote)) return;
       try {
-        execFileSync(GIT, ["push", remote, "--delete", `refs/tags/${name}`], { cwd: resolve(cwd) });
+        execFileSync(GIT, ["push", remote, "--delete", `refs/tags/${name}`], { cwd: dir.path });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -12978,6 +13009,7 @@ async function handleRequest(req, res) {
         .split(",")
         .map((b) => b.trim())
         .filter(Boolean);
+      if (refusedRef(req, res, ...branches)) return;
       // Settings > Git > Default Branch is tried first (#136); mirrors
       // resolve_default_branch in Rust.
       const base = resolveDefaultBranchName(resolvedCwd, url.searchParams.get("defaultBranch"));
@@ -13173,6 +13205,7 @@ async function handleRequest(req, res) {
       const ref1 = url.searchParams.get("ref1");
       const ref2 = url.searchParams.get("ref2");
       if (!cwd || !ref1 || !ref2) return jsonResponse(req, res, { error: "Missing cwd, ref1 or ref2" }, 400);
+      if (refusedRef(req, res, ref1, ref2)) return;
       try {
         const result = spawnSync(GIT, ["merge-base", ref1, ref2], { cwd: resolve(cwd), encoding: "utf-8" });
         if (result.status !== 0) return jsonResponse(req, res, { sha: "" });

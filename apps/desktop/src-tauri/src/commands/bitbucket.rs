@@ -20,7 +20,7 @@
 //! keeping the `Authorization: Basic` header off the process argv.
 
 use super::curl_util::{auth_header_config, curl_with_status};
-use crate::git::hidden_cmd;
+use crate::git::{check_revision, hidden_cmd};
 use crate::types::*;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use rayon::prelude::*;
@@ -787,6 +787,8 @@ pub(crate) async fn bb_checkout_pr(cwd: String, pr_id: i64) -> Result<(), String
     // Write guard: fetch + switch mutate refs and the worktree, colliding on
     // `.git/index.lock` with a single-repo view of the same repo. Held across
     // both git ops (the RwLock is non-reentrant — acquire exactly once).
+    // The name comes from the server.
+    check_revision(&branch)?;
     let _repo = crate::git::repo_lock::write(&cwd);
 
     // Fetch the branch.

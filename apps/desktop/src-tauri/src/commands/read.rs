@@ -986,7 +986,7 @@ fn git_diff_directory(cwd: &str, path: String) -> Result<GitDiff, String> {
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn git_log(
-    cwd: String,
+    cwd: RepoDir,
     count: Option<i32>,
     all: Option<bool>,
     author: Option<String>,
@@ -995,7 +995,11 @@ pub(crate) async fn git_log(
     pathspec: Option<String>,
     since: Option<String>,
 ) -> Result<Vec<GitLogEntry>, String> {
-    let _repo = repo_lock::read(&cwd);
+    if let Some(branch) = &branch {
+        check_revision(branch)?;
+    }
+    let cwd = cwd.as_str();
+    let _repo = repo_lock::read(cwd);
     let limit = count.unwrap_or(100);
     let skip = offset.unwrap_or(0).max(0);
     // Default: current branch only (like `git log`). Pass `all: true` to include all refs.
@@ -1042,7 +1046,7 @@ pub(crate) async fn git_log(
     if include_all {
         if let Ok(stash_out) = git_cmd()
             .args(["stash", "list", "--format=%H"])
-            .current_dir(&cwd)
+            .current_dir(cwd)
             .output()
         {
             for hash in String::from_utf8_lossy(&stash_out.stdout).lines() {
@@ -1065,7 +1069,7 @@ pub(crate) async fn git_log(
 
     let output = git_cmd()
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to run git log: {}", e))?;
 
@@ -1131,6 +1135,9 @@ pub(crate) async fn git_rev_count(
     all: Option<bool>,
     pathspec: Option<String>,
 ) -> Result<usize, String> {
+    if let Some(branch) = &branch {
+        check_revision(branch)?;
+    }
     let include_all = all.unwrap_or(false);
 
     let mut args: Vec<String> = vec!["rev-list".to_string(), "--count".to_string()];
@@ -2047,6 +2054,7 @@ pub(crate) async fn preview_merge(
     cwd: String,
     source_branch: String,
 ) -> Result<Vec<FileMergePreview>, String> {
+    check_revision(&source_branch)?;
     let git = git_binary();
 
     // 1. Merge-base
@@ -2253,6 +2261,7 @@ pub(crate) async fn preview_rebase(
     cwd: String,
     onto: String,
 ) -> Result<Vec<FileMergePreview>, String> {
+    check_revision(&onto)?;
     let git = git_binary();
 
     // Fail fast on an unknown / invalid `onto` ref.
@@ -2403,6 +2412,7 @@ pub(crate) async fn preview_cherry_pick(
     cwd: String,
     commit: String,
 ) -> Result<Vec<FileMergePreview>, String> {
+    check_revision(&commit)?;
     let git = git_binary();
 
     // Resolve the commit and ensure HEAD exists (clear error on a fresh repo).
@@ -3949,7 +3959,7 @@ mod pathspec_tests {
         repo.commit_all("touch both");
 
         let all_entries = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             None,
             None,
             None,
@@ -3961,7 +3971,7 @@ mod pathspec_tests {
         .expect("git_log(all) failed");
 
         let scoped_a = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             None,
             None,
             None,
@@ -3973,7 +3983,7 @@ mod pathspec_tests {
         .expect("git_log(pathspec=a) failed");
 
         let scoped_b = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             None,
             None,
             None,
@@ -4009,7 +4019,7 @@ mod pathspec_tests {
         repo.commit_all("root commit");
 
         let entries = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             None,
             None,
             None,
@@ -4039,7 +4049,7 @@ mod pathspec_tests {
             .expect("git_rev_count failed");
 
         let log = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             Some(1000),
             None,
             None,
@@ -4080,7 +4090,7 @@ mod pathspec_tests {
         .expect("git_rev_count(a) failed");
 
         let log_a = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             Some(1000),
             None,
             None,
@@ -4506,7 +4516,7 @@ mod pathspec_tests {
             .expect("expected a snapshot");
 
         let entries = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             None,
             Some(true), // --all
             None,

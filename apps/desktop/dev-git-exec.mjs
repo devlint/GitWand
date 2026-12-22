@@ -20,6 +20,23 @@ export function checkRevision(rev) {
   return rev;
 }
 
+/** Mirrors `check_remote` in `git/parse.rs`: git would read an option. */
+export function checkRemote(remote) {
+  if (remote === "" || remote.startsWith("-")) throw new Error("invalid remote");
+  return remote;
+}
+
+/**
+ * Mirrors `check_rebase_step` in `commands/ops.rs`: a line of the interactive
+ * rebase as the interface writes it. git's other verbs run a command or move
+ * refs.
+ */
+export function checkRebaseStep(line) {
+  if (!/^(pick|reword|edit|squash|fixup|drop) [0-9a-f]{4,64}( [^\n]*)?$/.test(line)) {
+    throw new Error(`not a rebase step: ${line}`);
+  }
+}
+
 /** Mirrors `leaves_repository`. */
 const leavesRepository = (arg) => /^[\\/]/.test(arg) || isAbsolute(arg) || arg.split(/[\\/]/).includes("..");
 

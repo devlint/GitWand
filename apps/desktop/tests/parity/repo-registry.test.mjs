@@ -785,7 +785,7 @@ describe("parity: worktrees of submodules and of separate git folders", () => {
   };
 
   /** Whether both backends admit each path, compared with `expected`. */
-  async function expectStates(dev, probe, expected) {
+  async function expectAdmitted(dev, probe, expected) {
     const paths = Object.keys(expected);
     const states = (rows) => Object.fromEntries(rows.map((r) => [r.path, r.state === "admitted"]));
     expect(states((await post(dev, "/api/repo-admission-check", { paths })).body)).toEqual(expected);
@@ -800,15 +800,15 @@ describe("parity: worktrees of submodules and of separate git folders", () => {
     git(supWt, "submodule", "update", "-q", "--init");
     const taskSubWt = linked(join(supWt, "libs/in"), at("sub-adm/task-sub-wt"));
     await withOpened([sup], (dev, probe) =>
-      expectStates(dev, probe, { [subWt]: true, [deepWt]: true, [supWt]: true, [taskSubWt]: true }));
+      expectAdmitted(dev, probe, { [subWt]: true, [deepWt]: true, [supWt]: true, [taskSubWt]: true }));
     // The submodule alone does not open its superproject.
     await withOpened([sub], (dev, probe) =>
-      expectStates(dev, probe, { [subWt]: true, [deepWt]: true, [supWt]: false, [sup]: false, [taskSubWt]: false }));
+      expectAdmitted(dev, probe, { [subWt]: true, [deepWt]: true, [supWt]: false, [sup]: false, [taskSubWt]: false }));
     // git moves the back pointer there for `sparse-checkout`.
     const config = join(sup, ".git/modules/libs/in/config");
     git(sub, "config", "--unset", "core.worktree");
     writeFileSync(`${config}.worktree`, '[core]\n\tworktree = "../../../../libs/in" ; back\n');
-    await withOpened([sub], (dev, probe) => expectStates(dev, probe, { [subWt]: true }));
+    await withOpened([sub], (dev, probe) => expectAdmitted(dev, probe, { [subWt]: true }));
   });
 
   it("are opened when the git folder is inside the repository or points back at it", async () => {
@@ -821,12 +821,12 @@ describe("parity: worktrees of submodules and of separate git folders", () => {
     git(apart, "init", "-q", `--separate-git-dir=${at("sep/apart.git")}`);
     const apartWt = linked(apart, at("sep/apart-wt"));
     await withOpened([proj, apart], async (dev, probe) => {
-      await expectStates(dev, probe, { [out]: true, [within]: true, [apartWt]: false });
+      await expectAdmitted(dev, probe, { [out]: true, [within]: true, [apartWt]: false });
       expect((await post(dev, "/api/git-worktree-repair", { cwd: within, paths: [] })).status).toBe(200);
       expect(probe("git_worktree_repair", { cwd: within, paths: [] })).toEqual({ ok: true });
       // git writes no back pointer there: with one, the folder is this repository's.
       git(apart, "config", "core.worktree", apart);
-      await expectStates(dev, probe, { [apartWt]: true });
+      await expectAdmitted(dev, probe, { [apartWt]: true });
     });
   });
 
@@ -841,7 +841,7 @@ describe("parity: worktrees of submodules and of separate git folders", () => {
     // Its own files, in a folder that only looks like git's.
     mkdirSync(join(plain, "modules/x"), { recursive: true });
     await withOpened([forged, forgedSub, plain], (dev, probe) =>
-      expectStates(dev, probe, { [otherWt]: false, [subWt]: false, [other]: false }));
+      expectAdmitted(dev, probe, { [otherWt]: false, [subWt]: false, [other]: false }));
   });
 
   it("a task made from a submodule goes beside the superproject, and can be used", async () => {
@@ -913,6 +913,233 @@ describe("parity: worktrees of submodules and of separate git folders", () => {
       probe("worktree_remove", { cwd: sub, path: second, opts });
       expect([task, second].map((d) => existsSync(d))).toEqual([false, false]);
     });
+  });
+});
+
+describe("parity: rebase, tags, log and the refs of other commands", () => {
+  /** A repository with two commits, a tag and a remote; `hash` is the last. */
+  function withRemote(name) {
+    const repo = initRepo(at(`${name}/repo`));
+    git(box, "clone", "-q", "--bare", repo, at(`${name}/remote.git`));
+    git(repo, "remote", "add", "origin", at(`${name}/remote.git`));
+    writeFileSync(join(repo, "src/b.txt"), "b\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "second");
+    git(repo, "tag", "v1");
+    return { repo, hash: git(repo, "rev-parse", "--short", "HEAD").trim() };
+  }
+
+  it("refuse a repository that is not opened, and run nothing", async () => {
+    const opened = initRepo(at("refs-opened"));
+    const { repo: cwd } = withRemote("refs-closed");
+    const ran = at("refs-ran");
+    const script = at("refs-script");
+    writeFileSync(script, `#!/bin/sh\ntouch ${ran}\n`, { mode: 0o755 });
+    const before = tree(cwd);
+    await withOpened([opened], (dev, probe) =>
+      expectRefused(dev, probe, [
+        ["git_interactive_rebase", { cwd, base: "HEAD~1", todoLines: [`exec ${script}`] }],
+        ["git_push_tags", { cwd, remote: `--receive-pack=${script}`, mode: "all" }],
+        ["git_unpushed_tags", { cwd, remote: `--upload-pack=${script}` }, true],
+        ["git_delete_remote_tag", { cwd, remote: `--receive-pack=${script}`, name: "v1" }],
+        ["git_delete_remote_branch", { cwd, remote: `--receive-pack=${script}`, name: "main" }],
+        ["git_log", { cwd, branch: `--output=${ran}` }, true],
+      ], `repo-not-opened: ${cwd}`));
+    expect(existsSync(ran)).toBe(false);
+    expect(tree(cwd)).toEqual(before);
+  });
+
+  it("take no option for a remote, a tag, a branch or a commit", async () => {
+    const { repo: cwd } = withRemote("refs-options");
+    const ran = at("refs-options/ran");
+    const x = `--output=${ran}`;
+    const before = tree(cwd);
+    const refs = git(cwd, "for-each-ref");
+    await withOpened([cwd], async (dev, probe) => {
+      await expectFails(dev, probe, [
+        ["git_push_tags", { cwd, remote: x, mode: "all" }],
+        ["git_unpushed_tags", { cwd, remote: x }, true],
+        ["git_delete_remote_tag", { cwd, remote: x, name: "v1" }],
+        ["git_delete_remote_branch", { cwd, remote: x, name: "main" }],
+      ], /^invalid remote$/);
+      await expectFails(dev, probe, [
+        ["git_push_tags", { cwd, remote: "origin", mode: "single", tagName: x }],
+        ["git_delete_remote_branch", { cwd, remote: "origin", name: x }],
+        ["git_interactive_rebase", { cwd, base: x, todoLines: [] }],
+        ["git_log", { cwd, branch: x }, true],
+        ["git_rev_count", { cwd, branch: x }, true],
+        ["git_merge", { cwd, branch: x }],
+        ["git_cherry_pick", { cwd, hash: x, hashes: [x] }],
+        ["git_checkout_commit", { cwd, hash: x, sha: x }],
+        ["git_reset_to_commit", { cwd, hash: x, sha: x, mode: "hard" }],
+        ["git_revert_commit", { cwd, hash: x, sha: x }],
+        ["git_create_branch", { cwd, name: x }],
+        ["git_create_branch", { cwd, name: "new", startPoint: x }],
+        ["git_create_branch", { cwd, name: "new", startPoint: x, checkout: true }],
+        ["git_switch_branch", { cwd, branch: x, name: x }],
+        ["git_delete_branch", { cwd, name: x }],
+        ["git_rename_branch", { cwd, oldName: x, newName: "new" }],
+        ["git_rename_branch", { cwd, oldName: "main", newName: x }],
+        ["git_create_tag", { cwd, name: x, sha: "HEAD" }],
+        ["git_create_tag", { cwd, name: "v2", sha: x }],
+        ["git_delete_tag", { cwd, name: x }],
+        ["git_merge_base", { cwd, ref1: x, ref2: "HEAD" }, true],
+        ["git_merge_base", { cwd, ref1: "HEAD", ref2: x }, true],
+        ["git_branch_top_authors", { cwd, branches: x }, true],
+        ["preview_merge", { cwd, sourceBranch: x }],
+        ["preview_rebase", { cwd, onto: x }],
+        ["preview_cherry_pick", { cwd, commit: x }],
+      ], /not a revision: --output=/);
+      // No route: nothing in the browser build asks for it.
+      expect(refusal(probe, "git_conflict_check", { cwd, branch: x })).toBe(`not a revision: ${x}`);
+      await expectFails(dev, probe, [
+        ["git_submodule_add", { cwd, url: `--reference=${ran}`, path: "sub" }],
+        ["git_submodule_add", { cwd, url: at("refs-options/remote.git"), path: "--force" }],
+      ], /^invalid submodule (url|path): -/);
+    });
+    expect(existsSync(ran)).toBe(false);
+    expect(tree(cwd)).toEqual(before);
+    expect(git(cwd, "for-each-ref")).toBe(refs);
+  });
+
+  it("a rebase follows the verbs the interface writes, and no other", async () => {
+    const { repo: cwd, hash } = withRemote("refs-todo");
+    const ran = at("refs-todo/ran");
+    git(cwd, "config", "user.name", "T");
+    git(cwd, "config", "user.email", "t@example.com");
+    git(cwd, "config", "commit.gpgsign", "false");
+    const head = git(cwd, "rev-parse", "HEAD");
+    const history = git(cwd, "log", "--format=%T %s");
+    const todo = (...todoLines) => ["git_interactive_rebase", { cwd, base: "HEAD~1", todoLines }];
+    await withOpened([cwd], async (dev, probe) => {
+      await expectFails(dev, probe, [
+        todo(`exec touch ${ran}`),
+        todo(`x touch ${ran}`),
+        todo(`pick ${hash} second`, `exec touch ${ran}`),
+        todo(`pick ${hash} second\nexec touch ${ran}`),
+        todo(` exec touch ${ran}`),
+        todo(`pick -C ${hash}`),
+        todo(`fixup -C ${hash} second`),
+        todo("pick"),
+        todo("pick main"),
+        todo("break"),
+        todo("merge -C HEAD x"),
+        todo("update-ref refs/heads/main"),
+        todo("label x"),
+        todo("reset x"),
+        todo(""),
+      ], /^not a rebase step: /);
+      expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+      for (const verb of ["pick", "reword", "edit"]) {
+        const [, args] = todo(`${verb} ${hash} second; $(touch ${ran})\r`);
+        expect((await post(dev, "/api/git-interactive-rebase", args)).body, verb).toEqual({ ok: true });
+        if (verb === "edit") git(cwd, "rebase", "--abort");
+        expect(probe("git_interactive_rebase", args), verb).toEqual({ conflict: false });
+        if (verb === "edit") git(cwd, "rebase", "--abort");
+        // A reword commits again: same files, same message, another date.
+        expect(git(cwd, "log", "--format=%T %s")).toBe(history);
+      }
+      // A dropped commit, then a squash and a fixup of two more.
+      for (const run of [
+        (args) => post(dev, "/api/git-interactive-rebase", args).then((r) => ({ conflict: !r.body.ok })),
+        async (args) => probe("git_interactive_rebase", args),
+      ]) {
+        const steps = ["one", "two", "three", "four"].map((name) => {
+          writeFileSync(join(cwd, name), name);
+          git(cwd, "add", name);
+          git(cwd, "commit", "-q", "-m", name);
+          return git(cwd, "rev-parse", "HEAD").trim();
+        });
+        const todoLines = ["pick", "squash", "fixup", "drop"].map((verb, i) => `${verb} ${steps[i]} `);
+        expect(await run({ cwd, base: "HEAD~4", todoLines })).toEqual({ conflict: false });
+        expect(git(cwd, "show", "--format=", "--name-only", "HEAD").trim().split("\n")).toEqual(["one", "three", "two"]);
+        git(cwd, "reset", "-q", "--hard", head.trim());
+      }
+    });
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("still log, count and push tags in an opened repository", async () => {
+    const { repo: cwd } = withRemote("refs-ok");
+    const remoteTags = () => git(at("refs-ok/remote.git"), "tag", "-l");
+    await withOpened([cwd], async (dev, probe) => {
+      const log = await (await dev.fetch(`/api/git-log?${new URLSearchParams({ cwd, branch: "HEAD~1..HEAD" })}`)).json();
+      expect(log.map((e) => e.message)).toEqual(["second"]);
+      expect(probe("git_log", { cwd, branch: "HEAD~1..HEAD" }).map((e) => e.message)).toEqual(["second"]);
+      const unpushed = async () => {
+        const node = await (await dev.fetch(`/api/git-unpushed-tags?${new URLSearchParams({ cwd, remote: "origin" })}`)).json();
+        expect(probe("git_unpushed_tags", { cwd, remote: "origin" })).toEqual(node);
+        return node;
+      };
+      expect(await unpushed()).toEqual(["v1"]);
+      const one = { cwd, remote: "origin", mode: "single", tagName: "v1", name: "v1" };
+      expect((await post(dev, "/api/git-push-tags", one)).status).toBe(200);
+      expect(remoteTags()).toBe("v1\n");
+      probe("git_delete_remote_tag", one);
+      expect(remoteTags()).toBe("");
+      probe("git_push_tags", one);
+      expect(await unpushed()).toEqual([]);
+      expect((await post(dev, "/api/git-delete-remote-tag", one)).status).toBe(200);
+      expect(remoteTags()).toBe("");
+    });
+  });
+
+  it("a branch named by .gitmodules is no option of the fetch", async () => {
+    const sup = initRepo(at("refs-sm/sup"));
+    git(sup, "submodule", "add", "-q", initRepo(at("refs-sm/src")), "sub");
+    git(sup, "commit", "-q", "-m", "sub");
+    const ran = at("refs-sm/ran");
+    const script = at("refs-sm/script");
+    writeFileSync(script, `#!/bin/sh\ntouch ${ran}\n`, { mode: 0o755 });
+    git(sup, "config", "--file", ".gitmodules", "submodule.sub.branch", `--upload-pack=${script}`);
+    await withOpened([sup], async (dev, probe) => {
+      expect(await (await dev.fetch(`/api/git-submodule-check-updates?${new URLSearchParams({ cwd: sup })}`)).json()).toEqual([]);
+      expect(existsSync(ran)).toBe(false);
+      expect(probe("git_submodule_check_updates", { cwd: sup })).toEqual([]);
+    });
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("a diff through git_exec needs a repository", async () => {
+    const lost = initRepo(at("refs-lost"));
+    writeFileSync(join(lost, "src/b.txt"), "b\n");
+    await withOpened([lost], async (dev, probe) => {
+      rmSync(join(lost, ".git"), { recursive: true });
+      await expectFails(dev, probe, [
+        ["git_exec", { cwd: lost, args: ["diff", "src/a.txt", "src/b.txt"] }],
+        ["git_exec", { cwd: lost, args: ["-c", "core.quotePath=false", "diff", "--", "src/a.txt", "src/b.txt"] }],
+      ], /^not a git repository: /);
+    });
+  });
+
+  it("an untracked link that leads nowhere shows its text", async () => {
+    const cwd = initRepo(at("refs-link"));
+    symlinkSync("nowhere", join(cwd, "dangling"));
+    symlinkSync("src", join(cwd, "folder"));
+    await withOpened([cwd], async (dev, probe) => {
+      for (const path of ["dangling", "folder"]) {
+        const args = { cwd, path, staged: false };
+        const node = await (await dev.fetch(`/api/git-diff?${new URLSearchParams(args)}`)).json();
+        const rust = probe("git_diff", args);
+        const shown = (d) => [d.status, d.hunks.flatMap((h) => h.lines.map((l) => [l.type, l.content]))];
+        if (path === "dangling") expect(shown(rust)).toEqual(["added", [["add", "nowhere"]]]);
+        expect(shown(node), path).toEqual(shown(rust));
+      }
+    });
+  });
+
+  it("stage, unstage and discard hand file names to git, not to a shell", async () => {
+    const cwd = initRepo(at("refs-names"));
+    const name = "$(touch ran)";
+    writeFileSync(join(cwd, name), "x");
+    await withOpened([cwd], async (dev) => {
+      const paths = [name];
+      expect((await post(dev, "/api/git-stage", { cwd, paths })).status).toBe(200);
+      expect(git(cwd, "diff", "--cached", "--name-only")).toContain("touch ran");
+      expect((await post(dev, "/api/git-unstage", { cwd, paths })).status).toBe(200);
+      expect((await post(dev, "/api/git-discard", { cwd, paths, untracked: true, snapshotsEnabled: false })).status).toBe(200);
+    });
+    expect(readdirSync(cwd).sort()).toEqual([".git", "src"]);
   });
 });
 

@@ -3,7 +3,7 @@ use crate::repo_registry::RepoDir;
 use crate::types::*;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -851,11 +851,8 @@ pub(crate) async fn git_fetch(
 ) -> Result<GitPushPullResult, String> {
     // `remote`: fetch that one (a force push's push remote) instead of the
     // default. A name starting with `-` would read as an option.
-    if remote
-        .as_deref()
-        .is_some_and(|r| r.is_empty() || r.starts_with('-'))
-    {
-        return Err("invalid remote".to_string());
+    if let Some(remote) = &remote {
+        check_remote(remote)?;
     }
     let _repo = repo_lock::write(&cwd);
     let _t0 = Instant::now();
@@ -921,6 +918,7 @@ pub(crate) async fn git_merge(
     branch: String,
     no_ff: Option<bool>,
 ) -> Result<GitPushPullResult, String> {
+    check_revision(&branch)?;
     let _repo = repo_lock::write(&cwd);
     let _t0 = Instant::now();
     let mut args: Vec<&str> = vec!["merge", &branch];
@@ -1277,6 +1275,24 @@ pub(crate) struct InteractiveRebaseResult {
     pub conflict: bool,
 }
 
+/// Refuses a line of an interactive rebase the interface does not write:
+/// git's other verbs run a command (`exec`) or move refs (`update-ref`).
+fn check_rebase_step(line: &str) -> Result<(), String> {
+    const VERBS: [&str; 6] = ["pick", "reword", "edit", "squash", "fixup", "drop"];
+    // What follows the commit is its subject, which git ignores.
+    let mut words = line.splitn(3, ' ');
+    let verb = words.next().unwrap_or("");
+    let commit = words.next().unwrap_or("");
+    let is_commit = (4..=64).contains(&commit.len())
+        && commit
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if !VERBS.contains(&verb) || !is_commit || line.contains('\n') {
+        return Err(format!("not a rebase step: {line}"));
+    }
+    Ok(())
+}
+
 /// Start an interactive rebase with a caller-supplied todo list.
 ///
 /// Git's interactive rebase normally opens `$GIT_SEQUENCE_EDITOR` on the todo
@@ -1291,13 +1307,18 @@ pub(crate) struct InteractiveRebaseResult {
 /// (pid + nanos), not user input, so there is no injection surface.
 #[tauri::command]
 pub(crate) async fn git_interactive_rebase(
-    cwd: String,
+    cwd: RepoDir,
     base: String,
     todo_lines: Vec<String>,
 ) -> Result<InteractiveRebaseResult, String> {
+    check_revision(&base)?;
+    for line in &todo_lines {
+        check_rebase_step(line)?;
+    }
+    let cwd = cwd.as_str();
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -1329,7 +1350,7 @@ pub(crate) async fn git_interactive_rebase(
         .env("GIT_EDITOR", "true")
         .env("EDITOR", "true")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output();
 
     // Best-effort cleanup; the temp file holds no secrets but shouldn't linger.
@@ -1338,7 +1359,7 @@ pub(crate) async fn git_interactive_rebase(
     let output = result.map_err(|e| format!("Failed to run git rebase -i: {}", e))?;
     record_cmd(
         "git rebase -i",
-        &cwd,
+        cwd,
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -1725,6 +1746,10 @@ pub(crate) async fn git_create_branch(
     checkout: bool,
     start_point: Option<String>,
 ) -> Result<(), String> {
+    check_revision(&name)?;
+    if let Some(start) = &start_point {
+        check_revision(start)?;
+    }
     let _repo = repo_lock::write(&cwd);
     if checkout {
         let mut args = vec!["checkout", "-b", &name];
@@ -1778,6 +1803,7 @@ pub(crate) async fn git_switch_branch(
     name: String,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
+    check_revision(&name)?;
     let _repo = repo_lock::write(&cwd);
     let snapshot = snapshot_before(
         &cwd,
@@ -1810,6 +1836,7 @@ pub(crate) async fn git_delete_branch(
     name: String,
     force: bool,
 ) -> Result<(), String> {
+    check_revision(&name)?;
     let _repo = repo_lock::write(&cwd);
     let flag = if force { "-D" } else { "-d" };
     let _t0 = Instant::now();
@@ -1833,22 +1860,25 @@ pub(crate) async fn git_delete_branch(
 
 #[tauri::command]
 pub(crate) async fn git_delete_remote_branch(
-    cwd: String,
+    cwd: RepoDir,
     remote: String,
     name: String,
 ) -> Result<(), String> {
+    check_remote(&remote)?;
+    check_revision(&name)?;
+    let cwd = cwd.as_str();
     // Outbound push (deletes a remote ref): serialize against other pushes to
     // this repo, stay concurrent with reads. See `repo_lock::push`.
-    let _repo = repo_lock::push(&cwd);
+    let _repo = repo_lock::push(cwd);
     let _t0 = Instant::now();
     let output = git_cmd()
         .args(["push", &remote, "--delete", &name])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to delete remote branch: {}", e))?;
     record_cmd(
         &format!("git push {} --delete {}", remote, name),
-        &cwd,
+        cwd,
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -1865,6 +1895,8 @@ pub(crate) async fn git_rename_branch(
     old_name: String,
     new_name: String,
 ) -> Result<(), String> {
+    check_revision(&old_name)?;
+    check_revision(&new_name)?;
     let output = git_cmd()
         .args(["branch", "-m", &old_name, &new_name])
         .current_dir(&cwd)
@@ -2083,6 +2115,9 @@ pub(crate) async fn git_cherry_pick(
     hashes: Vec<String>,
     no_commit: Option<bool>,
 ) -> Result<GitPushPullResult, String> {
+    for hash in &hashes {
+        check_revision(hash)?;
+    }
     let _repo = repo_lock::write(&cwd);
     let git = git_binary();
     let mut args = vec!["cherry-pick".to_string()];
@@ -2134,6 +2169,7 @@ pub(crate) async fn git_checkout_commit(
     sha: String,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
+    check_revision(&sha)?;
     let _repo = repo_lock::write(&cwd);
     let snapshot = snapshot_before(
         &cwd,
@@ -2214,6 +2250,7 @@ pub(crate) async fn git_reset_to_commit(
     mode: String,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
+    check_revision(&sha)?;
     let flag = match mode.as_str() {
         "soft" => "--soft",
         "mixed" => "--mixed",
@@ -2263,6 +2300,7 @@ pub(crate) async fn git_revert_commit(
     sha: String,
     mainline: Option<u32>,
 ) -> Result<GitPushPullResult, String> {
+    check_revision(&sha)?;
     let _repo = repo_lock::write(&cwd);
     let mut args = vec!["revert".to_string(), "--no-edit".to_string()];
     if let Some(m) = mainline {
@@ -2306,6 +2344,8 @@ pub(crate) async fn git_create_tag(
     sha: String,
     message: Option<String>,
 ) -> Result<(), String> {
+    check_revision(&name)?;
+    check_revision(&sha)?;
     let tag_name = name.clone();
     let trimmed = message.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let args: Vec<String> = if let Some(m) = trimmed {
@@ -2419,6 +2459,7 @@ pub(crate) async fn git_list_tags(cwd: String) -> Result<Vec<TagEntry>, String> 
 
 #[tauri::command]
 pub(crate) async fn git_delete_tag(cwd: String, name: String) -> Result<(), String> {
+    check_revision(&name)?;
     let output = git_cmd()
         .args(["tag", "-d", &name])
         .current_dir(&cwd)
@@ -2435,14 +2476,19 @@ pub(crate) async fn git_delete_tag(cwd: String, name: String) -> Result<(), Stri
 
 #[tauri::command]
 pub(crate) async fn git_push_tags(
-    cwd: String,
+    cwd: RepoDir,
     remote: String,
     mode: String,
     tag_name: Option<String>,
 ) -> Result<(), String> {
+    check_remote(&remote)?;
+    if let Some(name) = &tag_name {
+        check_revision(name)?;
+    }
+    let cwd = cwd.as_str();
     // Outbound push (tags): serialize against other pushes to this repo, stay
     // concurrent with reads. See `repo_lock::push`.
-    let _repo = repo_lock::push(&cwd);
+    let _repo = repo_lock::push(cwd);
     let mut args = vec!["push".to_string(), remote.clone()];
     match mode.as_str() {
         "single" => {
@@ -2457,7 +2503,7 @@ pub(crate) async fn git_push_tags(
     }
     let output = git_cmd()
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to push tags: {}", e))?;
     if !output.status.success() {
@@ -2470,11 +2516,13 @@ pub(crate) async fn git_push_tags(
 }
 
 #[tauri::command]
-pub(crate) async fn git_unpushed_tags(cwd: String, remote: String) -> Result<Vec<String>, String> {
+pub(crate) async fn git_unpushed_tags(cwd: RepoDir, remote: String) -> Result<Vec<String>, String> {
+    check_remote(&remote)?;
+    let cwd = cwd.as_str();
     // Local tags
     let local_out = git_cmd()
         .args(["tag", "-l"])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to run git tag: {}", e))?;
     let local_tags: HashSet<String> = String::from_utf8_lossy(&local_out.stdout)
@@ -2490,7 +2538,7 @@ pub(crate) async fn git_unpushed_tags(cwd: String, remote: String) -> Result<Vec
     // Remote tags (git ls-remote --tags --refs <remote>)
     let remote_out = git_cmd()
         .args(["ls-remote", "--tags", "--refs", &remote])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to run git ls-remote: {}", e))?;
     let remote_tags: HashSet<String> = String::from_utf8_lossy(&remote_out.stdout)
@@ -2509,13 +2557,15 @@ pub(crate) async fn git_unpushed_tags(cwd: String, remote: String) -> Result<Vec
 
 #[tauri::command]
 pub(crate) async fn git_delete_remote_tag(
-    cwd: String,
+    cwd: RepoDir,
     remote: String,
     name: String,
 ) -> Result<(), String> {
+    check_remote(&remote)?;
+    let cwd = cwd.as_str();
     let output = git_cmd()
         .args(["push", &remote, "--delete", &format!("refs/tags/{}", name)])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to delete remote tag: {}", e))?;
     if !output.status.success() {
@@ -2534,6 +2584,7 @@ pub(crate) async fn git_conflict_check(
     cwd: String,
     target_branch: String,
 ) -> Result<ConflictRisk, String> {
+    check_revision(&target_branch)?;
     let git = git_binary();
 
     let base_out = hidden_cmd(&git)
@@ -2784,6 +2835,8 @@ fn submodule_behind(sub_dir: &std::path::Path, configured_branch: Option<&str>) 
     // Resolve the upstream ref to compare against.
     let upstream: String = match configured_branch {
         Some(b) => {
+            // `.gitmodules` comes with the clone.
+            check_revision(b).ok()?;
             // Fetch just the configured branch, then compare to origin/<branch>.
             let _ = git_cmd()
                 .args(["fetch", "--quiet", "origin", b])
@@ -2914,9 +2967,14 @@ pub(crate) async fn git_submodule_add(
     url: String,
     path: String,
 ) -> Result<(), String> {
+    for (what, arg) in [("url", &url), ("path", &path)] {
+        if arg.starts_with('-') {
+            return Err(format!("invalid submodule {what}: {arg}"));
+        }
+    }
     let _repo = repo_lock::write(&cwd);
     let output = git_cmd()
-        .args(["submodule", "add", &url, &path])
+        .args(["submodule", "add", "--", &url, &path])
         .current_dir(&cwd)
         .output()
         .map_err(|e| format!("Failed to add submodule: {}", e))?;
@@ -4661,6 +4719,9 @@ pub(crate) async fn git_branch_top_authors(
     branches: Vec<String>,
     default_branch: Option<String>,
 ) -> Result<Vec<BranchTopAuthor>, String> {
+    for branch in &branches {
+        check_revision(branch)?;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let base = resolve_default_branch(&cwd, default_branch.as_deref());
         let results: Vec<BranchTopAuthor> = branches
@@ -4722,6 +4783,11 @@ fn remote_names(cwd: &str) -> Result<Vec<String>, String> {
 pub(crate) async fn git_exec(cwd: RepoDir, args: Vec<String>) -> Result<TerminalResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::git::exec::check_exec(&args, || remote_names(cwd.as_str()))?;
+        // Without a repository `git diff` compares any two files it is given.
+        let is_diff = args.iter().any(|a| a == "diff");
+        if is_diff && crate::repo_registry::repo_root_of(Path::new(cwd.as_str())).is_none() {
+            return Err(format!("not a git repository: {}", cwd.as_str()));
+        }
 
         let output = git_cmd()
             .args(&args)
@@ -5472,6 +5538,8 @@ pub(crate) async fn git_merge_base(
     ref1: String,
     ref2: String,
 ) -> Result<String, String> {
+    check_revision(&ref1)?;
+    check_revision(&ref2)?;
     let output = git_cmd()
         .args(["merge-base", &ref1, &ref2])
         .current_dir(&cwd)
@@ -6216,9 +6284,11 @@ mod tree_conflict_tests {
         // A tag that lives on origin must NOT be reported as unpushed.
         repo.git_ok(&["tag", "v1.0.0"]);
         repo.git_ok(&["push", "-q", "origin", "v1.0.0"]);
-        let unpushed =
-            tauri::async_runtime::block_on(git_unpushed_tags(repo.cwd(), "origin".to_string()))
-                .expect("git_unpushed_tags failed");
+        let unpushed = tauri::async_runtime::block_on(git_unpushed_tags(
+            RepoDir::opened_for_test(&repo.path),
+            "origin".to_string(),
+        ))
+        .expect("git_unpushed_tags failed");
         assert!(
             unpushed.is_empty(),
             "v1.0.0 is on origin, expected none unpushed, got {:?}",
@@ -6227,9 +6297,11 @@ mod tree_conflict_tests {
 
         // A local-only tag IS unpushed.
         repo.git_ok(&["tag", "v2.0.0"]);
-        let unpushed2 =
-            tauri::async_runtime::block_on(git_unpushed_tags(repo.cwd(), "origin".to_string()))
-                .expect("git_unpushed_tags failed");
+        let unpushed2 = tauri::async_runtime::block_on(git_unpushed_tags(
+            RepoDir::opened_for_test(&repo.path),
+            "origin".to_string(),
+        ))
+        .expect("git_unpushed_tags failed");
         assert_eq!(
             unpushed2,
             vec!["v2.0.0".to_string()],
@@ -6606,7 +6678,11 @@ mod interactive_rebase_tests {
         base: &str,
         todo: Vec<String>,
     ) -> Result<InteractiveRebaseResult, String> {
-        tauri::async_runtime::block_on(git_interactive_rebase(repo.cwd(), base.to_string(), todo))
+        tauri::async_runtime::block_on(git_interactive_rebase(
+            RepoDir::opened_for_test(&repo.path),
+            base.to_string(),
+            todo,
+        ))
     }
 
     #[test]

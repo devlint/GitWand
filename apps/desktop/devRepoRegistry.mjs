@@ -273,6 +273,11 @@ function locate(dir) {
   return null;
 }
 
+/** Whether git finds a repository from `dir`. Mirrors `repo_root_of(dir).is_some()`. */
+export function isInRepository(dir) {
+  return locate(dir) !== null;
+}
+
 /**
  * Mirrors `is_outside_any_repository`: nothing at or above the canonical `dir`
  * even looks like a repository. A broken or forged `.git` does.
