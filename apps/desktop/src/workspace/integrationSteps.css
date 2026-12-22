@@ -81,12 +81,15 @@
 .ws-root .ws-integration .im__fail { color: var(--ws-danger-text); }
 .ws-root .ws-integration .im__warn { color: var(--ws-waiting-text); }
 
-/* The status box (a focus target, tabindex -1) and the merge view's heading. */
+/* The status box, the merge view's heading and step 1's (focus targets, tabindex -1). */
 .ws-root .ws-integration .im__subhead { font-weight: 600; }
 .ws-root .ws-integration .im__status { display: flex; flex-direction: column; gap: 8px; }
 /* Step 2's box only: the other status boxes are focus fallbacks, and a hidden box cannot take the focus. */
 .ws-root .ws-integration .im__status--publish:empty { display: none; }
+/* The view itself, while it loads: no ring around the whole centre. */
+.ws-root .ws-integration.im:focus { outline: none; }
 .ws-root .ws-integration .im__subhead:focus-visible,
+.ws-root .ws-integration .im__title:focus-visible,
 .ws-root .ws-integration .im__status:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 2px; }
 
 /* Links (↗). */

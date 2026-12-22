@@ -71,6 +71,7 @@ import { IS_MAC, platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { MODAL_SCOPE_KEY } from "../utils/modalScope";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
+import { focusIsNowhere } from "../utils/focusVisible";
 import { tw, twCount, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
@@ -1598,15 +1599,25 @@ onBeforeUnmount(() => {
 });
 
 // ─── New task ────────────────────────────────────────────────────────
+/** What had the focus when the new-task dialog opened. */
+let newTaskOpener: HTMLElement | null = null;
 const newTask = useNewTask({
   groups,
   isOpen: (repoPath) => repoTabs.tabs.value.some((t) => t.path === repoPath),
   refresh: tasks.refresh,
-  select: tasks.select,
+  select(path, opts) {
+    tasks.select(path, opts);
+    // The closed dialog gave the focus back to its opener: the new task takes it from there only.
+    if (document.activeElement === newTaskOpener) newTaskOpener?.blur();
+    void focusOpened();
+  },
   report: reportError,
   // The home shows that PR on its task at once, not at the next tick.
   madeFromPr: () => workspacePrs.taskCreated(),
 });
+watch(newTask.repoPath, (path) => {
+  if (path !== null) newTaskOpener = document.activeElement as HTMLElement | null;
+}, { flush: "sync" });
 // The trust question of the worktree service (module state), above the dialog.
 const hookTrust = useWorktreeHookTrust();
 
@@ -2306,9 +2317,29 @@ const goToHomeEntry = createGoToEntry({ ...goToEntryDeps, close: () => {} });
  * is open: a closing dialog gives the focus back to where it was opened from.
  */
 const homeFocusAsk = ref(tasks.home.value);
+/** The task whose mode (Files, Integration) takes the focus once it shows; null when settled. */
+const openedFocusAsk = ref<string | null>(null);
+/**
+ * The home left with the line that had the focus, or a task was created: what
+ * opened takes a focus nobody has.
+ * Session: its terminal, by itself, else the launcher. Files and Integration
+ * may still have to mount: asked, they answer `focused`.
+ */
+async function focusOpened(): Promise<void> {
+  // The next tick but one: the terminal shown takes the focus in the next.
+  await nextTick();
+  await nextTick();
+  const path = selectedPath.value;
+  if (path === null || shellDialogOpen() || !focusIsNowhere()) return;
+  if (selectedMode.value !== "session") openedFocusAsk.value = path;
+  else if (!selectedHasTabs.value) document.querySelector<HTMLElement>(".ws-launcher [data-launch]")?.focus();
+}
+// Another task or mode chosen before it was settled: that click has the focus.
+watch([selectedPath, selectedMode], () => (openedFocusAsk.value = null));
 const focusHome = computed(() => homeFocusAsk.value && !shellDialogOpen());
 watch(tasks.home, (shown) => {
   homeFocusAsk.value = shown;
+  if (!shown) void focusOpened();
   // At launch the store's own start reads.
   if (shown && needsHomeRefresh(workspacePrs.lastReadAt.value, Date.now())) void workspacePrs.refresh();
 });
@@ -2321,8 +2352,7 @@ function goHome(): void {
 async function thenFocusHome(leaving: Promise<unknown>): Promise<void> {
   await leaving;
   await nextTick();
-  const active = document.activeElement;
-  if (tasks.home.value && (!active || active === document.body)) homeFocusAsk.value = true;
+  if (tasks.home.value && focusIsNowhere()) homeFocusAsk.value = true;
 }
 
 // Agent events in the feed (blocked, your turn, ended), and their OS
@@ -2687,6 +2717,8 @@ async function backToClassic() {
           :shown="path === selectedPath && selectedMode === 'files'"
           :watcher="repoWatcher"
           :agent-working="tabsOf(path).some((tab) => tab.alive && tab.status === 'working')"
+          :take-focus="openedFocusAsk === path"
+          @focused="openedFocusAsk = null"
           @request-close-tab="(id: number) => void onRequestCloseTab(path, id)"
           @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
           @changes="(c: TaskChanges) => taskStats.accept(path, c)"
@@ -2704,6 +2736,8 @@ async function backToClassic() {
           :watcher="repoWatcher"
           :agent-state="agentStateOf(tabsOf(path))"
           :label="titlesByPath.get(path) ?? taskBranchOf(path)"
+          :take-focus="openedFocusAsk === path"
+          @focused="openedFocusAsk = null"
           @show-files="setMode(path, 'files')"
           @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
           @archive="archiveTaskAt(path)"

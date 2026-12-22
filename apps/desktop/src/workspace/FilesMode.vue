@@ -16,7 +16,7 @@
  * interface). Loaded lazily (`defineAsyncComponent`); nothing in the main
  * chunk imports it.
  */
-import { computed, inject, onBeforeUnmount, ref, toRef, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, toRef, watch } from "vue";
 import FileEditorArea from "../components/FileEditorArea.vue";
 import FileTreePane from "../components/FileTreePane.vue";
 import ChangesList from "./ChangesList.vue";
@@ -34,6 +34,7 @@ import { taskFileDiff, type TaskChanges } from "../utils/backend-task-changes";
 import type { TaskChangeRef } from "../composables/useFilePreview";
 import { tw } from "../utils/workspaceStrings";
 import { waitFor } from "../utils/waitFor";
+import { focusIsNowhere } from "../utils/focusVisible";
 import { changedCount, dirOf, nameOf } from "./filesChrome";
 
 const props = defineProps<{
@@ -45,6 +46,8 @@ const props = defineProps<{
   watcher: TreeWatcher | null;
   /** A live tab of this task has an agent working: a commit asks first. */
   agentWorking?: boolean;
+  /** Opened from where the focus was lost: the view takes it, then says so (`focused`). */
+  takeFocus?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -53,6 +56,8 @@ const emit = defineEmits<{
   "open-in-editor": [path: string];
   /** The task's changes, each time a read lands (the sidebar's +/− reuses it). */
   changes: [changes: TaskChanges];
+  /** `takeFocus` is settled: the focus was taken, or somebody else has it. */
+  focused: [];
 }>();
 
 const { t } = useI18n();
@@ -236,6 +241,15 @@ watch(shown, (now) => {
   reloadTimer = null;
   reloadPaths = new Set();
 });
+// Opened from the home, whose focused line is gone: the view's first control,
+// the Changes / All files switch. Never taken from an element.
+function takeFocus() {
+  if (!props.takeFocus || !props.shown || !rootRef.value) return;
+  if (focusIsNowhere()) rootRef.value.querySelector<HTMLElement>('.fm__seg-btn[aria-checked="true"]')?.focus();
+  emit("focused");
+}
+onMounted(takeFocus);
+watch([() => props.takeFocus, shown], takeFocus, { flush: "post" });
 onBeforeUnmount(() => {
   // Mounted once per listed task and unmounted only when it leaves the list
   // (or the shell goes): its tabs go with it, a task later at the same path starts empty.
