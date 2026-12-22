@@ -11,10 +11,6 @@
 //! own git configuration runs before the folder is known to be opened.
 //! Whatever cannot be read or parsed on the way is a refusal.
 
-// `RepoDir` is not on the commands yet: Task 5 of the plan
-// (2026-12-22-v4-ipc-repo-registry) puts it there and removes this.
-#![allow(dead_code)]
-
 use crate::worktree::hooks::display_path;
 use crate::worktree::record::record_key;
 use serde::{Deserialize, Serialize};
@@ -137,31 +133,11 @@ pub fn init_store(path: PathBuf) {
     REGISTRY.init_store(path);
 }
 
-/// Whether the backend may work in `dir`. Starts no process.
-pub fn admit(dir: &Path) -> Result<Admission, AdmitError> {
-    REGISTRY.admit(dir)
-}
-
-/// Gives access to `path`. The caller has the user's native answer, and
-/// passes a repository's main root (`repo_root_of`) for `Kind::Repo`.
-pub fn register(path: &Path, kind: Kind, via: Via) -> Result<Saved, String> {
-    REGISTRY.register(path, kind, via)
-}
-
-/// Removes the entries for `path`, `false` when there is none. An error when
-/// the file could not be rewritten: the removal then lasts for the session.
-pub fn forget(path: &str) -> Result<bool, String> {
-    REGISTRY.forget(path)
-}
-
-pub fn list() -> Vec<OpenedRepo> {
-    REGISTRY.list()
-}
-
 // ─── Paths ────────────────────────────────────────────────────
 
 /// The canonical path as git, `cmd.exe` and the frontend can use it (no
 /// `\\?\` prefix). A path that does not resolve is returned as given.
+#[cfg(test)]
 pub fn plain_path(p: &Path) -> String {
     display_path(&p.canonicalize().unwrap_or_else(|_| p.to_path_buf()))
 }
@@ -1069,6 +1045,15 @@ impl RepoDir {
             given: given.to_string(),
             admission,
         })
+    }
+
+    /// `folder`, opened in a registry of its own: a test never touches the
+    /// one of the process.
+    #[cfg(test)]
+    pub fn opened_for_test(folder: &Path) -> Self {
+        let registry = Registry::new(None);
+        registry.register(folder, Kind::Repo, Via::Dialog).unwrap();
+        Self::parse_in(&registry, folder.to_str().unwrap()).unwrap()
     }
 
     /// The canonical folder, usable as a working directory on every platform.
@@ -2020,10 +2005,12 @@ mod tests {
         assert!(invoke(serde_json::Value::Null).is_err());
         assert_eq!(BODY_RUNS.load(Ordering::SeqCst), 0);
 
-        register(&repo.path, Kind::Repo, Via::Dialog).unwrap();
+        REGISTRY
+            .register(&repo.path, Kind::Repo, Via::Dialog)
+            .unwrap();
         assert_eq!(invoke(path.clone().into()), Ok(path.clone()));
         assert_eq!(BODY_RUNS.load(Ordering::SeqCst), 1);
-        assert!(forget(&path).unwrap());
+        assert!(REGISTRY.forget(&path).unwrap());
     }
 
     // ─── Home-level checkouts and git folders ─────────────────

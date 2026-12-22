@@ -35,7 +35,7 @@ import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestac
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
-import { createRepoRegistry } from "./devRepoRegistry.mjs";
+import { createRepoRegistry, openedFile } from "./devRepoRegistry.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
@@ -59,21 +59,37 @@ const repoRegistry = createRepoRegistry({
 });
 
 /**
- * Throw unless `cwd` lies inside a git working tree (it or an ancestor holds a
- * `.git` entry). Mirrors `require_git_worktree` in `src-tauri/src/git/cmd.rs`,
- * messages included: `/api/read-file` and `/api/write-file` refuse any other
- * cwd, so `read-file { cwd: "/" }` no longer reads arbitrary files.
+ * What `find` returns, or null once a 400 said why not. The refusals of a
+ * command's folder, which Tauri gives before the command runs.
  */
-function requireGitWorktree(cwd) {
-  let dir;
-  try { dir = realpathSync.native(cwd); }
-  catch (e) { throw new Error(`cwd does not resolve: ${e.message}`); }
-  for (;;) {
-    if (existsSync(join(dir, ".git"))) return;
-    const up = dirname(dir);
-    if (up === dir) throw new Error(`cwd is not inside a git working tree: ${cwd}`);
-    dir = up;
+function orRefuse(req, res, find) {
+  try {
+    return find();
+  } catch (e) {
+    jsonResponse(req, res, { error: e.message }, 400);
+    return null;
   }
+}
+
+/** The opened folder of a route's `cwd` (`RepoDir`), or null once refused. */
+const openedDir = (req, res, cwd) => orRefuse(req, res, () => repoRegistry.requireOpened(cwd));
+
+/** A file of that folder (`RepoDir::file`), or null once refused. */
+const openedFileOf = (req, res, cwd, path) =>
+  orRefuse(req, res, () => openedFile(repoRegistry.requireOpened(cwd), path, { safeRepoPath, git: GIT }));
+
+/** `openedFileOf` for a write. Mirrors `file_to_write` in `commands/files.rs`. */
+function openedFileToWrite(req, res, cwd, path) {
+  const full = openedFileOf(req, res, cwd, path);
+  if (full === null) return null;
+  // The guard resolves a symlink that leads somewhere real, so `full` is only
+  // still a symlink when it dangles (or loops). Writing through it would
+  // create its target, wherever that is.
+  let isLink = false;
+  try { isLink = lstatSync(full).isSymbolicLink(); } catch { /* absent */ }
+  if (!isLink) return full;
+  jsonResponse(req, res, { error: `refusing to write through a symlink that does not resolve: ${path}` }, 400);
+  return null;
 }
 
 /**
@@ -5477,9 +5493,8 @@ async function handleRequest(req, res) {
     // POST /api/read-file  { cwd, path }
     if (url.pathname === "/api/read-file" && req.method === "POST") {
       const { cwd, path } = await readBody(req);
-      let fullPath;
-      try { fullPath = safeRepoPath(cwd, path); requireGitWorktree(cwd); }
-      catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
+      const fullPath = openedFileOf(req, res, cwd, path);
+      if (fullPath === null) return;
       // Read bytes and decode strictly, mirroring the Rust `read_file`, which is
       // `std::fs::read_to_string` and rejects anything that is not valid UTF-8.
       // `readFileSync(..., "utf-8")` instead substitutes U+FFFD and succeeds, and
@@ -5504,17 +5519,8 @@ async function handleRequest(req, res) {
     // POST /api/write-file  { cwd, path, content }
     if (url.pathname === "/api/write-file" && req.method === "POST") {
       const { cwd, path, content } = await readBody(req);
-      let fullPath;
-      try { fullPath = safeRepoPath(cwd, path); requireGitWorktree(cwd); }
-      catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
-      // The guard resolves a symlink that leads somewhere real, so `fullPath`
-      // is only still a symlink when it dangles (or loops). Writing through it
-      // would create its target, wherever that is. Mirrors Rust's write_file.
-      let isLink = false;
-      try { isLink = lstatSync(fullPath).isSymbolicLink(); } catch { /* absent */ }
-      if (isLink) {
-        return jsonResponse(req, res, { error: `refusing to write through a symlink that does not resolve: ${path}` }, 400);
-      }
+      const fullPath = openedFileToWrite(req, res, cwd, path);
+      if (fullPath === null) return;
       try { writeFileSync(fullPath, content, "utf-8"); }
       catch (e) { return jsonResponse(req, res, { error: `Failed to write ${path}: ${e.message}` }, 500); }
       return jsonResponse(req, res, { ok: true });
@@ -5529,15 +5535,15 @@ async function handleRequest(req, res) {
     // Response: { bytesBase64, byteLength, mime, absent }.
     if (url.pathname === "/api/read-file-at-revision" && req.method === "POST") {
       const { cwd, rev, path } = await readBody(req);
-      if (!cwd || !cwd.trim()) return jsonResponse(req, res, { error: "cwd must not be empty" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
       if (!path || !path.trim()) return jsonResponse(req, res, { error: "path must not be empty" }, 400);
 
       const mime = guessMimeFromExt(path);
 
       if (!rev || !rev.trim()) {
-        let fullPath;
-        try { fullPath = safeRepoPath(cwd, path); }
-        catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
+        const fullPath = openedFileOf(req, res, cwd, path);
+        if (fullPath === null) return;
         try {
           const bytes = readFileSync(fullPath);
           return jsonResponse(req, res, {
@@ -5557,7 +5563,7 @@ async function handleRequest(req, res) {
       // git show <rev>:<path> — bytes
       const spec = `${rev}:${path}`;
       try {
-        const bytes = execFileSync(GIT, ["show", spec], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+        const bytes = execFileSync(GIT, ["show", spec], { cwd: dir.path, stdio: ["ignore", "pipe", "pipe"] });
         return jsonResponse(req, res, {
           bytesBase64: bytes.toString("base64"),
           byteLength: bytes.length,
@@ -5594,7 +5600,8 @@ async function handleRequest(req, res) {
     // Tauri struct's `rename_all = "camelCase"` serialization.
     if (url.pathname === "/api/folder-diff" && req.method === "POST") {
       const { cwd, refA, refB } = await readBody(req);
-      if (!cwd || !cwd.trim()) return jsonResponse(req, res, { error: "cwd must not be empty" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
 
       const refs = [];
       const a = (refA || "").trim();
@@ -5606,7 +5613,7 @@ async function handleRequest(req, res) {
       const runDiff = (kind) => {
         const args = ["diff", "-z", kind, "--find-renames", ...refs];
         try {
-          return execFileSync(GIT, args, { cwd, stdio: ["ignore", "pipe", "pipe"] }).toString("utf8");
+          return execFileSync(GIT, args, { cwd: dir.path, stdio: ["ignore", "pipe", "pipe"] }).toString("utf8");
         } catch (e) {
           const stderr = e.stderr ? e.stderr.toString() : e.message;
           throw new Error(`git diff ${kind} failed: ${stderr.trim()}`);
@@ -5803,7 +5810,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/list-repo-dir" && req.method === "POST") {
       const { cwd, dir = "", includeIgnored = false } = await readBody(req);
       try {
-        return jsonResponse(req, res, await devListRepoDir(cwd, dir, includeIgnored === true));
+        return jsonResponse(req, res, await devListRepoDir(repoRegistry.requireOpened(cwd).path, dir, includeIgnored === true));
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -5814,13 +5821,12 @@ async function handleRequest(req, res) {
     // Stands in for the Tauri `reveal_in_file_manager` (v3.11.2), which opens
     // the OS file manager: only the packaged app on the user's desktop session
     // can do that. The route validates the path exactly as the Rust command
-    // does (safe_repo_path, then existence), so a bad path fails the same way
+    // does (opened folder, then existence), so a bad path fails the same way
     // under `pnpm dev:web`, and then it only logs.
     if (url.pathname === "/api/reveal-in-file-manager" && req.method === "POST") {
       const { cwd, path } = await readBody(req);
-      let full;
-      try { full = safeRepoPath(cwd, path); }
-      catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
+      const full = openedFileOf(req, res, cwd, path);
+      if (full === null) return;
       if (!existsSync(full)) return jsonResponse(req, res, { error: `Path not found: ${path}` }, 400);
       console.info(`[dev] revealInFileManager: ${full}`);
       return jsonResponse(req, res, { ok: true });
@@ -11405,9 +11411,8 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/write-gitwandrc" && req.method === "POST") {
       try {
         const { cwd, content } = await readBody(req);
-        if (!cwd || typeof cwd !== "string") {
-          return jsonResponse(req, res, { error: "cwd must be a non-empty string" }, 400);
-        }
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
         if (typeof content !== "string") {
           return jsonResponse(req, res, { error: "content must be a string" }, 400);
         }
@@ -11417,10 +11422,9 @@ async function handleRequest(req, res) {
         } catch (e) {
           return jsonResponse(req, res, { error: `Invalid JSON for .gitwandrc: ${e.message}` }, 400);
         }
-        const base = resolve(cwd);
-        const rcJsonPath = join(base, ".gitwandrc.json");
-        const rcPath = join(base, ".gitwandrc");
-        const target = existsSync(rcJsonPath) ? rcJsonPath : rcPath;
+        const name = existsSync(join(dir.path, ".gitwandrc.json")) ? ".gitwandrc.json" : ".gitwandrc";
+        const target = openedFileToWrite(req, res, cwd, name);
+        if (target === null) return;
         writeFileSync(target, content, "utf-8");
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
@@ -11469,6 +11473,20 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, entries);
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+      }
+    }
+
+    // POST /api/git-hook-read-pre-commit  { cwd } — mirrors git_hook_read_pre_commit
+    if (url.pathname === "/api/git-hook-read-pre-commit" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
+      const dir = openedDir(req, res, (await readBody(req)).cwd);
+      if (!dir) return;
+      try {
+        const hook = safeRepoPath(dir.path, ".git/hooks/pre-commit");
+        const isFile = statSync(hook, { throwIfNoEntry: false })?.isFile() ?? false;
+        return jsonResponse(req, res, isFile ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(hook)) : null);
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.message }, 400);
       }
     }
 
@@ -11564,7 +11582,8 @@ async function handleRequest(req, res) {
     // GET /api/workspace-read?path=<dir>
     if (url.pathname === "/api/workspace-read" && req.method === "GET") {
       try {
-        const dir = resolve(url.searchParams.get("path") || "");
+        const dir = orRefuse(req, res, () => repoRegistry.requireOpenedOrWorkspace(url.searchParams.get("path")));
+        if (dir === null) return;
         const file = join(dir, ".gitwand-workspace.json");
         if (!existsSync(file)) return jsonResponse(req, res, { error: "No workspace file found" }, 404);
         return jsonResponse(req, res, JSON.parse(readFileSync(file, "utf-8")));
@@ -11576,8 +11595,10 @@ async function handleRequest(req, res) {
     // POST /api/workspace-write  { path, workspace }
     if (url.pathname === "/api/workspace-write" && req.method === "POST") {
       try {
-        const { path: dir, workspace } = await readBody(req);
-        const file = join(resolve(dir), ".gitwand-workspace.json");
+        const { path, workspace } = await readBody(req);
+        const dir = orRefuse(req, res, () => repoRegistry.requireOpenedOrWorkspace(path));
+        if (dir === null) return;
+        const file = join(dir, ".gitwand-workspace.json");
         writeFileSync(file, JSON.stringify(workspace, null, 2));
         return jsonResponse(req, res, {});
       } catch (err) {

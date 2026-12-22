@@ -13,14 +13,14 @@
 
 use crate::commands::{gh, github_api};
 use crate::git::*;
+use crate::repo_registry::RepoOrWorkspaceDir;
 use crate::types::*;
 use rayon::prelude::*;
 
 /// Read a `.gitwand-workspace.json` from the given directory.
 #[tauri::command]
-pub(crate) async fn workspace_read(path: String) -> Result<WorkspaceConfig, String> {
-    let dir = std::path::Path::new(&path);
-    let file = dir.join(".gitwand-workspace.json");
+pub(crate) async fn workspace_read(path: RepoOrWorkspaceDir) -> Result<WorkspaceConfig, String> {
+    let file = path.as_path().join(".gitwand-workspace.json");
     if !file.exists() {
         return Err(format!("No workspace file found at {}", file.display()));
     }
@@ -32,12 +32,10 @@ pub(crate) async fn workspace_read(path: String) -> Result<WorkspaceConfig, Stri
 /// Write a `.gitwand-workspace.json` to the given directory.
 #[tauri::command]
 pub(crate) async fn workspace_write(
-    path: String,
+    path: RepoOrWorkspaceDir,
     workspace: WorkspaceConfig,
 ) -> Result<(), String> {
-    let dir = std::path::Path::new(&path);
-    let file = dir.join(".gitwand-workspace.json");
-    std::fs::create_dir_all(dir).map_err(|e| format!("Failed to create directory: {}", e))?;
+    let file = path.as_path().join(".gitwand-workspace.json");
     let content = serde_json::to_string_pretty(&workspace)
         .map_err(|e| format!("Failed to serialize workspace: {}", e))?;
     std::fs::write(&file, content).map_err(|e| format!("Failed to write workspace: {}", e))

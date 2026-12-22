@@ -85,6 +85,8 @@ function runProbe(command, input) {
   const child = spawnSync(PROBE, [command], {
     input: JSON.stringify(input),
     encoding: "utf8",
+    // The commands refuse a repository nobody opened.
+    env: { ...process.env, GITWAND_DEV_OPEN_REPOS: input.cwd ?? "" },
   });
   const end = process.hrtime.bigint();
   if (child.status !== 0) {

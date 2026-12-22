@@ -11,7 +11,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
@@ -436,6 +436,246 @@ describe("dev-server: opening folders", () => {
         [join(parent, "streamed"), "clone"],
       ]);
     });
+  });
+});
+
+/** What the probe refuses with; fails when the command answers. */
+function refusal(probe, command, args) {
+  let value;
+  try { value = probe(command, args); } catch (e) { return e.message; }
+  throw new Error(`${command} answered ${JSON.stringify(value)}`);
+}
+
+/**
+ * Each `[command, args, get?]` gives `error` on both sides: a 400 of the route
+ * named after the command. `get` sends the arguments in the query.
+ */
+async function expectRefused(dev, probe, calls, error) {
+  for (const [command, args, get] of calls) {
+    const route = `/api/${command.replaceAll("_", "-")}`;
+    const node = get
+      ? await dev.fetch(`${route}?${new URLSearchParams(args)}`).then(async (r) => ({ status: r.status, body: await r.json() }))
+      : await post(dev, route, args);
+    expect(node, command).toEqual({ status: 400, body: { error } });
+    expect(refusal(probe, command, args), command).toBe(error);
+  }
+}
+
+/** The names under `dir`, the git folder's own files included. */
+const tree = (dir) => readdirSync(dir, { recursive: true }).map(String).sort();
+
+describe("parity: raw file commands", () => {
+  it("refuse a repository that is not opened, and write nothing", async () => {
+    const opened = initRepo(at("files-opened"));
+    const repo = initRepo(at("files-closed"));
+    const before = tree(repo);
+    await withOpened([opened], (dev, probe) =>
+      expectRefused(dev, probe, [
+        ["read_file", { cwd: repo, path: "src/a.txt" }],
+        ["write_file", { cwd: repo, path: "src/new.txt", content: "x" }],
+        ["write_file", { cwd: repo, path: "src/a.txt", content: "x" }],
+        ["read_file_at_revision", { cwd: repo, rev: "", path: "src/a.txt" }],
+        ["read_file_at_revision", { cwd: repo, rev: "HEAD", path: "src/a.txt" }],
+        ["list_repo_dir", { cwd: repo, dir: "", includeIgnored: false }],
+        ["folder_diff", { cwd: repo, refA: "", refB: "" }],
+        ["write_gitwandrc", { cwd: repo, content: "{}" }],
+        // A file that is not there: a wrong answer must open no window.
+        ["reveal_in_file_manager", { cwd: repo, path: "src/absent" }],
+        ["workspace_read", { path: repo }, true],
+        ["workspace_write", { path: repo, workspace: { name: "w", repos: [] } }],
+      ], `repo-not-opened: ${repo}`));
+    expect(tree(repo)).toEqual(before);
+    expect(readFileSync(join(repo, "src/a.txt"), "utf-8")).toBe("a\n");
+  });
+
+  it("answer in a repository that is opened", async () => {
+    const repo = initRepo(at("files-ok"));
+    await withOpened([repo], async (dev, probe) => {
+      const read = { cwd: repo, path: "src/a.txt" };
+      expect((await post(dev, "/api/read-file", read)).body.content).toBe("a\n");
+      expect(probe("read_file", read)).toBe("a\n");
+      const at_ = { cwd: join(repo, "src"), rev: "HEAD", path: "src/a.txt" };
+      const node = (await post(dev, "/api/read-file-at-revision", at_)).body;
+      expect([node.absent, node.bytesBase64]).toEqual([false, "YQo="]);
+      expect(probe("read_file_at_revision", at_)).toMatchObject({ absent: false, bytes_base64: "YQo=" });
+      const workspace = { name: "w", repos: [{ path: repo, name: "r" }] };
+      expect((await post(dev, "/api/workspace-write", { path: repo, workspace })).status).toBe(200);
+      expect(probe("workspace_read", { path: repo })).toEqual(workspace);
+      probe("workspace_write", { path: repo, workspace: { ...workspace, name: "v" } });
+      const back = await dev.fetch(`/api/workspace-read?${new URLSearchParams({ path: repo })}`);
+      expect((await back.json()).name).toBe("v");
+    });
+  });
+
+  it("never reach git's own files", async () => {
+    const repo = initRepo(at("files-git"));
+    const config = readFileSync(join(repo, ".git/config"), "utf-8");
+    await withOpened([repo], (dev, probe) =>
+      expectRefused(dev, probe, [
+        ["read_file", { cwd: repo, path: ".git/config" }],
+        ["write_file", { cwd: repo, path: ".git/config", content: "x" }],
+        ["read_file_at_revision", { cwd: repo, rev: "", path: ".git/config" }],
+      ], "inside the git folder: .git/config").then(() =>
+        expectRefused(dev, probe, [
+          ["reveal_in_file_manager", { cwd: repo, path: ".git/absent" }],
+        ], "inside the git folder: .git/absent")));
+    expect(readFileSync(join(repo, ".git/config"), "utf-8")).toBe(config);
+  });
+
+  it("reach only the tracked files of a home-level repository", async () => {
+    const home = initRepo(at("files-home"));
+    writeFileSync(join(home, "secret"), "s");
+    mkdirSync(join(home, "src/gone"));
+    writeFileSync(join(home, "src/gone/b.txt"), "b");
+    git(home, "add", "-A", "src");
+    git(home, "commit", "-q", "-m", "b");
+    rmSync(join(home, "src/gone"), { recursive: true });
+    await withOpened([home], async (dev, probe) => {
+      const read = (path) => ({ cwd: home, path });
+      expect((await post(dev, "/api/read-file", read("src/a.txt"))).body.content).toBe("a\n");
+      expect(probe("read_file", read("src/a.txt"))).toBe("a\n");
+      for (const path of ["secret", "new", "src", "src/gone", "src/*.txt"]) {
+        await expectRefused(dev, probe, [
+          ["read_file", read(path)],
+          ["write_file", { ...read(path), content: "x" }],
+          ["read_file_at_revision", { ...read(path), rev: "" }],
+        ], `not tracked by git in this home-level repository: ${path}`);
+      }
+      await expectRefused(dev, probe, [["write_gitwandrc", { cwd: home, content: "{}" }]],
+        "not tracked by git in this home-level repository: .gitwandrc");
+      // A deleted tracked file may be restored.
+      mkdirSync(join(home, "src/gone"));
+      expect((await post(dev, "/api/write-file", { ...read("src/gone/b.txt"), content: "b" })).status).toBe(200);
+    }, { HOME: home, USERPROFILE: home });
+    expect(existsSync(join(home, "new"))).toBe(false);
+  });
+
+  it("writes a .gitwandrc in the repository only", async () => {
+    const repo = initRepo(at("files-rc"));
+    await withOpened([repo], async (dev, probe) => {
+      const rc = { cwd: repo, content: '{"a":1}' };
+      expect((await post(dev, "/api/write-gitwandrc", rc)).status).toBe(200);
+      expect(readFileSync(join(repo, ".gitwandrc"), "utf-8")).toBe(rc.content);
+      probe("write_gitwandrc", { ...rc, content: '{"a":2}' });
+      expect(readFileSync(join(repo, ".gitwandrc"), "utf-8")).toBe('{"a":2}');
+      if (process.platform === "win32") return;
+      rmSync(join(repo, ".gitwandrc"));
+      symlinkSync(at("files-rc-elsewhere"), join(repo, ".gitwandrc"));
+      await expectRefused(dev, probe, [["write_gitwandrc", rc]],
+        "refusing to write through a symlink that does not resolve: .gitwandrc");
+      expect(existsSync(at("files-rc-elsewhere"))).toBe(false);
+    });
+  });
+});
+
+describe("parity: the pre-commit hook", () => {
+  const command = "git_hook_read_pre_commit";
+  const route = "/api/git-hook-read-pre-commit";
+
+  it("is the one file of the git folder that can be read", async () => {
+    const repo = initRepo(at("hook"));
+    const wt = at("hook-wt");
+    git(repo, "worktree", "add", "-q", wt);
+    const closed = initRepo(at("hook-closed"));
+    const hook = join(repo, ".git/hooks/pre-commit");
+    rmSync(hook, { force: true });
+    await withOpened([repo], async (dev, probe) => {
+      const both = async (cwd) => {
+        const node = await post(dev, route, { cwd });
+        expect(node.status).toBe(200);
+        expect(probe(command, { cwd })).toBe(node.body);
+        return node.body;
+      };
+      expect(await both(repo)).toBe(null);
+      // The `.git` of a linked worktree is a file.
+      expect(await both(wt)).toBe(null);
+      mkdirSync(join(repo, ".git/hooks"), { recursive: true });
+      writeFileSync(hook, "#!/bin/sh\nécho\n");
+      expect(await both(repo)).toBe("#!/bin/sh\nécho\n");
+      await expectRefused(dev, probe, [[command, { cwd: closed }]], `repo-not-opened: ${closed}`);
+      expect((await post(dev, route, { cwd: repo }, { Origin: "https://evil.example" })).status).toBe(403);
+    });
+  });
+});
+
+describe("parity: workspace files", () => {
+  it("only in a folder opened for one, and no folder is created", async () => {
+    const dir = at("ws-dir");
+    mkdirSync(join(dir, "below"), { recursive: true });
+    const workspace = { name: "w", repos: [] };
+    await withOpened([], async (dev, probe) => {
+      const write = (path) => ["workspace_write", { path, workspace }];
+      await expectRefused(dev, probe, [write(dir), ["workspace_read", { path: dir }, true]], `repo-not-opened: ${dir}`);
+      const absent = at("ws-absent");
+      expect(refusal(probe, ...write(absent))).toMatch(/^cwd does not resolve: /);
+      const res = await post(dev, "/api/workspace-write", write(absent)[1]);
+      expect([res.status, res.body.error]).toEqual([400, expect.stringMatching(/^cwd does not resolve: /)]);
+      expect(existsSync(absent)).toBe(false);
+
+      await post(dev, "/api/repo-open", { purpose: "workspace-dir", path: dir });
+      expect((await post(dev, "/api/workspace-write", write(dir)[1])).status).toBe(200);
+      const below = await post(dev, "/api/workspace-write", write(join(dir, "below"))[1]);
+      expect(below.body.error).toBe(`repo-not-opened: ${join(dir, "below")}`);
+      expect((await post(dev, "/api/read-file", { cwd: dir, path: ".gitwand-workspace.json" })).status).toBe(400);
+    });
+    expect(tree(dir)).toEqual([".gitwand-workspace.json", "below"]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("Rust: programs and files outside the repositories", () => {
+  /** A command that writes `marker` with its argument. */
+  function script(marker) {
+    const file = `${marker}.sh`;
+    writeFileSync(file, `#!/bin/sh\nprintf '%s' "$1" > '${marker}.tmp' && mv '${marker}.tmp' '${marker}'\n`, { mode: 0o755 });
+    return file;
+  }
+
+  it("starts the editor on a file of an opened repository only", async () => {
+    const repo = initRepo(at("editor"));
+    const closed = initRepo(at("editor-closed"));
+    writeFileSync(at("outside.txt"), "x");
+    const marker = at("editor-ran");
+    const editor = script(marker);
+    await withOpened([repo], async (_dev, probe) => {
+      expect(refusal(probe, "open_in_editor", { cwd: closed, path: "src/a.txt", editor })).toBe(`repo-not-opened: ${closed}`);
+      for (const path of ["../outside.txt", at("outside.txt")]) {
+        expect(refusal(probe, "open_in_editor", { cwd: repo, path, editor })).toMatch(/escapes/);
+      }
+      expect(refusal(probe, "open_in_editor", { cwd: repo, path: ".git/config", editor })).toBe("inside the git folder: .git/config");
+      probe("open_in_editor", { cwd: repo, path: "src/a.txt", editor });
+      await expect.poll(() => existsSync(marker), { timeout: 10_000 }).toBe(true);
+    });
+    // Its only argument, and no refused call ran it before.
+    expect(readFileSync(marker, "utf-8")).toBe(join(repo, "src/a.txt"));
+  });
+
+  it("reads and writes only the MCP files it lists", async () => {
+    const home = at("mcp-home");
+    mkdirSync(home);
+    const other = join(home, "other.json");
+    writeFileSync(other, '{"mcpServers":{"a":{}}}');
+    await withOpened([], async (_dev, probe) => {
+      const known = probe("mcp_detect_configs").find((c) => c.path.endsWith(".cursor/mcp.json"));
+      expect(known).toMatchObject({ path: join(home, ".cursor/mcp.json"), exists: false });
+      const install = (configPaths) => ({ serverKey: "g", serverJson: '{"command":"g"}', configPaths });
+      for (const [command, args] of [
+        ["mcp_read_config", { path: other }],
+        ["mcp_read_config", { path: join(home, ".cursor/../other.json") }],
+        // One wrong path among good ones: nothing is written.
+        ["mcp_install_server", install([known.path, other])],
+        ["mcp_uninstall_server", { serverKey: "a", configPaths: [known.path, other] }],
+      ]) {
+        expect(refusal(probe, command, args), command).toMatch(/^not an MCP configuration file GitWand knows: /);
+      }
+      expect(readFileSync(other, "utf-8")).toBe('{"mcpServers":{"a":{}}}');
+      expect(existsSync(known.path)).toBe(false);
+      // Known, though it does not exist yet.
+      expect(probe("mcp_read_config", { path: known.path })).toBe("{}");
+      probe("mcp_install_server", install([known.path]));
+      expect(probe("mcp_read_config", { path: known.path })).toBe('{"g":{"command":"g"}}');
+      probe("mcp_uninstall_server", { serverKey: "g", configPaths: [known.path] });
+      expect(probe("mcp_read_config", { path: known.path })).toBe("{}");
+    }, { HOME: home });
   });
 });
 

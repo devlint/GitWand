@@ -1,4 +1,5 @@
 use crate::git::*;
+use crate::repo_registry::RepoDir;
 use crate::types::*;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -3949,7 +3950,8 @@ mod clone_fetch_channel_tests {
     /// How the process-wide registry holds exactly `dir`, if it does.
     fn opened_via(dir: &std::path::Path) -> Option<crate::repo_registry::Via> {
         let path = crate::repo_registry::plain_path(dir);
-        crate::repo_registry::list()
+        crate::repo_registry::global()
+            .list()
             .into_iter()
             .find(|e| e.path == path)
             .map(|e| e.via)
@@ -4158,6 +4160,20 @@ fn gh_fork_inner(
 }
 
 // ─── Git hooks ─────────────────────────────────────────────
+
+/// The pre-commit hook's text, `None` when there is none (a linked worktree
+/// has no hooks folder of its own). Its own command because `RepoDir::file`
+/// never gives a file of the git folder: this one path, and no other.
+#[tauri::command]
+pub(crate) async fn git_hook_read_pre_commit(cwd: RepoDir) -> Result<Option<String>, String> {
+    let hook = safe_repo_path(cwd.as_str(), ".git/hooks/pre-commit")?;
+    if !hook.is_file() {
+        return Ok(None);
+    }
+    std::fs::read_to_string(&hook)
+        .map(Some)
+        .map_err(|e| format!("Failed to read the pre-commit hook: {e}"))
+}
 
 #[tauri::command]
 pub(crate) async fn git_hook_list(cwd: String) -> Result<Vec<HookEntry>, String> {
@@ -5616,16 +5632,17 @@ fn try_open_linux(mut cmd: std::process::Command, label: &str) -> Result<(), Str
 
 #[tauri::command]
 pub(crate) async fn open_in_editor(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     editor: String,
 ) -> Result<(), String> {
+    // Without `\\?\`, which few Windows editors understand.
+    let full_path = crate::worktree::hooks::display_path(&cwd.file(&path)?);
     let editor_cmd = if editor.trim().is_empty() {
         "code".to_string()
     } else {
         editor.trim().to_string()
     };
-    let full_path = std::path::Path::new(&cwd).join(&path);
     hidden_cmd(&editor_cmd)
         .arg(&full_path)
         .spawn()
@@ -5635,11 +5652,11 @@ pub(crate) async fn open_in_editor(
 
 // ─── Reveal in the OS file manager (Files view, v3.11.2) ─────
 
-/// What `reveal_in_file_manager` opens, after `safe_repo_path`: a path that
+/// What `reveal_in_file_manager` opens, after `RepoDir::file`: a path that
 /// exists inside the repo. A symlink leading out of the repo canonicalizes
 /// outside it and is refused like any other escape.
-fn reveal_target(cwd: &str, path: &str) -> Result<std::path::PathBuf, String> {
-    let full = safe_repo_path(cwd, path)?;
+fn reveal_target(cwd: &RepoDir, path: &str) -> Result<std::path::PathBuf, String> {
+    let full = cwd.file(path)?;
     if !full.exists() {
         return Err(format!("Path not found: {}", path));
     }
@@ -5668,7 +5685,7 @@ fn strip_forge_tokens(cmd: &mut std::process::Command) -> &mut std::process::Com
 /// through the same opener chain as `open_url` (AppImage-safe env, exit
 /// status checked).
 #[tauri::command]
-pub(crate) async fn reveal_in_file_manager(cwd: String, path: String) -> Result<(), String> {
+pub(crate) async fn reveal_in_file_manager(cwd: RepoDir, path: String) -> Result<(), String> {
     let target = reveal_target(&cwd, &path)?;
 
     #[cfg(target_os = "macos")]
@@ -7455,7 +7472,7 @@ mod operation_action_tests {
 
 #[cfg(test)]
 mod reveal_tests {
-    use super::{reveal_target, strip_forge_tokens, FORGE_TOKEN_VARS};
+    use super::{reveal_target, strip_forge_tokens, RepoDir, FORGE_TOKEN_VARS};
 
     #[test]
     fn strip_forge_tokens_removes_every_forge_token_from_the_child_env() {
@@ -7501,7 +7518,7 @@ mod reveal_tests {
     #[test]
     fn reveal_target_resolves_an_existing_path_inside_the_repo() {
         let repo = temp_repo("ok");
-        let cwd = repo.to_string_lossy().to_string();
+        let cwd = RepoDir::opened_for_test(&repo);
         let target = reveal_target(&cwd, "src/a.rs").unwrap();
         assert!(target.ends_with("src/a.rs"));
         assert!(target.is_absolute());
@@ -7511,7 +7528,7 @@ mod reveal_tests {
     #[test]
     fn reveal_target_refuses_paths_outside_the_repo() {
         let repo = temp_repo("escape");
-        let cwd = repo.to_string_lossy().to_string();
+        let cwd = RepoDir::opened_for_test(&repo);
         let err = reveal_target(&cwd, "../").unwrap_err();
         assert!(err.contains("path escapes cwd"), "{err}");
         #[cfg(unix)]
@@ -7526,7 +7543,7 @@ mod reveal_tests {
     #[test]
     fn reveal_target_reports_a_missing_path() {
         let repo = temp_repo("missing");
-        let cwd = repo.to_string_lossy().to_string();
+        let cwd = RepoDir::opened_for_test(&repo);
         assert_eq!(
             reveal_target(&cwd, "src/gone.rs").unwrap_err(),
             "Path not found: src/gone.rs"

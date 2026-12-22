@@ -15,6 +15,7 @@
  * registry file is never read or written. Admission starts no process.
  */
 
+import { spawnSync } from "node:child_process";
 import { isUtf8 } from "node:buffer";
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -234,6 +235,44 @@ function inGitFolder(path) {
 }
 
 /**
+ * A file of an opened folder (`requireOpened`'s answer). Mirrors
+ * `RepoDir::file`: never one of git's own and, in a home-level repository,
+ * only a file git tracks. `safeRepoPath` and `git` (the binary) are the
+ * dev-server's.
+ */
+export function openedFile(dir, rel, { safeRepoPath, git }) {
+  const path = safeRepoPath(dir.path, rel);
+  if (!isUnder(path, dir.path)) throw new Error(`cwd changed since it was checked: ${dir.path}`);
+  if (inGitFolder(path)) throw new Error(`inside the git folder: ${rel}`);
+  if (dir.entry.broad && !isTracked(dir, path, rel, git)) {
+    throw new Error(`not tracked by git in this home-level repository: ${rel}`);
+  }
+  return path;
+}
+
+/** Mirrors `RepoDir::tracks`: whether the resolved `path` is a file of the index. */
+function isTracked(dir, path, rel, git) {
+  const failed = (why) => new Error(`cannot check that git tracks ${rel}: ${why}`);
+  try {
+    const st = lstatSync(path);
+    if (st.isSymbolicLink() || st.isDirectory()) return false;
+  } catch { /* a deleted file may still be tracked */ }
+  const top = locate(dir.path)?.top;
+  if (!top) throw failed("no repository found");
+  const inTop = relative(top, path);
+  const r = spawnSync(git, ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", inTop], {
+    cwd: top,
+    encoding: "utf-8",
+  });
+  if (r.error) throw failed(r.error.message);
+  if (r.status === 1) return false;
+  if (r.status !== 0) throw failed(r.stderr.trim());
+  // A deleted folder still matches the files it had, all deeper than itself.
+  const depth = inTop.split(sep).length;
+  return r.stdout.split("\n").filter(Boolean).every((line) => line.split("/").length === depth);
+}
+
+/**
  * Mirror of Rust `plain_folder_name` (commands/ops.rs): a folder name without
  * what a disk ignores in it (case, Windows endings, invisible characters).
  */
@@ -365,6 +404,20 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     const admitted = admit(cwd);
     if (!isDir(admitted.path)) throw new Error("not a directory");
     return admitted;
+  }
+
+  /**
+   * The canonical folder of a workspace file: an opened repository's folder,
+   * or a folder opened for that file. Mirrors `RepoOrWorkspaceDir::parse`.
+   */
+  function requireOpenedOrWorkspace(cwd) {
+    try {
+      return requireOpened(cwd).path;
+    } catch (e) {
+      const isOne = (o) => o.kind === "workspace-dir" && key(o.path) === key(e.path);
+      if (e instanceof RepoNotOpened && entries.some(isOne) && isDir(e.path)) return e.path;
+      throw e;
+    }
   }
 
   function register(path, kind, via) {
@@ -551,7 +604,7 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   for (const path of seed) register(path, "repo", "dialog");
 
   return {
-    admit, requireOpened, register, forget, list, check, open, admitListed,
+    admit, requireOpened, requireOpenedOrWorkspace, register, forget, list, check, open, admitListed,
     pickParent, cloneDestination, registerClone,
   };
 }

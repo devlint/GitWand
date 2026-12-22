@@ -342,7 +342,6 @@ export const DOMAINS = {
       "git_diff",
       // commands/files.rs
       "folder_diff",
-      "list_dir",
       "list_repo_dir",
       "list_repo_tree",
       "read_file",
@@ -683,6 +682,7 @@ export const DOMAINS = {
       "git_hook_create",
       "git_hook_delete",
       "git_hook_list",
+      "git_hook_read_pre_commit",
       "git_hook_toggle",
       "read_gitwandrc",
       // The git binary path setting.

@@ -16,6 +16,7 @@ pub(crate) use crate::types::*;
 #[allow(unused_imports)]
 pub(crate) use crate::git::*;
 
+use repo_registry::{RepoDir, RepoOrWorkspaceDir};
 use tauri::{Emitter, Manager};
 #[cfg(feature = "telemetry")]
 use tauri_plugin_aptabase::EventTracker;
@@ -46,8 +47,9 @@ compile_error!(
 // where they may originate from untrusted repo content (READMEs, PR bodies,
 // file names). Categories of commands and their security invariants:
 //
-// 1. **Filesystem read/write** (`read_file`, `write_file`, `list_dir`):
-//    - Paths are constrained under an explicit `cwd` root via `safe_repo_path`.
+// 1. **Filesystem read/write** (`read_file`, `write_file`):
+//    - `cwd` is a `RepoDir`: a folder the user opened (`repo_registry`).
+//    - Paths are constrained under it by `RepoDir::file` (`safe_repo_path`).
 //    - No `..` segments may escape the root.
 //
 // 2. **Git command execution** (`get_conflicted_files`, diff/log/status, etc.):
@@ -299,7 +301,7 @@ pub fn git_blame_parity(
 /// in a repository unresolvable in the packaged app, while `pnpm dev:web`
 /// loaded it fine, so QA could not reproduce it (issue #188).
 pub fn read_file_parity(cwd: String, path: String) -> Result<String, String> {
-    tauri::async_runtime::block_on(commands::files::read_file(cwd, path))
+    tauri::async_runtime::block_on(commands::files::read_file(RepoDir::parse(&cwd)?, path))
 }
 
 /// Parity entry point for `read_commit_template`. The path comes from git
@@ -462,7 +464,11 @@ pub fn list_repo_dir_parity(
     dir: String,
     include_ignored: bool,
 ) -> Result<types::RepoDirListing, String> {
-    tauri::async_runtime::block_on(commands::files::list_repo_dir(cwd, dir, include_ignored))
+    tauri::async_runtime::block_on(commands::files::list_repo_dir(
+        RepoDir::parse(&cwd)?,
+        dir,
+        include_ignored,
+    ))
 }
 
 /// Parity entry points for the three Conflict Predictor commands. Until
@@ -492,6 +498,18 @@ pub fn git_operation_action_parity(
 
 fn parity_opt(args: &serde_json::Value, key: &str) -> Option<String> {
     args.get(key).and_then(|v| v.as_str()).map(str::to_string)
+}
+
+fn parity_arg<T: serde::de::DeserializeOwned>(
+    args: &serde_json::Value,
+    key: &str,
+) -> Result<T, String> {
+    serde_json::from_value(args.get(key).cloned().unwrap_or_default())
+        .map_err(|e| format!("invalid arg '{key}': {e}"))
+}
+
+fn parity_json<T: serde::Serialize>(value: T) -> Result<serde_json::Value, String> {
+    serde_json::to_value(value).map_err(|e| e.to_string())
 }
 
 fn parity_merged_parents(
@@ -541,6 +559,9 @@ pub fn command_parity(
             .map(|v| v.to_string())
             .ok_or_else(|| format!("missing required arg '{}' for {}", key, command))
     };
+
+    // A command's folder, refused as Tauri refuses its argument.
+    let dir = |key: &str| RepoDir::parse(&s(key)?);
 
     // Signatures verified against commands/ops.rs. `snapshots_enabled` is
     // forced to Some(false) everywhere it exists: a snapshot writes into the
@@ -741,6 +762,85 @@ pub fn command_parity(
             commands::ops::git_submodule_update_one(s("cwd")?, s("path")?),
         )
         .map(parity_ok_marker),
+        // The commands that take an opened folder (`repo_registry`), here so
+        // that their refusal is compared with the dev-server's.
+        "read_file" => {
+            tauri::async_runtime::block_on(commands::files::read_file(dir("cwd")?, s("path")?))
+                .and_then(parity_json)
+        }
+        "write_file" => tauri::async_runtime::block_on(commands::files::write_file(
+            dir("cwd")?,
+            s("path")?,
+            s("content")?,
+        ))
+        .map(parity_ok_marker),
+        "read_file_at_revision" => tauri::async_runtime::block_on(
+            commands::files::read_file_at_revision(dir("cwd")?, s("rev")?, s("path")?),
+        )
+        .and_then(parity_json),
+        "list_repo_dir" => tauri::async_runtime::block_on(commands::files::list_repo_dir(
+            dir("cwd")?,
+            s("dir")?,
+            false,
+        ))
+        .and_then(parity_json),
+        "folder_diff" => tauri::async_runtime::block_on(commands::files::folder_diff(
+            dir("cwd")?,
+            s("refA")?,
+            s("refB")?,
+        ))
+        .and_then(parity_json),
+        "write_gitwandrc" => tauri::async_runtime::block_on(commands::files::write_gitwandrc(
+            dir("cwd")?,
+            s("content")?,
+        ))
+        .map(parity_ok_marker),
+        "git_hook_read_pre_commit" => {
+            tauri::async_runtime::block_on(commands::ops::git_hook_read_pre_commit(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "open_in_editor" => tauri::async_runtime::block_on(commands::ops::open_in_editor(
+            dir("cwd")?,
+            s("path")?,
+            s("editor")?,
+        ))
+        .map(parity_ok_marker),
+        "reveal_in_file_manager" => tauri::async_runtime::block_on(
+            commands::ops::reveal_in_file_manager(dir("cwd")?, s("path")?),
+        )
+        .map(parity_ok_marker),
+        "workspace_read" => tauri::async_runtime::block_on(commands::workspace::workspace_read(
+            RepoOrWorkspaceDir::parse(&s("path")?)?,
+        ))
+        .and_then(parity_json),
+        "workspace_write" => tauri::async_runtime::block_on(commands::workspace::workspace_write(
+            RepoOrWorkspaceDir::parse(&s("path")?)?,
+            parity_arg(&args, "workspace")?,
+        ))
+        .map(parity_ok_marker),
+        "mcp_detect_configs" => {
+            tauri::async_runtime::block_on(commands::mcp_catalog::mcp_detect_configs())
+                .and_then(parity_json)
+        }
+        "mcp_read_config" => {
+            tauri::async_runtime::block_on(commands::mcp_catalog::mcp_read_config(s("path")?))
+                .and_then(parity_json)
+        }
+        "mcp_install_server" => {
+            tauri::async_runtime::block_on(commands::mcp_catalog::mcp_install_server(
+                s("serverKey")?,
+                s("serverJson")?,
+                parity_arg(&args, "configPaths")?,
+            ))
+            .map(parity_ok_marker)
+        }
+        "mcp_uninstall_server" => {
+            tauri::async_runtime::block_on(commands::mcp_catalog::mcp_uninstall_server(
+                s("serverKey")?,
+                parity_arg(&args, "configPaths")?,
+            ))
+            .map(parity_ok_marker)
+        }
         "snapshot_create" => tauri::async_runtime::block_on(commands::snapshots::snapshot_create(
             s("cwd")?,
             s("kind")?,
@@ -1219,7 +1319,6 @@ pub fn run() {
             commands::files::write_gitwandrc,
             commands::files::read_file_at_revision,
             commands::files::folder_diff,
-            commands::files::list_dir,
             commands::files::list_repo_tree,
             commands::files::list_repo_dir,
             commands::secrets::scan_secrets,
@@ -1403,6 +1502,7 @@ pub fn run() {
             commands::ai::claude_cli_prompt,
             commands::ai::claude_cli_login,
             commands::ops::git_hook_list,
+            commands::ops::git_hook_read_pre_commit,
             commands::ops::git_hook_toggle,
             commands::ops::git_hook_create,
             commands::ops::git_hook_delete,

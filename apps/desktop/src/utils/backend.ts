@@ -492,28 +492,11 @@ export interface ListDirResult {
 }
 
 /**
- * List directories in a given path. Used by FolderPicker.
+ * List directories in a given path. Used by FolderPicker, which stands in for
+ * the native folder dialogs in a browser: the app has no such command, the
+ * page may not look at folders nobody opened.
  */
 export async function listDir(dirPath?: string): Promise<ListDirResult> {
-  if (isTauri()) {
-    const raw = await tauriInvoke<{
-      current: string;
-      parent: string | null;
-      home: string;
-      dirs: Array<{ name: string; path: string; is_git_repo: boolean }>;
-    }>("list_dir", { path: dirPath ?? null });
-    // Map snake_case from Rust to camelCase
-    return {
-      current: raw.current,
-      parent: raw.parent,
-      home: raw.home,
-      dirs: raw.dirs.map((d) => ({
-        name: d.name,
-        path: d.path,
-        isGitRepo: d.is_git_repo,
-      })),
-    };
-  }
   const qs = dirPath ? `?path=${encodeURIComponent(dirPath)}` : "";
   const res = await devFetch(`${DEV_SERVER}/api/list-dir${qs}`);
   if (!res.ok) throw new Error(`Failed to list directory: ${res.status}`);
@@ -3796,6 +3779,21 @@ export async function gitHookList(cwd: string): Promise<HookEntry[]> {
   const res = await devFetch(`${DEV_SERVER}/api/git-hook-list?cwd=${encodeURIComponent(cwd)}`);
   if (!res.ok) throw new Error(`Failed to list hooks: ${res.status}`);
   return res.json();
+}
+
+/** The pre-commit hook's text, `null` when the repository has none. */
+export async function gitHookReadPreCommit(cwd: string): Promise<string | null> {
+  if (isTauri()) {
+    return tauriInvoke<string | null>("git_hook_read_pre_commit", { cwd });
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/git-hook-read-pre-commit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd }),
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body?.error ?? `Failed to read the pre-commit hook: ${res.status}`);
+  return body;
 }
 
 /** Enable or disable a hook. */

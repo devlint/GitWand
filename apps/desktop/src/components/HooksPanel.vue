@@ -5,7 +5,7 @@ import {
   gitHookToggle,
   gitHookCreate,
   gitHookDelete,
-  readFile,
+  gitHookReadPreCommit,
   type HookEntry,
 } from "../utils/backend";
 import { useI18n } from "../composables/useI18n";
@@ -161,10 +161,9 @@ async function deleteHook() {
 
 async function checkGitwandHook() {
   try {
-    const content = await readFile(props.cwd, ".git/hooks/pre-commit");
-    hookState.value = classifyPreCommitHook(content);
+    hookState.value = classifyPreCommitHook(await gitHookReadPreCommit(props.cwd));
   } catch {
-    // No pre-commit hook on disk (or unreadable).
+    // An unreadable hook.
     hookState.value = classifyPreCommitHook(null);
   }
 }

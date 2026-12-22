@@ -122,6 +122,24 @@ fn known_configs(home: &Path) -> Vec<(String, PathBuf)> {
     list
 }
 
+/// `path` when it is one of the files `mcp_detect_configs` lists, whether it
+/// exists yet or not. No other file is read or written: the webview only
+/// sends back what it was given.
+fn known_config(home: &Path, path: &str) -> Result<PathBuf, String> {
+    // As text: `Path` equality would take `a/./b` or `a//b` for `a/b`.
+    known_configs(home)
+        .into_iter()
+        .map(|(_, known)| known)
+        .find(|known| known.to_string_lossy() == path)
+        .ok_or_else(|| format!("not an MCP configuration file GitWand knows: {path}"))
+}
+
+/// Every path of `paths`, checked before any is touched.
+fn known_config_paths(paths: &[String]) -> Result<Vec<PathBuf>, String> {
+    let home = home_dir().ok_or("Cannot determine home directory")?;
+    paths.iter().map(|p| known_config(&home, p)).collect()
+}
+
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
@@ -175,8 +193,8 @@ pub(crate) async fn mcp_detect_configs() -> Result<Vec<McpConfigFile>, String> {
 /// Returns `"{}"` when the file doesn't exist or has no mcpServers key.
 #[tauri::command]
 pub(crate) async fn mcp_read_config(path: String) -> Result<String, String> {
-    let p = PathBuf::from(&path);
-    let value = read_json(&p)?;
+    let home = home_dir().ok_or("Cannot determine home directory")?;
+    let value = read_json(&known_config(&home, &path)?)?;
     let servers = value
         .get("mcpServers")
         .cloned()
@@ -189,7 +207,7 @@ pub(crate) async fn mcp_read_config(path: String) -> Result<String, String> {
 /// `server_key`   — the key under `mcpServers`, e.g. `"gitwand"`.
 /// `server_json`  — JSON object describing the server entry, e.g.:
 ///                  `{"command":"npx","args":["-y","@gitwand/mcp","--cwd","/repo"]}`.
-/// `config_paths` — list of absolute paths to write to.
+/// `config_paths` — paths `mcp_detect_configs` listed.
 ///
 /// Each file is created (with parent dirs) if it does not yet exist.
 /// Existing `mcpServers` entries for other servers are left untouched.
@@ -202,9 +220,7 @@ pub(crate) async fn mcp_install_server(
     let fragment: Value =
         serde_json::from_str(&server_json).map_err(|e| format!("Invalid server JSON: {}", e))?;
 
-    for path_str in &config_paths {
-        let path = PathBuf::from(path_str);
-
+    for path in known_config_paths(&config_paths)? {
         let mut root: Value = if path.exists() {
             read_json(&path)?
         } else {
@@ -222,12 +238,12 @@ pub(crate) async fn mcp_install_server(
 
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create dirs for {}: {}", path_str, e))?;
+                .map_err(|e| format!("Failed to create dirs for {}: {}", path.display(), e))?;
         }
         let pretty = serde_json::to_string_pretty(&root)
             .map_err(|e| format!("Failed to serialize config: {}", e))?;
         std::fs::write(&path, pretty)
-            .map_err(|e| format!("Failed to write {}: {}", path_str, e))?;
+            .map_err(|e| format!("Failed to write {}: {}", path.display(), e))?;
     }
     Ok(())
 }
@@ -239,8 +255,7 @@ pub(crate) async fn mcp_uninstall_server(
     server_key: String,
     config_paths: Vec<String>,
 ) -> Result<(), String> {
-    for path_str in &config_paths {
-        let path = PathBuf::from(path_str);
+    for path in known_config_paths(&config_paths)? {
         if !path.exists() {
             continue;
         }
@@ -254,7 +269,7 @@ pub(crate) async fn mcp_uninstall_server(
         let pretty = serde_json::to_string_pretty(&root)
             .map_err(|e| format!("Failed to serialize config: {}", e))?;
         std::fs::write(&path, pretty)
-            .map_err(|e| format!("Failed to write {}: {}", path_str, e))?;
+            .map_err(|e| format!("Failed to write {}: {}", path.display(), e))?;
     }
     Ok(())
 }

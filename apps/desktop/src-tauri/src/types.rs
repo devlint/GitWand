@@ -7,18 +7,6 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub const DIFF_TRUNCATE_BYTES: usize = 5 * 1024 * 1024;
 
-pub const SKIP_DIRS: &[&str] = &["node_modules", "__pycache__", ".Trash", "target"];
-
-pub const MACOS_TCC_PROTECTED: &[&str] = &[
-    "Documents",
-    "Desktop",
-    "Downloads",
-    "Pictures",
-    "Movies",
-    "Music",
-    "Library",
-];
-
 pub const CLAUDE_AUTH_OVERRIDE_ENV: &[&str] = &[
     "ANTHROPIC_API_KEY",
     "CLAUDE_API_KEY",
@@ -320,23 +308,6 @@ pub struct RepoDirEntry {
 pub struct RepoDirListing {
     pub entries: Vec<RepoDirEntry>,
     pub truncated: bool,
-}
-
-// ─── Directory listing types ──────────────────────────────────────
-
-#[derive(Serialize)]
-pub struct DirEntry {
-    pub name: String,
-    pub path: String,
-    pub is_git_repo: bool,
-}
-
-#[derive(Serialize)]
-pub struct ListDirResult {
-    pub current: String,
-    pub parent: Option<String>,
-    pub home: String,
-    pub dirs: Vec<DirEntry>,
 }
 
 // ─── Split commit ──────────────────────────────────────────────────
