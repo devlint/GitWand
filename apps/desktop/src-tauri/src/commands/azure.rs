@@ -35,6 +35,7 @@
 
 use super::curl_util::{bearer_config, curl_with_status, run_curl};
 use crate::git::{git_cmd, hidden_cmd, PATCH_CONFIG, PATCH_FLAGS};
+use crate::stack::meta::validate_branch_name;
 use crate::types::*;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -857,15 +858,19 @@ fn diff_numstat(cwd: &str, source: &str, target: &str) -> (i64, i64, i64) {
 
 /// Diff is produced locally: fetch both PR branches from origin and diff the
 /// merge base. Azure DevOps has no single unified-patch endpoint.
-fn fetch_pr_branches(cwd: &str, source: &str, target: &str) -> Result<(), String> {
+pub(super) fn fetch_pr_branches(cwd: &str, source: &str, target: &str) -> Result<(), String> {
     // Write guard: fetching the PR branches updates remote-tracking refs and can
     // race the single-repo view of the same repo on `index.lock`. None of the
     // three callers (`rest_pr_detail`/`rest_pr_diff`/`rest_pr_files`) hold a repo
     // lock, so acquiring here can't re-lock (the RwLock is non-reentrant). Held
     // only for the fetch; the diffs the callers run afterwards are read-only.
     let _repo = crate::git::repo_lock::write(cwd);
+    // The names come from the server.
+    validate_branch_name(source)?;
+    validate_branch_name(target)?;
     let out = git_cmd()
-        .args(["fetch", "origin", source, target])
+        .args(["fetch", "origin"])
+        .args([source, target].map(|b| format!("refs/heads/{b}")))
         .current_dir(cwd)
         .output()
         .map_err(|e| format!("git fetch failed: {}", e))?;
@@ -1246,14 +1251,20 @@ fn rest_pr_edit(
 
 fn rest_checkout_pr(cwd: &str, number: i64) -> Result<(), String> {
     let (_r, pr) = get_pr_json(cwd, number)?;
-    let source = short_ref(&js(&pr, "sourceRefName"));
+    checkout_source(cwd, &short_ref(&js(&pr, "sourceRefName")))
+}
+
+/// The git half of `rest_checkout_pr`: fetch the PR's branch, check it out.
+pub(super) fn checkout_source(cwd: &str, source: &str) -> Result<(), String> {
+    // The name comes from the server.
+    validate_branch_name(source)?;
     // Write guard: fetch + checkout mutate refs and the worktree, colliding on
-    // `.git/index.lock` with a single-repo view of the same repo. Acquired after
-    // the network `get_pr_json` above so the lock isn't held during the REST
-    // round-trip; held across both git ops (non-reentrant — acquire once).
+    // `.git/index.lock` with a single-repo view of the same repo. The caller's
+    // network `get_pr_json` is done by now, so the lock isn't held during the
+    // REST round-trip; held across both git ops (non-reentrant — acquire once).
     let _repo = crate::git::repo_lock::write(cwd);
     let fetch = git_cmd()
-        .args(["fetch", "origin", &source])
+        .args(["fetch", "origin", &format!("refs/heads/{source}")])
         .current_dir(cwd)
         .output()
         .map_err(|e| format!("git fetch failed: {}", e))?;
@@ -1265,7 +1276,7 @@ fn rest_checkout_pr(cwd: &str, number: i64) -> Result<(), String> {
         ));
     }
     let checkout = git_cmd()
-        .args(["checkout", &source])
+        .args(["checkout", source])
         .current_dir(cwd)
         .output()
         .map_err(|e| format!("git checkout failed: {}", e))?;

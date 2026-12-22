@@ -317,6 +317,7 @@ export const DOMAINS = {
       // are picked.
       "utils/patchBuilder.ts",
       "utils/revealLabel.ts",
+      "utils/revision.ts",
       "utils/unifiedDiff.ts",
       "utils/wordDiff.ts",
     ],

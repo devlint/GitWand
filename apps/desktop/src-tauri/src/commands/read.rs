@@ -978,6 +978,9 @@ pub(crate) async fn git_log(
     pathspec: Option<String>,
     since: Option<String>,
 ) -> Result<Vec<GitLogEntry>, String> {
+    if let Some(branch) = &branch {
+        check_revision(branch)?;
+    }
     let _repo = repo_lock::read(&cwd);
     let limit = count.unwrap_or(100);
     let skip = offset.unwrap_or(0).max(0);
@@ -1114,6 +1117,9 @@ pub(crate) async fn git_rev_count(
     all: Option<bool>,
     pathspec: Option<String>,
 ) -> Result<usize, String> {
+    if let Some(branch) = &branch {
+        check_revision(branch)?;
+    }
     let include_all = all.unwrap_or(false);
 
     let mut args: Vec<String> = vec!["rev-list".to_string(), "--count".to_string()];
@@ -2030,6 +2036,7 @@ pub(crate) async fn preview_merge(
     cwd: String,
     source_branch: String,
 ) -> Result<Vec<FileMergePreview>, String> {
+    check_revision(&source_branch)?;
     let git = git_binary();
 
     // 1. Merge-base

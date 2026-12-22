@@ -20,6 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
+import { devIsBranchName } from "./dev-stack-service.mjs";
 import { devAssertTrusted, devHooksFromRcText, mainWorktreeRoot, readRcText } from "./dev-worktree-trust.mjs";
 
 export const FETCH_TIMEOUT_MS = 20_000;
@@ -186,7 +187,8 @@ function localHead(root, reason, detail = null) {
   const commit = commitOf(root, "HEAD");
   if (!commit) throw new Error("This repository has no commit yet.");
   const branch = gitOk(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
-  return { base_ref: branch || "HEAD", commit, fetched_at: null, fallback_reason: reason, fallback_detail: detail };
+  // A clone's branch has the name of the remote's HEAD.
+  return { base_ref: branch && devIsBranchName(branch) ? branch : "HEAD", commit, fetched_at: null, fallback_reason: reason, fallback_detail: detail };
 }
 
 export function devResolveBase(mainRoot, { fetchTimeoutMs = FETCH_TIMEOUT_MS } = {}) {
@@ -198,7 +200,8 @@ export function devResolveBase(mainRoot, { fetchTimeoutMs = FETCH_TIMEOUT_MS } =
   let branch = null;
   const head = gitOk(mainRoot, ["symbolic-ref", "-q", `refs/remotes/${remote}/HEAD`]);
   const prefix = `refs/remotes/${remote}/`;
-  if (head?.startsWith(prefix)) branch = head.slice(prefix.length);
+  // The remote chose this name.
+  if (head?.startsWith(prefix) && devIsBranchName(head.slice(prefix.length))) branch = head.slice(prefix.length);
   if (!branch) {
     branch = ["main", "master"].find(
       (b) => gitOk(mainRoot, ["show-ref", "--verify", "--quiet", `refs/remotes/${remote}/${b}`]) !== null,
@@ -206,7 +209,7 @@ export function devResolveBase(mainRoot, { fetchTimeoutMs = FETCH_TIMEOUT_MS } =
   }
   if (!branch) return localHead(mainRoot, "no-default-branch");
   const tracking = `${remote}/${branch}`;
-  const r = spawnSync("git", ["fetch", "--quiet", "--no-tags", remote, branch], {
+  const r = spawnSync("git", ["fetch", "--quiet", "--no-tags", remote, `refs/heads/${branch}`], {
     cwd: mainRoot,
     encoding: "utf-8",
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },

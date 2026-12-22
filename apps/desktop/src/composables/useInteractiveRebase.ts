@@ -14,6 +14,7 @@
 
 import { ref, computed } from "vue";
 import { gitExec, gitInteractiveRebase, gitRepoState } from "../utils/backend";
+import { checkRevision } from "../utils/revision";
 
 // ─── Types ──────────────────────────────────────────────────
 
@@ -145,7 +146,7 @@ export function useInteractiveRebase() {
     try {
       const result = await gitExec(cwd, [
         "log", "--reverse", "--format=%h\t%H\t%s\t%an\t%cr",
-        `${base}..HEAD`,
+        checkRevision(`${base}..HEAD`),
       ]);
       if (result.exitCode !== 0) throw new Error(result.stderr || "git log failed");
 

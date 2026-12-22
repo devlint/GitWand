@@ -850,11 +850,8 @@ pub(crate) async fn git_fetch(
 ) -> Result<GitPushPullResult, String> {
     // `remote`: fetch that one (a force push's push remote) instead of the
     // default. A name starting with `-` would read as an option.
-    if remote
-        .as_deref()
-        .is_some_and(|r| r.is_empty() || r.starts_with('-'))
-    {
-        return Err("invalid remote".to_string());
+    if let Some(remote) = &remote {
+        check_remote(remote)?;
     }
     let _repo = repo_lock::write(&cwd);
     let _t0 = Instant::now();
@@ -1834,12 +1831,15 @@ pub(crate) async fn git_delete_remote_branch(
     remote: String,
     name: String,
 ) -> Result<(), String> {
+    // The remote chose this name.
+    check_remote(&remote)?;
+    crate::stack::meta::validate_branch_name(&name)?;
     // Outbound push (deletes a remote ref): serialize against other pushes to
     // this repo, stay concurrent with reads. See `repo_lock::push`.
     let _repo = repo_lock::push(&cwd);
     let _t0 = Instant::now();
     let output = git_cmd()
-        .args(["push", &remote, "--delete", &name])
+        .args(["push", &remote, "--delete", &format!("refs/heads/{name}")])
         .current_dir(&cwd)
         .output()
         .map_err(|e| format!("Failed to delete remote branch: {}", e))?;
@@ -2437,6 +2437,7 @@ pub(crate) async fn git_push_tags(
     mode: String,
     tag_name: Option<String>,
 ) -> Result<(), String> {
+    check_remote(&remote)?;
     // Outbound push (tags): serialize against other pushes to this repo, stay
     // concurrent with reads. See `repo_lock::push`.
     let _repo = repo_lock::push(&cwd);
@@ -2444,7 +2445,8 @@ pub(crate) async fn git_push_tags(
     match mode.as_str() {
         "single" => {
             if let Some(name) = tag_name {
-                args.push(name);
+                check_revision(&name)?;
+                args.push(format!("refs/tags/{name}"));
             } else {
                 return Err("tag_name required for mode=single".into());
             }
@@ -2468,6 +2470,7 @@ pub(crate) async fn git_push_tags(
 
 #[tauri::command]
 pub(crate) async fn git_unpushed_tags(cwd: String, remote: String) -> Result<Vec<String>, String> {
+    check_remote(&remote)?;
     // Local tags
     let local_out = git_cmd()
         .args(["tag", "-l"])
@@ -2510,6 +2513,7 @@ pub(crate) async fn git_delete_remote_tag(
     remote: String,
     name: String,
 ) -> Result<(), String> {
+    check_remote(&remote)?;
     let output = git_cmd()
         .args(["push", &remote, "--delete", &format!("refs/tags/{}", name)])
         .current_dir(&cwd)
@@ -2531,6 +2535,7 @@ pub(crate) async fn git_conflict_check(
     cwd: String,
     target_branch: String,
 ) -> Result<ConflictRisk, String> {
+    check_revision(&target_branch)?;
     let git = git_binary();
 
     let base_out = hidden_cmd(&git)
@@ -2769,17 +2774,6 @@ pub(crate) async fn git_submodule_check_updates(
     Ok(updates)
 }
 
-/// Whether `name` can only be read as a branch: not an option of `git fetch`
-/// (`--upload-pack=<program>`), nor a refspec that writes elsewhere
-/// (`+x:refs/heads/work`).
-fn is_branch_name(name: &str) -> bool {
-    !name.starts_with('-')
-        && git_cmd()
-            .args(["check-ref-format", &format!("refs/heads/{name}")])
-            .output()
-            .is_ok_and(|out| out.status.success())
-}
-
 /// Fetch a submodule's remote and return how many commits `HEAD` is behind the
 /// tracked branch tip. Returns `None` when the comparison can't be made
 /// (offline, no remote, detached with no tracking branch, etc.).
@@ -2796,9 +2790,7 @@ pub(super) fn submodule_behind(
     let upstream: String = match configured_branch {
         Some(b) => {
             // `.gitmodules` comes with the clone.
-            if !is_branch_name(b) {
-                return None;
-            }
+            crate::stack::meta::validate_branch_name(b).ok()?;
             // Fetch just the configured branch, then compare to origin/<branch>.
             let _ = git_cmd()
                 .args(["fetch", "--quiet", "origin", &format!("refs/heads/{b}")])
@@ -4629,6 +4621,7 @@ pub(crate) async fn git_branch_top_authors(
         let results: Vec<BranchTopAuthor> = branches
             .into_par_iter()
             .filter_map(|branch| {
+                check_revision(&branch).ok()?;
                 // Commits unique to this branch first; fall back to the branch's
                 // full history when that range is empty (the base branch itself,
                 // or a branch with nothing ahead of base).
