@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.15.4] - 2026-12-22
+
 ### Security
 
+- **Cloning can no longer create a folder named `.git`.** The Clone dialog takes the folder name from the address, so one ending in `/.git.git` or `/.GIT` cloned the repository into `<parent>/.git`. If that repository's own files imitate the inside of a git folder, every plain folder below the parent becomes a working tree of it, and git (in GitWand or in your terminal) runs the commands named in its `config`. It took pasting such an address and choosing the parent folder; the dialog showed the destination without a warning. Clone and fork now refuse that name and its variants (case, the Windows spellings, invisible characters), in the dialogs and in the backend. All earlier versions are affected: please update. If you find a `.git` folder you did not expect in a folder where you clone repositories, delete it before running git there.
 - **Patched development dependencies**: `vite` 6.4.6, `parse5` 8.1.1 (denial of service, through jsdom and vsce) and `semver` 7.8.6 (ReDoS, through vsce). None of them ships in the app or the npm packages. `cargo deny` ignores RUSTSEC-2026-0706 (`git2` 0.20, `DiffBinaryFile::data()`), which GitWand never calls.
 
 ## [3.15.3] - 2026-12-22
@@ -1909,7 +1912,8 @@ Design-system foundations — the app header and every overlay now ride on a sha
 - CI pipeline via GitHub Actions (Node 18, 20, 22)
 - 28 tests covering all patterns + real-world scenarios (package.json, Laravel routes, Vue SFC, CSS, .env files)
 
-[Unreleased]: https://github.com/devlint/GitWand/compare/v3.15.3...HEAD
+[Unreleased]: https://github.com/devlint/GitWand/compare/v3.15.4...HEAD
+[3.15.4]: https://github.com/devlint/GitWand/compare/v3.15.3...v3.15.4
 [3.15.3]: https://github.com/devlint/GitWand/compare/v3.15.2...v3.15.3
 [3.15.2]: https://github.com/devlint/GitWand/compare/v3.15.1...v3.15.2
 [3.15.1]: https://github.com/devlint/GitWand/compare/v3.15.0...v3.15.1
