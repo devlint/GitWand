@@ -17,7 +17,7 @@ const fakeIntegration = vi.hoisted(() => ({
   /** The props of every mounted IntegrationMode, live. */
   props: {} as Record<string, { repoPath: string; branch: string; shown: boolean; watcher: unknown; agentState: unknown }>,
   catchUps: [] as string[],
-  unsaved: {} as Record<string, number>,
+  unsaved: {} as Record<string, string[]>,
   writing: {} as Record<string, boolean>,
 }));
 
@@ -32,6 +32,7 @@ vi.mock("../workspaceMenu", async (importOriginal) =>
 vi.mock("../../utils/backend-agent", async (importOriginal) =>
   (await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
 );
+vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 vi.mock("../IntegrationMode.vue", async () => {
   const { defineComponent, h, onBeforeUnmount } = await import("vue");
   return {
@@ -52,7 +53,7 @@ vi.mock("../IntegrationMode.vue", async () => {
         onBeforeUnmount(() => fakeIntegration.unmounts.push(props.taskPath));
         expose({
           catchUp: () => fakeIntegration.catchUps.push(props.taskPath),
-          unsavedCount: () => fakeIntegration.unsaved[props.taskPath] ?? 0,
+          unsavedFiles: () => fakeIntegration.unsaved[props.taskPath] ?? [],
           writingPr: () => fakeIntegration.writing[props.taskPath] ?? false,
         });
         return () =>
@@ -100,6 +101,7 @@ import { useSettings } from "../../composables/useSettings";
 import { tw } from "../../utils/workspaceStrings";
 import { t } from "../../composables/useI18n";
 import { useFileExplorer, type FileTab } from "../../composables/useFileExplorer";
+import { switchInterface } from "../../utils/interfaceSwitchAction";
 import { unsavedWork } from "../../utils/unsavedWork";
 
 useShellHarness();
@@ -416,7 +418,7 @@ describe("WorkspaceShell — Integration mode", () => {
     await choose("integration");
     const work = unsavedWork()!;
     expect(work.folders()).toEqual([]);
-    fakeIntegration.unsaved = { [X]: 2 };
+    fakeIntegration.unsaved = { [X]: ["b.txt", "c.txt"] };
     expect(work.folders()).toEqual([X]);
     const explorer = useFileExplorer();
     explorer.tabsFor(X).push({ id: 9001, path: "a.txt", content: "mine", originalContent: "a" } as FileTab);
@@ -461,12 +463,37 @@ describe("WorkspaceShell — Integration mode", () => {
     expect(useRepoTabs().tabs.value.map((r) => r.path)).toContain("/r1");
 
     fakeIntegration.writing = {};
-    fakeIntegration.unsaved = { [X]: 1 };
+    fakeIntegration.unsaved = { [X]: ["b.txt"] };
     close();
     await vi.waitFor(() => expect(dialog()).not.toBeNull());
     expect(dialog()!.textContent).toContain(tw("unsaved.one"));
     expect(dialog()!.textContent).not.toContain(tw("unsaved.prText"));
     await no();
+  });
+
+  it("changing interface, reloading and archiving ask about the conflicts and the pull request text too", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    fakeIntegration.unsaved = { [X]: ["b.txt"] };
+    fakeIntegration.writing = { [X]: true };
+    const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+    const ways: [string, () => void][] = [
+      ["classic", () => container.querySelector<HTMLElement>(".ws-sidebar__classic")!.click()],
+      ["reload", () => menu.actions!.reloadWindow()],
+      ["archive", () => container.querySelector<HTMLElement>(`.im-stub[data-scope="${X}"] .im-stub__archive`)!.click()],
+    ];
+    for (const [name, go] of ways) {
+      go();
+      await vi.waitFor(() => expect(dialog(), name).not.toBeNull());
+      expect(dialog()!.textContent, name).toContain(tw("unsaved.one"));
+      expect(dialog()!.textContent, name).toContain(tw("unsaved.prText"));
+      dialog()!.querySelector<HTMLElement>(".bm-btn--ghost")!.click();
+      await vi.waitFor(() => expect(dialog(), name).toBeNull());
+    }
+    expect(switchInterface).not.toHaveBeenCalled();
+    expect(worktreeAgentLock).not.toHaveBeenCalled();
   });
 
   it("the repository not available: the reason and Open… take the mode's place, and it is shown again once opened", async () => {

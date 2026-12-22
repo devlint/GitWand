@@ -75,9 +75,9 @@ import { ghBranchPr, ghCurrentUser } from "../utils/backend-pr";
 import { IS_MAC, platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { MODAL_SCOPE_KEY } from "../utils/modalScope";
-import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
+import { onBeforeInterfaceSwitch } from "../utils/interfaceSwitchAction";
 import { focusIsNowhere } from "../utils/focusVisible";
-import { tw, twCount, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
+import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import UnclaimedSessions from "./UnclaimedSessions.vue";
@@ -91,6 +91,7 @@ import { trayTasks } from "./agentAttention";
 import { startAgentNotifications } from "./useAgentAttention";
 import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
+import { useLeaving, type IntegrationWork } from "./useLeaving";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
 import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "./sessionChrome";
@@ -107,7 +108,6 @@ import { confirmClear, createGoToEntry, feedLabel, openUnreadCount, type GoToEnt
 import { startPermissionRequests, type PendingRequest } from "./usePermissionRequests";
 import { usePermissionUi } from "./usePermissionUi";
 import { useClaudeHooksConsent } from "./useClaudeHooksConsent";
-import { offerUnsavedWork } from "../utils/unsavedWork";
 import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
 import { useNewTask } from "./useNewTask";
@@ -136,7 +136,7 @@ import { createBotEngine, hostBotEngine } from "./useBotEngine";
 import { createBotControls } from "./useBotControls";
 import { runAgentInfo } from "../utils/backend-runs";
 import { waitFor } from "../utils/waitFor";
-import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
+import { adjacentTask, createCloseTab, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
 import { agentStateOf } from "./integrationRefusal";
 import { useWorkspaceMenu } from "./workspaceMenu";
@@ -237,10 +237,6 @@ provide("askConfirmBusy", () => pendingConfirm.value !== null);
 // Every dialog opened below the workspace takes its frame (BaseModal, FolderPicker).
 provide(MODAL_SCOPE_KEY, "modal");
 
-function sessionsWarning(n: number): string {
-  return n === 1 ? tw("preview.sessionsWarningOne") : tw("preview.sessionsWarningOther", n);
-}
-
 // ─── Tasks, sessions and what the sidebar shows ──────────────────────
 const groups = tasks.groups;
 const selected = tasks.selected;
@@ -330,8 +326,6 @@ function onModeKeydown(e: KeyboardEvent) {
  */
 const filesSeen = ref<ReadonlySet<string>>(new Set());
 const fileExplorer = useFileExplorer();
-/** Tasks whose unsaved tabs the user already confirmed losing (archive, close repository). */
-const discarding = new Set<string>();
 /**
  * A dialog of the shell is open, by its state: true before its lazy chunk has
  * rendered (when `dialogOpen()`, which reads the DOM, cannot see it yet).
@@ -474,7 +468,6 @@ watch(titlesByPath, (_titles, beforeTitles) => {
 });
 type FilesModeHandle = {
   closeActiveTab(): boolean;
-  dirtyCount(): number;
   forceCloseTab(tabId: number): void;
   tabPath(tabId: number): string;
   catchUp(): void;
@@ -485,12 +478,22 @@ function setFilesRef(path: string, el: unknown) {
   if (el) filesModes.set(path, el as FilesModeHandle);
   else filesModes.delete(path);
 }
-type IntegrationModeHandle = { catchUp(): void; unsavedCount(): number; writingPr(): boolean };
+type IntegrationModeHandle = IntegrationWork & { catchUp(): void };
 const integrationModes = new Map<string, IntegrationModeHandle>();
 function setIntegrationRef(path: string, el: unknown) {
   if (el) integrationModes.set(path, el as IntegrationModeHandle);
   else integrationModes.delete(path);
 }
+
+const { discarding, unsavedIn, closeRepo, reloadWindow, backToClassic } = useLeaving({
+  groups,
+  taskPaths,
+  integrationOf: (path) => integrationModes.get(path),
+  confirm,
+  confirmLater,
+  // A request to select it once listed ends with it.
+  closing: (repoPath) => void (selectWhenListed.value === repoPath && (selectWhenListed.value = null)),
+});
 
 // Settled when the repository is blocked, or on arriving there: a view does not
 // go from under the user as they save or clear the last of it. Kept on screen,
@@ -500,7 +503,7 @@ watch([() => selectedBlocked.value !== null, selectedPath, selectedMode], ([bloc
   if (!blocked && modeKept.value && path === before) view?.catchUp();
   modeKept.value =
     blocked && path !== null && view !== undefined &&
-    (mode === "files" ? fileExplorer.unsavedPaths(path).length > 0 : integrationModes.get(path)!.unsavedCount() > 0 || writingPrIn(path));
+    (mode === "files" ? fileExplorer.unsavedPaths(path).length > 0 : integrationModes.get(path)!.unsavedFiles().length > 0 || integrationModes.get(path)!.writingPr());
 });
 
 // ─── Claude Code hooks: asked once, in a shell tab where claude runs ──
@@ -1426,18 +1429,6 @@ async function onRequestCloseTab(path: string, tabId: number) {
   if (ok) filesModes.get(path)?.forceCloseTab(tabId);
 }
 
-// Sessions survive a reload (they detach and re-attach): no disposeAll(), and
-// a confirm only for unsaved file tabs, counted as backToClassic does.
-const reloadWindow = createReloadWindow({
-  unsaved: () => {
-    let n = 0;
-    for (const files of filesModes.values()) n += files.dirtyCount();
-    return n;
-  },
-  confirm,
-  reload: () => window.location.reload(),
-});
-
 useWorkspaceKeymap({
   task(dir) {
     const row = adjacentTask(groups.value, selected.value, dir);
@@ -1513,30 +1504,6 @@ watch(
   },
 );
 
-/** The task's files with edits, or conflict decisions, that are on screen only. */
-const unsavedIn = (path: string) => fileExplorer.unsavedPaths(path).length + (integrationModes.get(path)?.unsavedCount() ?? 0);
-/** A pull request of the task is being written. */
-const writingPrIn = (path: string) => integrationModes.get(path)?.writingPr() ?? false;
-/** What these tasks have on screen only, in sentences; "" for nothing. */
-function unsavedSentences(paths: string[]): string {
-  const count = paths.reduce((n, p) => n + unsavedIn(p), 0);
-  return [count > 0 ? unsavedLine(count) : "", paths.some(writingPrIn) ? tw("unsaved.prText") : ""].filter(Boolean).join(" ");
-}
-// Asked before Settings forgets a repository: nothing is lost at once, as its
-// tasks keep their modes, but nothing can be saved there any more.
-offerUnsavedWork({
-  folders: () => taskPaths.value.filter((p) => unsavedSentences([p]) !== ""),
-  async mayForget(folders, entry) {
-    const ok = await confirmLater({
-      title: t("files.unsavedTitle"),
-      message: `${unsavedSentences(folders)} ${tw("access.forgetUnsaved", entry)}`,
-      confirmLabel: t("openedRepos.forget"),
-      danger: true,
-    });
-    return ok ? () => {} : null;
-  },
-});
-
 async function openRepo() {
   try {
     const path = await access.pickRepo();
@@ -1610,37 +1577,6 @@ function openRepoAt(path: string) {
   if (!tasks.home.value) selectWhenListed.value = tab.path;
 }
 
-async function closeRepo(repoPath: string) {
-  const group = groups.value.find((g) => g.repoPath === repoPath);
-  // Sessions of a worktree another open repository also lists are kept (useTasks).
-  const elsewhere = new Set(
-    groups.value.filter((g) => g.repoPath !== repoPath).flatMap((g) => g.tasks.map((t) => t.path)),
-  );
-  const leaving = (group?.tasks ?? []).filter((t) => !elsewhere.has(t.path));
-  const live = leaving.reduce((n, t) => n + summarizeSessions(sessions.tabsFor(t.path)).live, 0);
-  const unsaved = unsavedSentences(leaving.map((t) => t.path));
-  if (live > 0 || unsaved !== "") {
-    const ok = await confirm({
-      title: tw("closeRepoConfirm", group?.name ?? repoPath),
-      message: [live > 0 ? sessionsWarning(live) : "", unsaved].filter(Boolean).join(" "),
-      confirmLabel: tw("closeRepo"),
-      danger: true,
-    });
-    if (!ok) return;
-  }
-  // A request to select it once listed ends with it.
-  if (selectWhenListed.value === repoPath) selectWhenListed.value = null;
-  const tab = repoTabs.tabs.value.find((t) => t.path === repoPath);
-  if (tab) {
-    const marked = leaving.filter((t) => fileExplorer.unsavedPaths(t.path).length > 0).map((t) => t.path);
-    for (const p of marked) discarding.add(p);
-    repoTabs.closeTab(tab.id);
-    // The list has changed (the watcher consumed the marks) or nothing left.
-    await nextTick();
-    for (const p of marked) discarding.delete(p);
-  }
-}
-
 // ─── Cmd+Shift+G from anywhere (Tauri) ───────────────────────────────
 // The backend brings the window forward; with no repository open, it opens
 // one, as the classic interface opens its folder picker.
@@ -1711,7 +1647,7 @@ const archiver = createTaskArchive({
   restoreSnapshot: (cwd, id, name) => creation.restore(cwd, id, name),
   runSetup: (scope, cwd, created, decision) => creation.runSetup(scope, cwd, created, decision),
   report: reportError,
-  unsavedOf: (path) => fileExplorer.unsavedPaths(path).length,
+  unsavedOf: unsavedIn,
   discarding: (path, on) => void (on ? discarding.add(path) : discarding.delete(path)),
   selectedPath: () => selectedPath.value,
   homeShown: () => tasks.home.value,
@@ -2484,26 +2420,6 @@ useWorkspaceMenu({
   reloadWindow: () => void reloadWindow(),
 });
 
-async function backToClassic() {
-  const live = sessions.liveCount();
-  // Every task's mounted Files mode: tabs with unsaved edits are lost in the
-  // reload. Counted here, not through `useFileExplorer().unsavedCount()` as the
-  // Settings row does: that one spans the whole store (the classic interface
-  // shares it), the workspace's file tabs are exactly the mounted Files modes'.
-  let unsaved = 0;
-  for (const files of filesModes.values()) unsaved += files.dirtyCount();
-  if (live > 0 || unsaved > 0) {
-    const ok = await confirm({
-      title: tw("backToClassicConfirm"),
-      message: leaveWarning(live, unsaved),
-      confirmLabel: leaveLabel(live),
-      danger: true,
-    });
-    if (!ok) return;
-  }
-  // Our agent locks come off in the switch itself (onBeforeInterfaceSwitch).
-  await switchInterface(false, "workspace");
-}
 </script>
 
 <template>

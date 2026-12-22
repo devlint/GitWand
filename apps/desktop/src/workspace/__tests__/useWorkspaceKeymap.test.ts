@@ -44,22 +44,22 @@ describe("resolveReloadShortcut", () => {
 });
 
 describe("createReloadWindow", () => {
-  it("reloads with no confirm when no file tab is unsaved", async () => {
+  it("reloads with no confirm when nothing is unsaved", async () => {
     const confirm = vi.fn(async () => true);
     const reload = vi.fn();
-    await createReloadWindow({ unsaved: () => 0, confirm, reload })();
+    await createReloadWindow({ unsaved: () => "", confirm, reload })();
     expect(confirm).not.toHaveBeenCalled();
     expect(reload).toHaveBeenCalledTimes(1);
   });
-  it("asks when file tabs are unsaved, and reloads only on yes", async () => {
+  it("asks when something is unsaved, and reloads only on yes", async () => {
     const reload = vi.fn();
     const confirm = vi.fn(async (_o: ConfirmOptions) => false);
-    await createReloadWindow({ unsaved: () => 2, confirm, reload })();
+    await createReloadWindow({ unsaved: () => "Two files.", confirm, reload })();
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm.mock.calls[0][0]).toMatchObject({ danger: true });
+    expect(confirm.mock.calls[0][0]).toMatchObject({ message: "Two files.", danger: true });
     expect(reload).not.toHaveBeenCalled();
     confirm.mockResolvedValue(true);
-    await createReloadWindow({ unsaved: () => 2, confirm, reload })();
+    await createReloadWindow({ unsaved: () => "Two files.", confirm, reload })();
     expect(reload).toHaveBeenCalledTimes(1);
   });
 });

@@ -48,8 +48,9 @@ async function screen(first: string | null = "/a") {
   const work = reactive({ canUndo: false, conflicted: 0, editors: [null, null] as ({ editing: boolean } | null)[] });
   /** The files edited in the File Explorer and not saved, by folder. */
   const edits: Record<string, string[]> = {};
+  const active = ref(first);
   const deps = {
-    active: ref(first),
+    active,
     loaded,
     load: async (p: string) => void (loaded.value = p),
     close: () => void (loaded.value = null),
@@ -62,6 +63,7 @@ async function screen(first: string | null = "/a") {
     error: ref<string | null>(null),
     main: ref<HTMLElement | null>(main),
     openPath: vi.fn(async (_p: string) => {}),
+    wayBack: vi.fn((path: string): (() => void) | null => () => void (active.value = path)),
   };
   const s = scope.run(() => useRepoScreen(deps))!;
   await settle();
@@ -292,6 +294,73 @@ describe("the button of a blocked tab", () => {
   });
 });
 
+describe("going to another tab or worktree", () => {
+  it("text open in an editor: asked first, by name; no stays on the tab, with the repository untouched", async () => {
+    const s = await screen("/code/a");
+    s.work.editors = [null, { editing: true }];
+    let answer!: (ok: boolean) => void;
+    s.ask.mockImplementation(() => new Promise((r) => (answer = r)));
+    s.active.value = "/b";
+    await settle();
+    expect(s.ask).toHaveBeenCalledTimes(1);
+    expect(s.ask.mock.calls[0][0]).toMatchObject({ message: t("project.loseMerge", "a"), danger: true });
+    expect([s.loaded.value, s.opening.value]).toEqual(["/code/a", false]);
+    answer(false);
+    await settle();
+    expect([s.active.value, s.loaded.value]).toEqual(["/code/a", "/code/a"]);
+    expect(s.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("yes goes there; with nothing to lose nothing is asked", async () => {
+    const s = await screen();
+    s.work.editors = [null, { editing: true }];
+    s.ask.mockResolvedValue(true);
+    s.active.value = "/b";
+    await settle();
+    expect(s.loaded.value).toBe("/b");
+    s.work.editors = [null, null];
+    s.active.value = "/a";
+    await settle();
+    expect(s.loaded.value).toBe("/a");
+    expect(s.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("the work ended while the question waited: it goes there", async () => {
+    const s = await screen();
+    s.work.editors = [null, { editing: true }];
+    s.ask.mockImplementation(async (_o, still) => {
+      s.work.editors = [null, null];
+      return still!();
+    });
+    s.active.value = "/b";
+    await settle();
+    expect(s.loaded.value).toBe("/b");
+  });
+
+  it("its tab is closed, or its worktree removed: already agreed to, and nowhere to stay", async () => {
+    const s = await screen();
+    s.work.editors = [null, { editing: true }];
+    s.wayBack.mockReturnValue(null);
+    s.active.value = "/b";
+    await settle();
+    expect(s.ask).not.toHaveBeenCalled();
+    expect(s.loaded.value).toBe("/b");
+  });
+});
+
+describe("what would be lost, told to whoever asks", () => {
+  it("files by name and the merge on screen, everywhere or in some folders", async () => {
+    const s = await screen();
+    const { unsavedNow } = await import("../../utils/unsavedWork");
+    expect(unsavedNow()).toEqual({ files: [], merge: false, prText: false });
+    s.work.editors = [null, { editing: true }];
+    s.edits["/b"] = ["y.ts"];
+    expect(unsavedNow()).toEqual({ files: ["y.ts"], merge: true, prText: false });
+    expect(unsavedNow(["/b"])).toEqual({ files: ["y.ts"], merge: false, prText: false });
+    expect(unsavedNow(["/a"])).toEqual({ files: [], merge: true, prText: false });
+  });
+});
+
 /** App.vue is too large to mount here: that it hands over the real things is read in its text. */
 describe("App.vue", () => {
   const app = readFileSync(resolve(__dirname, "../../App.vue"), "utf-8");
@@ -302,6 +371,7 @@ describe("App.vue", () => {
     expect(call).toMatch(/ask: askConfirmLater,/);
     expect(call).toMatch(/error: repoError,/);
     expect(call).toMatch(/main: mainEl,/);
+    expect(call).toMatch(/\bwayBack,/);
     expect(app).toMatch(/<main ref="mainEl" class="main" tabindex="-1">/);
     expect(app).toMatch(/<DiffViewer\b[^>]*\bref="diffViewerRef"/);
     expect(app).toMatch(/<MergeEditor\b[^>]*\bref="mergeEditorRef"/);

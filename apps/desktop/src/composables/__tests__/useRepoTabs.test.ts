@@ -54,6 +54,24 @@ describe("useRepoTabs.selectWorktree", () => {
     expect(activeRepoPath.value).toBe("/repos/a-scratch");
   });
 
+  it("the way back to a checkout is its tab, with that worktree selected; none once it is closed or removed", () => {
+    const { openTab, selectWorktree, closeTab, forgetCheckout, wayBack, activeRepoPath } = useRepoTabs();
+    const a = openTab("/repos/back")!;
+    selectWorktree(a.id, "/repos/back-wt");
+    openTab("/repos/other-back");
+    wayBack("/repos/back-wt")!();
+    expect(activeRepoPath.value).toBe("/repos/back-wt");
+    selectWorktree(a.id, "/repos/back");
+    wayBack("/repos/back-wt")!();
+    expect(activeRepoPath.value).toBe("/repos/back-wt");
+    wayBack("/repos/back")!();
+    expect(activeRepoPath.value).toBe("/repos/back");
+    forgetCheckout("/repos/back-wt");
+    expect(wayBack("/repos/back-wt")).toBeNull();
+    closeTab(a.id);
+    expect(wayBack("/repos/back")).toBeNull();
+  });
+
   it("drops the selection when the tab is closed", () => {
     const { openTab, selectWorktree, closeTab, activeRepoPath } = useRepoTabs();
     const project = openTab("/repos/myrepo")!;
@@ -117,7 +135,7 @@ describe("useRepoTabs.openTab when no more tab fits", () => {
     scope = effectScope();
     scope.run(() => {
       setTabRules({ onScreen: () => [onScreen], full, closed });
-      offerUnsavedWork({ folders: () => unsaved, mayForget: async () => null });
+      offerUnsavedWork({ folders: () => unsaved, what: () => ({ files: [], merge: false, prText: false }), mayForget: async () => null });
     });
     cleanSlate();
     for (const p of TEN) useRepoTabs().openTab(p);

@@ -179,14 +179,14 @@ describe("Forget", () => {
 
   it("declined: the row and the focus stay", async () => {
     stored = [row("/a"), row("/b")];
-    await mount(() => offerUnsavedWork({ folders: () => ["/b"], mayForget: async () => null }));
+    await mount(() => offerUnsavedWork({ folders: () => ["/b"], what: () => ({ files: [], merge: false, prText: false }), mayForget: async () => null }));
     button(1).focus();
     button(1).click();
     await flush();
     expect(rows()).toHaveLength(2);
     expect(document.activeElement).toBe(button(1));
     expect(host.querySelector("[role=status]")!.textContent).toBe("");
-    offerUnsavedWork({ folders: () => [], mayForget: async () => null });
+    offerUnsavedWork({ folders: () => [], what: () => ({ files: [], merge: false, prText: false }), mayForget: async () => null });
   });
 
   it("failed: says which and why; the button keeps the focus while it works", async () => {

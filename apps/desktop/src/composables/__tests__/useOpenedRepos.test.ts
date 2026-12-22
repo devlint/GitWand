@@ -282,7 +282,7 @@ describe("Forget with unsaved work on screen", () => {
   function work(folders: string[], answer: boolean) {
     const release = vi.fn();
     const mayForget = vi.fn(async (_f: string[], _entry: string) => (answer ? release : null));
-    scope.run(() => mods.offerUnsavedWork({ folders: () => folders, mayForget }));
+    scope.run(() => mods.offerUnsavedWork({ folders: () => folders, what: () => ({ files: [], merge: false, prText: false }), mayForget }));
     return { mayForget, release };
   }
 

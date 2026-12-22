@@ -30,7 +30,7 @@ export const fakeFiles = {
 /** What `focusIsVisible` answers (when a test file mocks `utils/focusVisible`). */
 export const focusState = { visible: true };
 /** The native menu's actions, as the shell registers them. */
-export const menu = { actions: null as null | { closeTab(): void } };
+export const menu = { actions: null as null | { closeTab(): void; reloadWindow(): void } };
 /** The permission event listener the shell subscribed with. */
 export const perm = { emit: null as ((e: unknown) => void) | null };
 
@@ -122,7 +122,7 @@ export function backendAgentMock<T extends object>(real: T): T {
 export function workspaceMenuMock<T extends object>(real: T): T {
   return {
     ...real,
-    useWorkspaceMenu: (actions: { closeTab(): void }) => {
+    useWorkspaceMenu: (actions: { closeTab(): void; reloadWindow(): void }) => {
       menu.actions = actions;
     },
   };
@@ -178,7 +178,6 @@ export async function filesModeStub() {
           tabPath: () => "src/main.ts",
           catchUp: () => fakeFiles.catchUps.push(props.taskPath),
           openChange: async (file: string) => void fakeFiles.opened.push(`${props.taskPath}:${file}`),
-          dirtyCount: () => (fakeFiles.dirty[props.taskPath] ? 1 : 0),
         });
         return () =>
           h("div", {

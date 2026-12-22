@@ -26,7 +26,7 @@ import type { HookTrustDecision } from "../composables/useWorktreeHookTrust";
 import { t } from "../composables/useI18n";
 import type { CreatedWorktree } from "../utils/backend";
 import type { AgentLockResult } from "../utils/backend-tasks";
-import { tw, unsavedLine } from "../utils/workspaceStrings";
+import { tw } from "../utils/workspaceStrings";
 import type { ConfirmOptions } from "./useConfirmDialog";
 import { refreshRepository as refreshAll } from "./afterCreation";
 import { samePath } from "./paths";
@@ -63,8 +63,8 @@ export interface TaskArchiveDeps {
   ): Promise<unknown>;
   /** Adds a message to the shell's error lines. */
   report(text: string): void;
-  /** How many file tabs of the task have unsaved edits (Files mode). */
-  unsavedOf(path: string): number;
+  /** What the task holds on screen only, in sentences; "" for nothing. */
+  unsavedOf(path: string): string;
   /**
    * The user confirmed losing the task's unsaved tabs (true) / that is over
    * (false): the shell does not warn again when the task leaves the list.
@@ -136,21 +136,21 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
     try {
       // One question for what archiving loses: live sessions (a linked
       // worktree only: an owned one is closed by the removal dialog, which asks
-      // for itself) and file tabs with unsaved edits (both).
+      // for itself) and what is not saved (both).
       const live = task.owned ? 0 : deps.tabsOf(task.path).filter((t) => t.alive).length;
       const unsaved = deps.unsavedOf(task.path);
-      if (live > 0 || unsaved > 0) {
+      if (live > 0 || unsaved) {
         const ok = await deps.confirm({
           title: tw("archive.title", taskTitle(task)),
-          message: [live > 0 ? tw("archive.closesSessions", live) : "", unsaved > 0 ? unsavedLine(unsaved) : ""]
+          message: [live > 0 ? tw("archive.closesSessions", live) : "", unsaved]
             .filter(Boolean)
             .join(" "),
           // Unsaved edits are the loss to name; the sessions are in the message line.
-          confirmLabel: unsaved > 0 ? tw("archive.confirmDiscard") : tw("archive.confirm"),
+          confirmLabel: unsaved ? tw("archive.confirmDiscard") : tw("archive.confirm"),
           danger: true,
         });
         if (!ok) return;
-        if (unsaved > 0) deps.discarding(task.path, true);
+        if (unsaved) deps.discarding(task.path, true);
       }
       if (task.owned) {
         const cwd = outsideCwd(task);

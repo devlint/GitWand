@@ -2633,6 +2633,8 @@ const en = {
     closeTitle: "Close project?",
     closeBody: "Close “{0}”? Its worktrees stay on disk.",
     closeUnsaved: "The unsaved changes in these files will be lost: {0}.",
+    loseMerge: "The conflict resolutions and edits you have not saved in “{0}” will be lost.",
+    stayed: "Nothing was done: you stayed on the repository on screen.",
     closeSessions: "The terminals and agents running there will be stopped.",
     tooMany: "{0} repositories are open, and each one is on screen, has a Bot turned on, or has something running or unsaved. Close one before opening another.",
     closedForRoom: "{0} was closed to make room.",

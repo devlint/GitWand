@@ -5,7 +5,7 @@
  * itself (save + reload) is mocked.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { nextTick, ref } from "vue";
+import { nextTick, reactive, ref } from "vue";
 
 vi.mock("../../utils/backend", () => ({
   terminalOpen: vi.fn(async () => 7),
@@ -19,9 +19,11 @@ vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(asy
 
 import { useWorkspacePreviewRow } from "../useWorkspacePreviewRow";
 import { useTerminalSessions, __resetForTests } from "../useTerminalSessions";
-import { useFileExplorer } from "../useFileExplorer";
+import { offerUnsavedWork, type Unsaved } from "../../utils/unsavedWork";
 import { switchInterface } from "../../utils/interfaceSwitchAction";
 import { tw } from "../../utils/workspaceStrings";
+
+const lost = reactive<Unsaved>({ files: [], merge: false, prText: false });
 
 function setup(stored: unknown = false) {
   const settings = ref({ workspacePreview: stored as boolean });
@@ -42,6 +44,8 @@ const openSession = () => useTerminalSessions().openTab("/r", "/r", () => {});
 describe("useWorkspacePreviewRow", () => {
   beforeEach(() => {
     __resetForTests();
+    Object.assign(lost, { files: [], merge: false, prText: false });
+    offerUnsavedWork({ folders: () => [], what: () => lost, mayForget: async () => null });
     vi.clearAllMocks();
   });
 
@@ -104,23 +108,20 @@ describe("useWorkspacePreviewRow", () => {
     expect(settings.value.workspacePreview).toBe(false);
   });
 
-  it("an unsaved file tab asks first too (the reload drops it), with its own button label", async () => {
-    const REPO = "/repo/pref-row";
-    const explorer = useFileExplorer();
-    await explorer.openTab(REPO, REPO, "a.ts", true);
-    explorer.updateContent(REPO, explorer.tabsFor(REPO)[0].id, "edited");
-    try {
-      const { row, toggle } = setup(true);
-      toggle(false);
-      expect(switchInterface).not.toHaveBeenCalled();
-      expect(row.requested.value).toBe(false);
-      expect(row.sessionsText.value).toBe(tw("leave.unsavedOne"));
-      expect(row.confirmLabel.value).toBe(tw("leave.discardReload"));
-      row.confirm();
-      expect(switchInterface).toHaveBeenCalledWith(false, "settings");
-    } finally {
-      explorer.disposeRepo(REPO);
-    }
+  it.each([
+    ["an unsaved file", { files: ["a.ts"] }, "unsaved.one"],
+    ["a merge being resolved", { merge: true }, "unsaved.merge"],
+    ["a pull request being written", { prText: true }, "unsaved.prText"],
+  ] as const)("%s asks first too (the reload drops it), with its own button label", (_n, work, line) => {
+    Object.assign(lost, work);
+    const { row, toggle } = setup(true);
+    toggle(false);
+    expect(switchInterface).not.toHaveBeenCalled();
+    expect(row.requested.value).toBe(false);
+    expect(row.sessionsText.value).toBe(tw(line));
+    expect(row.confirmLabel.value).toBe(tw("leave.discardReload"));
+    row.confirm();
+    expect(switchInterface).toHaveBeenCalledWith(false, "settings");
   });
 
   it("when the sessions close while the warning is open, text and button stay in step (no '0 sessions')", async () => {

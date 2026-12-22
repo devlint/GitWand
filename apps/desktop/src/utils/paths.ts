@@ -1,3 +1,6 @@
+/** What a folder is called: its last component. */
+export const nameFromPath = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
 /**
  * Whether `child` is `root` or inside it, compared by path component: `/a/wt2`
  * is not under `/a/wt`. Both `/` and `\` separate components. No resolution

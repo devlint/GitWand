@@ -8,6 +8,7 @@ import { useBlockedRecheck } from "../composables/useBlockedRecheck";
 import { useI18n } from "../composables/useI18n";
 import type { BlockedState } from "../composables/useRepoAdmission";
 import { blockedLine } from "../utils/repoBlock";
+import { nameFromPath } from "../utils/paths";
 import RepoBlockAction from "./RepoBlockAction.vue";
 
 const props = defineProps<{
@@ -21,10 +22,9 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ open: []; retry: []; terminals: [path: string] }>();
 const { t } = useI18n();
-const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 function labelOf(path: string): string {
   if (path === props.terminals) return t("terminal.hide");
-  return props.sessions!.length > 1 ? t("repoAccess.showTerminalsOf", nameOf(path)) : t("repoAccess.showTerminals");
+  return props.sessions!.length > 1 ? t("repoAccess.showTerminalsOf", nameFromPath(path)) : t("repoAccess.showTerminals");
 }
 useBlockedRecheck(() => [props]);
 </script>

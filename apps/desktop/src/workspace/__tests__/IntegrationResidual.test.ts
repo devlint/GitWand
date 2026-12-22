@@ -15,11 +15,12 @@ const editor = vi.hoisted(() => ({
   file: null as { path: string } | null,
   cwd: null as string | null,
   memoryOffer: undefined as boolean | undefined,
+  editing: null as { value: boolean } | null,
   emit: null as ((event: string, ...args: unknown[]) => void) | null,
 }));
 
 vi.mock("../../components/MergeEditor.vue", async () => {
-  const { defineComponent, h } = await import("vue");
+  const { defineComponent, h, ref } = await import("vue");
   return {
     // A module namespace for defineAsyncComponent, which reads `__esModule` off it.
     __esModule: true,
@@ -29,7 +30,10 @@ vi.mock("../../components/MergeEditor.vue", async () => {
         "resolve", "resolveHunk", "resolveHunkCustom", "resolveFileBulk", "applyFileMemory", "automationDone",
         "resolveTreeConflict", "reconstructConflict", "keepWorkingTree", "openExternally",
       ],
-      setup(p, { emit }) {
+      setup(p, { emit, expose }) {
+        const editing = ref(false);
+        editor.editing = editing;
+        expose({ editing });
         return () => {
           editor.file = p.file as { path: string };
           editor.cwd = p.cwd ?? null;
@@ -122,6 +126,29 @@ describe("IntegrationResidual", () => {
     expect(rows.map((r) => r.querySelector(".ir__path")?.textContent)).toEqual(["a.ts", "b.ts"]);
     expect(rows[0].textContent).toContain(twCount(2, "integration.hunksLeftOne", "integration.hunksLeftOther"));
     expect(rows[1].textContent).toContain(twCount(1, "integration.hunksLeftOne", "integration.hunksLeftOther"));
+  });
+
+  it("tells the file whose conflict has an editor open, before the editor is there and after it has gone too", async () => {
+    let inst: { editing: string | null } | null = null;
+    await mount({ files: [] });
+    app!.unmount();
+    host.remove();
+    const files = reactive([] as ConflictFile[]);
+    host = document.body.appendChild(document.createElement("div"));
+    app = createApp(defineComponent({
+      setup: () => () => h(IntegrationResidual, { ...props, files: [...files], selected: "a.ts", ref: (r: unknown) => void (inst = r as typeof inst) }),
+    }));
+    app.mount(host);
+    await settle();
+    expect(inst!.editing).toBeNull();
+    files.push(file("a.ts", 1));
+    await settle();
+    expect(inst!.editing).toBeNull();
+    editor.editing!.value = true;
+    expect(inst!.editing).toBe("a.ts");
+    files.length = 0;
+    await settle();
+    expect(inst!.editing).toBeNull();
   });
 
   it("selects the first file when none is selected, and renders the lazy merge editor on it", async () => {

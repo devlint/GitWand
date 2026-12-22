@@ -55,7 +55,7 @@ vi.mock("../FilesMode.vue", async () => {
             reason: null,
           }),
         );
-        expose({ closeActiveTab: () => false, forceCloseTab() {}, tabPath: () => null, catchUp() {}, dirtyCount: () => 0 });
+        expose({ closeActiveTab: () => false, forceCloseTab() {}, tabPath: () => null, catchUp() {} });
         return () => h("div", { class: "fm fm-stub" });
       },
     }),

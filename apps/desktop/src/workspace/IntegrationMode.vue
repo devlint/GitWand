@@ -162,6 +162,14 @@ watch(snapshot, (s) => {
   void residual.sync(s.status.conflicted);
 });
 
+/** The residual view, during a merge. */
+const residualRef = ref<{ editing: string | null } | null>(null);
+/** The conflicted files with a decision, or text being typed, that is on screen only. */
+const unsavedFiles = computed(() => {
+  const typed = residualRef.value?.editing;
+  return [...new Set([...residual.unsaved.value, ...(typed ? [typed] : [])])];
+});
+
 // ── The residual lock (D15): an active run of resolve-conflicts in this task.
 const activity = inject(RUN_ACTIVITY_KEY, null);
 const residualLocked = computed(() => isResidualLock(activity?.activeOrigin(props.taskPath) ?? null));
@@ -509,7 +517,7 @@ async function onGiveToAgent(): Promise<void> {
   try {
     // Hunk choices in a file with conflicts left live in the session only: the agent would not
     // see them, and the reload after its run drops them. Asked first; no answer launches nothing.
-    const unsaved = residual.unsaved.value.length;
+    const unsaved = unsavedFiles.value.length;
     if (unsaved > 0) {
       // Not asked is not declined: say why nothing started.
       if (!askConfirm || askConfirmBusy?.()) {
@@ -558,8 +566,8 @@ defineExpose({
   catchUp(): void {
     state.catchUp();
   },
-  /** Conflicted files whose decisions exist on screen only. */
-  unsavedCount: () => residual.unsaved.value.length,
+  /** Conflicted files whose decisions, or the text typed in them, exist on screen only. */
+  unsavedFiles: () => unsavedFiles.value,
   /** A pull request's title or description is on screen only. */
   writingPr: () => flow.writing.value,
 });
@@ -602,6 +610,7 @@ defineExpose({
                 <h3 ref="mergeHeadingEl" class="im__line im__subhead" tabindex="-1">{{ tw("integration.mergeInProgress") }}</h3>
                 <p v-if="resultFailed" class="im__line im__alert" role="alert">{{ resultLine }}</p>
                 <IntegrationResidual
+                  ref="residualRef"
                   :files="session.files.value"
                   :selected="session.selectedFile.value?.path ?? null"
                   :cwd="taskPath"

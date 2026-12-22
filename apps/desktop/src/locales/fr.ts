@@ -2600,6 +2600,8 @@ const fr: Locale = {
     closeTitle: "Fermer le projet ?",
     closeBody: "Fermer « {0} » ? Ses worktrees restent sur le disque.",
     closeUnsaved: "Les modifications non enregistrées de ces fichiers seront perdues : {0}.",
+    loseMerge: "Les résolutions de conflits et les modifications non enregistrées dans « {0} » seront perdues.",
+    stayed: "Rien n'a été fait : le dépôt à l'écran est resté ouvert.",
     closeSessions: "Les terminaux et les agents qui y tournent seront arrêtés.",
     tooMany: "{0} dépôts sont ouverts, et chacun est à l'écran, a un Bot activé ou contient quelque chose en cours ou non enregistré. Fermez-en un avant d'en ouvrir un autre.",
     closedForRoom: "{0} a été fermé pour faire de la place.",

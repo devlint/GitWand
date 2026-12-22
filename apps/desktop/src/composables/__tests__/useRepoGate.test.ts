@@ -41,6 +41,7 @@ function gate(first: string | null, disk: Record<string, State>) {
   const active = ref(first);
   const loaded = ref<string | null>(null);
   const log: string[] = [];
+  const mayLeave = vi.fn((_from: string): boolean | Promise<boolean> => true);
   const g = scope.run(() =>
     useRepoGate({
       active,
@@ -51,9 +52,10 @@ function gate(first: string | null, disk: Record<string, State>) {
       shown: async (p) => void log.push(`shown ${p}`),
       resume: async (p) => void log.push(`resume ${p}`),
       mayClose: () => true,
+      mayLeave,
     }),
   )!;
-  return { active, loaded, log, ...g };
+  return { active, loaded, log, mayLeave, ...g };
 }
 
 describe("useRepoGate", () => {
@@ -148,5 +150,36 @@ describe("useRepoGate", () => {
     await settle();
     expect(g.loaded.value).toBeNull();
     expect(g.opening.value).toBe(false);
+  });
+});
+
+describe("leaving the repository on screen", () => {
+  it.each(["admitted", "not-opened"] as const)("nothing moves on screen while it is asked, to a folder %s; a no loads and closes nothing", async (state) => {
+    const g = gate("/a", { "/a": "admitted", "/b": state });
+    await settle();
+    // Its state is known already: the reason must not take the place of what is being asked about.
+    h.states.set("/b", state);
+    let answer!: (ok: boolean) => void;
+    g.mayLeave.mockImplementation(() => new Promise((r) => (answer = r)));
+    g.log.length = 0;
+    g.active.value = "/b";
+    await settle();
+    expect(g.mayLeave.mock.calls).toEqual([["/a"]]);
+    expect([g.opening.value, g.blocked.value, g.loaded.value]).toEqual([false, null, "/a"]);
+    g.active.value = "/a";
+    answer(false);
+    await settle();
+    expect([g.log, g.opening.value, g.loaded.value]).toEqual([[], false, "/a"]);
+  });
+
+  it("a yes goes on; the same repository loaded again asks nothing", async () => {
+    const g = gate("/a", { "/a": "admitted", "/b": "admitted" });
+    await settle();
+    await g.openRepo("/a");
+    expect(g.mayLeave).not.toHaveBeenCalled();
+    g.active.value = "/b";
+    await settle();
+    expect(g.loaded.value).toBe("/b");
+    expect(g.mayLeave).toHaveBeenCalledTimes(1);
   });
 });

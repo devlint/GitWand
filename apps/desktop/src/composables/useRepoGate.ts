@@ -25,11 +25,15 @@ export function useRepoGate(deps: {
   resume(path: string): Promise<void>;
   /** Asked before the repository on screen is closed by a refusal: `false` keeps it there, until it is opened again. */
   mayClose(path: string): boolean | Promise<boolean>;
+  /** Asked before it leaves the screen for another one: `false` once the user is back on it. */
+  mayLeave(path: string): boolean | Promise<boolean>;
 }) {
   const { active, loaded } = deps;
   const { enter, blockOf } = useRepoAdmission();
   /** The folder being checked, before its load starts. */
   const opening = ref(false);
+  /** A question about leaving the repository on screen: it is still there. */
+  const leaving = ref(false);
   /** The latest request; one that was replaced stops at its next step. */
   let job: { path: string; done: Promise<void> } | null = null;
   /** The repository whose load ended: there may be work in it. */
@@ -67,6 +71,15 @@ export function useRepoGate(deps: {
   }
 
   async function run(path: string, current: () => boolean) {
+    const from = loaded.value;
+    if (from !== null && from !== path) {
+      leaving.value = true;
+      const yes = await deps.mayLeave(from);
+      if (!current()) return;
+      leaving.value = false;
+      if (!yes) return;
+    }
+    opening.value = true;
     await enter(path);
     if (!current() || stopped(path)) return;
     if (path !== loaded.value) {
@@ -87,7 +100,6 @@ export function useRepoGate(deps: {
     if (job?.path === path) return job.done;
     const mine = { path, done: Promise.resolve() };
     job = mine;
-    opening.value = true;
     mine.done = run(path, () => job === mine).finally(() => {
       if (job === mine) cancel();
     });
@@ -96,7 +108,7 @@ export function useRepoGate(deps: {
 
   function cancel() {
     job = null;
-    opening.value = false;
+    opening.value = leaving.value = false;
   }
 
   watch(
@@ -118,7 +130,7 @@ export function useRepoGate(deps: {
     { immediate: true },
   );
 
-  const block = computed(() => (active.value === null || opening.value ? null : blockOf(active.value)));
+  const block = computed(() => (active.value === null || opening.value || leaving.value ? null : blockOf(active.value)));
   const onScreen = computed(() => active.value === loaded.value);
   return {
     opening,

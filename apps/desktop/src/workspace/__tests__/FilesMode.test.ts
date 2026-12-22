@@ -340,7 +340,7 @@ describe("FilesMode", () => {
     diffRadio.click();
     await settle();
     expect(radio(en.filesView.viewFile).getAttribute("aria-checked")).toBe("true");
-    expect(editorRef!.dirtyCount()).toBe(1);
+    expect(useFileExplorer().unsavedPaths(TASK)).toHaveLength(1);
   });
 
   it("clean_tab_reloads_after_agent_write", async () => {
@@ -420,10 +420,9 @@ describe("FilesMode", () => {
     expect(host.textContent).not.toContain(en.filesView.preview.openMergeEditor);
   });
 
-  it("closeActiveTab_is_false_without_a_tab_and_dirtyCount_counts_unsaved_tabs", async () => {
+  it("closeActiveTab_is_false_without_a_tab", async () => {
     await mountMode();
     expect(editorRef!.closeActiveTab()).toBe(false);
-    expect(editorRef!.dirtyCount()).toBe(0);
     await openFromList("a.ts");
     expect(editorRef!.closeActiveTab()).toBe(true);
     await settle();

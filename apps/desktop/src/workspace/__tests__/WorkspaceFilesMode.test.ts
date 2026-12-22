@@ -9,7 +9,7 @@
  * editor area (so a double close shows).
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 
 vi.mock("../../utils/backend", async (importOriginal) =>
   (await import("./workspaceShellMocks")).backendMock(await importOriginal<typeof import("../../utils/backend")>(), {
@@ -633,6 +633,9 @@ describe("WorkspaceShell — Session | Files modes", () => {
   });
 
   describe("back to the classic interface", () => {
+    const edit = (path: string) =>
+      useFileExplorer().tabsFor(path).push({ id: 9002, path: "a.txt", content: "mine", originalContent: "a" } as FileTab);
+    afterEach(() => useFileExplorer().disposeRepo(X));
     const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
     const classicBtn = () => container.querySelector<HTMLButtonElement>(".ws-sidebar__classic")!;
 
@@ -641,10 +644,10 @@ describe("WorkspaceShell — Session | Files modes", () => {
       useTasks().select(X);
       await settle();
       await choose("files");
-      fakeFiles.dirty[X] = true;
+      edit(X);
       classicBtn().click();
       await settle();
-      expect(dialog()?.textContent).toContain(tw("leave.unsavedOne"));
+      expect(dialog()?.textContent).toContain(tw("unsaved.one"));
       expect(switchInterface).not.toHaveBeenCalled();
       // Cancel keeps the workspace.
       document.querySelector<HTMLElement>("[role=alertdialog] .bm-btn--ghost")!.click();
@@ -669,11 +672,11 @@ describe("WorkspaceShell — Session | Files modes", () => {
       expect(dialog()).toBeNull();
       expect(switchInterface).toHaveBeenCalledTimes(1);
       await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
-      fakeFiles.dirty[X] = true;
+      edit(X);
       classicBtn().click();
       await settle();
       expect(dialog()?.textContent).toContain(tw("preview.sessionsWarningOne"));
-      expect(dialog()?.textContent).toContain(tw("leave.unsavedOne"));
+      expect(dialog()?.textContent).toContain(tw("unsaved.one"));
     });
   });
 

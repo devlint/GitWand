@@ -622,6 +622,7 @@ const {
   openTab,
   closeTab,
   selectWorktree,
+  wayBack,
   forgetCheckout,
   activeRepoPath,
   switchTab,
@@ -718,6 +719,7 @@ const { opening: repoOpening, blocked, notice: repoNotice, openRepo, liveFolder,
   error: repoError,
   main: mainEl,
   openPath: handleOpenPath,
+  wayBack,
 });
 
 // Count worktrees for every open project on boot so each chip's caret is
@@ -1729,6 +1731,8 @@ async function handleSwitchBranch(name: string, isRemote = false) {
         // Main or a plain branch — go back to the main worktree, then check out.
         selectWorktree(activeTab.id, activeTab.path);
         await openRepo(activeTab.path);
+        // The user stayed, for the work it has: nothing is checked out there.
+        if (repoFolderPath.value !== activeTab.path) return;
       }
     }
   }
@@ -2632,6 +2636,8 @@ async function finalizeWorktreeRemoval(path: string, projectPath: string) {
   aiTasks.unregister(path);
   void refreshWorktreeCount(projectPath);
   aiTaskClose.value = null;
+  // It is gone, with what was on screen of it: nothing to ask on leaving it.
+  forgetCheckout(path);
   // Reload the project's main checkout so the removed worktree AND its now-
   // deleted `gitwand-scratch-*` branch disappear from every view. We load the
   // project explicitly (not via the worktree-switch watcher, which refreshes
@@ -2731,13 +2737,16 @@ async function mainCheckoutSpelling(projectPath: string, canonicalMain: string):
  * and its conflicts show there (spec §6.2), never in a checkout the user is
  * not looking at.
  */
-async function focusCheckout(path: string, projectPath: string) {
+async function focusCheckout(path: string, projectPath: string): Promise<boolean> {
   if (repoFolderPath.value !== path) await openRepo(path);
+  // The user kept what is on screen, for the work it has.
+  if (repoFolderPath.value !== path) return false;
   const owner = repoTabs.value.find((tab) => tab.path === projectPath);
   if (owner) {
     selectWorktree(owner.id, path);
     if (activeTabId.value !== owner.id) switchTab(owner.id);
   }
+  return true;
 }
 
 registerMergeBackHost({
@@ -2748,7 +2757,14 @@ registerMergeBackHost({
     const checkout = a.operation === "rebase" ? a.checkout : await mainCheckoutSpelling(projectPath, a.checkout);
     keepResolutionSelection = true;
     try {
-      await focusCheckout(checkout, projectPath);
+      // The apply runs in the repository on screen: never in another one.
+      if (!(await focusCheckout(checkout, projectPath))) {
+        return {
+          operation: a.operation, ref: a.ref, estimatedHunks: a.estimated, snapshotId: null, operationError: t("project.stayed"),
+          appliedHunks: 0, filesResolved: [], residualFiles: [], residualHunks: 0, finalized: false,
+          stoppedReason: "op-failed", estimateDrifted: false,
+        };
+      }
       await nextTick();
     } finally {
       keepResolutionSelection = false;

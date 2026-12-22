@@ -1,6 +1,6 @@
 import { ref, computed, getCurrentScope, onScopeDispose, watch } from "vue";
 import { hasEnabledBot } from "../utils/enabledBots";
-import { isUnderPath } from "../utils/paths";
+import { isUnderPath, nameFromPath } from "../utils/paths";
 import { readRecord } from "../utils/terminalTabRecord";
 import { unsavedWork } from "../utils/unsavedWork";
 import { useFolderHistory } from "./useFolderHistory";
@@ -57,12 +57,6 @@ export function setTabRules(mine: TabRules): void {
       if (rules === mine) rules = null;
     });
   }
-}
-
-/** Extract display name from a path. */
-function nameFromPath(path: string): string {
-  const trimmed = path.replace(/\/+$/, "");
-  return trimmed.split("/").pop() ?? path;
 }
 
 /**
@@ -328,6 +322,16 @@ export function useRepoTabs() {
     for (const tab of tabs.value.filter((t) => t.path === normalized)) closeTab(tab.id);
   }
 
+  /** What shows `path` again: its tab, on that checkout; null when no tab has it any more. */
+  function wayBack(path: string): (() => void) | null {
+    const tab = tabs.value.find((t) => t.path === path) ?? tabs.value.find((t) => visited.value[t.id]?.includes(path));
+    if (!tab) return null;
+    return () => {
+      selectWorktree(tab.id, path);
+      switchTab(tab.id);
+    };
+  }
+
   /**
    * Switch to a tab by ID.
    */
@@ -361,6 +365,7 @@ export function useRepoTabs() {
     selectWorktree,
     checkoutsOf,
     forgetCheckout,
+    wayBack,
     activeRepoPath,
     switchTab,
     reorderTabs,

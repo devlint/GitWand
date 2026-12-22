@@ -283,10 +283,6 @@ defineExpose({
   tabPath(tabId: number): string {
     return explorer.tabsFor(props.taskPath).find((x) => x.id === tabId)?.path ?? "";
   },
-  /** Tabs with unsaved edits. */
-  dirtyCount(): number {
-    return explorer.tabsFor(props.taskPath).filter((tab) => explorer.isDirty(tab)).length;
-  },
 });
 </script>
 

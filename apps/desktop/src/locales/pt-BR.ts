@@ -2590,6 +2590,8 @@ const ptBR: Locale = {
     closeTitle: "Fechar o projeto?",
     closeBody: "Fechar “{0}”? Os worktrees permanecem no disco.",
     closeUnsaved: "As alterações não salvas destes arquivos serão perdidas: {0}.",
+    loseMerge: "As resoluções de conflitos e as edições não salvas em “{0}” serão perdidas.",
+    stayed: "Nada foi feito: você continuou no repositório que está na tela.",
     closeSessions: "Os terminais e agentes em execução ali serão interrompidos.",
     tooMany: "{0} repositórios estão abertos, e cada um está na tela, tem um Bot ativado ou tem algo em execução ou não salvo. Feche um antes de abrir outro.",
     closedForRoom: "{0} foi fechado para abrir espaço.",

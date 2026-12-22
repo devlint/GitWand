@@ -1,5 +1,5 @@
 import { computed, ref, type Ref } from "vue";
-import { fileNames } from "../utils/unsavedWork";
+import { fileNames, unsavedNow } from "../utils/unsavedWork";
 import { useFileExplorer } from "./useFileExplorer";
 import { t } from "./useI18n";
 import { useRepoTabs } from "./useRepoTabs";
@@ -54,8 +54,9 @@ export function useProjectSessions(deps: {
     if (!tab) return;
     const folders = checkoutsOf(tabId);
     const lines = [t("project.closeBody", tab.name)];
-    const unsaved = folders.flatMap(files.unsavedPaths);
-    if (unsaved.length) lines.push(t("project.closeUnsaved", fileNames(unsaved)));
+    const lost = unsavedNow(folders);
+    if (lost.files.length) lines.push(t("project.closeUnsaved", fileNames(lost.files)));
+    if (lost.merge) lines.push(t("project.loseMerge", tab.name));
     if (folders.some(sessions.isLive)) lines.push(t("project.closeSessions"));
     closing.value = { tabId, lines };
   }

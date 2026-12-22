@@ -7,6 +7,7 @@ import { nextTick, onMounted, ref, useId } from "vue";
 import { useI18n } from "../composables/useI18n";
 import { useOpenedRepos, type OpenedFolder } from "../composables/useOpenedRepos";
 import { focusIsNowhere } from "../utils/focusVisible";
+import { nameFromPath } from "../utils/paths";
 import type { RegistryRow } from "../utils/backend";
 
 const { t } = useI18n();
@@ -19,7 +20,6 @@ const hintId = useId();
 /** What the last Forget did, for a screen reader: the row is gone. */
 const said = ref("");
 
-const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 /** Why it is there: what it was opened for when not as a repository, then how. */
 const metaOf = (repo: OpenedFolder) =>
@@ -87,7 +87,7 @@ async function onRetry() {
     <ul v-if="rows.length > 0" class="opened-repos__rows" :aria-describedby="hintId">
       <li v-for="(repo, i) in rows" :key="repo.path" class="opened-repos__row">
         <div class="opened-repos__info">
-          <span class="opened-repos__name">{{ nameOf(repo.path) }}</span>
+          <span class="opened-repos__name">{{ nameFromPath(repo.path) }}</span>
           <code class="opened-repos__path mono">{{ repo.path }}</code>
           <span class="opened-repos__meta">{{ metaOf(repo) }}</span>
           <span v-if="repo.broad" class="opened-repos__mark">{{ t("openedRepos.homeHint") }}</span>

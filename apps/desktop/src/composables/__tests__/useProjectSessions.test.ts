@@ -9,7 +9,8 @@ vi.mock("../../utils/backend", async (original) => ({ ...(await original<object>
 
 let scope: EffectScope;
 let m: typeof import("../useProjectSessions") & typeof import("../useRepoTabs") & typeof import("../useTerminalSessions") &
-  typeof import("../useFileExplorer") & typeof import("../useI18n");
+  typeof import("../useFileExplorer") & typeof import("../useI18n") & typeof import("../../utils/unsavedWork");
+let merging: string | null = null;
 let nextSession = 0;
 
 beforeEach(async () => {
@@ -22,7 +23,9 @@ beforeEach(async () => {
   m = {
     ...(await import("../useProjectSessions")), ...(await import("../useRepoTabs")), ...(await import("../useTerminalSessions")),
     ...(await import("../useFileExplorer")), ...(await import("../useI18n")),
+    ...(await import("../../utils/unsavedWork")),
   };
+  merging = null;
   scope = effectScope();
 });
 afterEach(() => scope.stop());
@@ -33,6 +36,13 @@ function project() {
   const blocked = ref<string | null>(null);
   const showTerminal = ref(false);
   const s = scope.run(() => m.useProjectSessions({ loaded, blocked, showTerminal }))!;
+  // As the classic screen tells it.
+  const files = m.useFileExplorer();
+  m.offerUnsavedWork({
+    folders: () => files.unsavedRepos(),
+    what: (folders = files.unsavedRepos()) => ({ files: folders.flatMap(files.unsavedPaths), merge: merging !== null && folders.includes(merging), prText: false }),
+    mayForget: async () => null,
+  });
   const run = (path: string) => m.useTerminalSessions().openTab(path, path, () => {});
   const edit = (path: string, file: string) =>
     m.useFileExplorer().tabsFor(path).push({ id: file.length, path: file, content: "b", originalContent: "a" } as FileTab);
@@ -111,6 +121,17 @@ describe("closing a project", () => {
     expect(p.closing.value!.lines).toContain(m.t("project.closeSessions"));
     p.confirmClose();
     await vi.waitFor(() => expect(backend.terminalClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("the merge being edited in it is named, not one of another project", () => {
+    const p = project();
+    const { id } = p.tabs.openTab("/a")!;
+    const other = p.tabs.openTab("/b")!.id;
+    merging = "/a";
+    p.askClose(id);
+    expect(p.closing.value!.lines).toEqual([m.t("project.closeBody", "a"), m.t("project.loseMerge", "a")]);
+    p.askClose(other);
+    expect(p.closing.value!.lines).toHaveLength(1);
   });
 
   it("nothing at stake: the question alone", () => {

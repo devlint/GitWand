@@ -913,6 +913,7 @@ export const DOMAINS = {
       "workspace/usePermissionUi.ts",
       "workspace/useClaudeHooksConsent.ts",
       "workspace/useConfirmDialog.ts",
+      "workspace/useLeaving.ts",
       "workspace/useNewTask.ts",
       // "Start from" in the New task dialog: default base, branch or PR.
       // Trimmed Claude run streams the reader's tests read (see their README).

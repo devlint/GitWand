@@ -2,7 +2,8 @@ import { computed, nextTick, watch, type Ref } from "vue";
 import { focusIsNowhere } from "../utils/focusVisible";
 import { blockedLine } from "../utils/repoBlock";
 import type { ConfirmOptions } from "../workspace/useConfirmDialog";
-import { fileNames, offerUnsavedWork } from "../utils/unsavedWork";
+import { nameFromPath } from "../utils/paths";
+import { fileNames, offerUnsavedWork, type Unsaved } from "../utils/unsavedWork";
 import { t } from "./useI18n";
 import { useRepoAdmission } from "./useRepoAdmission";
 import { useRepoGate } from "./useRepoGate";
@@ -12,7 +13,7 @@ import { useRepoGate } from "./useRepoGate";
  * refusal would lose, what is said and read while a folder may not be used,
  * and the buttons of a blocked tab. In the main chunk: keep it small.
  */
-export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "mayClose"> & {
+export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "mayClose" | "mayLeave"> & {
   /** What is lost with the repository on screen. */
   work(): { canUndo: boolean; conflicted: number; editors: ({ editing: boolean } | null)[] };
   /** The files edited and not saved: they outlive the repository on screen, each project and worktree has its own. */
@@ -21,6 +22,8 @@ export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "may
   ask(options: ConfirmOptions, still: () => boolean): Promise<boolean>;
   error: Ref<string | null>;
   main: Readonly<Ref<HTMLElement | null>>;
+  /** Back to the tab, and the worktree, that shows a folder; null when no tab does. */
+  wayBack(path: string): (() => void) | null;
   /** Opens a folder in its own tab. */
   openPath(path: string): Promise<void>;
 }) {
@@ -37,11 +40,17 @@ export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "may
   /** The repository whose loss was agreed to in Settings: not asked again when its refusal comes. */
   let agreed: string | null = null;
   const onScreen = () => (deps.loaded.value && hasUnsaved() ? [deps.loaded.value] : []);
+  const what = (folders?: string[]): Unsaved => ({
+    files: (folders ?? deps.files.unsavedRepos()).flatMap(deps.files.unsavedPaths),
+    merge: onScreen().some((path) => !folders || folders.includes(path)),
+    prText: false,
+  });
   offerUnsavedWork({
     folders: () => [...new Set([...onScreen(), ...deps.files.unsavedRepos()])],
+    what,
     async mayForget(folders, entry) {
       const lost = onScreen().find((path) => folders.includes(path));
-      const edited = () => folders.flatMap(deps.files.unsavedPaths);
+      const edited = () => what(folders).files;
       const lines = [];
       if (lost) lines.push(t("openedRepos.loseEdits", entry));
       if (edited().length) lines.push(t("openedRepos.keepFiles", entry, fileNames(edited())));
@@ -52,8 +61,21 @@ export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "may
     },
   });
 
+  /** The question about leaving, and whose it is: a second move meanwhile waits for the same answer. */
+  let leaving: Promise<boolean> | null = null;
+  async function mayLeave(path: string) {
+    // No tab shows it any more: closing it was agreed to.
+    if (!hasUnsaved() || !deps.wayBack(path)) return true;
+    const still = () => deps.loaded.value === path && deps.active.value !== path && hasUnsaved();
+    leaving ??= askToLose(t("project.loseMerge", nameFromPath(path)), still).finally(() => (leaving = null));
+    if ((await leaving) || !hasUnsaved()) return true;
+    deps.wayBack(path)?.();
+    return false;
+  }
+
   const gate = useRepoGate({
     ...deps,
+    mayLeave,
     mayClose: (path) =>
       !hasUnsaved() ||
       path === agreed ||

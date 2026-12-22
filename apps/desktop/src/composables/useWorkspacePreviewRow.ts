@@ -1,13 +1,13 @@
 import { computed, ref, watch, type Ref } from "vue";
 import { useTerminalSessions } from "./useTerminalSessions";
 import { switchInterface } from "../utils/interfaceSwitchAction";
-import { useFileExplorer } from "./useFileExplorer";
+import { holdsUnsaved, unsavedNow } from "../utils/unsavedWork";
 import { leaveWarning, leaveLabel, tw } from "../utils/workspaceStrings";
 
 /**
  * Settings › General › Preview, "Start in the workspace" (GitWand 4). Not an
  * ordinary setting: switching interface reloads the window, which closes
- * every terminal session and drops the file tabs. With neither open (nor unsaved) it switches at once; otherwise the
+ * every terminal session and drops what is not saved. With neither it switches at once; otherwise the
  * checkbox springs back and the row asks first.
  *
  * Imported only by `SettingsPanel.vue`, which is lazy in both interfaces:
@@ -15,7 +15,6 @@ import { leaveWarning, leaveLabel, tw } from "../utils/workspaceStrings";
  */
 export function useWorkspacePreviewRow(settings: Ref<{ workspacePreview: boolean }>) {
   const { liveCount } = useTerminalSessions();
-  const explorer = useFileExplorer();
 
   /** Ticked only for the boolean `true`, the one value `main.ts` starts the workspace for. */
   const checked = computed(() => settings.value.workspacePreview === true);
@@ -23,20 +22,20 @@ export function useWorkspacePreviewRow(settings: Ref<{ workspacePreview: boolean
   const requested = ref<boolean | null>(null);
   /**
    * What the warning speaks of: live while it is shown (the sessions are
-   * reactive), but never both counts at 0. When everything has closed under
+   * reactive), but never nothing at all. When everything has closed under
    * the open warning it keeps the last non-empty counts, so the text and the
    * button label always describe the same thing (the switch still happens
    * only on a click).
    */
-  const counts = ref({ sessions: 0, unsaved: 0 });
+  const counts = ref({ sessions: 0, unsaved: unsavedNow() });
   function noteCounts() {
     const sessions = liveCount();
-    const unsaved = explorer.unsavedCount();
-    if (sessions > 0 || unsaved > 0) counts.value = { sessions, unsaved };
+    const unsaved = unsavedNow();
+    if (sessions > 0 || holdsUnsaved(unsaved)) counts.value = { sessions, unsaved };
   }
-  watch(() => [liveCount(), explorer.unsavedCount()], noteCounts);
+  watch(() => [liveCount(), unsavedNow()], noteCounts);
   const sessionsText = computed(() => leaveWarning(counts.value.sessions, counts.value.unsaved));
-  /** "Close sessions and reload", or the one for unsaved tabs alone. */
+  /** "Close sessions and reload", or the one for unsaved work alone. */
   const confirmLabel = computed(() => leaveLabel(counts.value.sessions));
 
   function switchTo(workspace: boolean) {
@@ -48,7 +47,7 @@ export function useWorkspacePreviewRow(settings: Ref<{ workspacePreview: boolean
 
   function onChange(e: Event) {
     const input = e.target as HTMLInputElement;
-    if (liveCount() === 0 && explorer.unsavedCount() === 0) {
+    if (liveCount() === 0 && !holdsUnsaved(unsavedNow())) {
       switchTo(input.checked);
       return;
     }
