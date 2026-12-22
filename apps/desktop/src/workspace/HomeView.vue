@@ -348,7 +348,7 @@ function quietText(r: QuietRow): string {
                   @answer="(decision, reason) => emit('answer', item.request, decision, reason)"
                   @shape="(shape) => onShape(uid, shape)"
                 >
-                  <template v-if="item.request.tabId !== null" #header>
+                  <template v-if="item.request.tabId !== null" #title-end>
                     <button
                       type="button"
                       class="btn ws-btn--secondary ws-btn--sm ws-home__go"
@@ -480,6 +480,7 @@ function quietText(r: QuietRow): string {
 
 <style scoped>
 .ws-home {
+  container-type: inline-size;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -512,13 +513,9 @@ function quietText(r: QuietRow): string {
   letter-spacing: -0.01em;
   color: var(--ws-text);
 }
+/* Focused by program only, and nothing to operate: no ring. */
 .ws-home__title:focus {
   outline: none;
-}
-.ws-home__title:focus-visible {
-  outline: 2px solid var(--ws-focus);
-  outline-offset: 4px;
-  border-radius: var(--ws-radius-sm);
 }
 /* A long task name wraps: the button never leaves the centre. */
 .ws-home__resume {
@@ -644,8 +641,25 @@ function quietText(r: QuietRow): string {
 .ws-home__item--card {
   border-radius: var(--ws-radius-frame);
 }
+/* Inside: the lines next to a card are 4px away. */
+.ws-home__item--card:focus-visible {
+  outline-offset: -2px;
+}
 .ws-home__line {
   flex: 1 1 14em;
+}
+/* A narrow centre: a pull request's title on the whole row, the rest under its text (the dot and its gap: 18px). */
+@container (max-width: 560px) {
+  .ws-home__unowned .ws-home__line {
+    flex-basis: calc(100% - 18px);
+  }
+  .ws-home__unowned .ws-home__row .ws-home__repo {
+    flex: 1 0 calc(100% - 18px);
+    margin-left: 18px;
+  }
+  .ws-home__unowned .ws-home__make-task {
+    margin-left: 18px;
+  }
 }
 .ws-home__dot {
   flex: none;
@@ -669,9 +683,12 @@ function quietText(r: QuietRow): string {
 .ws-home__row[data-tone="working"] .ws-home__dot {
   background: var(--ws-working);
 }
-.ws-home__go,
 .ws-home__more {
   align-self: flex-start;
+}
+.ws-home__go {
+  flex: none;
+  margin-left: auto;
 }
 .ws-home__notice {
   margin: 0;

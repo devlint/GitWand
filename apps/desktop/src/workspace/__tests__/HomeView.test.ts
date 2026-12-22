@@ -7,6 +7,9 @@ import type { HomeModel, HomeTaskGroup, TaskItem, UnownedItem } from "../homeIte
 import type { WorkspacePr } from "../prDiff";
 import type { PendingRequest } from "../usePermissionRequests";
 import { tw, twCount, twJoin } from "../../utils/workspaceStrings";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ruleBodies, strip } from "./cssRules";
 
 const NOW = new Date(2026, 11, 22, 12, 0, 0).getTime();
 const MIN = 60_000;
@@ -456,5 +459,35 @@ describe("HomeView: the heading's focus", () => {
     render(model());
     await nextTick();
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+// jsdom lays nothing out: the rules here, their effect in a browser.
+describe("HomeView: layout", () => {
+  const source = (file: string) => strip(readFileSync(resolve(__dirname, "..", file), "utf8"));
+  const css = source("HomeView.vue");
+
+  it("Go to tab ends the card's title row", () => {
+    const v = render(model({ forYou: [group("a", [permission("a")])] }));
+    const title = v.$(".ws-perm__title")!;
+    expect(title.lastElementChild).toBe(v.$(".ws-home__go"));
+    expect(v.$(".ws-perm")!.querySelector("button")).toBe(v.$(".ws-home__go"));
+    expect(ruleBodies(css, ".ws-home__go")).toContain("margin-left: auto");
+  });
+
+  it("a card's focus ring is inside it, and its reason field has the workspace's", () => {
+    expect(ruleBodies(css, ".ws-home__item--card:focus-visible")).toContain("outline-offset: -2px");
+    expect(ruleBodies(source("PermissionCard.vue"), ".ws-perm__reason:focus-visible")).toContain("var(--ws-focus)");
+  });
+
+  it("the heading, focused by program only, has no ring", () => {
+    expect(ruleBodies(css, ".ws-home__title:focus")).toContain("outline: none");
+    expect(ruleBodies(css, ".ws-home__title:focus-visible")).toBe("");
+  });
+
+  it("in a narrow centre, a pull request's title takes the row and its button the line under the text", () => {
+    const narrow = /@container \(max-width: \d+px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+    expect(ruleBodies(narrow, ".ws-home__unowned .ws-home__line")).toContain("flex-basis: calc(100% - 18px)");
+    expect(ruleBodies(narrow, ".ws-home__unowned .ws-home__make-task")).toContain("margin-left: 18px");
   });
 });
