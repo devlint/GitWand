@@ -62,4 +62,12 @@ describe("useBlockedRecheck", () => {
     window.dispatchEvent(new Event("focus"));
     expect(recheck.mock.calls).toEqual([[["/gone", "/no"]]]);
   });
+
+  it("one that does not answer waits for Try again: each look at it may hold a thread for ever", async () => {
+    blocked.value = [{ path: "/dead", state: "no-answer" }];
+    await nextTick();
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(recheck).not.toHaveBeenCalled();
+  });
 });

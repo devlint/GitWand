@@ -66,6 +66,8 @@ const emit = defineEmits<{
   "open-repo": [];
   /** Open, on a repository whose folder is not opened. */
   "open-blocked": [repoPath: string];
+  /** Try again, on a repository whose folder did not answer. */
+  "retry-blocked": [repoPath: string];
   settings: [];
   classic: [];
   "toggle-waiting-first": [];
@@ -254,6 +256,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
           :name="group.name"
           :state="group.blocked"
           @open="emit('open-blocked', group.repoPath)"
+          @retry="emit('retry-blocked', group.repoPath)"
         />
         <ul v-if="!loading.includes(group.repoPath) && !(group.blocked && group.tasks.length === 0)" :id="groupId(gi)" class="ws-group__tasks">
           <li v-for="task in ordered(group.tasks)" :key="group.repoPath + '\n' + task.path">

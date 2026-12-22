@@ -13,14 +13,15 @@ vi.mock("../../utils/backend", () => ({
 }));
 
 type State = "admitted" | "not-opened" | "missing";
+/** The checks sent and not answered yet, one per folder. */
+const checksOf = (path: string) => asked.filter((c) => c.path === path);
 let scope: EffectScope;
 let api: ReturnType<typeof import("../useRepoAdmission").useRepoAdmission>;
 let useRepoGate: typeof import("../useRepoGate").useRepoGate;
 let word: typeof import("../../utils/repoRefusal").wordRefusal;
-/** The checks sent and not answered yet. */
-let asked: { paths: string[]; answer(state: State): void }[];
+let asked: { path: string; answer(state: State): void; fail(): void }[];
 /** When set, checks answer by themselves. */
-let disk: Record<string, State> | null;
+let disk: Record<string, State | "away"> | null;
 
 beforeEach(async () => {
   vi.resetModules();
@@ -28,11 +29,16 @@ beforeEach(async () => {
   disk = null;
   const backend = await import("../../utils/backend");
   vi.mocked(backend.repoAdmissionCheck).mockReset().mockImplementation(
-    (paths) =>
-      new Promise((resolve) => {
-        const as = (f: (p: string) => State) => resolve(paths.map((path) => ({ path, state: f(path) })) as never);
-        if (disk) as((p) => disk![p] ?? "admitted");
-        else asked.push({ paths, answer: (state) => as(() => state) });
+    ([path, ...more]) =>
+      new Promise((resolve, reject) => {
+        // One that does not answer would hold up the others.
+        if (more.length) throw new Error("several folders in one check");
+        const answer = (state: State) => resolve([{ path, state }] as never);
+        const fail = () => reject(new Error("IPC timeout"));
+        const now = disk && (disk[path] ?? "admitted");
+        if (now === "away") fail();
+        else if (now) answer(now);
+        else asked.push({ path, answer, fail });
       }),
   );
   api = (await import("../useRepoAdmission")).useRepoAdmission();
@@ -98,12 +104,101 @@ describe("a folder checked twice at launch", () => {
     expect(g.log).toEqual(["prepare /a", "load /a", "shown /a"]);
   });
 
-  it("the folders entered together are asked about in one check", async () => {
+  it("folders entered together: one check each", async () => {
     gate("/a");
     void api.enter("/a");
     void api.enter("/b");
     await settle();
-    expect(asked.map((c) => c.paths)).toEqual([["/a", "/b"]]);
+    expect(asked.map((c) => c.path)).toEqual(["/a", "/b"]);
+  });
+});
+
+describe("a folder that does not answer", () => {
+  it("holds up no other one, at launch and after a refusal", async () => {
+    void api.enter("/dead");
+    const g = gate("/a");
+    await settle();
+    checksOf("/a")[0].answer("admitted");
+    await settle();
+    expect(g.log).toEqual(["prepare /a", "load /a", "shown /a"]);
+    word("repo-not-opened: /a");
+    await settle();
+    checksOf("/a")[1].answer("not-opened");
+    await settle();
+    expect(g.blocked.value).toBe("not-opened");
+    // A second refusal is heard although the first round never ended.
+    word("repo-not-opened: /a");
+    await settle();
+    checksOf("/a")[2].answer("admitted");
+    await settle();
+    // Opened again: checked once more before it loads.
+    checksOf("/a")[3].answer("admitted");
+    await settle();
+    expect(g.loaded.value).toBe("/a");
+  });
+
+  it("a newer answer lets it in while its first check still hangs", async () => {
+    const g = gate("/a");
+    await settle();
+    void api.refresh(["/a"]);
+    await settle();
+    asked[1].answer("admitted");
+    await settle();
+    expect(g.log).toEqual(["prepare /a", "load /a", "shown /a"]);
+    // The hung one ends at last: it says nothing any more.
+    asked[0].fail();
+    await settle();
+    expect(asked).toHaveLength(2);
+    expect(api.blockOf("/a")).toBeNull();
+  });
+
+  it("asked twice in vain, it does not load; Try again loads it", async () => {
+    const g = gate("/a");
+    await settle();
+    asked[0].fail();
+    await settle();
+    expect(g.opening.value).toBe(true);
+    asked[1].fail();
+    await settle();
+    expect(asked).toHaveLength(2);
+    expect(g.log).toEqual([]);
+    expect([g.opening.value, g.blocked.value]).toEqual([false, "no-answer"]);
+    const again = api.recheck(["/a"]);
+    expect(api.isLooking("/a")).toBe(true);
+    asked[2].answer("admitted");
+    await again;
+    await settle();
+    checksOf("/a")[3].answer("admitted");
+    await settle();
+    expect(api.isLooking("/a")).toBe(false);
+    expect(g.log).toEqual(["prepare /a", "load /a", "shown /a"]);
+  });
+
+  it("just declined, a check that fails does not load it", async () => {
+    disk = { "/a": "not-opened" };
+    const g = gate("/a");
+    await settle();
+    disk["/a"] = "away";
+    await api.refresh(["/a"]);
+    await settle();
+    expect(g.log).toEqual([]);
+    expect(g.blocked.value).toBe("no-answer");
+  });
+
+  it("on screen already: it stays, says so, and nobody is asked to close it", async () => {
+    disk = {};
+    const mayClose = vi.fn(() => true);
+    const g = gate("/a", { mayClose });
+    await settle();
+    disk["/a"] = "away";
+    await api.refresh(["/a"]);
+    await settle();
+    expect([g.loaded.value, g.notice.value]).toEqual(["/a", "no-answer"]);
+    expect(mayClose).not.toHaveBeenCalled();
+    disk["/a"] = "admitted";
+    await api.recheck(["/a"]);
+    await settle();
+    expect(g.log.slice(-1)).toEqual(["resume /a"]);
   });
 });
 
@@ -189,6 +284,64 @@ describe("a repository already on screen", () => {
     await api.refresh(["/a"]);
     await settle();
     expect(g.log.slice(-1)).toEqual(["resume /a"]);
+  });
+
+  it("after a no, asks nothing more until its folder was opened again", async () => {
+    disk = {};
+    const mayClose = vi.fn(() => false);
+    const g = gate("/a", { mayClose });
+    await settle();
+    for (const state of ["not-opened", "missing", "not-opened", "away", "not-opened"] as const) {
+      disk["/a"] = state;
+      await api.refresh(["/a"]);
+      await settle();
+    }
+    expect(mayClose).toHaveBeenCalledTimes(1);
+    expect(g.loaded.value).toBe("/a");
+    for (const state of ["admitted", "not-opened"] as const) {
+      disk["/a"] = state;
+      await api.refresh(["/a"]);
+      await settle();
+    }
+    expect(mayClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("a no that comes once it was opened again is not remembered", async () => {
+    disk = {};
+    let answer!: (ok: boolean) => void;
+    const mayClose = vi.fn(() => new Promise<boolean>((r) => (answer = r)));
+    gate("/a", { mayClose });
+    await settle();
+    disk["/a"] = "not-opened";
+    await api.refresh(["/a"]);
+    await settle();
+    disk["/a"] = "admitted";
+    await api.refresh(["/a"]);
+    await settle();
+    answer(false);
+    await settle();
+    disk["/a"] = "not-opened";
+    await api.refresh(["/a"]);
+    await settle();
+    expect(mayClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("a question left open about one tab does not keep a second refused one on screen", async () => {
+    disk = {};
+    const mayClose = vi.fn((path: string) => (path === "/a" ? new Promise<boolean>(() => {}) : true));
+    const g = gate("/a", { mayClose });
+    await settle();
+    disk["/a"] = "not-opened";
+    await api.refresh(["/a"]);
+    await settle();
+    g.active.value = "/b";
+    await settle();
+    expect(g.loaded.value).toBe("/b");
+    disk["/b"] = "not-opened";
+    await api.refresh(["/b"]);
+    await settle();
+    expect(mayClose.mock.calls).toEqual([["/a"], ["/b"]]);
+    expect(g.loaded.value).toBeNull();
   });
 
   it("closed on yes, unless it was opened again meanwhile", async () => {

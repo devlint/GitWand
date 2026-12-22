@@ -84,6 +84,7 @@ export const DOMAINS = {
       "composables/useRepoAdmission.ts",
       // The classic tab: loads a repository once its folder may be used.
       "composables/useRepoGate.ts",
+      "composables/useRepoScreen.ts",
       // The folder picker of dev:web, which has no native window.
       "composables/useBrowserFolderPicker.ts",
       "composables/useRepoPoller.ts",
@@ -721,6 +722,7 @@ export const DOMAINS = {
       "components/EmptyState.vue",
       // Opening a repository folder.
       "components/RepoNotOpened.vue",
+      "components/RepoBlockAction.vue",
       "components/FolderPicker.vue",
       "components/GitWandIllustration.vue",
       "components/HelpView.vue",
@@ -1196,6 +1198,7 @@ export const FATES = {
   },
   "components/ReleaseNotesModal.vue": { fate: "rehome", to: "palette", reviewed: false },
   "components/RemoteImagesNotice.vue": { fate: "keep", reviewed: false },
+  "components/RepoBlockAction.vue": { fate: "keep", note: "Open, or Try again, on a folder GitWand may not use; both interfaces.", reviewed: false },
   "components/RepoNotOpened.vue": {
     fate: "replace",
     by: "the row of the repository in the task sidebar (RepoNotOpenedRow)",

@@ -15,7 +15,7 @@ import { useI18n } from "./useI18n";
  * the list of opened folders; this only mirrors its answers, shared by the
  * classic interface and the workspace. In the main chunk: keep it small.
  */
-export type AdmissionState = AdmissionReport["state"] | "unknown";
+export type AdmissionState = AdmissionReport["state"] | "no-answer" | "unknown";
 /** The states in which a repository is not loaded, and its folder says why. */
 export type BlockedState = Exclude<AdmissionState, "admitted" | "unknown">;
 
@@ -26,13 +26,17 @@ const RETRY_MS = 500;
 /** A picker that closes gives the window its focus back: not a return to it. */
 const PICK_ECHO_MS = 1_000;
 
-type Report = { path: string; state: AdmissionState; sessionOnly?: string | null };
+type Report = { state: AdmissionState; sessionOnly?: string | null };
+/** The checks of one folder under way: the latest answers for all of them, one before it that hangs or not. */
+interface Look {
+  id: number;
+  answer: Promise<Report>;
+  settle(report: Report): void;
+}
 
 const states = shallowReactive(new Map<string, AdmissionState>());
-/** Path → its latest check: an older one that answers later is ignored. */
-const latest = new Map<string, Promise<Report[]>>();
-/** The folders entered in the same turn: asked about together. */
-let entering: { paths: Set<string>; done: Promise<unknown> } | undefined;
+const looks = shallowReactive(new Map<string, Look>());
+let checks = 0;
 /**
  * Folders picked in which there was nothing to open. The backend calls a
  * broken `.git` "not-opened"; offering to open it again would never end.
@@ -41,91 +45,103 @@ let entering: { paths: Set<string>; done: Promise<unknown> } | undefined;
 const barren = new Map<string, number>();
 let migration: Promise<void> | undefined;
 let picking = false;
-let rechecking: Promise<void> | undefined;
 
-/** `unknown` until a check has answered. One that fails leaves what was known. */
+/** `unknown` until its first check ends, `no-answer` when the latest one failed or took too long. */
 function stateOf(path: string): AdmissionState {
   return states.get(path) ?? "unknown";
 }
 
-/** Why the repository at `path` cannot be shown; `null` when it can, or when nothing says otherwise. */
+/** Why the repository at `path` cannot be shown; `null` when it can, or before any check ended. */
 function blockOf(path: string): BlockedState | null {
   const state = stateOf(path);
   return state === "admitted" || state === "unknown" ? null : state;
 }
 
-/** Asked about, and not blocked: background reads may go there. */
+/** The backend let it in: background reads may go there. */
 function isUsable(path: string): boolean {
-  return states.has(path) && !blockOf(path);
+  return stateOf(path) === "admitted";
 }
 
-function check(paths: string[]): Promise<Report[]> {
-  const run: Promise<Report[]> = repoAdmissionCheck(paths)
-    .catch((): Report[] => paths.map((path) => ({ path, state: stateOf(path) })))
-    .then((reports) => {
-      for (const { path, state } of reports) {
-        if (latest.get(path) !== run) continue;
-        if (state === "admitted") barren.delete(path);
-        states.set(path, state === "not-opened" && barren.has(path) ? "not-a-repository" : state);
-      }
-      return reports;
-    });
-  for (const p of paths) latest.set(p, run);
-  return run;
-}
-
-async function refresh(paths: string[]): Promise<void> {
-  if (paths.length) await check(paths);
+/** Whether `path` is being checked now. */
+function isLooking(path: string): boolean {
+  return looks.has(path);
 }
 
 /**
- * Looks again at blocked folders, by itself: one repaired since it was picked
- * in vain may be opened again. Not while a picker is open.
+ * Checks one folder: a disk that does not answer holds up its own check, not
+ * those of the others. Ends with the answer of the latest check of `path`.
+ */
+function check(path: string): Promise<Report> {
+  const id = ++checks;
+  let look = looks.get(path);
+  if (!look) {
+    let settle!: Look["settle"];
+    const answer = new Promise<Report>((r) => (settle = r));
+    looks.set(path, (look = { id, answer, settle }));
+  }
+  const mine = look;
+  mine.id = id;
+  const ask = async () => {
+    const [report] = await repoAdmissionCheck([path]);
+    if (!report) throw new Error("no answer");
+    return report;
+  };
+  void ask()
+    // Once more, unless a newer check answers in its place.
+    .catch(() => (mine.id === id ? ask() : null))
+    .catch(() => null)
+    .then((answer) => {
+      if (mine.id !== id) return;
+      looks.delete(path);
+      // Without an answer, a folder is never used.
+      const report: Report = answer ?? { state: "no-answer" };
+      if (report.state === "admitted") barren.delete(path);
+      states.set(path, report.state === "not-opened" && barren.has(path) ? "not-a-repository" : report.state);
+      mine.settle(report);
+    });
+  return mine.answer;
+}
+
+async function refresh(paths: string[]): Promise<void> {
+  await Promise.all(paths.map(check));
+}
+
+/**
+ * Looks again at blocked folders: one repaired since it was picked in vain may
+ * be opened again. Not while a picker is open, nor at a folder being looked at.
  */
 async function recheck(paths: string[]): Promise<void> {
   if (picking) return;
   for (const p of paths) if (Date.now() - (barren.get(p) ?? 0) > PICK_ECHO_MS) barren.delete(p);
-  await refresh(paths);
+  await refresh(paths.filter((p) => !isLooking(p)));
 }
 
-/** Every folder asked about so far, and `more`. */
-function refreshKnown(more: string[] = []): Promise<void> {
-  return refresh([...new Set([...latest.keys(), ...more])]);
+const known = () => [...new Set([...states.keys(), ...looks.keys()])];
+
+/** Every folder asked about so far; waits for `awaited` only. */
+async function refreshKnown(awaited: string[]): Promise<void> {
+  void refresh(known().filter((p) => !awaited.includes(p)));
+  await refresh([...new Set(awaited)]);
 }
 
 // A refusal names the canonical path, which a tab may spell otherwise: all are
 // read again, once for a burst.
-onRepoRefused(() => {
-  rechecking ??= Promise.resolve()
-    .then(() => refreshKnown())
-    .finally(() => (rechecking = undefined));
-});
+onRepoRefused(() => void refresh(known().filter((p) => !isLooking(p))));
 
 /**
  * Before a repository is loaded: waits for the answer to the start's question
  * (nothing to wait for when it was not asked), then says why it is blocked,
- * as the latest check of `path` says: one replaced meanwhile decides nothing.
+ * as the latest check of `path` says. Joins a check under way.
  */
 async function enter(path: string): Promise<BlockedState | null> {
   await migration;
-  if (!entering) {
-    const paths = new Set<string>();
-    const done = Promise.resolve().then(() => {
-      entering = undefined;
-      return check([...paths]);
-    });
-    entering = { paths, done };
-  }
-  entering.paths.add(path);
-  await entering.done;
-  for (let run: Promise<unknown> | undefined = undefined; run !== latest.get(path); ) await (run = latest.get(path));
+  await (looks.get(path)?.answer ?? check(path));
   return blockOf(path);
 }
 
 /** A clone or a fork just ended at `path`. Reports an access that could not be saved. */
 async function confirmClone(path: string): Promise<void> {
-  const [report] = await check([path]);
-  reportSessionOnly(report?.sessionOnly ?? null);
+  reportSessionOnly((await check(path)).sessionOnly ?? null);
 }
 
 async function ask(paths: string[]): Promise<void> {
@@ -171,7 +187,7 @@ async function pickRepo(startDir?: string): Promise<string | null> {
     reportSessionOnly(picked.sessionOnly);
     if (picked.registered) barren.delete(picked.path);
     else barren.set(picked.path, Date.now());
-    await refreshKnown([picked.path]);
+    await refreshKnown(startDir ? [picked.path, startDir] : [picked.path]);
     return picked.path;
   } finally {
     picking = false;
@@ -183,10 +199,10 @@ async function forget(path: string): Promise<boolean> {
   try {
     return await repoRegistryForget(path);
   } finally {
-    await refreshKnown();
+    await refreshKnown([path]);
   }
 }
 
 export function useRepoAdmission() {
-  return { stateOf, blockOf, isUsable, enter, refresh, recheck, confirmClone, migrateOnce, pickRepo, forget };
+  return { stateOf, blockOf, isUsable, isLooking, enter, refresh, recheck, confirmClone, migrateOnce, pickRepo, forget };
 }

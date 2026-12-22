@@ -1,31 +1,29 @@
 <script setup lang="ts">
 /**
  * In the sidebar, under a repository whose folder GitWand may not use: why,
- * the folder, and Open when opening it is what is missing. Presentational.
+ * the folder, and what can be done about it.
  */
-import { useI18n } from "../composables/useI18n";
+import RepoBlockAction from "../components/RepoBlockAction.vue";
 import type { BlockedState } from "../composables/useRepoAdmission";
 import { blockedLine } from "../utils/repoBlock";
 import { tw } from "../utils/workspaceStrings";
 
 defineProps<{ path: string; name: string; state: BlockedState }>();
-const emit = defineEmits<{ open: [] }>();
-const { t } = useI18n();
+const emit = defineEmits<{ open: []; retry: [] }>();
 </script>
 
 <template>
   <div class="ws-blocked">
     <p class="ws-blocked__line">{{ blockedLine(state) }}</p>
     <p class="ws-blocked__path">{{ path }}</p>
-    <button
-      v-if="state === 'not-opened'"
-      type="button"
+    <RepoBlockAction
       class="btn ws-btn--secondary ws-btn--sm"
-      :aria-label="tw('access.openNamed', name)"
-      @click="emit('open')"
-    >
-      {{ t("repoAccess.open") }}
-    </button>
+      :path="path"
+      :state="state"
+      :aria-label="tw(state === 'no-answer' ? 'access.tryAgainNamed' : 'access.openNamed', name)"
+      @open="emit('open')"
+      @retry="emit('retry')"
+    />
   </div>
 </template>
 

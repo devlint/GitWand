@@ -6,7 +6,8 @@ import { useRepoAdmission } from "./useRepoAdmission";
  * active tab is loaded once the backend says it may be used, closed when it no
  * longer may, and loaded again when it is opened. A repository already loaded
  * is not taken from under the user: it stays, with a notice, while its folder
- * is missing, and is closed for another reason only once `mayClose` agrees.
+ * is missing or does not answer, and is closed for another reason only once
+ * `mayClose` agrees.
  * In the main chunk: keep it small.
  */
 export function useRepoGate(deps: {
@@ -22,7 +23,7 @@ export function useRepoGate(deps: {
   shown(path: string): Promise<void>;
   /** The repository on screen may be used again: read what it missed. */
   resume(path: string): Promise<void>;
-  /** Asked before the repository on screen is closed by a refusal: `false` keeps it there. */
+  /** Asked before the repository on screen is closed by a refusal: `false` keeps it there, until it is opened again. */
   mayClose(path: string): boolean | Promise<boolean>;
 }) {
   const { active, loaded } = deps;
@@ -33,13 +34,16 @@ export function useRepoGate(deps: {
   let job: { path: string; done: Promise<void> } | null = null;
   /** The repository whose load ended: there may be work in it. */
   let whole: string | null = null;
-  let asking = false;
+  /** The folders `mayClose` is being asked about. */
+  const asking = new Set<string>();
+  /** The one it said "no" for: not asked again until its folder may be used. */
+  let kept: string | null = null;
 
   const isWhole = (path: string) => whole === path && loaded.value === path;
 
   function close() {
     cancel();
-    whole = null;
+    whole = kept = null;
     if (loaded.value !== null) deps.close();
   }
 
@@ -52,12 +56,14 @@ export function useRepoGate(deps: {
   }
 
   async function hold(path: string) {
-    // A disk that went away comes back: nothing is dropped meanwhile.
-    if (asking || blockOf(path) === "missing") return;
-    asking = true;
-    const yes = await Promise.resolve(deps.mayClose(path)).finally(() => (asking = false));
-    const block = blockOf(path);
-    if (yes && block && block !== "missing" && active.value === path && isWhole(path)) close();
+    // A disk that went away, or is slow, comes back: nothing is dropped meanwhile.
+    const mayComeBack = () => ["missing", "no-answer"].includes(blockOf(path)!);
+    if (asking.has(path) || kept === path || mayComeBack()) return;
+    asking.add(path);
+    const yes = await Promise.resolve(deps.mayClose(path)).finally(() => asking.delete(path));
+    if (!blockOf(path) || active.value !== path || !isWhole(path)) return;
+    if (!yes) kept = path;
+    else if (!mayComeBack()) close();
   }
 
   async function run(path: string, current: () => boolean) {
@@ -66,7 +72,7 @@ export function useRepoGate(deps: {
     if (path !== loaded.value) {
       await deps.prepare(path);
       if (!current() || stopped(path)) return;
-      whole = null;
+      whole = kept = null;
     }
     const loading = deps.load(path);
     opening.value = false;
@@ -104,6 +110,7 @@ export function useRepoGate(deps: {
         if (switched || !block) void openRepo(path);
       } else if (block) stopped(path);
       else {
+        kept = null;
         cancel();
         if (!switched && isWhole(path)) void deps.resume(path);
       }

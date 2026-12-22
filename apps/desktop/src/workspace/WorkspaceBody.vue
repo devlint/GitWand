@@ -29,6 +29,7 @@ import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
 import { useBrowserFolderPicker } from "../composables/useBrowserFolderPicker";
 import { useRepoAdmission } from "../composables/useRepoAdmission";
 import { blockedLine } from "../utils/repoBlock";
+import RepoBlockAction from "../components/RepoBlockAction.vue";
 import { useBlockedRecheck } from "../composables/useBlockedRecheck";
 import { repoNotOpenedPath } from "../utils/repoRefusal";
 import { onSessionOnly } from "../utils/sessionOnly";
@@ -229,7 +230,7 @@ const tasks = useTasks();
 const { width: sidebarWidth, startDrag, onKeydown: onResizerKeydown } = useSidebarWidth();
 
 // ─── Confirmation (also what Settings → Hooks asks through) ──────────
-const { pending: pendingConfirm, confirm, settle: settleConfirm } = useConfirmDialog();
+const { pending: pendingConfirm, confirm, confirmLater, settle: settleConfirm } = useConfirmDialog();
 provide("askConfirm", confirm);
 provide("askConfirmBusy", () => pendingConfirm.value !== null);
 // Every dialog opened below the workspace takes its frame (BaseModal, FolderPicker).
@@ -1514,14 +1515,21 @@ async function openBlocked(repoPath: string) {
   try {
     const path = await access.pickRepo(repoPath);
     if (path && path !== repoPath && access.blockOf(repoPath)) openRepoAt(path);
-    if (!path) return;
-    // The button that had the focus is gone: its repository's row takes it.
-    await tasks.refresh(repoPath);
-    await nextTick();
-    if (focusIsNowhere()) groupToggle(repoPath)?.focus();
+    if (path) await listUnblocked(repoPath);
   } catch (err) {
     reportError(errorText(err));
   }
+}
+/** "Try again" on a repository whose folder did not answer. */
+async function retryBlocked(repoPath: string) {
+  await access.recheck([repoPath]);
+  if (!access.blockOf(repoPath)) await listUnblocked(repoPath);
+}
+/** The button that had the focus is gone: its repository's row takes it. */
+async function listUnblocked(repoPath: string) {
+  await tasks.refresh(repoPath);
+  await nextTick();
+  if (focusIsNowhere()) groupToggle(repoPath)?.focus();
 }
 function groupToggle(repoPath: string) {
   const groupEls = [...document.querySelectorAll<HTMLElement>(".ws-group")];
@@ -1644,7 +1652,7 @@ const hookTrust = useWorktreeHookTrust();
 
 // A new task's setup runs in a read-only tab of its own surface. Only one
 // shell is mounted at a time: this replaces the classic interface's runner.
-registerCreationConfirm(confirm);
+registerCreationConfirm(confirmLater);
 registerSetupRunner(async (scope, cwd, path, name, hash) => {
   try {
     return await runHookTab("setup", scope, cwd, path, name, hash);
@@ -1882,7 +1890,11 @@ async function selectTaskAt(path: string, mode?: TaskMode, tabHint?: "setup", ta
   let task = findTask(path);
   // A worktree the listing has not seen yet (just created): list again first.
   if (!task) {
-    await tasks.refreshAll();
+    // The first listing that has it is enough: a folder may never answer.
+    let stop = () => {};
+    const found = new Promise<void>((r) => (stop = watch(() => findTask(path), (t) => t && r())));
+    await Promise.race([tasks.refreshAll(), found]);
+    stop();
     task = findTask(path);
   }
   if (!task) return;
@@ -2492,6 +2504,7 @@ async function backToClassic() {
       @close-repo="(path) => void thenFocusHome(closeRepo(path))"
       @open-repo="openRepo"
       @open-blocked="openBlocked"
+      @retry-blocked="retryBlocked"
       @settings="showSettings = true"
       @classic="backToClassic"
       @rename="(task, name) => tasks.rename(task, name)"
@@ -2560,7 +2573,7 @@ async function backToClassic() {
         <!-- Off the home with nothing to select: a repository that is not available is why. -->
         <WorkspaceEmpty v-if="centreBlocked" class="ws-centre__empty" icon="folder" :line="blockedLine(centreBlocked.blocked)">
           <template #detail><p class="ws-centre__blockedpath">{{ centreBlocked.repoPath }}</p></template>
-          <button v-if="centreBlocked.blocked === 'not-opened'" type="button" class="btn ws-btn--primary" @click="openBlocked(centreBlocked.repoPath)">{{ t("repoAccess.open") }}</button>
+          <RepoBlockAction class="btn ws-btn--primary" :path="centreBlocked.repoPath" :state="centreBlocked.blocked" @open="openBlocked(centreBlocked.repoPath)" @retry="retryBlocked(centreBlocked.repoPath)" />
         </WorkspaceEmpty>
         <div v-else-if="!selected && !tasks.home.value" class="ws-centre__empty ws-centre__loading" role="status">
           {{ tw("loadingTasks") }}
@@ -2655,7 +2668,7 @@ async function backToClassic() {
           <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
             <WorkspaceEmpty v-if="selectedBlocked" class="ws-launch__launcher" icon="folder" :line="blockedLine(selectedBlocked.blocked)">
               <template #detail><p class="ws-centre__blockedpath">{{ selectedBlocked.repoPath }}</p></template>
-              <button v-if="selectedBlocked.blocked === 'not-opened'" type="button" class="btn ws-btn--primary" @click="openBlocked(selectedBlocked.repoPath)">{{ t("repoAccess.open") }}</button>
+              <RepoBlockAction class="btn ws-btn--primary" :path="selectedBlocked.repoPath" :state="selectedBlocked.blocked" @open="openBlocked(selectedBlocked.repoPath)" @retry="retryBlocked(selectedBlocked.repoPath)" />
             </WorkspaceEmpty>
             <TaskLauncher v-else class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" />
             <SessionStatusBar

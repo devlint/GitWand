@@ -10,5 +10,7 @@ export function blockedLine(state: BlockedState): string {
       return t("repoAccess.missing");
     case "not-a-repository":
       return t("repoAccess.notARepository");
+    case "no-answer":
+      return t("repoAccess.noAnswer");
   }
 }

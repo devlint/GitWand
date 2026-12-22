@@ -1,26 +1,23 @@
 <script setup lang="ts">
 /**
  * The classic interface's tab whose folder GitWand may not use: why, the
- * folder, and Open when opening it is what is missing. As a `notice`, a bar
+ * folder, and what can be done about it. As a `notice`, a bar
  * over the repository kept on screen. App.vue announces the sentence.
  */
 import { useBlockedRecheck } from "../composables/useBlockedRecheck";
-import { useI18n } from "../composables/useI18n";
 import type { BlockedState } from "../composables/useRepoAdmission";
 import { blockedLine } from "../utils/repoBlock";
+import RepoBlockAction from "./RepoBlockAction.vue";
 
 const props = defineProps<{ path: string; state: BlockedState; notice?: boolean }>();
-const emit = defineEmits<{ open: [] }>();
-const { t } = useI18n();
+const emit = defineEmits<{ open: []; retry: [] }>();
 useBlockedRecheck(() => [props]);
 </script>
 
 <template>
   <div v-if="notice" class="repo-blocked--notice">
     <p class="repo-blocked__text">{{ blockedLine(state) }}</p>
-    <button v-if="state === 'not-opened'" type="button" class="btn btn--secondary" @click="emit('open')">
-      {{ t("repoAccess.open") }}
-    </button>
+    <RepoBlockAction class="btn btn--secondary" :path="path" :state="state" @open="emit('open')" @retry="emit('retry')" />
   </div>
   <div v-else class="repo-blocked">
     <svg class="repo-blocked__icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -28,9 +25,7 @@ useBlockedRecheck(() => [props]);
     </svg>
     <p class="repo-blocked__line">{{ blockedLine(state) }}</p>
     <p class="repo-blocked__path">{{ path }}</p>
-    <button v-if="state === 'not-opened'" type="button" class="btn btn--primary repo-blocked__open" @click="emit('open')">
-      {{ t("repoAccess.open") }}
-    </button>
+    <RepoBlockAction class="btn btn--primary repo-blocked__open" :path="path" :state="state" @open="emit('open')" @retry="emit('retry')" />
   </div>
 </template>
 

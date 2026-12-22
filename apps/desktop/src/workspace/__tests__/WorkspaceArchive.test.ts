@@ -21,6 +21,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     listDir: vi.fn(async () => {
       throw new Error("no listing in tests");
     }),
+    repoAdmissionCheck: vi.fn(async (paths: string[]) => paths.map((path) => ({ path, state: "admitted" }))),
     gitWorktreeList: vi.fn(),
     terminalOpen: vi.fn(),
     terminalWrite: vi.fn(async () => {}),
@@ -220,6 +221,8 @@ async function mountShell() {
   app = createGitWandApp(WorkspaceShell);
   app.mount(container);
   await vi.waitFor(() => expect(container.querySelector(".ws-body")).not.toBeNull(), { timeout: 5000 });
+  // The home is a lazy chunk and takes the focus as it lands: a rename open by then would close.
+  await vi.waitFor(() => expect(document.activeElement?.className).toContain("ws-home__title"), { timeout: 5000 });
   await settle();
 }
 

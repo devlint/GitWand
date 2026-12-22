@@ -1004,12 +1004,16 @@ describe("WorkspaceShell — review follow-ups", () => {
 
   describe("a repository whose folder may not be used", () => {
     /** The folders the backend refuses; everything else is open. */
-    const refused = new Map<string, "not-opened" | "missing" | "not-a-repository">();
+    const refused = new Map<string, "not-opened" | "missing" | "not-a-repository" | "away">();
     const notice = (repo: string) => group(repo).querySelector<HTMLElement>(".ws-blocked");
     beforeEach(() => {
       refused.clear();
       vi.mocked(repoAdmissionCheck).mockImplementation(async (paths) =>
-        paths.map((path) => ({ path, state: refused.get(path) ?? "admitted" })),
+        paths.map((path) => {
+          const state = refused.get(path) ?? "admitted";
+          if (state === "away") throw new Error("IPC timeout");
+          return { path, state: state as "admitted" };
+        }),
       );
     });
     afterEach(async () => {
@@ -1091,8 +1095,44 @@ describe("WorkspaceShell — review follow-ups", () => {
         vi.useRealTimers();
       }
       await vi.waitFor(() => expect(h.prRefresh).toHaveBeenCalled());
-      expect(vi.mocked(repoAdmissionCheck).mock.calls[0]).toEqual([["/q1", "/q2"]]);
+      expect(vi.mocked(repoAdmissionCheck).mock.calls.slice(0, 2)).toEqual([[["/q1"]], [["/q2"]]]);
+      // One read for all of them, however many checks there were.
+      expect(h.prRefresh).toHaveBeenCalledTimes(1);
       expect(rows(group("/q2"))).not.toHaveLength(0);
+    });
+
+    it("a folder that never answers leaves the other repositories alone", async () => {
+      LISTINGS["/dead"] = [entry("/dead", "main", true)];
+      openRepos(["/dead", "/r2"]);
+      const { getMockImplementation } = vi.mocked(repoAdmissionCheck);
+      const answers = getMockImplementation.call(vi.mocked(repoAdmissionCheck))!;
+      vi.mocked(repoAdmissionCheck).mockImplementation((paths) =>
+        paths.includes("/dead") ? new Promise(() => {}) : answers(paths),
+      );
+      await mountShell();
+      await vi.waitFor(() => expect(rows(group("/r2"))).not.toHaveLength(0));
+      expect(listCalls("/dead")).toBe(0);
+    });
+
+    it("one that did not answer is not read, says so, and Try again lists it", async () => {
+      refused.set("/r2", "away");
+      openRepos(["/r2"]);
+      await mountShell();
+      await vi.waitFor(() => expect(notice("/r2")?.textContent).toContain(t("repoAccess.noAnswer")));
+      expect(listCalls("/r2")).toBe(0);
+      expect(centre().textContent).toContain(t("repoAccess.noAnswer"));
+      // Coming back to the window does not ask it again.
+      vi.mocked(repoAdmissionCheck).mockClear();
+      window.dispatchEvent(new Event("focus"));
+      await settle();
+      expect(vi.mocked(repoAdmissionCheck).mock.calls.flat(2)).not.toContain("/r2");
+      const retry = [...centre().querySelectorAll<HTMLElement>("button")].find((b) => b.textContent!.trim() === t("repoAccess.tryAgain"))!;
+      refused.delete("/r2");
+      retry.focus();
+      retry.click();
+      await vi.waitFor(() => expect(rows(group("/r2"))).not.toHaveLength(0));
+      expect(notice("/r2")).toBeNull();
+      await vi.waitFor(() => expect(document.activeElement).toBe(group("/r2").querySelector(".ws-group__toggle")));
     });
 
     it("says it in a live region that was there before", async () => {

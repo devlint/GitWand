@@ -36,6 +36,13 @@ beforeEach(async () => {
   vi.spyOn(console, "info").mockImplementation(() => {});
 });
 
+/** What the backend says of each folder; one left out does not answer in time. */
+const says = (states: Record<string, string>) =>
+  backend.repoAdmissionCheck.mockImplementation(async (paths) => {
+    const known = paths.filter((p) => states[p]);
+    if (known.length < paths.length) throw new Error("away");
+    return known.map((path) => ({ path, state: states[path] })) as never;
+  });
 const sentPaths = () => (backend.repoAdmitListed.mock.calls[0][0] as { paths: string[] }).paths;
 
 describe("migrateOnce", () => {
@@ -193,40 +200,39 @@ describe("refresh and stateOf", () => {
   it("is unknown before a check, then what the backend says, for every caller", async () => {
     const a = useRepoAdmission();
     expect(a.stateOf("/a")).toBe("unknown");
-    backend.repoAdmissionCheck.mockResolvedValue([
-      { path: "/a", state: "admitted" },
-      { path: "/b", state: "not-opened" },
-      { path: "/c", state: "missing" },
-    ]);
+    says({ "/a": "admitted", "/b": "not-opened", "/c": "missing" });
     await a.refresh(["/a", "/b", "/c"]);
     expect(["/a", "/b", "/c", "/d"].map(useRepoAdmission().stateOf)).toEqual([
       "admitted", "not-opened", "missing", "unknown",
     ]);
   });
 
-  it("a failed check invents no refusal, and lifts none", async () => {
+  it("a check that fails is made once more; failing twice, or answering nothing, the folder may not be used", async () => {
     const a = useRepoAdmission();
-    backend.repoAdmissionCheck.mockRejectedValueOnce(new Error("away"));
+    backend.repoAdmissionCheck.mockRejectedValueOnce(new Error("away")).mockResolvedValueOnce([{ path: "/a", state: "admitted" }]);
     await a.refresh(["/a"]);
-    expect(a.stateOf("/a")).toBe("unknown");
-    backend.repoAdmissionCheck.mockResolvedValueOnce([{ path: "/a", state: "not-opened" }]);
+    expect(a.isUsable("/a")).toBe(true);
+    backend.repoAdmissionCheck.mockClear().mockRejectedValue(new Error("away"));
     await a.refresh(["/a"]);
-    backend.repoAdmissionCheck.mockRejectedValueOnce(new Error("away"));
-    await a.refresh(["/a"]);
-    expect(a.stateOf("/a")).toBe("not-opened");
+    expect(backend.repoAdmissionCheck.mock.calls).toEqual([[["/a"]], [["/a"]]]);
+    expect([a.blockOf("/a"), a.isUsable("/a")]).toEqual(["no-answer", false]);
+    backend.repoAdmissionCheck.mockResolvedValue([]);
+    await a.refresh(["/b"]);
+    expect(a.blockOf("/b")).toBe("no-answer");
   });
 
   it("a late answer does not replace a newer one", async () => {
     const a = useRepoAdmission();
     let late!: (v: { path: string; state: "not-opened" }[]) => void;
     backend.repoAdmissionCheck.mockImplementationOnce(() => new Promise((r) => (late = r)));
-    const first = a.refresh(["/a", "/b"]);
+    const first = a.refresh(["/a"]);
     backend.repoAdmissionCheck.mockResolvedValueOnce([{ path: "/a", state: "admitted" }]);
     await a.refresh(["/a"]);
-    late([{ path: "/a", state: "not-opened" }, { path: "/b", state: "not-opened" }]);
+    // Whoever waited for the first check goes on with the newer answer.
     await first;
+    late([{ path: "/a", state: "not-opened" }]);
+    await new Promise((r) => setTimeout(r));
     expect(a.stateOf("/a")).toBe("admitted");
-    expect(a.stateOf("/b")).toBe("not-opened");
   });
 
   it("asks nothing for no path", async () => {
@@ -251,15 +257,25 @@ describe("pickRepo", () => {
 
   it("another folder picked: every known folder is read again, the first stays not opened", async () => {
     const a = useRepoAdmission();
-    backend.repoAdmissionCheck.mockResolvedValue([
-      { path: "/a", state: "not-opened" },
-      { path: "/b", state: "admitted" },
-    ]);
+    says({ "/a": "not-opened", "/b": "admitted" });
     await a.refresh(["/a"]);
+    backend.repoAdmissionCheck.mockClear();
     picks("/b");
     expect(await a.pickRepo("/a")).toBe("/b");
-    expect(backend.repoAdmissionCheck).toHaveBeenLastCalledWith(["/a", "/b"]);
+    expect(backend.repoAdmissionCheck.mock.calls.flat(2).sort()).toEqual(["/a", "/b"]);
     expect(a.stateOf("/a")).toBe("not-opened");
+  });
+
+  it("does not wait for a known folder that does not answer", async () => {
+    const a = useRepoAdmission();
+    backend.repoAdmissionCheck.mockImplementation(([path]) =>
+      path === "/dead" ? new Promise(() => {}) : Promise.resolve([{ path, state: "admitted" }]),
+    );
+    void a.refresh(["/dead"]);
+    picks("/b");
+    expect(await a.pickRepo()).toBe("/b");
+    expect(a.isUsable("/b")).toBe(true);
+    await a.forget("/b");
   });
 
   it("cancelled: null, and nothing is asked", async () => {
@@ -297,13 +313,13 @@ describe("entering a folder", () => {
     expect(a.isUsable("/a")).toBe(false);
   });
 
-  it("does not wait when nobody asked (a component mounted alone); admitted and unknown block nothing", async () => {
+  it("does not wait when nobody asked (a component mounted alone); only an answer lets a folder in", async () => {
     const a = useRepoAdmission();
     backend.repoAdmissionCheck.mockResolvedValueOnce([{ path: "/a", state: "admitted" }]);
     expect(await a.enter("/a")).toBeNull();
-    backend.repoAdmissionCheck.mockRejectedValueOnce(new Error("away"));
-    expect(await a.enter("/b")).toBeNull();
-    expect([a.isUsable("/a"), a.isUsable("/b"), a.isUsable("/never-asked")]).toEqual([true, true, false]);
+    backend.repoAdmissionCheck.mockRejectedValue(new Error("away"));
+    expect(await a.enter("/b")).toBe("no-answer");
+    expect([a.isUsable("/a"), a.isUsable("/b"), a.isUsable("/never-asked")]).toEqual([true, false, false]);
   });
 });
 
@@ -330,13 +346,12 @@ describe("a reload while the start's question is on screen", () => {
 });
 
 describe("what makes the states be read again", () => {
-  it("a look that fails changes nothing", async () => {
+  it("by itself, only once the check under way has ended", async () => {
     const a = useRepoAdmission();
-    backend.repoAdmissionCheck.mockResolvedValueOnce([{ path: "/a", state: "missing" }]);
-    await a.refresh(["/a"]);
-    backend.repoAdmissionCheck.mockRejectedValueOnce(new Error("away"));
-    await a.recheck(["/a"]);
-    expect(a.stateOf("/a")).toBe("missing");
+    backend.repoAdmissionCheck.mockImplementation(() => new Promise(() => {}));
+    void a.refresh(["/a"]);
+    for (let i = 0; i < 5; i++) await a.recheck(["/a"]);
+    expect(backend.repoAdmissionCheck).toHaveBeenCalledTimes(1);
   });
 
   it("forgetting a folder, a removal that could not be saved included", async () => {
@@ -356,12 +371,13 @@ describe("what makes the states be read again", () => {
   it("a command's refusal: every known folder, once for a burst", async () => {
     const { wordRefusal } = await import("../../utils/repoRefusal");
     const a = useRepoAdmission();
-    backend.repoAdmissionCheck.mockResolvedValue([{ path: "/tmp/a", state: "admitted" }]);
+    says({ "/tmp/a": "admitted", "/b": "admitted" });
     await a.refresh(["/tmp/a", "/b"]);
-    backend.repoAdmissionCheck.mockClear().mockResolvedValue([{ path: "/tmp/a", state: "not-opened" }]);
+    backend.repoAdmissionCheck.mockClear();
+    says({ "/tmp/a": "not-opened", "/b": "admitted" });
     // Refused under its canonical spelling, which no tab has.
     for (let i = 0; i < 5; i++) wordRefusal("repo-not-opened: /private/tmp/a");
     await vi.waitFor(() => expect(a.stateOf("/tmp/a")).toBe("not-opened"));
-    expect(backend.repoAdmissionCheck.mock.calls).toEqual([[["/tmp/a", "/b"]]]);
+    expect(backend.repoAdmissionCheck.mock.calls).toEqual([[["/tmp/a"]], [["/b"]]]);
   });
 });

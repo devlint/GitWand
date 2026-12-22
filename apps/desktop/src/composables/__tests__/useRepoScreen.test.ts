@@ -1,0 +1,224 @@
+// @vitest-environment jsdom
+/** What App.vue hangs on the gate: unsaved work, the look after an error, the focus. */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { effectScope, nextTick, reactive, ref, type EffectScope } from "vue";
+
+vi.mock("../../utils/backend", () => ({
+  repoAdmitListed: vi.fn(),
+  repoAdmissionCheck: vi.fn(),
+  repoOpenDialog: vi.fn(),
+  repoRegistryForget: vi.fn(),
+}));
+
+let scope: EffectScope;
+let backend: typeof import("../../utils/backend");
+let useRepoScreen: typeof import("../useRepoScreen").useRepoScreen;
+let t: typeof import("../useI18n").t;
+let disk: Record<string, string>;
+
+beforeEach(async () => {
+  vi.resetModules();
+  disk = {};
+  backend = await import("../../utils/backend");
+  vi.mocked(backend.repoAdmissionCheck).mockReset().mockImplementation(async ([path]) => {
+    if (disk[path] === "away") throw new Error("IPC timeout");
+    return [{ path, state: disk[path] ?? "admitted" }] as never;
+  });
+  vi.mocked(backend.repoOpenDialog).mockReset().mockResolvedValue(null);
+  ({ useRepoScreen } = await import("../useRepoScreen"));
+  ({ t } = await import("../useI18n"));
+  scope = effectScope();
+});
+afterEach(() => {
+  scope.stop();
+  document.body.innerHTML = "";
+});
+
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r));
+  await nextTick();
+};
+
+async function screen(first: string | null = "/a") {
+  const main = document.body.appendChild(document.createElement("main"));
+  main.tabIndex = -1;
+  const loaded = ref<string | null>(null);
+  const work = reactive({ canUndo: false, conflicted: 0, editors: [null, null] as ({ editing: boolean } | null)[] });
+  const deps = {
+    active: ref(first),
+    loaded,
+    load: async (p: string) => void (loaded.value = p),
+    close: () => void (loaded.value = null),
+    prepare: async () => {},
+    shown: async () => {},
+    resume: vi.fn(async () => {}),
+    work: () => work,
+    ask: vi.fn(async (_o: { message: string }, _still?: () => boolean) => false),
+    error: ref<string | null>(null),
+    main: ref<HTMLElement | null>(main),
+    openPath: vi.fn(async (_p: string) => {}),
+  };
+  const s = scope.run(() => useRepoScreen(deps))!;
+  await settle();
+  const becomes = async (state: string) => {
+    disk["/a"] = state;
+    const { useRepoAdmission } = await import("../useRepoAdmission");
+    await useRepoAdmission().refresh(["/a"]);
+    await settle();
+  };
+  return { ...deps, ...s, work, becomes };
+}
+
+describe("a repository refused while it is on screen", () => {
+  it.each([
+    ["nothing", {}, 0],
+    ["conflicts not resolved by anyone yet", { conflicted: 2 }, 0],
+    ["a merge that was finished", { canUndo: true }, 0],
+    ["conflicts partly resolved", { canUndo: true, conflicted: 2 }, 1],
+    ["a hunk open in the diff", { editors: [{ editing: true }, null] }, 1],
+    ["a block open in the merge editor", { editors: [null, { editing: true }] }, 1],
+    ["editors with nothing open", { editors: [{ editing: false }, { editing: false }] }, 0],
+  ])("%s in progress: asked %#", async (_n, work, asked) => {
+    const s = await screen();
+    Object.assign(s.work, work);
+    await s.becomes("not-opened");
+    expect(s.ask).toHaveBeenCalledTimes(asked);
+    // Kept on the "no"; nothing to keep otherwise.
+    expect(s.loaded.value).toBe(asked ? "/a" : null);
+    if (asked) expect(s.ask.mock.calls[0][0].message).toBe(t("repoAccess.loseEdits", "/a"));
+  });
+
+  it("a question that waited has no object once the folder is opened again", async () => {
+    const s = await screen();
+    s.work.editors = [{ editing: true }, null];
+    let answer!: (ok: boolean) => void;
+    s.ask.mockImplementation(() => new Promise((r) => (answer = r)));
+    await s.becomes("not-opened");
+    const still = s.ask.mock.calls[0][1]!;
+    expect(still()).toBe(true);
+    await s.becomes("admitted");
+    expect(still()).toBe(false);
+    answer(false);
+  });
+});
+
+describe("an error", () => {
+  it("has the folder on screen looked at: gone, the notice replaces the error, and background reads stop", async () => {
+    const s = await screen();
+    expect(s.liveFolder.value).toBe("/a");
+    vi.mocked(backend.repoAdmissionCheck).mockClear();
+    disk["/a"] = "missing";
+    s.error.value = "fatal: cannot change to '/a'";
+    await settle();
+    expect(vi.mocked(backend.repoAdmissionCheck).mock.calls).toEqual([[["/a"]]]);
+    expect([s.notice.value, s.error.value, s.liveFolder.value]).toEqual(["missing", null, null]);
+    expect(s.blockedText.value).toBe(t("repoAccess.missing"));
+  });
+
+  it("with the folder still there: the error stays; without a repository, nothing is asked", async () => {
+    const s = await screen();
+    s.error.value = "boom";
+    await settle();
+    expect([s.notice.value, s.error.value]).toEqual([null, "boom"]);
+    const none = await screen(null);
+    vi.mocked(backend.repoAdmissionCheck).mockClear();
+    none.error.value = "boom";
+    await settle();
+    expect(backend.repoAdmissionCheck).not.toHaveBeenCalled();
+  });
+});
+
+describe("errors that follow each other", () => {
+  it("do not start again the look under way, which would never end", async () => {
+    const s = await screen();
+    vi.mocked(backend.repoAdmissionCheck).mockClear().mockImplementation(() => new Promise(() => {}));
+    for (const e of ["one", "two", "three"]) {
+      s.error.value = e;
+      await settle();
+    }
+    expect(backend.repoAdmissionCheck).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the button of a blocked tab", () => {
+  function pressed() {
+    const button = document.body.appendChild(document.createElement("button"));
+    button.focus();
+    return button;
+  }
+
+  it("Open: the folder loads in place, and the focus the button had goes to <main>", async () => {
+    disk["/a"] = "not-opened";
+    const s = await screen();
+    const button = pressed();
+    vi.mocked(backend.repoOpenDialog).mockImplementation(async () => {
+      disk["/a"] = "admitted";
+      button.remove();
+      return { path: "/a", registered: true, sessionOnly: null };
+    });
+    await s.openBlocked("/a");
+    await settle();
+    expect(s.loaded.value).toBe("/a");
+    expect(s.openPath).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(s.main.value);
+  });
+
+  it("Open, another folder picked: it gets its own tab; a focus still somewhere is left there", async () => {
+    disk["/a"] = "not-opened";
+    const s = await screen();
+    const button = pressed();
+    vi.mocked(backend.repoOpenDialog).mockResolvedValue({ path: "/b", registered: true, sessionOnly: null });
+    await s.openBlocked("/a");
+    expect(s.openPath).toHaveBeenCalledWith("/b");
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("Open that fails says why", async () => {
+    disk["/a"] = "not-opened";
+    const s = await screen();
+    vi.mocked(backend.repoOpenDialog).mockRejectedValue(new Error("no window"));
+    await s.openBlocked("/a");
+    expect(s.error.value).toBe("no window");
+  });
+
+  it("Try again: loads the folder that answers now, and moves the focus the same way", async () => {
+    disk["/a"] = "away";
+    const s = await screen();
+    expect(s.blocked.value).toBe("no-answer");
+    const button = pressed();
+    disk["/a"] = "admitted";
+    const done = s.retryBlocked("/a");
+    button.remove();
+    await done;
+    await settle();
+    expect(s.loaded.value).toBe("/a");
+    expect(document.activeElement).toBe(s.main.value);
+  });
+});
+
+/** App.vue is too large to mount here: that it hands over the real things is read in its text. */
+describe("App.vue", () => {
+  const app = readFileSync(resolve(__dirname, "../../App.vue"), "utf-8");
+  const call = app.match(/useRepoScreen\(\{[\s\S]*?\n\}\);/)?.[0] ?? "";
+
+  it("gives the unsaved work, its error line, its queueing dialog and <main>", () => {
+    expect(call).toMatch(/canUndo: canUndo\.value, conflicted: repoStats\.value\.conflicted, editors: \[diffViewerRef\.value, mergeEditorRef\.value\]/);
+    expect(call).toMatch(/ask: askConfirmLater,/);
+    expect(call).toMatch(/error: repoError,/);
+    expect(call).toMatch(/main: mainEl,/);
+    expect(app).toMatch(/<main ref="mainEl" class="main" tabindex="-1">/);
+    expect(app).toMatch(/<DiffViewer\b[^>]*\bref="diffViewerRef"/);
+    expect(app).toMatch(/<MergeEditor\b[^>]*\bref="mergeEditorRef"/);
+  });
+
+  it("both the empty tab and the notice open and try again", () => {
+    const uses = app.match(/<RepoNotOpened\b[\s\S]*?\/>/g)!;
+    expect(uses).toHaveLength(2);
+    for (const use of uses) {
+      expect(use).toMatch(/@open="openBlocked\(activeRepoPath\)"/);
+      expect(use).toMatch(/@retry="retryBlocked\(activeRepoPath\)"/);
+    }
+  });
+});

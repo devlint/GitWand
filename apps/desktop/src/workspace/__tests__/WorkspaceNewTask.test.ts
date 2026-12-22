@@ -22,6 +22,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     listDir: vi.fn(async () => {
       throw new Error("no listing in tests");
     }),
+    repoAdmissionCheck: vi.fn(async (paths: string[]) => paths.map((path) => ({ path, state: "admitted" }))),
     gitWorktreeList: vi.fn(),
     terminalOpen: vi.fn(),
     terminalWrite: vi.fn(async () => {}),

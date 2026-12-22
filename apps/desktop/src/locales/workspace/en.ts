@@ -55,6 +55,7 @@ const en = {
   closeRepoNamed: "Close {0}",
   newTaskIn: "New task in {0}",
   "access.openNamed": "Open {0}…",
+  "access.tryAgainNamed": "Try {0} again",
   "access.noNewTask": "No new task in {0}: its folder is not available",
   "sidebar.newTask": "New task",
   "sidebar.collapseRepo": "Fold {0}",

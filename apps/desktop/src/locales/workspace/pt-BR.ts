@@ -48,6 +48,7 @@ const dict: Record<WorkspaceKey, string> = {
   closeRepoNamed: "Fechar {0}",
   newTaskIn: "Nova tarefa em {0}",
   "access.openNamed": "Abrir {0}…",
+  "access.tryAgainNamed": "Tentar {0} de novo",
   "access.noNewTask": "Não dá para criar tarefas em {0}: a pasta dele não está disponível",
   "sidebar.newTask": "Nova tarefa",
   "sidebar.collapseRepo": "Recolher {0}",

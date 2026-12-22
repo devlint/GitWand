@@ -205,10 +205,13 @@ export async function repoAdmitListed(
   return devRegistryPost<ListedAnswer>("/api/repo-admit-listed", request);
 }
 
+/** Long enough for a sleeping disk to wake; a dead network one never answers. */
+const ADMISSION_CHECK_MS = 10_000;
+
 /** Whether the backend may work in each of `paths`. Asks and changes nothing. */
 export async function repoAdmissionCheck(paths: string[]): Promise<AdmissionReport[]> {
   if (isTauri()) {
-    return tauriInvoke<AdmissionReport[]>("repo_admission_check", { paths });
+    return tauriInvoke<AdmissionReport[]>("repo_admission_check", { paths }, ADMISSION_CHECK_MS);
   }
   const ask = () => devRegistryPost<AdmissionReport[]>("/api/repo-admission-check", { paths });
   const reports = await ask();

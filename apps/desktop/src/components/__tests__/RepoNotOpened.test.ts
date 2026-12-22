@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApp, h, type App } from "vue";
+import { createApp, h, nextTick, ref, type App } from "vue";
 
 const recheck = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("../../composables/useRepoAdmission", () => ({ useRepoAdmission: () => ({ recheck }) }));
+const looking = ref(false);
+vi.mock("../../composables/useRepoAdmission", () => ({ useRepoAdmission: () => ({ recheck, isLooking: () => looking.value }) }));
 import RepoNotOpened from "../RepoNotOpened.vue";
 import RepoNotOpenedRow from "../../workspace/RepoNotOpenedRow.vue";
 import { t } from "../../composables/useI18n";
@@ -14,15 +15,17 @@ afterEach(() => {
   app?.unmount();
   document.body.innerHTML = "";
   recheck.mockClear();
+  looking.value = false;
 });
 
 function mount(component: typeof RepoNotOpened | typeof RepoNotOpenedRow, props: Record<string, unknown>) {
   const onOpen = vi.fn();
-  app = createApp({ render: () => h(component as never, { ...props, onOpen }) });
+  const onRetry = vi.fn();
+  app = createApp({ render: () => h(component as never, { ...props, onOpen, onRetry }) });
   app.directive("tooltip", {});
   const host = document.body.appendChild(document.createElement("div"));
   app.mount(host);
-  return { host, onOpen };
+  return { host, onOpen, onRetry };
 }
 
 describe.each([
@@ -48,6 +51,34 @@ describe.each([
     expect(host.textContent).toContain("/code/app");
     expect(host.querySelector("button")).toBeNull();
   });
+});
+
+describe.each([
+  ["classic tab", RepoNotOpened, { path: "/code/app" }],
+  ["classic notice", RepoNotOpened, { path: "/code/app", notice: true }],
+  ["workspace row", RepoNotOpenedRow, { path: "/code/app", name: "app" }],
+] as const)("no-answer, %s", (_n, component, props) => {
+  it("the sentence and Try again, off while the folder is being looked at", async () => {
+    const { host, onOpen, onRetry } = mount(component, { ...props, state: "no-answer" });
+    expect(host.textContent).toContain(t("repoAccess.noAnswer"));
+    const button = host.querySelector("button")!;
+    expect(button.textContent!.trim()).toBe(t("repoAccess.tryAgain"));
+    button.click();
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    looking.value = true;
+    await nextTick();
+    expect(button.textContent!.trim()).toBe(t("repoAccess.trying"));
+    // Not `disabled`: it would lose the focus.
+    expect([button.disabled, button.getAttribute("aria-disabled")]).toEqual([false, "true"]);
+    button.click();
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+});
+
+it("the row's Try again names its repository", () => {
+  const { host } = mount(RepoNotOpenedRow, { path: "/code/app", name: "app", state: "no-answer" });
+  expect(host.querySelector("button")!.getAttribute("aria-label")).toBe(tw("access.tryAgainNamed", "app"));
 });
 
 it("the row's button names its repository", () => {

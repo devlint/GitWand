@@ -46,4 +46,14 @@ describe("useGitRepo", () => {
     await repo.selectFile("g", false);
     expect(repo.diff.value).toEqual({ path: "g", hunks: [] });
   });
+
+  it("the other side of the same file is not the diff on screen", async () => {
+    const repo = scope.run(() => useGitRepo())!;
+    await repo.openRepo("/a");
+    vi.mocked(getGitDiff).mockResolvedValueOnce({ path: "f", hunks: [{ lines: [] }] } as never);
+    await repo.selectFile("f", false);
+    vi.mocked(getGitDiff).mockRejectedValue(new Error("gone"));
+    await repo.selectFile("f", true);
+    expect(repo.diff.value).toEqual({ path: "f", hunks: [] });
+  });
 });

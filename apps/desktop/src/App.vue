@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import { IS_MAC } from "./utils/platform";
-import { focusIsNowhere } from "./utils/focusVisible";
-import { blockedLine } from "./utils/repoBlock";
 import { isBisect, movesBisect, pollsRepoState, showsOperationBanner } from "./utils/operationKinds";
 import { useBisectStart } from "./composables/useBisectStart";
 import { ref, computed, watch, onMounted, onUnmounted, provide, defineAsyncComponent, nextTick } from "vue";
@@ -116,7 +114,8 @@ import { useApplyFromPreview, assertOperationSucceeded, type ApplyOutcome } from
 import { useResolutionMemory, type ResolutionMemoryEntry, type ResolutionStrategy } from "./composables/useResolutionMemory";
 import { useRepoTabs } from "./composables/useRepoTabs";
 import { useRepoAdmission } from "./composables/useRepoAdmission";
-import { useRepoGate } from "./composables/useRepoGate";
+import { useRepoScreen } from "./composables/useRepoScreen";
+import { useConfirmDialog } from "./workspace/useConfirmDialog";
 import { useBrowserFolderPicker } from "./composables/useBrowserFolderPicker";
 import { useAiTasks } from "./composables/useAiTasks";
 import { useWorktreeHookTrust } from "./composables/useWorktreeHookTrust";
@@ -250,6 +249,9 @@ const {
 const resolutionSelection = useResolutionSelection();
 
 // ─── Repo mode (useGitRepo) — single shared instance ────
+// The generic confirmation dialog; `askConfirmLater`: for a question no click raised.
+const { pending: genericConfirm, confirm: askConfirm, confirmLater: askConfirmLater, settle: settleConfirm } = useConfirmDialog();
+
 const {
   folderPath: repoFolderPath,
   status: repoStatus,
@@ -688,9 +690,10 @@ async function loadProjectWorktrees(projectPath: string) {
 // It follows `activeRepoPath` (not `activeTabId`) so that switching a project's
 // active worktree in place — via the submenu — reloads the right checkout
 // without opening a new tab.
-const { blockOf, isUsable, enter, refresh: checkFolders, confirmClone, pickRepo } = useRepoAdmission();
+const { isUsable, enter, confirmClone, pickRepo } = useRepoAdmission();
 const mergeEditorRef = ref<{ editing: boolean } | null>(null);
-const { opening: repoOpening, blocked, notice: repoNotice, openRepo } = useRepoGate({
+const mainEl = ref<HTMLElement | null>(null);
+const { opening: repoOpening, blocked, notice: repoNotice, openRepo, liveFolder, blockedText, openBlocked, retryBlocked } = useRepoScreen({
   active: activeRepoPath,
   loaded: repoFolderPath,
   load: loadRepo,
@@ -707,26 +710,12 @@ const { opening: repoOpening, blocked, notice: repoNotice, openRepo } = useRepoG
   async resume() {
     await Promise.all([repoRefresh(), refreshRepoState(), loadStashes()]);
   },
-  // The File Explorer's tabs outlive the repository; these do not.
-  mayClose(path) {
-    const resolving = canUndo.value && repoStats.value.conflicted > 0;
-    if (!resolving && !diffViewerRef.value?.editing && !mergeEditorRef.value?.editing) return true;
-    return askConfirm({
-      title: t("files.unsavedTitle"),
-      message: t("repoAccess.loseEdits", path),
-      confirmLabel: t("files.discardChanges"),
-      danger: true,
-    });
-  },
+  work: () => ({ canUndo: canUndo.value, conflicted: repoStats.value.conflicted, editors: [diffViewerRef.value, mergeEditorRef.value] }),
+  ask: askConfirmLater,
+  error: repoError,
+  main: mainEl,
+  openPath: handleOpenPath,
 });
-/** The folder background reads follow: none while the one on screen may not be used. */
-const liveFolder = computed(() => (repoNotice.value ? null : repoFolderPath.value));
-const blockedText = computed(() => {
-  const state = blocked.value ?? repoNotice.value;
-  return state ? blockedLine(state) : "";
-});
-// The notice says why the last read failed.
-watch(repoNotice, (state) => { if (state) repoError.value = null; });
 
 // Count worktrees for every open project on boot so each chip's caret is
 // correct without the user having to focus that tab first.
@@ -787,8 +776,6 @@ let errorTimer: ReturnType<typeof setTimeout> | null = null;
 watch(repoError, (val) => {
   if (errorTimer) { clearTimeout(errorTimer); errorTimer = null; }
   if (val) {
-    // The folder may have gone away (a disk disconnected): nothing else says so.
-    if (repoFolderPath.value) void checkFolders([repoFolderPath.value]);
     pushErrorLog(val);
     const delay = Math.min(12000, 3000 + val.length * 40);
     errorTimer = setTimeout(() => { repoError.value = null; }, delay);
@@ -1449,20 +1436,6 @@ async function handleOpenFolder() {
   try {
     const path = await pickRepo();
     if (path) await handleOpenPath(path);
-  } catch (err: any) {
-    repoError.value = err?.message ?? String(err);
-  }
-}
-
-/** "Open…" on a tab whose folder was not opened: that folder loads here, another one in its own tab. */
-const mainEl = ref<HTMLElement | null>(null);
-async function openBlockedRepo(path: string) {
-  try {
-    const picked = await pickRepo(path);
-    if (picked && picked !== path && blockOf(path)) await handleOpenPath(picked);
-    // The button that had the focus is gone.
-    await nextTick();
-    if (focusIsNowhere()) mainEl.value?.focus();
   } catch (err: any) {
     repoError.value = err?.message ?? String(err);
   }
@@ -2207,7 +2180,7 @@ watch(repoFolderPath, (repoPath) => {
 // A new worktree's `setup` runs in a read-only tab listed under `repoPath`;
 // it ends on a ✓/✗ line. Registered once: useWorktreeCreation calls it.
 const worktreeCreation = useWorktreeCreation();
-registerCreationConfirm(askConfirm);
+registerCreationConfirm(askConfirmLater);
 
 // The hook runners show the panel; output is buffered by the router
 // (terminalOutput.ts) even if the panel never mounts.
@@ -3485,35 +3458,6 @@ const DISCARD_TEXT = {
   all: { title: "sidebar.discardEverythingTitle", confirm: "sidebar.discardEverythingConfirm" },
 } as const;
 
-// ─── Generic confirmation modal ─────────────────────────
-const genericConfirm = ref<{
-  title: string;
-  message: string;
-  confirmLabel: string;
-  cancelLabel: string;
-  resolve: (value: boolean) => void;
-  danger?: boolean;
-} | null>(null);
-
-function askConfirm(options: {
-  title: string;
-  message: string;
-  confirmLabel?: string;
-  cancelLabel?: string;
-  danger?: boolean;
-}): Promise<boolean> {
-  return new Promise((resolve) => {
-    genericConfirm.value = {
-      title: options.title,
-      message: options.message,
-      confirmLabel: options.confirmLabel || t("common.confirm"),
-      cancelLabel: options.cancelLabel || t("common.cancel"),
-      danger: options.danger,
-      resolve,
-    };
-  });
-}
-
 /**
  * Run an operation action for the banner, and deal with what it leaves behind.
  *
@@ -3578,20 +3522,6 @@ function onBranchUpdateContinueLocal() {
 // Esc/backdrop/X — dismiss once, may re-prompt on the next checkout.
 function onBranchUpdateDismiss() {
   branchUpdatePrompt.value = null;
-}
-
-function onGenericConfirmClose() {
-  if (genericConfirm.value) {
-    genericConfirm.value.resolve(false);
-    genericConfirm.value = null;
-  }
-}
-
-function onGenericConfirmDone() {
-  if (genericConfirm.value) {
-    genericConfirm.value.resolve(true);
-    genericConfirm.value = null;
-  }
 }
 
 async function onDiscardSectionConfirmed() {
@@ -4781,7 +4711,7 @@ onUnmounted(() => {
 
         <!-- A tab whose folder may not be used: why, instead of its repository -->
         <RepoNotOpened v-if="blocked && activeRepoPath" :key="activeRepoPath" :path="activeRepoPath" :state="blocked"
-          @open="openBlockedRepo(activeRepoPath)" />
+          @open="openBlocked(activeRepoPath)" @retry="retryBlocked(activeRepoPath)" />
 
         <!-- No repo loaded → EmptyState full screen -->
         <EmptyState v-else-if="!hasRepo && !repoLoading && !repoOpening" @open-folder="handleOpenFolder" @open-path="handleOpenPath"
@@ -4795,7 +4725,7 @@ onUnmounted(() => {
 
           <template v-else>
             <RepoNotOpened v-if="repoNotice && activeRepoPath" notice :path="activeRepoPath" :state="repoNotice"
-              @open="openBlockedRepo(activeRepoPath)" />
+              @open="openBlocked(activeRepoPath)" @retry="retryBlocked(activeRepoPath)" />
 
             <!-- Plain rebase-in-progress banner (pull --rebase paused on conflicts).
                  Non-blocking: sits at the top of the view so the resolution area
@@ -5545,12 +5475,12 @@ onUnmounted(() => {
 
     <!-- Generic confirmation modal -->
     <BaseModal v-if="genericConfirm" :title="genericConfirm.title" size="sm" role="alertdialog"
-      @close="onGenericConfirmClose">
+      @close="settleConfirm(false)">
       <p class="ptc-desc">{{ genericConfirm.message }}</p>
       <template #footer>
-        <button class="bm-btn bm-btn--ghost" @click="onGenericConfirmClose">{{ genericConfirm.cancelLabel }}</button>
+        <button class="bm-btn bm-btn--ghost" @click="settleConfirm(false)">{{ genericConfirm.cancelLabel }}</button>
         <button class="bm-btn" :class="genericConfirm.danger ? 'bm-btn--danger' : 'bm-btn--primary'"
-          @click="onGenericConfirmDone">
+          @click="settleConfirm(true)">
           {{ genericConfirm.confirmLabel }}
         </button>
       </template>

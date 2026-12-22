@@ -224,7 +224,11 @@ const BUDGETS = {
   // at 1,061,907 bytes (+952 B): the confirmed folder of a creation, its 3
   // strings, the names checked before git reads them, and the refused rows of
   // the views over several repositories. The question itself is lazy.
-  main_max_kb: 1037,
+  // Folders that do not answer: 1,039 KB (2026-12-22, same authorisation),
+  // measured at 1,063,780 bytes (+1,873 B): one check per folder and its retry,
+  // useRepoScreen (App.vue's wiring of the gate, moved there to be tested), the
+  // confirmation dialog shared with the workspace and its queue, 4 strings.
+  main_max_kb: 1039,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -398,7 +402,10 @@ const BUDGETS = {
   // 3.15.5 brought into v4: 5,822 KB (2026-12-22), same causes, plus the lazy
   // worktreeDirConsent, 3 strings in the 5 languages and Today's unread rows;
   // measured, same authorisation.
-  total_max_kb: 5_822,
+  // Folders that do not answer: 5,826 KB (2026-12-22), the 2 KB of main above,
+  // the lazy Open / Try again button, 5 strings in the 5 languages; measured,
+  // same authorisation.
+  total_max_kb: 5_826,
 };
 
 if (!safeStatDir(DIST)) {

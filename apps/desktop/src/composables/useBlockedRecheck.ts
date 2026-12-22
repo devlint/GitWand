@@ -7,7 +7,9 @@ const MISSING_MS = 4_000;
 /**
  * While blocked repositories are on screen, looks at them again by itself: all
  * of them when the window gets its focus back, the missing ones every few
- * seconds too. Nothing runs when none is missing, nor in a hidden window.
+ * seconds too. Nothing runs when none is missing, nor in a hidden window. One
+ * that did not answer waits for "Try again": each look at a dead network disk
+ * may hold a thread of the backend for ever.
  */
 export function useBlockedRecheck(blocked: () => readonly { path: string; state: BlockedState }[]): void {
   const { recheck } = useRepoAdmission();
@@ -30,7 +32,7 @@ export function useBlockedRecheck(blocked: () => readonly { path: string; state:
   }
 
   function onFocus() {
-    const paths = blocked().map((b) => b.path);
+    const paths = blocked().filter((b) => b.state !== "no-answer").map((b) => b.path);
     if (paths.length) void recheck(paths);
   }
 

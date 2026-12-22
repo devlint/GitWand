@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createWorktreeCreation, type WorktreeCreationDeps } from "../useWorktreeCreation";
 import type { CreatedWorktree, HookTrustStatus } from "../../utils/backend";
 import type { HookTrustDecision } from "../useWorktreeHookTrust";
+import { t } from "../useI18n";
 
 const created: CreatedWorktree = {
   path: "/wt/x",
@@ -167,13 +168,30 @@ describe("a folder the repository's settings chose", () => {
   it("fails when nobody can be asked, and passes other errors on", async () => {
     const { d, ask, flow } = refusing(() => "/a");
     d.confirm = () => null;
-    await expect(flow.create("/repo", { name: "x", kind: "task" })).rejects.toBe("worktree-dir-unconfirmed: /a");
+    await expect(flow.create("/repo", { name: "x", kind: "task" })).rejects.toThrow(t("worktree.dirRefused", "/a"));
     d.confirm = () => ask;
     d.create = async () => {
       throw new Error("already exists");
     };
     await expect(flow.create("/repo", { name: "x", kind: "task" })).rejects.toThrow("already exists");
     expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("refused again once confirmed: says so in words, and asks again only for another folder", async () => {
+    const { d, ask, flow } = refusing(() => "/a");
+    d.create = vi.fn(async () => Promise.reject("worktree-dir-unconfirmed: /a"));
+    const err = await flow.create("/repo", { name: "x", kind: "task" }).catch((e) => String(e.message));
+    expect(err).toBe(t("worktree.dirRefused", "/a"));
+    expect(err).not.toContain("unconfirmed");
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(d.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("two folders that send to each other: each is asked about once, then it ends", async () => {
+    const { d, ask, flow } = refusing(() => "/a");
+    d.create = vi.fn((_cwd, req) => Promise.reject(`worktree-dir-unconfirmed: ${req.confirmedDir === "/a" ? "/b" : "/a"}`));
+    await expect(flow.create("/repo", { name: "x", kind: "task" })).rejects.toThrow(t("worktree.dirRefused", "/a"));
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 
   it("shows the characters that could disguise it", async () => {

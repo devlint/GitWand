@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { effectScope, nextTick, ref, shallowReactive, type EffectScope } from "vue";
 
-type State = "admitted" | "not-opened" | "missing" | "not-a-repository" | "unknown";
+type State = "admitted" | "not-opened" | "missing" | "not-a-repository" | "no-answer" | "unknown";
 const h = vi.hoisted(() => ({ states: null as unknown as Map<string, string>, disk: {} as Record<string, string>, held: null as Promise<void> | null }));
 vi.mock("../useRepoAdmission", () => {
   const blockOf = (p: string) => {
@@ -70,19 +70,12 @@ describe("useRepoGate", () => {
     expect([g.opening.value, g.blocked.value]).toEqual([false, null]);
   });
 
-  it.each(["not-opened", "missing", "not-a-repository"] as const)("%s: starts no load, and says so", async (state) => {
+  it.each(["not-opened", "missing", "not-a-repository", "no-answer"] as const)("%s: starts no load, and says so", async (state) => {
     const g = gate("/a", { "/a": state });
     await settle();
     expect(g.log.join()).not.toMatch(/load|prepare|shown/);
     expect(g.blocked.value).toBe(state);
     expect(g.opening.value).toBe(false);
-  });
-
-  it("unknown loads, as before", async () => {
-    const g = gate("/a", {});
-    await settle();
-    expect(g.log).toContain("load /a");
-    expect(g.blocked.value).toBeNull();
   });
 
   it("a blocked tab closes the repository of the tab before, and leaving it loads the other again", async () => {
