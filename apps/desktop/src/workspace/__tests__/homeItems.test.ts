@@ -212,6 +212,46 @@ describe("taskPrCase", () => {
   });
 });
 
+describe("homeModel: several PRs from a task's branch", () => {
+  const prItems = (over: WorkspacePr[]) =>
+    homeModel(input({ prs: over })).forYou.flatMap((g) => g.items).map((i) => (i.kind === "pr" ? [i.pr.number, i.case] : [i.kind]));
+
+  it("one item per PR with a case, into two bases", () => {
+    const prs = [
+      pr({ number: 1, base: "main", checksRollup: "FAILURE", updatedAt: AT(200) }),
+      pr({ number: 2, base: "release", mergeStateStatus: "DIRTY", updatedAt: AT(100) }),
+    ];
+    expect(prItems(prs)).toEqual([[1, "ci"], [2, "conflicts"]]);
+  });
+
+  it("a green newest PR does not hide a failing older one", () => {
+    const prs = [
+      pr({ number: 1, base: "main", checksRollup: "SUCCESS", updatedAt: AT(900) }),
+      pr({ number: 2, base: "release", checksRollup: "FAILURE", updatedAt: AT(100), assignees: [ME] }),
+    ];
+    expect(prItems(prs)).toEqual([[2, "ci"]]);
+    expect(homeModel(input({ prs })).unowned).toEqual([]);
+    expect(homeModel(input({ prs })).quiet.map((q) => q.taskPath)).not.toContain(X);
+  });
+
+  it("a fork's PR counts only when the repository has none on the branch", () => {
+    const fork = pr({ number: 3, author: "bob", crossRepo: true, checksRollup: "FAILURE" });
+    expect(prItems([fork])).toEqual([[3, "ci"]]);
+    expect(prItems([pr({ number: 1 }), fork])).toEqual([]);
+  });
+
+  it("a worktree listed twice takes its PRs from the group that holds rows", () => {
+    const again = group(baseTasks().map((t) => ({ ...t, repoPath: X })), { repoPath: X, name: "r1-x" });
+    const m = homeModel(input({
+      groups: [group(baseTasks()), again],
+      prs: [pr({ repoPath: X, checksRollup: "FAILURE", assignees: [ME] })],
+      prRepos: [{ repoPath: MAIN, repoName: "r1", ok: false, error: "boom" }],
+    }));
+    expect(m.forYou).toMatchObject([{ taskPath: X, repoPath: MAIN, items: [{ kind: "pr", case: "ci", key: `pr:${X}:12` }] }]);
+    expect(m.unowned).toEqual([]);
+  });
+});
+
 describe("homeModel: pull requests with no task", () => {
   it("a review request on a PR only the search returned, newest first", () => {
     const m = homeModel(input({ prs: [
@@ -244,6 +284,14 @@ describe("homeModel: pull requests with no task", () => {
     const m = homeModel(input({ prs: [
       hit({ number: 1, author: "dependabot[bot]", assignees: [ME] }),
       hit({ number: 2, labels: ["dependencies"], reviewRequested: [ME] }),
+    ] }));
+    expect(m.unowned).toEqual([]);
+  });
+
+  it("a bot under gh's app/ login is a dependency bump without any label", () => {
+    const m = homeModel(input({ prs: [
+      hit({ number: 1, author: "app/dependabot", reviewRequested: [ME] }),
+      hit({ number: 2, author: "app/renovate", assignees: [ME] }),
     ] }));
     expect(m.unowned).toEqual([]);
   });

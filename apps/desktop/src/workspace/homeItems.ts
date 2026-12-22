@@ -90,16 +90,23 @@ export const HOME_SINCE_MAX = 20;
 const updated = (pr: WorkspacePr) => Date.parse(pr.updatedAt) || 0;
 
 /**
- * Pure. The open PR of a task's branch, or null. The main task joins only off
- * a known default branch (a fork PR headed `main` is not the main checkout's).
- * Of several, the repository's own branch wins over a fork's, then the newest.
+ * The open PRs of a task's branch: every one from the repository itself, newest
+ * first, else the newest from a fork. The main task joins only off a known
+ * default branch (a fork PR headed `main` is not the main checkout's).
  */
+function prsOfTask(task: Task, group: TaskGroup, prs: readonly WorkspacePr[]): WorkspacePr[] {
+  if (!task.branch) return [];
+  if (task.isMain && (group.defaultBranch === null || task.branch === group.defaultBranch)) return [];
+  const matches = prs
+    .filter((p) => p.repoPath === group.repoPath && p.branch === task.branch)
+    .sort((a, b) => updated(b) - updated(a));
+  const own = matches.filter((p) => !p.crossRepo);
+  return own.length ? own : matches.slice(0, 1);
+}
+
+/** Pure. The one PR of a task's branch its Quiet line names, or null. */
 export function prOfTask(task: Task, group: TaskGroup, prs: readonly WorkspacePr[]): WorkspacePr | null {
-  if (!task.branch) return null;
-  if (task.isMain && (group.defaultBranch === null || task.branch === group.defaultBranch)) return null;
-  const matches = prs.filter((p) => p.repoPath === group.repoPath && p.branch === task.branch);
-  matches.sort((a, b) => Number(!!a.crossRepo) - Number(!!b.crossRepo) || updated(b) - updated(a));
-  return matches[0] ?? null;
+  return prsOfTask(task, group, prs)[0] ?? null;
 }
 
 /**
@@ -121,7 +128,8 @@ export function taskPrCase(pr: WorkspacePr, me: string): TaskPrCase | null {
 
 function unownedKind(pr: WorkspacePr, me: string): UnownedItem["kind"] | null {
   if (!me) return null;
-  const c = classifyInboxPr(pr, me);
+  // gh names a bot `app/dependabot`, which the inbox's bump pattern misses.
+  const c = classifyInboxPr({ ...pr, author: pr.author.replace(/^app\//, "") }, me);
   if (c?.kind === "dep") return null;
   if (c?.case === "review") return "review";
   // Assigned to you counts even on your own PR, which the inbox files elsewhere.
@@ -166,13 +174,18 @@ export function homeModel(input: HomeInput): HomeModel {
   // The store can still hold rows of a repository just closed.
   const prs = input.prs.filter((p) => open.has(p.repoPath));
 
-  // A worktree listed under two repositories is taken once, in its first group.
-  const tasks = new Map<string, { at: At; task: Task; pr: WorkspacePr | null }>();
+  // A worktree listed under two repositories is taken once, in its first group;
+  // its PRs come from the first of them that holds any.
+  const tasks = new Map<string, { at: At; task: Task; prs: WorkspacePr[] }>();
   for (const g of groups) {
     for (const task of g.tasks) {
-      if (tasks.has(task.path)) continue;
+      const seen = tasks.get(task.path);
+      if (seen) {
+        if (!seen.prs.length) seen.prs = prsOfTask(task, g, prs);
+        continue;
+      }
       const at = { taskPath: task.path, repoPath: g.repoPath, title: taskTitle(task), repoName: g.name };
-      tasks.set(task.path, { at, task, pr: prOfTask(task, g, prs) });
+      tasks.set(task.path, { at, task, prs: prsOfTask(task, g, prs) });
     }
   }
 
@@ -184,7 +197,7 @@ export function homeModel(input: HomeInput): HomeModel {
   }
 
   const running: RunningRow[] = [];
-  for (const [path, { at, pr }] of tasks) {
+  for (const [path, { at, prs: joined }] of tasks) {
     const s = summaries[path];
     if (s?.status === "working") {
       running.push({ ...at, since: s.since ?? 0, agents: s.agents });
@@ -193,16 +206,16 @@ export function homeModel(input: HomeInput): HomeModel {
     }
     const count = stats.get(path)?.conflicts ?? 0;
     if (count > 0) items.push({ ...at, kind: "conflicts", key: `conflicts:${path}`, count, at: null });
-    const prCase = ready && pr ? taskPrCase(pr, me) : null;
-    if (pr && prCase) {
-      items.push({ ...at, kind: "pr", key: `pr:${pr.repoPath}:${pr.number}`, case: prCase, pr, at: updated(pr) });
+    for (const pr of ready ? joined : []) {
+      const prCase = taskPrCase(pr, me);
+      if (prCase) items.push({ ...at, kind: "pr", key: `pr:${pr.repoPath}:${pr.number}`, case: prCase, pr, at: updated(pr) });
     }
   }
   running.sort((a, b) => a.since - b.since);
 
   // By url: two tabs of one repository each hold a row for the same PR.
   const taken = new Set<string>();
-  for (const { pr } of tasks.values()) if (pr) taken.add(pr.url);
+  for (const { prs: joined } of tasks.values()) for (const pr of joined) taken.add(pr.url);
   const unowned: UnownedItem[] = [];
   if (ready) {
     for (const g of groups) {
@@ -225,8 +238,9 @@ export function homeModel(input: HomeInput): HomeModel {
   const forYou = groupByTask(items);
   const busy = new Set([...forYou, ...running].map((r) => r.taskPath));
   const quiet: QuietRow[] = [];
-  for (const [path, { at, task, pr }] of tasks) {
+  for (const [path, { at, task, prs: joined }] of tasks) {
     if (busy.has(path)) continue;
+    const pr = joined[0];
     quiet.push({
       ...at,
       pr: pr ? { number: pr.number, draft: pr.draft, waiting: pr.reviewDecision === "REVIEW_REQUIRED" } : null,
