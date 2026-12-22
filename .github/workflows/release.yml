@@ -7,8 +7,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 jobs:
   release:
@@ -262,100 +260,71 @@ jobs:
               fi
           done
 
-  # After all platform builds succeed, generate update.json and publish to GitHub Pages
+  # After all platform builds succeed, publish the auto-update manifest
+  # (https://gitwand.app/update/latest.json) by running `Deploy Website` on main:
+  # it takes latest.json from the latest release and rebuilds the site.
+  #
+  # This job used to build and deploy the site itself, from the tag. Pages
+  # reported success and kept serving the previous manifest at nearly every
+  # release (issue #188 pt4, then v3.13.2 to v3.15.3), and the fix was always
+  # to run `Deploy Website` by hand. Building from main also keeps what was
+  # pushed after the tag (v3.13.1 took a blog article offline that way).
   publish-update-manifest:
     name: Publish update manifest
     needs: release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write # to start Deploy Website
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          # The site built below takes each sitemap <lastmod> from git
-          # (lastUpdated in website/.vitepress/config.ts): a shallow clone
-          # would date every page with the tag commit.
-          fetch-depth: 0
-
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Download update manifest from release (contains real signatures)
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check the release's update manifest
         run: |
           set -euo pipefail
-          mkdir -p website/public/update
-          # Retry up to 3 times — the release matrix may have signaled success
-          # before tauri-action finalized the merged latest.json on the release.
+          # Retry: the release matrix may have signaled success before
+          # tauri-action finalized the merged latest.json on the release.
           for attempt in 1 2 3; do
-            if gh release download ${{ github.ref_name }} \
-                --pattern "latest.json" \
-                --output update.json \
-                --repo ${{ github.repository }} 2>&1; then
-              break
-            fi
-            echo "::warning::latest.json not yet available on release ${{ github.ref_name }} (attempt $attempt/3) — sleeping 15s"
+            gh release download "$GITHUB_REF_NAME" --pattern latest.json --output update.json --clobber && break
+            echo "::warning::latest.json not yet available on release $GITHUB_REF_NAME (attempt $attempt/3), sleeping 15s"
             sleep 15
           done
-          [ -s update.json ] || { echo "::error::latest.json missing or empty on release ${{ github.ref_name }} after retries"; exit 1; }
-          # Sanity check: darwin-aarch64 is the primary macOS target — its
-          # absence means the macOS matrix entry didn't make it into the
-          # merged manifest, and shipping this would silently break the
-          # in-app updater for Apple Silicon users.
-          if ! grep -q '"darwin-aarch64"' update.json; then
-            echo "::error::latest.json has no darwin-aarch64 entry — auto-update would be broken for Apple Silicon"
-            cat update.json
-            exit 1
-          fi
-          cp update.json website/public/update/latest.json
-          echo "::notice::Published $(jq -r .version update.json) auto-update manifest from release ${{ github.ref_name }}"
+          [ -s update.json ] || { echo "::error::latest.json missing or empty on release $GITHUB_REF_NAME after retries"; exit 1; }
+          # Deploy Website keeps the previous manifest when one of these is
+          # missing, so say it here: the updater would be broken on that OS.
+          for platform in darwin-aarch64 windows-x86_64; do
+            if ! jq -e --arg p "$platform" '.platforms[$p].url' update.json >/dev/null; then
+              echo "::error::latest.json has no $platform entry"
+              cat update.json
+              exit 1
+            fi
+          done
 
-      - name: Build website with update manifest
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm --filter gitwand-website build
+      - name: Run Deploy Website
+        run: gh workflow run deploy-website.yml --ref main
 
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: website/.vitepress/dist
-      - name: Deploy to GitHub Pages
-        uses: actions/deploy-pages@v4
-
-      # `deploy-pages` reporting success does not mean the site changed.
-      # GitHub Pages deduplicates by `pages_build_version`, which is the commit
-      # sha; a release tag points at the same commit `Deploy Website` already
-      # deployed on push to main, so Pages creates no new deployment, prints
-      # "Reported success!", and keeps serving the old content.
-      #
-      # That is exactly how v3.10.1 shipped complete artifacts while
-      # /update/latest.json still advertised 3.10.0: every step green, nobody
-      # would have received the update (issue #188 pt4). The only thing that
-      # distinguishes "deployed" from "reported deployed" is fetching the
-      # result, so fetch it and fail if it is not the version we just built.
-      - name: Verify the deployed manifest really serves this version
+      # A green deployment does not prove that the site changed: v3.10.1 shipped
+      # complete while the manifest still advertised 3.10.0. Fetch the result.
+      # 20 minutes: the deployment takes one or two, it may wait for another one
+      # (concurrency group `pages`), and the CDN caches the file for 10.
+      - name: Verify the live manifest serves this version
         run: |
           set -euo pipefail
           URL=https://gitwand.app/update/latest.json
           WANT="${GITHUB_REF_NAME#v}"
-          for attempt in 1 2 3 4 5 6; do
-            # Pages' CDN caches for 600s and ignores query strings, so a stale
-            # read here is expected for a while; retry rather than fail fast.
+          for attempt in $(seq 1 40); do
             GOT=$(curl -fsS --max-time 20 "$URL" | jq -r .version || echo "")
             if [ "$GOT" = "$WANT" ]; then
               echo "::notice::$URL serves $GOT"
               exit 0
             fi
-            echo "attempt $attempt/6 — $URL serves '${GOT:-<unreachable>}', want '$WANT'; sleeping 60s"
-            sleep 60
+            echo "attempt $attempt/40: $URL serves '${GOT:-<unreachable>}', want '$WANT'; sleeping 30s"
+            sleep 30
           done
-          echo "::error::$URL still serves '${GOT:-<unreachable>}' after 6 minutes, expected '$WANT'."
+          echo "::error::$URL still serves '${GOT:-<unreachable>}' after 20 minutes, expected '$WANT'."
           echo "::error::The auto-update manifest is NOT live: users will not be offered this release."
-          echo "::error::Most likely the Pages deployment was deduplicated against an earlier deploy of the same commit."
-          echo "::error::Fix: run the 'Deploy Website' workflow manually (workflow_dispatch) once the release is published."
+          echo "::error::Check the last 'Deploy Website' run, and run it again on main if needed."
           exit 1
 
   # Bump the Homebrew cask in devlint/homebrew-tap to this release's version +
