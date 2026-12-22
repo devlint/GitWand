@@ -65,6 +65,7 @@ export async function cmdStatus(
       };
     } catch (err) {
       const why = err instanceof NotUtf8Error ? "not valid UTF-8, resolve it by hand" : "read error";
+      if (isCIMode) console.error(`gitwand: ${file}: ${why}`);
       return {
         entry: null,
         printLine: isCIMode ? null : `  ${c.red}${file}${c.reset} — ${why}`,

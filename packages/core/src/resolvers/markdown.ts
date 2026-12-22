@@ -490,23 +490,37 @@ function mergeBulletLists(
   if (oursNorm.join("\n") === baseNorm.join("\n")) return theirsLines;
   if (theirsNorm.join("\n") === baseNorm.join("\n")) return oursLines;
 
-  // Nested items: the union compares lines one by one, so a child would be
-  // dropped (`  - see docs` under two items) or land under another parent.
-  const indents = new Set([...baseNorm, ...oursNorm, ...theirsNorm].filter((l) => l !== "").map((l) => /^\s*/.exec(l)![0]));
-  if (indents.size > 1) return null;
+  // An item is its line and the more indented ones below it: taken alone, a
+  // child would be dropped (`  - see docs` under two items) or moved.
+  const indentOf = (l: string) => /^\s*/.exec(l)![0].length;
+  const top = Math.min(...[...baseNorm, ...oursNorm, ...theirsNorm].filter((l) => l !== "").map(indentOf));
+  const itemsOf = (lines: string[]): string[][] => {
+    const items: string[][] = [];
+    for (const line of lines) {
+      if (line.trim() === "") continue;
+      if (indentOf(line) === top || items.length === 0) items.push([line]);
+      else items[items.length - 1].push(line);
+    }
+    return items;
+  };
+  // Text after the bullet marker
+  const stripBullet = (l: string) => l.replace(/^\s*[*-]\s+/, "").trimEnd();
+  const textOf = (item: string[]) => item.map(stripBullet).join("\n");
+  const [baseItems, oursItems, theirsItems] = [baseLines, oursLines, theirsLines].map(itemsOf);
+  const [inBase, inOurs, inTheirs] = [baseItems, oursItems, theirsItems].map((items) => new Set(items.map(textOf)));
 
   // An item gone from both sides while each has a new one: most likely the
   // same item reworded twice, not two items.
-  const added = (side: string[]) => side.some((l) => l !== "" && !baseNorm.includes(l));
-  const goneFromBoth = baseNorm.some((l) => l !== "" && !oursNorm.includes(l) && !theirsNorm.includes(l));
-  if (goneFromBoth && added(oursNorm) && added(theirsNorm)) return null;
+  const adds = (side: Set<string>) => [...side].some((text) => !inBase.has(text));
+  const goneFromBoth = [...inBase].some((text) => !inOurs.has(text) && !inTheirs.has(text));
+  if (goneFromBoth && adds(inOurs) && adds(inTheirs)) return null;
 
-  // Union par valeur d'item (text after bullet marker)
-  const stripBullet = (l: string) => l.replace(/^\s*[*-]\s+/, "").trimEnd();
-  const oursSet = new Set(oursNorm.map(stripBullet));
-  const extra   = theirsLines.filter((l) => l.trim() !== "" && !oursSet.has(stripBullet(l)));
+  // Union by item; the same item with other children on each side is a conflict.
+  const extra = theirsItems.filter((item) => !inOurs.has(textOf(item)));
+  const oursHeads = new Set(oursItems.map((item) => stripBullet(item[0])));
+  if (extra.some((item) => oursHeads.has(stripBullet(item[0])))) return null;
 
-  return [...withoutTrailingBlanks(oursLines), ...extra];
+  return [...withoutTrailingBlanks(oursLines), ...extra.flat()];
 }
 
 /**

@@ -4833,7 +4833,8 @@ fn reconstruct_conflict_impl(cwd: &str, path: &str) -> Result<ReconstructedConfl
                 String::from_utf8_lossy(&out.stderr)
             ));
         }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        // Strict, like `read_file`: this text gets resolved and written back.
+        String::from_utf8(out.stdout).map_err(|_| format!("{} is not valid UTF-8", path))
     })();
 
     let _ = std::fs::remove_dir_all(&dir); // always clean up
@@ -5871,6 +5872,29 @@ mod tree_conflict_tests {
             !rec.wt_matches_side,
             "working tree matches neither side → manual edit"
         );
+    }
+
+    /// The rebuilt text is resolved and written back, so a side that is not
+    /// UTF-8 is an error, never U+FFFD (the working tree itself can be valid).
+    #[test]
+    fn reconstruct_refuses_a_side_that_is_not_utf8() {
+        let repo = TempRepo::new();
+        repo.write(".gitattributes", "*.txt -merge\n");
+        repo.write("f.txt", "a\n");
+        repo.commit_all("base");
+        repo.git_ok(&["checkout", "-q", "-b", "side"]);
+        std::fs::write(repo.path.join("f.txt"), b"th\xe9\n").unwrap();
+        repo.commit_all("theirs");
+        repo.git_ok(&["checkout", "-q", "-"]);
+        repo.write("f.txt", "ours\n");
+        repo.commit_all("ours");
+        let _ = Command::new(git_binary())
+            .args(["merge", "side"])
+            .current_dir(&repo.path)
+            .output()
+            .unwrap();
+        let err = reconstruct_conflict_impl(&repo.cwd(), "f.txt").unwrap_err();
+        assert!(err.contains("UTF-8"), "{err}");
     }
 
     // ── Remote selection + unpushed-tag detection ─────────────

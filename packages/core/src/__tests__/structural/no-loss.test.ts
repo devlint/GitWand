@@ -96,6 +96,8 @@ describe("structural merge", () => {
   it.each([
     ["a.ts", "const a = 1, b = 2;\n", "const b = 3;\n"],
     ["a.ts", "const { foo } = lib;\n", "const { foo, bar } = lib;\n"],
+    ["a.ts", "let a = 1, b, c;\n", "let b = 3;\n"],
+    ["a.ts", "export const foo = () => {\n  function helper() {}\n};\n", "export function foo() {}\n"],
     ["a.ts", 'import { foo } from "./x";\n', 'import { foo } from "./y";\n'],
     ["a.ts", 'import { foo } from "./x";\n', "function foo() {}\n"],
     ["a.ts", "export { q };\n", "export { q, q as r };\n"],
@@ -116,6 +118,8 @@ describe("structural merge", () => {
     ["a.py", "from x import a\n", "from y import b\n"],
     ["a.rs", "use m::Foo;\n", "use m::Bar;\n"],
     ["a.ts", "export const a = f(1);\n", "export const b = f(2);\n"],
+    ["a.ts", "const a: React.FC = () => {\n  const x = 1, y = 2;\n};\n", "const b: React.FC = () => {\n  const x = 3, y = 4;\n};\n"],
+    ["a.rs", "const A: i32 = 1;\n", "const B: i32 = 2;\n"],
   ])("still merges different names: %s %j / %j", async (file, ours, theirs) => {
     const first = file.endsWith(".py") ? "z = 0\n" : file.endsWith(".rs") ? "struct Z;\n" : "const z = 0;\n";
     const out = await tryStructuralMergeResolve(`${first}${conflict(ours, "", theirs)}`, file);

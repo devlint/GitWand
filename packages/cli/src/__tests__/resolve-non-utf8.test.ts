@@ -57,13 +57,14 @@ describe("gitwand resolve on a file that is not UTF-8", () => {
   });
 
   it("does not report success in CI mode", async () => {
-    vi.spyOn(console, "log").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
       throw new Error(`exit ${code}`);
     });
     await expect(cmdResolve(["f.txt"], { ci: true })).rejects.toThrow("exit 1");
     expect(exit).toHaveBeenCalled();
+    expect(JSON.parse(log.mock.calls.flat().join("")).summary.allResolved).toBe(false);
     expect(err.mock.calls.flat().join("\n")).toMatch(/f\.txt.*UTF-8/);
   });
 });

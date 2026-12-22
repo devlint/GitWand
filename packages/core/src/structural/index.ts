@@ -185,6 +185,19 @@ function bothReplaced(...[base, ours, theirs]: { signature: string }[][]): boole
 
 const WORD = /[\w$]+/g;
 
+/** Split at any of `separators`, except inside brackets and strings. */
+function splitOutside(text: string, separators: string): string[] {
+  const parts = [""];
+  let depth = 0;
+  for (const token of text.match(/(["'`])(?:\\.|(?!\1)[^\\])*\1|[\s\S]/g) ?? []) {
+    if ("([{".includes(token)) depth++;
+    if (")]}".includes(token)) depth--;
+    if (depth === 0 && separators.includes(token)) parts.push("");
+    else parts[parts.length - 1] += token;
+  }
+  return parts;
+}
+
 /**
  * The names a top-level node binds: declared, imported, exported or assigned.
  * Read from the text, and generous on purpose: a name too many only leaves a
@@ -207,17 +220,18 @@ function boundNames(source: string): string[] {
     return words(code).filter((w) => !["import", "export", "from", "as", "type", "default"].includes(w));
   }
 
-  // `def`, `fn`, `class`…: the first one, below its decorators.
-  const named =
-    /^[ \t]*(?:(?:export|declare|abstract|async|unsafe|const|extern|"[^"]*"|pub(?:\([^)]*\))?)\s+)*(?:function\s*\*?|class|interface|type|enum|namespace|def|fn|struct|trait|mod|func)\s+([\w$]+)/m.exec(code);
+  // `def`, `fn`, `class`…, below its decorators if any.
+  const start = /^(?:@|#\[)/.test(code) ? "m" : "";
+  const named = new RegExp(
+    /^(?:@\S+[ \t]+)*(?:(?:export|declare|abstract|async|unsafe|const|extern|"[^"]*"|pub(?:\([^)]*\))?)\s+)*(?:function\s*\*?|class|interface|type|enum|namespace|def|fn|struct|trait|mod|func)\s+([\w$]+)/
+      .source,
+    start,
+  ).exec(code);
   if (named) return [named[1]];
 
-  // `const a = 1, { b, c } = d`: the targets, up to each `=`.
+  // `const a = 1, { b, c } = d, e`: the targets, without types nor values.
   const variable = /^(?:(?:export|declare|pub(?:\([^)]*\))?)\s+)*(?:const|let|var|static)\s+(?:mut\s+)?([\s\S]*)/.exec(code);
-  if (variable) {
-    const [first, ...rest] = variable[1].split(/=(?![=>])/);
-    return [...words(first), ...rest.flatMap((part) => (part.includes(",") ? words(part.slice(part.lastIndexOf(",") + 1)) : []))];
-  }
+  if (variable) return splitOutside(variable[1], ",").flatMap((part) => words(splitOutside(part, "=:")[0]));
 
   // `a, b = 1, 2`, `app.port = 1`, `q["a"] = 1`.
   const target = /^([^=(]+?)\s*[-+*/|&%^]?=(?!=)/.exec(code)?.[1];

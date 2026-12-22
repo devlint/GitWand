@@ -529,12 +529,12 @@ export async function cmdResolve(
 
   // CI mode: JSON output
   if (isCIMode) {
-    const report = buildCIReport(results);
-    console.log(JSON.stringify(report, null, 2));
-
-    // Not in the report, whose shape is a contract: named on stderr, and the
+    // Not listed in the report, whose shape is a contract: named on stderr, and the
     // run is not a success, since their conflicts are still there.
     const notUtf8 = outcomes.filter((o) => o.notUtf8);
+    const report = buildCIReport(results, notUtf8.length);
+    console.log(JSON.stringify(report, null, 2));
+
     for (const { file } of notUtf8) {
       console.error(`gitwand: ${file} is not valid UTF-8: left untouched, resolve it by hand`);
     }

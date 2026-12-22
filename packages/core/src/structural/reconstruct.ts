@@ -106,8 +106,9 @@ export function reconstructFile(
       const at = entities.findIndex((e) => e.signature === signature);
       return at < 0 ? undefined : (entities[at + 1]?.signature ?? null);
     };
+    const describesNext = (e: TopLevelEntity) => e.kind === "other" && /^(?:\/[/*]|#)/.test(e.text);
     return order.every(
-      (e) => e.kind !== "other" || [ours, theirs].some((side) => next(side, e.signature) === next(order, e.signature)),
+      (e) => !describesNext(e) || [ours, theirs].some((side) => next(side, e.signature) === next(order, e.signature)),
     );
   }
 }

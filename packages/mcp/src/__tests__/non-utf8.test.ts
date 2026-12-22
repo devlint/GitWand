@@ -53,4 +53,10 @@ describe("a conflicted file that is not UTF-8", () => {
     expect(readFileSync(join(cwd, "f.txt")).equals(before)).toBe(true);
     expect(JSON.stringify(res)).toContain("UTF-8");
   });
+
+  it("does not claim everything is resolved", async () => {
+    const res = await handleToolCall("gitwand_resolve_conflicts", { dry_run: false }, conflictedRepo());
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(JSON.parse((res as any).content[0].text).summary.allResolved).toBe(false);
+  });
 });

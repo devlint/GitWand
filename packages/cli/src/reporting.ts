@@ -95,6 +95,8 @@ export interface CIReport {
  */
 export function buildCIReport(
   results: Array<{ file: string; result: MergeResult }>,
+  /** Conflicted files that could not be read as text, so are still conflicted. */
+  unread = 0,
 ): CIReport {
   let totalConflicts = 0;
   let totalResolved = 0;
@@ -174,7 +176,7 @@ export function buildCIReport(
       totalConflicts,
       autoResolved: totalResolved,
       remaining: totalConflicts - totalResolved,
-      allResolved: totalConflicts - totalResolved === 0,
+      allResolved: totalConflicts - totalResolved === 0 && unread === 0,
     },
     files,
   };

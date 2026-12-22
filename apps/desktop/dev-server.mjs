@@ -4133,9 +4133,11 @@ async function handleRequest(req, res) {
       try {
         const oursP = join(dir, "ours"), baseP = join(dir, "base"), theirsP = join(dir, "theirs");
         writeFileSync(oursP, ours); writeFileSync(baseP, base); writeFileSync(theirsP, theirs);
-        const r = spawnSync(GIT, ["merge-file", "-p", "--diff3", "-L", "ours", "-L", "base", "-L", "theirs", oursP, baseP, theirsP], { cwd: resolvedCwd, encoding: "utf-8" });
+        const r = spawnSync(GIT, ["merge-file", "-p", "--diff3", "-L", "ours", "-L", "base", "-L", "theirs", oursP, baseP, theirsP], { cwd: resolvedCwd, encoding: "buffer" });
         if (r.status === 255) return jsonResponse(req, res, { error: `git merge-file error: ${r.stderr || ""}` }, 500);
-        content = r.stdout || "";
+        // Strict, like `/api/read-file`: this text gets resolved and written back.
+        try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(r.stdout); }
+        catch { return jsonResponse(req, res, { error: `${path} is not valid UTF-8` }, 400); }
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -4248,7 +4250,7 @@ async function handleRequest(req, res) {
       let content;
       try {
         const bytes = readFileSync(fullPath);
-        content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
       } catch (e) {
         const reason = e instanceof TypeError
           ? "stream did not contain valid UTF-8"

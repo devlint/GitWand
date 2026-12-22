@@ -671,7 +671,7 @@ async function toolResolve(cwd: string, args: Record<string, unknown>) {
           totalConflicts,
           autoResolved: totalResolved,
           remaining: totalConflicts - totalResolved,
-          allResolved: totalConflicts - totalResolved === 0,
+          allResolved: totalConflicts - totalResolved === 0 && !results.some((r) => "error" in r),
           tierSummary,
         },
         files: results,

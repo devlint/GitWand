@@ -145,7 +145,8 @@ describe("Markdown: a release cut, nested and reworded items", () => {
     const list = (ours: string, base: string, theirs: string) =>
       resolve(`## A\n${conflict(ours, base, theirs)}`, "README.md").mergedContent;
     const twins = list("- linux\n  - see docs\n", "", "- mac\n  - see docs\n");
-    if (twins !== null) expect(twins.split("see docs")).toHaveLength(3);
+    expect(twins).toBe("## A\n- linux\n  - see docs\n- mac\n  - see docs\n");
+    expect(list("- a\n- b\n", "- a\n", "- a\n- c\n  - detail\n")).toBe("## A\n- a\n- b\n- c\n  - detail\n");
     const child = list("- a\n- b\n", "- a\n", "- a\n  - child\n");
     if (child !== null) expect(child).toContain("- a\n  - child\n");
   });
