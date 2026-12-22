@@ -63,14 +63,33 @@ pub(crate) fn load_store(path: &Path) -> HashMap<String, String> {
 
 /// Writes the store atomically (temp file, then rename).
 pub(crate) fn save_store<T: Serialize>(path: &Path, store: &T) -> Result<(), String> {
+    write_store(path, store).map(|_| ())
+}
+
+/// `save_store`, returning the metadata of the file it wrote: once renamed,
+/// `path` may already be another process's. The temp file's name is its own,
+/// so that two writers never share one.
+pub(crate) fn write_store<T: Serialize>(
+    path: &Path,
+    store: &T,
+) -> Result<std::fs::Metadata, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
     let text = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{}-{n}.tmp", std::process::id()));
+    let written = std::fs::write(&tmp, text)
+        .and_then(|()| tmp.metadata())
+        .and_then(|meta| std::fs::rename(&tmp, path).map(|()| meta));
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot write {}: {e}", path.display())
+    })
 }
 
 pub(crate) fn store_path() -> PathBuf {
@@ -248,6 +267,26 @@ mod tests {
         s.insert("/r".to_string(), "h".to_string());
         save_store(&p, &s).unwrap();
         assert_eq!(load_store(&p), s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_saves_do_not_share_a_temp_file() {
+        let dir = scratch_dir("concurrent");
+        let p = dir.join("store.json");
+        std::thread::scope(|t| {
+            for n in 0..8 {
+                let p = &p;
+                t.spawn(move || {
+                    for _ in 0..50 {
+                        save_store(p, &vec![n; 1000 * (n + 1)]).unwrap();
+                    }
+                });
+            }
+        });
+        let last: Vec<usize> = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert!(last.iter().all(|n| *n == last[0]));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{LazyLock, Mutex, MutexGuard, Once};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::ipc::{CommandArg, CommandItem, InvokeError};
 use tauri::Runtime;
 
@@ -58,7 +58,9 @@ pub struct OpenedRepo {
     pub added_at: u64,
 }
 
-/// Why a folder is usable, with the registry entry that makes it so.
+/// Why a folder is usable, with the registry entry that makes it so. The
+/// entry's `broad` is that of the checkout the folder is in: a linked worktree
+/// may cover the home directory when its main worktree does not.
 #[derive(Clone, Debug)]
 pub enum Admission {
     Root(OpenedRepo),
@@ -173,6 +175,19 @@ pub fn plain_path(p: &Path) -> String {
     display_path(&p.canonicalize().unwrap_or_else(|_| p.to_path_buf()))
 }
 
+/// Whether Windows would name another folder once `\\?\` is gone: it drops
+/// the dots and spaces that end a name.
+fn renamed_without_verbatim(path: &str) -> bool {
+    crate::worktree::hooks::strip_verbatim(path)
+        .split(['\\', '/'])
+        .any(|name| name.ends_with(['.', ' ']))
+}
+
+/// Whether the plain spelling of `canonical` still names that folder.
+fn has_plain_spelling(canonical: &Path) -> bool {
+    !cfg!(windows) || !renamed_without_verbatim(&canonical.to_string_lossy())
+}
+
 /// Comparison key of a canonical path. `None` when it is not UTF-8: a lossy
 /// key could equal another folder's.
 fn key(canonical: &Path) -> Option<PathBuf> {
@@ -189,10 +204,41 @@ pub fn is_broad(root: &Path, home: Option<&Path>) -> bool {
     if root.parent().is_none() {
         return true;
     }
-    match (key(&root), home.and_then(|h| key(&canonical(h)))) {
-        (Some(root), Some(home)) => home.starts_with(root),
+    let Some(home) = home else {
+        static WARNED: Once = Once::new();
+        WARNED.call_once(|| {
+            eprintln!("[gitwand] no home directory: only filesystem roots count as broad")
+        });
+        return false;
+    };
+    let home = canonical(home);
+    let mut spellings = vec![home.clone()];
+    // The volume that holds the user's files on macOS shows them here again.
+    #[cfg(target_os = "macos")]
+    if let Ok(below) = home.strip_prefix("/") {
+        spellings.push(Path::new("/System/Volumes/Data").join(below));
+    }
+    // A path that is not UTF-8 has no key: compared as it is.
+    let form = |p: &Path| key(p).unwrap_or_else(|| p.to_path_buf());
+    spellings.iter().any(|home| {
+        form(home).starts_with(form(&root)) || home.ancestors().any(|a| same_folder(a, &root))
+    })
+}
+
+/// Whether two paths reach one folder under names that canonicalizing keeps
+/// apart (a bind mount, a macOS firmlink).
+#[cfg(unix)]
+fn same_folder(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (a.metadata(), b.metadata()) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
         _ => false,
     }
+}
+
+#[cfg(not(unix))]
+fn same_folder(_: &Path, _: &Path) -> bool {
+    false
 }
 
 // ─── Finding a folder's repository by file reads ──────────────
@@ -256,10 +302,10 @@ fn from_dot_git(top: &Path) -> Option<Located> {
     if dot_git.metadata().ok()?.is_dir() {
         return Some(itself);
     }
-    let text = std::fs::read_to_string(&dot_git).ok()?;
+    let text = read_link_file(&dot_git).ok()?;
     let gitdir = resolve_link(top, text.strip_prefix("gitdir: ")?)?;
 
-    let common = match std::fs::read_to_string(gitdir.join("commondir")) {
+    let common = match read_link_file(&gitdir.join("commondir")) {
         Ok(text) => resolve_link(&gitdir, &text)?,
         // A submodule, or a git folder kept elsewhere: its own repository.
         Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -274,7 +320,7 @@ fn from_dot_git(top: &Path) -> Option<Located> {
     if !is_git_dir(&common) || gitdir.parent() != Some(common.join("worktrees").as_path()) {
         return None;
     }
-    let back = std::fs::read_to_string(gitdir.join("gitdir")).ok()?;
+    let back = read_link_file(&gitdir.join("gitdir")).ok()?;
     let back = gitdir.join(link_text(&back)?);
     if back.file_name() != Some(".git".as_ref()) || back.parent()?.canonicalize().ok()? != top {
         return None;
@@ -291,6 +337,60 @@ fn from_dot_git(top: &Path) -> Option<Located> {
     })
 }
 
+/// Reads one of git's link files. Only a regular file: reading a FIFO put in
+/// its place would never return.
+fn read_link_file(path: &Path) -> std::io::Result<String> {
+    if path.metadata()?.is_file() {
+        std::fs::read_to_string(path)
+    } else {
+        Err(ErrorKind::InvalidInput.into())
+    }
+}
+
+/// Whether a resolved path is git's own: in a `.git`, in a bare repository,
+/// or in a git folder kept under another name. Whoever writes there decides
+/// what git runs, and which folders pass for linked worktrees.
+fn in_git_folder(path: &Path) -> bool {
+    let is_dot_git = |name: &std::ffi::OsStr| {
+        let mut name = name.to_string_lossy().to_lowercase();
+        if cfg!(windows) {
+            // `.git::$INDEX_ALLOCATION`, `.git.` and `.git ` are `.git` there.
+            name.truncate(name.find(':').unwrap_or(name.len()));
+            name.truncate(name.trim_end_matches(['.', ' ']).len());
+        }
+        name == ".git"
+    };
+    if path.iter().any(is_dot_git) {
+        return true;
+    }
+    // A bare repository's worktrees are often checked out inside it: their
+    // files are not git's, unless the checkout sits where git keeps its own.
+    const GIT_OWN: [&str; 7] = [
+        "worktrees",
+        "modules",
+        "hooks",
+        "objects",
+        "refs",
+        "info",
+        "logs",
+    ];
+    let mut checkout: Option<&Path> = None;
+    for dir in path.ancestors() {
+        if checkout.is_none() && from_dot_git(dir).is_some() {
+            checkout = Some(dir);
+        } else if is_git_dir(dir) {
+            let place = checkout
+                .and_then(|top| top.strip_prefix(dir).ok())
+                .and_then(|below| below.iter().next());
+            match place {
+                Some(name) if !GIT_OWN.iter().any(|own| name.eq_ignore_ascii_case(own)) => {}
+                _ => return true,
+            }
+        }
+    }
+    false
+}
+
 /// The path in a git link file, without its line ending.
 fn link_text(text: &str) -> Option<&str> {
     let text = text.trim_end_matches(['\n', '\r']);
@@ -304,27 +404,62 @@ fn resolve_link(base: &Path, text: &str) -> Option<PathBuf> {
 
 // ─── Registry ─────────────────────────────────────────────────
 
-/// The file's shape.
+/// The file's shape. The entries are read one by one: one that this version
+/// does not know (a later `kind` or `via`) must not discard the others.
 #[derive(Serialize, Deserialize, Default)]
 struct StoreFile {
     migrated: bool,
-    repos: Vec<OpenedRepo>,
+    repos: Vec<serde_json::Value>,
 }
 
 /// Enough to notice that another process rewrote the file.
 type Stamp = Option<(SystemTime, u64)>;
 
 fn stamp(path: &Path) -> Stamp {
-    let meta = path.metadata().ok()?;
+    stamp_of(&path.metadata().ok()?)
+}
+
+fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
     Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Takes the lock that serializes the changes of every GitWand process. The
+/// system releases it when the returned file is closed, crash included, so
+/// the lock file left behind means nothing.
+fn lock_store(store: &Path) -> Result<std::fs::File, String> {
+    let path = store.with_extension("json.lock");
+    let failed = |e: std::io::Error| format!("cannot lock {}: {e}", path.display());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(failed)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(failed)?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => return Err(failed(e.into())),
+        }
+    }
 }
 
 #[derive(Default)]
 struct State {
     repos: Vec<OpenedRepo>,
     migrated: bool,
+    /// Entries of the file this version cannot read, saved back as they are.
+    unknown: Vec<serde_json::Value>,
     /// Entries of `repos` the file does not have: they survive a re-read.
     unsaved: Vec<OpenedRepo>,
+    /// Keys of the forgotten paths the file may still have.
+    forgotten: Vec<PathBuf>,
     store: Option<PathBuf>,
     stamp: Stamp,
     /// Why the file must not be written: it exists and could not be read.
@@ -340,12 +475,34 @@ impl State {
         };
         let stale = self.blocked.is_some() || stamp(path) != self.stamp;
         if stale {
-            self.read();
+            self.read(false);
         }
         stale
     }
 
-    fn read(&mut self) {
+    /// Changes the registry and its file as one step for every process: what
+    /// another one saved meanwhile is read first. `change` always applies in
+    /// memory; an error says why the file does not have it.
+    fn update(&mut self, change: impl FnOnce(&mut State)) -> Result<(), String> {
+        let Some(path) = &self.store else {
+            change(self);
+            return Ok(());
+        };
+        match lock_store(path) {
+            Ok(_lock) => {
+                self.read(true);
+                change(self);
+                self.save()
+            }
+            Err(why) => {
+                self.refresh();
+                change(self);
+                Err(why)
+            }
+        }
+    }
+
+    fn read(&mut self, locked: bool) {
         let Some(path) = self.store.clone() else {
             return;
         };
@@ -353,15 +510,27 @@ impl State {
         self.stamp = stamp(&path);
         self.blocked = None;
         let file = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                eprintln!("[gitwand] {} is corrupt: {e}", path.display());
-                let aside = path.with_extension("json.corrupt");
-                if let Err(e) = std::fs::rename(&path, &aside) {
-                    self.blocked = Some(format!("cannot move {} aside: {e}", path.display()));
+            Ok(bytes) => match serde_json::from_slice::<StoreFile>(&bytes) {
+                Ok(file) => file,
+                // Moved aside under the lock only, or it could be a good file
+                // that another process has just put there.
+                Err(_) if !locked => match lock_store(&path) {
+                    Ok(_lock) => return self.read(true),
+                    Err(why) => {
+                        self.blocked = Some(why);
+                        StoreFile::default()
+                    }
+                },
+                Err(e) => {
+                    eprintln!("[gitwand] {} is corrupt: {e}", path.display());
+                    let aside = path.with_extension("json.corrupt");
+                    if let Err(e) = std::fs::rename(&path, &aside) {
+                        self.blocked = Some(format!("cannot move {} aside: {e}", path.display()));
+                    }
+                    self.stamp = None;
+                    StoreFile::default()
                 }
-                self.stamp = stamp(&path);
-                StoreFile::default()
-            }),
+            },
             Err(e) if e.kind() == ErrorKind::NotFound => StoreFile::default(),
             Err(e) => {
                 // Maybe only for a moment (another process holds it): what
@@ -372,9 +541,19 @@ impl State {
             }
         };
         self.migrated |= file.migrated;
-        self.repos = file.repos;
-        // An empty path would be a prefix of every folder.
-        self.repos.retain(|e| Path::new(&e.path).is_absolute());
+        self.repos.clear();
+        self.unknown.clear();
+        for raw in file.repos {
+            match OpenedRepo::deserialize(&raw) {
+                // An empty path would be a prefix of every folder.
+                Ok(e) if !Path::new(&e.path).is_absolute() => {}
+                Ok(e) => self.repos.push(e),
+                Err(_) => self.unknown.push(raw),
+            }
+        }
+        for target in std::mem::take(&mut self.forgotten) {
+            self.remove(&target);
+        }
         for e in &self.unsaved {
             if !self.repos.iter().any(|r| same_entry(r, e)) {
                 self.repos.push(e.clone());
@@ -382,6 +561,24 @@ impl State {
         }
     }
 
+    /// Removes what is recorded for a path, until the file has it no more.
+    fn remove(&mut self, target: &PathBuf) -> bool {
+        let before = self.repos.len() + self.unknown.len();
+        self.repos.retain(|e| entry_key(e).as_ref() != Some(target));
+        self.unsaved
+            .retain(|e| entry_key(e).as_ref() != Some(target));
+        self.unknown.retain(|raw| {
+            let path = raw.get("path").and_then(|p| p.as_str());
+            path.and_then(|p| key(Path::new(p))).as_ref() != Some(target)
+        });
+        let removed = self.repos.len() + self.unknown.len() < before;
+        if removed {
+            self.forgotten.push(target.clone());
+        }
+        removed
+    }
+
+    /// Writes the file. The caller holds the lock and has just read it.
     fn save(&mut self) -> Result<(), String> {
         let Some(path) = &self.store else {
             return Ok(());
@@ -389,13 +586,19 @@ impl State {
         if let Some(why) = &self.blocked {
             return Err(why.clone());
         }
+        let mut repos = Vec::new();
+        for e in &self.repos {
+            repos.push(serde_json::to_value(e).map_err(|e| e.to_string())?);
+        }
+        repos.extend(self.unknown.iter().cloned());
         let file = StoreFile {
             migrated: self.migrated,
-            repos: self.repos.clone(),
+            repos,
         };
-        crate::commands::worktree_trust::save_store(path, &file)?;
-        self.stamp = stamp(path);
+        let written = crate::commands::worktree_trust::write_store(path, &file)?;
+        self.stamp = stamp_of(&written);
         self.unsaved.clear();
+        self.forgotten.clear();
         Ok(())
     }
 }
@@ -434,7 +637,7 @@ impl Registry {
         let mut s = self.state();
         s.unsaved = s.repos.clone();
         s.store = Some(path);
-        s.read();
+        s.read(false);
     }
 
     pub fn admit(&self, dir: &Path) -> Result<Admission, AdmitError> {
@@ -450,8 +653,8 @@ impl Registry {
             .canonicalize()
             .map_err(|e| AdmitError::Missing(e.to_string()))?;
         match self.admit_canonical(&dir) {
-            Some(admission) => Ok((dir, admission)),
-            None => Err(AdmitError::NotOpened(dir)),
+            Some(admission) if has_plain_spelling(&dir) => Ok((dir, admission)),
+            _ => Err(AdmitError::NotOpened(dir)),
         }
     }
 
@@ -459,7 +662,7 @@ impl Registry {
         // The lock is not held while the folder's files are read: a slow
         // volume must not hold up the other repositories.
         let repos = self.state().repos.clone();
-        if let Some(admission) = admission_in(&repos, dir) {
+        if let Some(admission) = admission_in(&repos, dir, self.home.as_deref()) {
             return Some(admission);
         }
         // Another GitWand process may have registered it meanwhile.
@@ -469,7 +672,7 @@ impl Registry {
         }
         let repos = s.repos.clone();
         drop(s);
-        admission_in(&repos, dir)
+        admission_in(&repos, dir, self.home.as_deref())
     }
 
     pub fn register(&self, path: &Path, kind: Kind, via: Via) -> Result<Saved, String> {
@@ -482,6 +685,12 @@ impl Registry {
         if key(&canonical).is_none() {
             return Err(format!("this path is not valid UTF-8: {}", path.display()));
         }
+        if !has_plain_spelling(&canonical) {
+            return Err(format!(
+                "a folder name ends with a dot or a space: {}",
+                path.display()
+            ));
+        }
         let entry = OpenedRepo {
             path: display_path(&canonical),
             kind,
@@ -492,15 +701,18 @@ impl Registry {
                 .map_or(0, |d| d.as_secs()),
         };
         let mut s = self.state();
-        s.refresh();
-        if !s.repos.iter().any(|r| same_entry(r, &entry)) {
-            s.repos.push(entry.clone());
-            s.unsaved.push(entry);
-        }
+        let saved = s.update(|s| {
+            s.forgotten
+                .retain(|k| Some(k) != entry_key(&entry).as_ref());
+            if !s.repos.iter().any(|r| same_entry(r, &entry)) {
+                s.repos.push(entry.clone());
+                s.unsaved.push(entry);
+            }
+        });
         if s.store.is_none() {
             return Ok(Saved::SessionOnly("the registry has no file".to_string()));
         }
-        Ok(match s.save() {
+        Ok(match saved {
             Ok(()) => Saved::Persisted,
             Err(why) => Saved::SessionOnly(why),
         })
@@ -510,15 +722,17 @@ impl Registry {
         let Some(target) = key(Path::new(path)) else {
             return Ok(false);
         };
-        let mut s = self.state();
-        s.refresh();
-        let before = s.repos.len();
-        s.repos.retain(|e| entry_key(e).as_ref() != Some(&target));
-        s.unsaved.retain(|e| entry_key(e).as_ref() != Some(&target));
-        if s.repos.len() == before {
-            return Ok(false);
+        let mut known = false;
+        let saved = self.state().update(|s| {
+            // Forgotten before, but the file may still have it: known too.
+            known = s.store.is_some() && s.forgotten.contains(&target);
+            known |= s.remove(&target);
+        });
+        if known {
+            saved.map(|()| true)
+        } else {
+            Ok(false)
         }
-        s.save().map(|()| true)
     }
 
     pub fn list(&self) -> Vec<OpenedRepo> {
@@ -540,10 +754,7 @@ impl Registry {
     }
 
     pub fn set_migrated(&self) {
-        let mut s = self.state();
-        s.refresh();
-        s.migrated = true;
-        if let Err(why) = s.save() {
+        if let Err(why) = self.state().update(|s| s.migrated = true) {
             eprintln!("[gitwand] the repository migration is not recorded: {why}");
         }
     }
@@ -555,8 +766,13 @@ impl Registry {
 }
 
 /// The entry that covers the canonical folder `dir`, if any.
-fn admission_in(repos: &[OpenedRepo], dir: &Path) -> Option<Admission> {
+fn admission_in(repos: &[OpenedRepo], dir: &Path, home: Option<&Path>) -> Option<Admission> {
     let dir_key = key(dir)?;
+    // The entry as it holds for the checkout at `top`.
+    let entry_at = |e: &OpenedRepo, top: &Path| OpenedRepo {
+        broad: e.broad || is_broad(top, home),
+        ..e.clone()
+    };
     let mut roots: Vec<(PathBuf, &OpenedRepo)> = repos
         .iter()
         .filter(|e| e.kind == Kind::Repo)
@@ -567,7 +783,7 @@ fn admission_in(repos: &[OpenedRepo], dir: &Path) -> Option<Admission> {
     roots.sort_by_key(|(k, _)| std::cmp::Reverse(k.components().count()));
 
     if let Some((_, e)) = roots.iter().find(|(k, _)| *k == dir_key) {
-        return Some(Admission::Root((*e).clone()));
+        return Some(Admission::Root(entry_at(e, dir)));
     }
     // The checkout the folder is in, the only one a broad root speaks for:
     // it does not cover the repositories below it, or opening the home
@@ -580,8 +796,9 @@ fn admission_in(repos: &[OpenedRepo], dir: &Path) -> Option<Admission> {
                 .as_ref()
                 .is_some_and(|l| !l.linked && key(&l.root).as_ref() == Some(k))
         };
+        let e = entry_at(e, Path::new(&e.path));
         if !e.broad || own() {
-            return Some(Admission::Inside((*e).clone()));
+            return Some(Admission::Inside(e));
         }
     }
     // Every checkout above the folder, not only the nearest: a submodule or a
@@ -592,7 +809,8 @@ fn admission_in(repos: &[OpenedRepo], dir: &Path) -> Option<Admission> {
         .find_map(|l| {
             let root = key(&l.root)?;
             let (_, e) = roots.iter().find(|(k, _)| *k == root)?;
-            (!e.broad || is_nearest(&l.top)).then(|| Admission::LinkedWorktree((*e).clone()))
+            let e = entry_at(e, &l.top);
+            (!e.broad || is_nearest(&l.top)).then_some(Admission::LinkedWorktree(e))
         })
 }
 
@@ -657,11 +875,23 @@ impl RepoDir {
         &self.given
     }
 
-    /// A file of this folder, validated by `safe_repo_path`. In a broad
+    /// A file of this folder, validated by `safe_repo_path`, and never one of
+    /// git's own (`in_git_folder`). In a broad
     /// repository it must also be tracked by git: opening the home directory
     /// as a repository does not open `~/.ssh`. A folder is then refused too.
     pub fn file(&self, rel: &str) -> Result<PathBuf, String> {
         let path = crate::git::safe_repo_path(&self.canonical, rel)?;
+        // `safe_repo_path` resolves the folder again: it must still be the one
+        // that was admitted, not a symlink put in its place.
+        if !Path::new(&display_path(&path)).starts_with(&self.canonical) {
+            return Err(format!(
+                "cwd changed since it was checked: {}",
+                self.canonical
+            ));
+        }
+        if in_git_folder(&path) {
+            return Err(format!("inside the git folder: {rel}"));
+        }
         if self.admission.entry().broad && !self.tracks(&path, rel)? {
             return Err(format!(
                 "not tracked by git in this home-level repository: {rel}"
@@ -1366,7 +1596,6 @@ mod tests {
         for rel in [
             "conf/secret",
             ".ssh/config",
-            ".git/config",
             "missing",
             // A folder is not a tracked file, even with tracked files below.
             "conf",
@@ -1540,5 +1769,364 @@ mod tests {
         assert_eq!(invoke(path.clone().into()), Ok(path.clone()));
         assert_eq!(BODY_RUNS.load(Ordering::SeqCst), 1);
         assert!(forget(&path).unwrap());
+    }
+
+    // ─── Home-level checkouts and git folders ─────────────────
+
+    /// `dot` (not broad) with a linked worktree on the home directory.
+    fn worktree_on_home() -> (TempRepo, PathBuf, Registry) {
+        let dot = TempRepo::new();
+        let home = dot.sandbox.join("home");
+        dot.git(&["worktree", "add", "-q", home.to_str().unwrap()]);
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(home.join(".ssh/config"), "s").unwrap();
+        std::fs::create_dir_all(home.join("notes")).unwrap();
+        init_repo(&home.join("Projects/x"));
+        let r = Registry::new(Some(home.clone()));
+        open(&r, &dot.path);
+        assert!(!r.list()[0].broad);
+        (dot, home, r)
+    }
+
+    #[test]
+    fn linked_worktree_on_home_is_broad() {
+        let (_dot, home, r) = worktree_on_home();
+        for dir in [&home, &home.join("notes")] {
+            match r.admit(dir) {
+                Ok(a @ Admission::LinkedWorktree(_)) => assert!(a.entry().broad),
+                other => panic!("{other:?}"),
+            }
+        }
+        let nested = home.join("Projects/x");
+        assert_not_opened(r.admit(&nested), &nested);
+        let dir = parse(&r, &home).unwrap();
+        assert_eq!(
+            dir.file(".ssh/config").unwrap_err(),
+            untracked(".ssh/config")
+        );
+        assert_eq!(dir.file("README.md").unwrap(), home.join("README.md"));
+    }
+
+    #[test]
+    fn linked_worktree_above_home_is_broad() {
+        let (dot, home, _) = worktree_on_home();
+        let inner = home.join("users/me");
+        std::fs::create_dir_all(&inner).unwrap();
+        let r = Registry::new(Some(inner));
+        open(&r, &dot.path);
+        assert!(r.admit(&home).unwrap().entry().broad);
+    }
+
+    fn assert_in_git_folder(dir: &RepoDir, rels: &[&str]) {
+        for rel in rels {
+            assert_eq!(
+                dir.file(rel).unwrap_err(),
+                format!("inside the git folder: {rel}")
+            );
+        }
+    }
+
+    #[test]
+    fn file_refuses_the_git_folder_of_a_normal_root() {
+        let repo = TempRepo::new();
+        repo.write(".gitignore", "x");
+        repo.write("sub/a.txt", "a");
+        let dir = parse(&with_repo(&repo), &repo.path).unwrap();
+        assert_in_git_folder(
+            &dir,
+            &[
+                ".git",
+                ".git/config",
+                ".git/worktrees/evil/gitdir",
+                ".GIT/config",
+                "sub/.git",
+                "sub/.Git/config",
+                "sub/../.git/HEAD",
+            ],
+        );
+        for rel in [".gitignore", ".github/x", "x.git", "sub/a.txt", "HEAD"] {
+            assert!(dir.file(rel).is_ok(), "{rel}");
+        }
+        // The folder a command works in may be the git folder itself.
+        let dir = parse(&with_repo(&repo), &repo.path.join(".git")).unwrap();
+        assert_in_git_folder(&dir, &["config", "worktrees/evil/gitdir"]);
+    }
+
+    #[test]
+    fn forged_back_pointer_cannot_be_written_through_file() {
+        let repo = TempRepo::new();
+        let victim = repo.sandbox.join("victim");
+        std::fs::create_dir_all(&victim).unwrap();
+        let r = with_repo(&repo);
+        let dir = parse(&r, &repo.path).unwrap();
+        for (name, text) in [
+            // Without an index, git's background upkeep prunes the folder.
+            ("index", String::new()),
+            ("HEAD", "ref: refs/heads/main\n".to_string()),
+            ("commondir", "../..\n".to_string()),
+            ("gitdir", format!("{}\n", victim.join(".git").display())),
+        ] {
+            if let Ok(path) = dir.file(&format!(".git/worktrees/evil/{name}")) {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            }
+        }
+        repo.git(&["worktree", "repair"]);
+        assert_not_opened(r.admit(&victim), &victim);
+    }
+
+    #[test]
+    fn file_refuses_a_bare_root_but_not_a_checkout_in_it() {
+        let repo = TempRepo::new();
+        let bare = repo.add_bare_origin();
+        let wt = bare.join("main");
+        git_at(
+            &bare,
+            &["worktree", "add", "-q", wt.to_str().unwrap(), "main"],
+        );
+        let admin_wt = bare.join("worktrees/evil");
+        git_at(
+            &bare,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "evil",
+                admin_wt.to_str().unwrap(),
+            ],
+        );
+        let r = registry();
+        open(&r, &bare);
+        let dir = parse(&r, &bare).unwrap();
+        assert_in_git_folder(
+            &dir,
+            &[
+                "config",
+                "hooks/pre-commit",
+                "worktrees/x/gitdir",
+                ".GIT/config",
+                ".",
+                // A checkout put where git keeps its own files.
+                "worktrees/evil/gitdir",
+            ],
+        );
+        let dir = parse(&r, &wt).unwrap();
+        assert_eq!(dir.file("README.md").unwrap(), wt.join("README.md"));
+        assert!(dir.file(".gitignore").is_ok());
+        assert_in_git_folder(&dir, &[".git"]);
+    }
+
+    #[test]
+    fn file_refuses_a_separate_git_dir() {
+        let repo = TempRepo::new();
+        let root = repo.sandbox.join("separate");
+        std::fs::create_dir_all(root.join("meta")).unwrap();
+        git_at(
+            &root,
+            &["init", "-q", "--separate-git-dir", "meta/store", "."],
+        );
+        assert!(root.join("meta/store/config").is_file());
+        let r = registry();
+        open(&r, &root);
+        let dir = parse(&r, &root).unwrap();
+        assert_in_git_folder(
+            &dir,
+            &[
+                "meta/store/config",
+                "meta/store/worktrees/x/gitdir",
+                ".git",
+                ".GIT/config",
+            ],
+        );
+        for rel in [".gitignore", ".github/x", "meta/other"] {
+            assert!(dir.file(rel).is_ok(), "{rel}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn is_broad_sees_an_alias_of_home() {
+        let repo = TempRepo::new();
+        let home = repo.sandbox.join("home");
+        std::fs::create_dir_all(home.join("x")).unwrap();
+        let data = Path::new("/System/Volumes/Data");
+        let alias = data.join(home.strip_prefix("/").unwrap());
+        assert!(alias.is_dir());
+        let h = Some(home.as_path());
+        for root in [&alias, alias.parent().unwrap(), data, Path::new("/System")] {
+            assert!(is_broad(root, h), "{}", root.display());
+        }
+        assert!(!is_broad(&alias.join("x"), h));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn is_broad_compares_paths_that_are_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let home = Path::new(std::ffi::OsStr::from_bytes(b"/nowhere/\xff/me"));
+        for root in [home, home.parent().unwrap(), Path::new("/nowhere")] {
+            assert!(is_broad(root, Some(home)), "{}", root.display());
+        }
+        let other = Path::new(std::ffi::OsStr::from_bytes(b"/nowhere/\xfe"));
+        assert!(!is_broad(other, Some(home)));
+    }
+
+    #[test]
+    fn two_registries_on_one_file_lose_nothing() {
+        let repo = TempRepo::new();
+        let store = repo.sandbox.join("opened-repos.json");
+        let dirs = |name: &str| -> Vec<PathBuf> {
+            (0..25)
+                .map(|i| {
+                    let d = repo.sandbox.join(format!("{name}{i}"));
+                    std::fs::create_dir_all(&d).unwrap();
+                    d
+                })
+                .collect()
+        };
+        let (old, new) = (dirs("old"), dirs("new"));
+        let (a, b) = (registry(), registry());
+        a.init_store(store.clone());
+        for d in &old {
+            open(&a, d);
+        }
+        b.init_store(store.clone());
+        std::thread::scope(|t| {
+            t.spawn(|| {
+                for d in &new {
+                    let saved = a.register(d, Kind::Repo, Via::Dialog);
+                    assert!(matches!(saved, Ok(Saved::Persisted)), "{saved:?}");
+                }
+            });
+            t.spawn(|| {
+                for d in &old {
+                    assert!(b.forget(&plain_path(d)).unwrap());
+                }
+            });
+        });
+        let c = registry();
+        c.init_store(store);
+        let got: Vec<String> = c.list().into_iter().map(|e| e.path).collect();
+        let want: Vec<String> = new.iter().map(|d| plain_path(d)).collect();
+        assert_eq!(got, want);
+        // Both see the same thing, without a restart.
+        assert_eq!(a.list().len(), want.len());
+        assert_eq!(b.list().len(), want.len());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn forget_that_cannot_be_saved_holds_and_is_saved_later() {
+        use std::os::unix::fs::PermissionsExt;
+        let repo = TempRepo::new();
+        let data = repo.sandbox.join("data");
+        let store = data.join("opened-repos.json");
+        let r = registry();
+        r.init_store(store.clone());
+        open(&r, &repo.path);
+        let mode = |m| std::fs::set_permissions(&data, PermissionsExt::from_mode(m)).unwrap();
+        mode(0o500);
+        let saved = r.forget(&plain_path(&repo.path));
+        mode(0o700);
+        if saved.is_ok() {
+            return; // Root ignores the mode.
+        }
+        // Read again: the entry is still in the file, and still forgotten.
+        let text = std::fs::read_to_string(&store).unwrap();
+        std::fs::write(&store, text + "\n").unwrap();
+        assert!(r.list().is_empty());
+        assert_not_opened(r.admit(&repo.path), &repo.path);
+        r.set_migrated();
+        let again = registry();
+        again.init_store(store);
+        assert!(again.list().is_empty());
+    }
+
+    #[test]
+    fn entry_of_a_later_version_is_skipped_and_kept() {
+        let repo = TempRepo::new();
+        let store = repo.sandbox.join("opened-repos.json");
+        let later = serde_json::json!([
+            { "path": "/later/kind", "kind": "volume", "broad": false, "via": "dialog", "addedAt": 1, "extra": [1] },
+            { "path": "/later/via", "kind": "repo", "broad": false, "via": "deep-link", "addedAt": 2 },
+        ]);
+        let mut repos = later.as_array().unwrap().clone();
+        repos.insert(
+            1,
+            serde_json::json!({ "path": plain_path(&repo.path), "kind": "repo", "broad": false, "via": "dialog", "addedAt": 3 }),
+        );
+        let file = serde_json::json!({ "migrated": true, "repos": repos });
+        std::fs::write(&store, file.to_string()).unwrap();
+        let r = registry();
+        r.init_store(store.clone());
+        assert_eq!(r.list().len(), 1);
+        assert!(r.migrated() && r.admit(&repo.path).is_ok());
+
+        open(&r, &repo.sandbox);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+        for e in later.as_array().unwrap() {
+            assert!(saved["repos"].as_array().unwrap().contains(e), "{saved}");
+        }
+        // Forgetting a path removes whatever is recorded for it.
+        assert!(r.forget("/later/via").unwrap());
+        assert!(!std::fs::read_to_string(&store)
+            .unwrap()
+            .contains("/later/via"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_refuses_a_folder_replaced_since_it_was_admitted() {
+        let repo = TempRepo::new();
+        let app = repo.sandbox.join("app");
+        let other = repo.sandbox.join("other");
+        init_repo(&app);
+        init_repo(&other);
+        let r = registry();
+        open(&r, &app);
+        let dir = parse(&r, &app).unwrap();
+        assert!(dir.file("a").is_ok());
+        std::fs::rename(&app, repo.sandbox.join("moved")).unwrap();
+        std::os::unix::fs::symlink(&other, &app).unwrap();
+        let e = dir.file("a").unwrap_err();
+        assert!(e.starts_with("cwd changed since it was checked"), "{e}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_link_is_read_only_from_a_regular_file() {
+        let repo = TempRepo::new();
+        let dir = repo.sandbox.join("fifo");
+        std::fs::create_dir_all(&dir).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.join(".git"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        // Reading a FIFO nobody writes to never returns.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let target = dir.clone();
+        std::thread::spawn(move || tx.send(registry().admit(&target)));
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("admit is stuck on the FIFO");
+        assert_not_opened(got, &dir);
+    }
+
+    #[test]
+    fn windows_names_that_end_with_a_dot_or_a_space() {
+        for p in [
+            r"C:\r\app.",
+            r"C:\r\app \src",
+            r"\\?\C:\r\app.",
+            r"\\srv\share\a \b",
+        ] {
+            assert!(renamed_without_verbatim(p), "{p}");
+        }
+        for p in [r"C:\", r"\\?\C:\r\.app\a b", r"\\?\UNC\srv\share\x.y"] {
+            assert!(!renamed_without_verbatim(p), "{p}");
+        }
     }
 }
