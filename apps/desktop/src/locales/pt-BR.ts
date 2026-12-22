@@ -2799,6 +2799,7 @@ const ptBR: Locale = {
     willCloneInto: "Será clonado em:",
     cloneButton: "Clonar",
     cloning: "Clonando…",
+    reservedName: "Este endereço criaria uma pasta chamada “{0}”, um nome reservado ao Git. Verifique o endereço.",
   },
 
   fork: {

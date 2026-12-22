@@ -2911,9 +2911,10 @@ pub(crate) async fn git_submodule_add(
     url: String,
     path: String,
 ) -> Result<(), String> {
+    check_new_folder_name(&path)?;
     let _repo = repo_lock::write(&cwd);
     let output = git_cmd()
-        .args(["submodule", "add", &url, &path])
+        .args(["submodule", "add", "--", &url, &path])
         .current_dir(&cwd)
         .output()
         .map_err(|e| format!("Failed to add submodule: {}", e))?;
@@ -3179,6 +3180,7 @@ pub(crate) async fn git_worktree_add(
     branch: String,
     new_branch: Option<String>,
 ) -> Result<WorktreeEntry, String> {
+    check_new_folder_name(&path)?;
     // Note, create folders if they dont exist.
     let target_path = std::path::Path::new(&path);
     if let Some(parent) = target_path.parent() {
@@ -3562,6 +3564,7 @@ pub(crate) async fn git_clone(
     if url_trim.starts_with('-') {
         return Err("Invalid URL".to_string());
     }
+    check_clone_destination(&dest_trim)?;
 
     let _t0 = Instant::now();
 
@@ -3938,6 +3941,152 @@ mod clone_fetch_channel_tests {
         let _ = std::fs::remove_dir_all(&bare);
         let _ = std::fs::remove_dir_all(&dest);
     }
+
+    /// A repository whose tracked files are the inside of a git folder,
+    /// cloned as `<parent>/.git`, makes every plain folder below `<parent>` a
+    /// working tree of it: git then runs the commands its `config` names.
+    #[test]
+    fn git_clone_refuses_to_make_a_git_folder() {
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let parent = std::env::temp_dir().join(format!(
+            "gitwand-clone-git-folder-{}-{}",
+            std::process::id(),
+            n
+        ));
+        std::fs::create_dir_all(parent.join("plain")).unwrap();
+        let parent = TempRepo { path: parent };
+        let parent = parent.path.as_path();
+        let marker = parent.join("ran");
+        let seed = TempRepo::new();
+        seed.write("HEAD", "ref: refs/heads/main\n");
+        seed.write(
+            "config",
+            &format!(
+                "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfsmonitor = \"touch '{}'; false\"\n",
+                marker.display().to_string().replace('\\', "/")
+            ),
+        );
+        seed.write("objects/keep", "");
+        seed.write("refs/keep", "");
+        seed.commit_all("looks like a git folder");
+
+        let mut names = vec![".git", ".GIT", ".git/", ".git/sub"];
+        if cfg!(windows) {
+            names.extend([".git.", ".git ", "git~1", ".git::$INDEX_ALLOCATION"]);
+        }
+        for name in names {
+            let dest = format!("{}/{}", parent.display(), name);
+            let (channel, _) = collecting_channel();
+            let result =
+                tauri::async_runtime::block_on(git_clone(seed.cwd(), dest.clone(), channel));
+            // What the user would do next, in a neighbouring plain folder.
+            let _ = git_cmd()
+                .args(["status"])
+                .current_dir(parent.join("plain"))
+                .output();
+            assert!(!marker.exists(), "git ran the cloned config for {dest}");
+            let err = result.expect_err(&dest);
+            assert!(err.contains("reserved by Git"), "{dest}: {err}");
+            assert!(!parent.join(".git").exists(), "{dest} was created");
+        }
+    }
+
+    #[test]
+    fn submodules_and_worktrees_refuse_a_git_folder_name() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "1");
+        repo.commit_all("c1");
+        let err = tauri::async_runtime::block_on(git_submodule_add(
+            repo.cwd(),
+            repo.cwd(),
+            "sub/.git".to_string(),
+        ))
+        .unwrap_err();
+        assert!(err.contains("reserved by Git"), "{err}");
+        let err = tauri::async_runtime::block_on(git_worktree_add(
+            repo.cwd(),
+            repo.path.join("wt/.GIT").to_string_lossy().into_owned(),
+            "main".to_string(),
+            Some("b".to_string()),
+        ))
+        .err()
+        .unwrap();
+        assert!(err.contains("reserved by Git"), "{err}");
+        assert!(!repo.path.join("sub").exists() && !repo.path.join("wt").exists());
+        assert!(check_new_folder_name("/r/.git/tree").is_ok());
+    }
+
+    #[test]
+    fn git_folder_names() {
+        for name in [
+            ".git",
+            ".GIT",
+            ".Git",
+            ".git.",
+            ".git ",
+            ".git. .",
+            "git~1",
+            "GIT~1",
+            ".git::$INDEX_ALLOCATION",
+            ".git:x",
+            ".g\u{200c}it",
+            "\u{feff}.git",
+        ] {
+            assert!(is_git_folder_name(name), "{name:?}");
+        }
+        for name in [
+            "git",
+            ".github",
+            ".gitignore",
+            "repo.git",
+            "git~2",
+            "my.git",
+            ".gitwand",
+            "",
+            ".",
+        ] {
+            assert!(!is_git_folder_name(name), "{name:?}");
+        }
+    }
+}
+
+/// True for a folder name git could take for its own `.git`: any case, the
+/// Windows spellings of the same folder (trailing dots and spaces, `git~1`,
+/// an alternate stream), and the invisible characters HFS+ ignores.
+fn is_git_folder_name(name: &str) -> bool {
+    let visible: String = name
+        .chars()
+        .filter(|c| {
+            !matches!(*c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}')
+        })
+        .collect();
+    let base = visible.split(':').next().unwrap_or_default();
+    let base = base.trim_end_matches(['.', ' ']).to_lowercase();
+    base == ".git" || base == "git~1"
+}
+
+/// Refuse to create a submodule or a worktree named like a git folder: the
+/// plain folders beside it would become its working tree.
+pub(crate) fn check_new_folder_name(path: &str) -> Result<(), String> {
+    match std::path::Path::new(path).file_name() {
+        Some(n) if is_git_folder_name(&n.to_string_lossy()) => {
+            Err(format!("This folder name is reserved by Git: {path}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Refuse a destination that is, or is inside, a git folder.
+fn check_clone_destination(dest: &str) -> Result<(), String> {
+    let reserved = std::path::Path::new(dest).components().any(|c| match c {
+        std::path::Component::Normal(n) => is_git_folder_name(&n.to_string_lossy()),
+        _ => false,
+    });
+    if reserved {
+        Err(format!("This folder name is reserved by Git: {dest}"))
+    } else {
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -3953,6 +4102,7 @@ pub(crate) async fn gh_fork(url: String, parent_dir: String) -> Result<String, S
 
     let repo_name = repo_name_from_url(url_trim)
         .ok_or_else(|| "Could not derive repo name from URL".to_string())?;
+    check_clone_destination(&format!("{parent_trim}/{repo_name}"))?;
 
     let output = hidden_cmd("gh")
         .args([

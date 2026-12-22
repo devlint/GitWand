@@ -76,6 +76,7 @@ fn usable_path(p: &str) -> Result<PathBuf, String> {
             "The worktree path must be absolute, without `..`: {p}"
         ));
     }
+    crate::commands::ops::check_new_folder_name(&path.to_string_lossy())?;
     if path.exists() {
         let empty = path.is_dir()
             && std::fs::read_dir(&path)

@@ -1,6 +1,6 @@
 # GitWand — app map, by domain
 
-_Generated from commit `d725d173` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
+_Generated from commit `0e521690` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
 
 ## Summary
 
@@ -10,7 +10,7 @@ _Generated from commit `d725d173` by `pnpm app-map` (string and import matching,
 | history | 10 | 18 | 25 | 0 | 17 | 14.5 + 141.2 KB |
 | diff | 9 | 12 | 12 | 0 | 4 | 6.1 + 105.7 KB |
 | merge | 12 | 14 | 12 | 1 | 8 | 30.8 + 84.2 KB |
-| forges | 15 | 39 | 160 | 97 | 20 | 101.8 + 211.6 KB |
+| forges | 15 | 39 | 160 | 97 | 19 | 101.8 + 211.6 KB |
 | ai | 6 | 17 | 24 | 4 | 6 | 42.9 + 24.9 KB |
 | worktrees | 7 | 6 | 27 | 2 | 6 | 9.1 + 38.7 KB |
 | terminal | 3 | 2 | 4 | 0 | 1 | 3.5 + 58.6 KB |
@@ -22,11 +22,11 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 
 _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
-_Weights were measured at `84919083`; the map was generated from `d725d173` — a file re-filed since then still counts under its old domain._
+_Weights were measured at `84919083`; the map was generated from `0e521690` — a file re-filed since then still counts under its old domain._
 
 ## Repository & status (`repository`)
 
-28 views, 32 composables, 11 other modules, 72 commands (1 without route), 22408 lines.
+28 views, 32 composables, 12 other modules, 72 commands (1 without route), 22438 lines.
 
 **Tests**
 
@@ -112,6 +112,7 @@ _Weights were measured at `84919083`; the map was generated from `d725d173` — 
 | --- | --- | --- | --- |
 | `utils/branchSort.ts` | 27 | 3 | — |
 | `utils/branchSwitchDecision.ts` | 29 | 3 | yes |
+| `utils/cloneName.ts` | 30 | 2 | yes |
 | `utils/commitSignature.ts` | 17 | 4 | yes |
 | `utils/conflictOperation.ts` | 30 | 1 | yes |
 | `utils/discardPlan.ts` | 122 | 1 | yes |
@@ -469,7 +470,7 @@ _Weights were measured at `84919083`; the map was generated from `d725d173` — 
 | View | Lines | Importers | Test | v4 fate | Note |
 | --- | --- | --- | --- | --- | --- |
 | `components/CreateIssueModal.vue` | 623 | 1 | yes | rehome → palette (proposed) | New issue is a palette action. |
-| `components/ForkModal.vue` | 313 | 1 | — | rehome → palette (proposed) | Guess: forking is occasional. |
+| `components/ForkModal.vue` | 313 | 1 | yes | rehome → palette (proposed) | Guess: forking is occasional. |
 | `components/IssueDetailView.vue` | 362 | 1 | — | rehome → instrument (proposed) | Guess: read beside the task with PR & CI; a task can start from an issue. |
 | `components/IssueSuggestList.vue` | 95 | 1 | yes | keep (proposed) | Follows the commit field. |
 | `components/LaunchpadView.vue` | 2099 | 1 | yes | replace → the task sidebar, across repositories, with what waits for an answer on top (proposed) | Guess: the cross-repository inbox is what the sidebar becomes; alternative: rehome to instrument for PRs that are not tasks. |
@@ -1049,7 +1050,7 @@ _Weights were measured at `84919083`; the map was generated from `d725d173` — 
 
 ## Shared (`shared`)
 
-4 views, 9 composables, 25 other modules, 1 command (0 without route), 27319 lines.
+4 views, 9 composables, 25 other modules, 1 command (0 without route), 27324 lines.
 
 **Tests**
 
@@ -1087,12 +1088,12 @@ _Weights were measured at `84919083`; the map was generated from `d725d173` — 
 | Module | Lines | Importers | Test |
 | --- | --- | --- | --- |
 | `directives/tooltip.ts` | 249 | 1 | yes |
-| `locales/en.ts` | 3384 | 8 | — |
-| `locales/es.ts` | 3318 | 1 | — |
-| `locales/fr.ts` | 3328 | 1 | — |
+| `locales/en.ts` | 3385 | 8 | — |
+| `locales/es.ts` | 3319 | 1 | — |
+| `locales/fr.ts` | 3329 | 1 | — |
 | `locales/index.ts` | 102 | 16 | — |
-| `locales/pt-BR.ts` | 3318 | 1 | — |
-| `locales/zh-CN.ts` | 3327 | 1 | — |
+| `locales/pt-BR.ts` | 3319 | 1 | — |
+| `locales/zh-CN.ts` | 3328 | 1 | — |
 | `utils/backend-core.ts` | 327 | 8 | — |
 | `utils/backend.ts` | 5343 | 185 | yes |
 | `utils/commandRegistry.ts` | 873 | 0 | yes |
@@ -1128,7 +1129,7 @@ _Per domain, how many of its files import at least one file of another domain, b
 | history | repository 4, diff 5, forges 3, ai 12, settings 7, shell 1, shared 27 |
 | diff | repository 3, history 2, forges 1, ai 2, settings 1, shell 1, shared 30 |
 | merge | repository 2, diff 1, forges 2, ai 6, settings 3, shell 1, shared 23 |
-| forges | repository 1, diff 4, merge 2, ai 9, settings 5, shell 3, shared 55 |
+| forges | repository 2, diff 4, merge 2, ai 9, settings 5, shell 3, shared 55 |
 | ai | diff 1, terminal 1, settings 4, shell 1, shared 16 |
 | worktrees | merge 2, settings 2, shared 15 |
 | terminal | ai 1, settings 3, shared 5 |

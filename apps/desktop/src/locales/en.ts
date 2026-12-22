@@ -2832,6 +2832,7 @@ const en = {
     willCloneInto: "Will clone into:",
     cloneButton: "Clone",
     cloning: "Cloning\u2026",
+    reservedName: "This address would create a folder named “{0}”, a name reserved by Git. Check the address.",
   },
 
   fork: {
