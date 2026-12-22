@@ -26,6 +26,7 @@ import {
   loadGitwandrcResolveGeneratedFiles,
   loadGitwandrcMinConfidenceScore,
   loadPersistedConventions,
+  repoResolveOptions,
   type RegenerationReportEntry,
 } from "../regenerate-report.js";
 
@@ -980,7 +981,9 @@ async function toolExplain(cwd: string, args: Record<string, unknown>) {
     return { content: [{ type: "text" as const, text: `File not found: ${file}` }], isError: true };
   }
 
-  const result = resolve(content, file, { explainOnly: true });
+  // NOT `explainOnly`: it resolves nothing, so `resolved` was always false and
+  // the reason said "explain-only" instead of why the hunk is (not) settled.
+  const result = resolve(content, file, repoResolveOptions(cwd));
 
   const hunk = result.resolutions.find((r) => r.hunk.startLine === targetLine);
   if (!hunk) {

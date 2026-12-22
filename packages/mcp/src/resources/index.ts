@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { conflictedFiles } from "../repo-config.js";
 import { resolve as resolvePath, join } from "node:path";
 import { resolve } from "@gitwand/core";
+import { repoResolveOptions } from "../regenerate-report.js";
 
 // ─── Resource definitions ──────────────────────────────────
 
@@ -67,12 +68,15 @@ export async function handleResourceRead(uri: string, cwd: string) {
 
 async function readConflictsResource(cwd: string) {
   const files = getConflictedFiles(cwd);
+  // NOT `explainOnly`: it resolves nothing, so `autoResolvable` was always 0.
+  // In memory only, nothing is written; same options as `gitwand_status`.
+  const options = repoResolveOptions(cwd);
 
   const conflicts = files.map((file) => {
     const filePath = resolvePath(cwd, file);
     try {
       const content = readFileSync(filePath, "utf-8");
-      const result = resolve(content, file, { explainOnly: true });
+      const result = resolve(content, file, options);
       return {
         path: file,
         totalConflicts: result.stats.totalConflicts,
@@ -141,7 +145,7 @@ async function readHunkResource(cwd: string, file: string, targetLine: number) {
     };
   }
 
-  const result = resolve(content, file, { explainOnly: true });
+  const result = resolve(content, file, repoResolveOptions(cwd));
   const hunk = result.resolutions.find((r) => r.hunk.startLine === targetLine);
 
   if (!hunk) {

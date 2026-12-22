@@ -29,9 +29,11 @@
 import { readFileSync, existsSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import { gitTry, readGitwandrc } from "./repo-config.js";
+import { detectMergeContext } from "./merge-context.js";
 import {
   findEcosystem,
   buildRegenerationPlan,
+  type GitWandOptions,
   type MergeResult,
   type RegenerationContext,
   type RegenerationPlan,
@@ -169,4 +171,18 @@ export function buildRegenerationReport(
     report.push({ file, ecosystem: plan.ecosystem, runnable: plan.runnable, sources: plan.sources });
   }
   return report;
+}
+
+/**
+ * The options a read-only answer about the repository's current conflicts
+ * resolves with, so that every tool and resource gives the same one:
+ * operation in progress, measured conventions, `.gitwandrc` settings.
+ */
+export function repoResolveOptions(cwd: string): GitWandOptions {
+  return {
+    mergeContext: detectMergeContext(cwd),
+    conventions: loadPersistedConventions(cwd),
+    resolveGeneratedFiles: loadGitwandrcResolveGeneratedFiles(cwd),
+    minConfidenceScore: loadGitwandrcMinConfidenceScore(cwd),
+  };
 }
