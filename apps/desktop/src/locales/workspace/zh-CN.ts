@@ -83,6 +83,7 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskTargetPrFork: "任务在 {0} 上工作，它是 PR 分支的本地副本。",
   newTaskTargetPrUnknown: "任务在 PR #{0} 的分支上工作。",
   newTaskForkNote: "来自 fork：可以在此工作和提交；不支持推送到该 fork。",
+  newTaskForkMaybeNote: "它可能来自 fork：如果是，可以在此工作和提交；不支持推送到该 fork。",
   newTaskBadgeFork: "fork",
   newTaskBadgeDraft: "草稿",
   newTaskPrOther: "拉取请求仅适用于 GitHub 仓库。",

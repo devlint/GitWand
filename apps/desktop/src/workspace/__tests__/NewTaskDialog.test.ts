@@ -201,6 +201,31 @@ describe("NewTaskDialog — opened on a PR", () => {
     expect(created).toEqual(["Colleague fix"]);
   });
 
+  it("a late list answer never replaces a typed name", async () => {
+    let release: (v: PullRequest[]) => void = () => {};
+    const { created } = mount({ preset, prs: () => new Promise((r) => (release = r)) });
+    await flush();
+    nameInput().value = "My own name";
+    nameInput().dispatchEvent(new Event("input"));
+    release([pr(812), pr(1)]);
+    await flush();
+    expect(nameInput().value).toBe("My own name");
+    create().click();
+    expect(created).toEqual(["My own name"]);
+  });
+
+  it("says a PR of unknown origin may come from a fork, with no badge, until the list tells", async () => {
+    let release: (v: PullRequest[]) => void = () => {};
+    mount({ preset, prs: () => new Promise((r) => (release = r)) });
+    await flush();
+    expect(text()).toContain(tw("newTaskForkMaybeNote"));
+    expect(dlg().querySelector(".ws-newtask__tag--fork")).toBeNull();
+    release([pr(812, { crossRepo: true })]);
+    await flush();
+    expect(text()).not.toContain(tw("newTaskForkMaybeNote"));
+    expect(text()).toContain(tw("newTaskForkNote"));
+  });
+
   it("cannot create from it where pull requests are unavailable", async () => {
     mount({ preset, provider: "gitlab" });
     await flush();

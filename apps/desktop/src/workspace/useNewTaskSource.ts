@@ -31,7 +31,8 @@ export interface PrRow {
   author: string;
   head: string;
   draft: boolean;
-  fork: boolean;
+  /** Null when not known: a PR passed in without its head branch. */
+  fork: boolean | null;
 }
 
 export type ListStatus = "idle" | "loading" | "ready" | "error";
@@ -177,35 +178,36 @@ export function useNewTaskSource(deps: NewTaskSourceDeps): NewTaskPicker {
   const prAvailability = ref<PrAvailability>("unknown");
   const branchRef = ref<string | null>(null);
   const prNumber = ref<number | null>(null);
-  /** The PR the dialog was opened on, until another one is chosen. */
+  /** The PR the dialog was opened on: listed until it closes, to come back to. */
   const preset = shallowRef<PrRow | null>(null);
   const branchMode = ref<BranchMode>("work");
-  /** Bumped by `reset` and by each load: an answer for an earlier one is dropped. */
-  let generation = 0;
+  /** One per list, bumped by `reset` and by each load of it: an answer for an earlier one is dropped. */
+  let branchGeneration = 0;
+  let prGeneration = 0;
 
   async function loadBranchList() {
     const repo = deps.repoPath.value;
     if (repo === null) return;
-    const n = ++generation;
+    const n = ++branchGeneration;
     branches.value = { status: "loading", rows: [], error: null };
     try {
       const raw = await loadBranches(repo);
-      if (n !== generation) return;
+      if (n !== branchGeneration) return;
       branches.value = { status: "ready", rows: branchRows(raw, (b) => deps.openIn(repo, b)), error: null };
     } catch (err) {
-      if (n === generation) branches.value = { status: "error", rows: [], error: message(err) };
+      if (n === branchGeneration) branches.value = { status: "error", rows: [], error: message(err) };
     }
   }
 
   async function loadPrList() {
     const repo = deps.repoPath.value;
     if (repo === null) return;
-    const n = ++generation;
+    const n = ++prGeneration;
     prs.value = { status: "loading", rows: [], error: null };
     try {
       if (prAvailability.value === "unknown") {
         const info = await remoteProvider(repo);
-        if (n !== generation) return;
+        if (n !== prGeneration) return;
         prAvailability.value = info.provider === "github" ? "github" : info.url ? "other" : "none";
       }
       if (prAvailability.value !== "github") {
@@ -213,10 +215,10 @@ export function useNewTaskSource(deps: NewTaskSourceDeps): NewTaskPicker {
         return;
       }
       const raw = await loadPrs(repo);
-      if (n !== generation) return;
+      if (n !== prGeneration) return;
       prs.value = { status: "ready", rows: prRows(raw), error: null };
     } catch (err) {
-      if (n === generation) prs.value = { status: "error", rows: [], error: message(err) };
+      if (n === prGeneration) prs.value = { status: "error", rows: [], error: message(err) };
     }
   }
 
@@ -258,12 +260,12 @@ export function useNewTaskSource(deps: NewTaskSourceDeps): NewTaskPicker {
   }
 
   function choosePr(row: PrRow) {
-    if (row.number !== preset.value?.number) preset.value = null;
     prNumber.value = row.number;
   }
 
   function presetPr(row: PrRow) {
-    preset.value = row;
+    // Without a head (a search result), whether it is a fork is not known either.
+    preset.value = row.head ? row : { ...row, fork: null };
     prNumber.value = row.number;
     setFrom("pr");
   }
@@ -311,7 +313,8 @@ export function useNewTaskSource(deps: NewTaskSourceDeps): NewTaskPicker {
   const complete = computed(() => from.value === "default" || source.value !== undefined);
 
   function reset() {
-    generation++;
+    branchGeneration++;
+    prGeneration++;
     from.value = "default";
     filter.value = "";
     branches.value = { status: "idle", rows: [], error: null };

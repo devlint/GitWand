@@ -237,6 +237,7 @@ onMounted(() => {
               <p v-if="!p.visiblePrs.value.length" class="ws-newtask__note">{{ tw("newTaskNoMatch") }}</p>
             </div>
             <p v-if="p.selectedPr.value?.fork" class="ws-newtask__note ws-newtask__note--fork">{{ tw("newTaskForkNote") }}</p>
+            <p v-else-if="p.selectedPr.value?.fork === null" class="ws-newtask__note">{{ tw("newTaskForkMaybeNote") }}</p>
           </template>
         </template>
       </template>

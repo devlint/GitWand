@@ -83,6 +83,7 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskTargetPrFork: "La tarea trabaja en {0}, una copia local de la rama de la PR.",
   newTaskTargetPrUnknown: "La tarea trabaja en la rama de la PR #{0}.",
   newTaskForkNote: "Desde un fork: puedes trabajar y hacer commits aquí; enviar al fork no está soportado.",
+  newTaskForkMaybeNote: "Puede venir de un fork: en ese caso puedes trabajar y hacer commits aquí; enviar al fork no está soportado.",
   newTaskBadgeFork: "fork",
   newTaskBadgeDraft: "borrador",
   newTaskPrOther: "Las pull requests solo están disponibles en repositorios de GitHub.",

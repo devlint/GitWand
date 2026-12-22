@@ -212,7 +212,7 @@ describe("useNewTaskSource — preset PR", () => {
     expect(p.visiblePrs.value.map((r) => r.number)).toEqual([812]);
   });
 
-  it("another PR or another source replaces the preset; back on PRs the choice is kept", async () => {
+  it("another PR or another source replaces the choice; the preset stays listed to come back to", async () => {
     const { p } = picker();
     p.presetPr(colleague);
     await flush();
@@ -222,7 +222,69 @@ describe("useNewTaskSource — preset PR", () => {
     expect(p.source.value).toEqual({ kind: "pr", number: 812 });
     p.choosePr(p.visiblePrs.value.find((r) => r.number === 2)!);
     expect(p.source.value).toEqual({ kind: "pr", number: 2 });
-    expect(p.visiblePrs.value.map((r) => r.number)).toEqual([1, 2]);
+    expect(p.visiblePrs.value.map((r) => r.number)).toEqual([812, 1, 2]);
+    p.choosePr(p.visiblePrs.value[0]);
+    expect(p.source.value).toEqual({ kind: "pr", number: 812 });
+  });
+
+  it("a preset row with no head has an unknown fork status until the list gives the real one", async () => {
+    const { p } = picker();
+    p.presetPr(colleague);
+    expect(p.selectedPr.value!.fork).toBeNull();
+    await flush();
+    expect(p.selectedPr.value!.fork).toBeNull();
+    p.reset();
+    p.presetPr({ ...colleague, number: 1 });
+    await flush();
+    expect(p.selectedPr.value!.fork).toBe(true);
+    p.reset();
+    p.presetPr({ ...colleague, head: "feat/812" });
+    expect(p.selectedPr.value!.fork).toBe(false);
+  });
+
+  it("switching to Branch while the PRs load loses neither list", async () => {
+    let releasePrs: (v: PullRequest[]) => void = () => {};
+    let releaseBranches: (v: GitBranch[]) => void = () => {};
+    const { p } = picker({
+      loadPrs: () => new Promise((r) => (releasePrs = r)),
+      loadBranches: () => new Promise((r) => (releaseBranches = r)),
+    });
+    p.presetPr(colleague);
+    await flush();
+    p.setFrom("branch");
+    releasePrs([pr(1)]);
+    await flush();
+    expect(p.prs.value.status).toBe("ready");
+    releaseBranches([br("feature/x")]);
+    await flush();
+    expect(p.branches.value.status).toBe("ready");
+  });
+
+  it("switching to PRs while the branches load loses neither list", async () => {
+    let releaseBranches: (v: GitBranch[]) => void = () => {};
+    const { p } = picker({ loadBranches: () => new Promise((r) => (releaseBranches = r)) });
+    p.setFrom("branch");
+    p.setFrom("pr");
+    await flush();
+    releaseBranches([br("feature/x")]);
+    await flush();
+    expect(p.prs.value.status).toBe("ready");
+    expect(p.branches.value.status).toBe("ready");
+  });
+
+  it("a late list answer never replaces a newer choice", async () => {
+    let releasePrs: (v: PullRequest[]) => void = () => {};
+    const { p } = picker({ loadPrs: () => new Promise((r) => (releasePrs = r)) });
+    p.presetPr(colleague);
+    await flush();
+    p.setFrom("branch");
+    await flush();
+    p.chooseBranch(p.visibleBranches.value.find((r) => r.ref === "feature/x")!);
+    releasePrs([pr(812, { title: "Renamed" }), pr(1)]);
+    await flush();
+    expect(p.from.value).toBe("branch");
+    expect(p.source.value).toEqual({ kind: "branch", ref: "feature/x", mode: "work" });
+    expect(p.suggestedName.value).toBe("feature/x");
   });
 
   it("a preset PR is not chosen where pull requests are unavailable", async () => {

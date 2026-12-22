@@ -90,6 +90,7 @@ const en = {
   newTaskTargetPrFork: "The task works on {0}, a local copy of the PR's branch.",
   newTaskTargetPrUnknown: "The task works on the branch of PR #{0}.",
   newTaskForkNote: "From a fork: you can work and commit here; pushing to the fork is not supported.",
+  newTaskForkMaybeNote: "It may come from a fork: if so, you can work and commit here; pushing to the fork is not supported.",
   newTaskBadgeFork: "fork",
   newTaskBadgeDraft: "draft",
   newTaskPrOther: "Pull requests are only available for GitHub repositories.",
