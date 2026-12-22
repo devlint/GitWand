@@ -11,7 +11,7 @@ import { worktreeBaseLine } from "../utils/worktreeBaseLine";
 import { tw } from "../utils/workspaceStrings";
 import { createAfterCreation } from "./afterCreation";
 import { taskTitle } from "./taskLabel";
-import { useNewTaskSource } from "./useNewTaskSource";
+import { useNewTaskSource, type PrRow } from "./useNewTaskSource";
 import type { TaskGroup } from "./useTasks";
 
 const message = (err: unknown) => (err as { message?: string })?.message ?? String(err);
@@ -68,11 +68,13 @@ export function useNewTask(deps: {
     },
   );
 
-  function open(path: string) {
+  /** `opts.pr`: opens with that pull request already chosen. */
+  function open(path: string, opts?: { pr?: PrRow }) {
     if (busy.value) return;
     const n = ++opening;
     repoPath.value = path;
     picker.reset();
+    if (opts?.pr) picker.presetPr(opts.pr);
     baseInfo.value = null;
     baseFailed.value = false;
     error.value = null;

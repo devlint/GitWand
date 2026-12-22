@@ -81,6 +81,7 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskTargetWorkRemote: "任务将创建 {0} 并跟踪 {1}：可以 pull 和 push。",
   newTaskTargetPrSame: "任务在 {0}（PR 自身的分支）上工作：push 会进入该 PR。",
   newTaskTargetPrFork: "任务在 {0} 上工作，它是 PR 分支的本地副本。",
+  newTaskTargetPrUnknown: "任务在 PR #{0} 的分支上工作。",
   newTaskForkNote: "来自 fork：可以在此工作和提交；不支持推送到该 fork。",
   newTaskBadgeFork: "fork",
   newTaskBadgeDraft: "草稿",

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { ref } from "vue";
 import type { GitBranch } from "../../utils/backend";
 import type { PullRequest } from "../../utils/backend-pr";
-import { branchRows, filterBranches, filterPrs, prRows, useNewTaskSource, type PrRow } from "../useNewTaskSource";
+import { branchRows, filterBranches, filterPrs, prRowOf, prRows, useNewTaskSource, type PrRow } from "../useNewTaskSource";
 
 const br = (name: string, over: Partial<GitBranch> = {}): GitBranch => ({
   name, isCurrent: false, isRemote: false, upstream: null, ahead: 0, behind: 0, mainCommitCount: 0, lastCommit: "", lastCommitDate: "2026-12-01T10:00:00+00:00", ...over,
@@ -167,5 +167,81 @@ describe("useNewTaskSource", () => {
     await flush();
     expect(p.branches.value.status).toBe("idle");
     expect(p.from.value).toBe("default");
+  });
+});
+
+describe("useNewTaskSource — preset PR", () => {
+  const colleague = prRowOf(pr(812, { title: "Colleague fix", branch: "" }));
+  const fifty = async () => Array.from({ length: 50 }, (_, i) => pr(i + 1));
+
+  it("a home PR becomes the same row the list would give", () => {
+    expect(prRowOf(pr(3, { crossRepo: true }))).toEqual(prRows([pr(3, { crossRepo: true })])[0]);
+  });
+
+  it("a preset PR outside the list stays chosen, and is in the list shown", async () => {
+    const { p } = picker({ loadPrs: fifty });
+    p.presetPr(colleague);
+    expect(p.source.value).toEqual({ kind: "pr", number: 812 });
+    await flush();
+    expect(p.prs.value.status).toBe("ready");
+    expect(p.from.value).toBe("pr");
+    expect(p.source.value).toEqual({ kind: "pr", number: 812 });
+    expect(p.suggestedName.value).toBe("Colleague fix");
+    expect(p.visiblePrs.value[0].number).toBe(812);
+    expect(p.visiblePrs.value.length).toBe(51);
+  });
+
+  it("a preset PR in the list uses the list's row", async () => {
+    const { p } = picker();
+    p.presetPr({ ...colleague, number: 2 });
+    await flush();
+    expect(p.selectedPr.value!.head).toBe("feat/2");
+    expect(p.visiblePrs.value.map((r) => r.number)).toEqual([1, 2]);
+  });
+
+  it("a preset PR survives a list error", async () => {
+    const { p } = picker({
+      loadPrs: async () => {
+        throw new Error("offline");
+      },
+    });
+    p.presetPr(colleague);
+    await flush();
+    expect(p.prs.value.status).toBe("error");
+    expect(p.source.value).toEqual({ kind: "pr", number: 812 });
+    expect(p.visiblePrs.value.map((r) => r.number)).toEqual([812]);
+  });
+
+  it("another PR or another source replaces the preset; back on PRs the choice is kept", async () => {
+    const { p } = picker();
+    p.presetPr(colleague);
+    await flush();
+    p.setFrom("default");
+    expect(p.source.value).toBeUndefined();
+    p.setFrom("pr");
+    expect(p.source.value).toEqual({ kind: "pr", number: 812 });
+    p.choosePr(p.visiblePrs.value.find((r) => r.number === 2)!);
+    expect(p.source.value).toEqual({ kind: "pr", number: 2 });
+    expect(p.visiblePrs.value.map((r) => r.number)).toEqual([1, 2]);
+  });
+
+  it("a preset PR is not chosen where pull requests are unavailable", async () => {
+    const { p } = picker({ remoteProvider: async () => ({ provider: "gitlab", url: "https://gitlab.com/o/r" }) });
+    p.presetPr(colleague);
+    await flush();
+    expect(p.source.value).toBeUndefined();
+    expect(p.complete.value).toBe(false);
+    expect(p.visiblePrs.value).toEqual([]);
+  });
+
+  it("reset clears the preset", async () => {
+    const { p } = picker({ loadPrs: fifty });
+    p.presetPr(colleague);
+    await flush();
+    p.reset();
+    p.setFrom("pr");
+    await flush();
+    expect(p.selectedPr.value).toBeNull();
+    expect(p.visiblePrs.value.length).toBe(50);
   });
 });

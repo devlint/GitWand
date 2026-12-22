@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, nextTick, ref, type App } from "vue";
 import NewTaskDialog from "../NewTaskDialog.vue";
-import { useNewTaskSource } from "../useNewTaskSource";
+import { useNewTaskSource, type PrRow } from "../useNewTaskSource";
 import { tw } from "../../utils/workspaceStrings";
 import type { GitBranch } from "../../utils/backend";
 import type { PullRequest } from "../../utils/backend-pr";
@@ -27,7 +27,7 @@ const flush = async () => {
   }
 };
 
-function mount(o: { branches?: () => Promise<GitBranch[]>; prs?: () => Promise<PullRequest[]>; provider?: string } = {}) {
+function mount(o: { branches?: () => Promise<GitBranch[]>; prs?: () => Promise<PullRequest[]>; provider?: string; preset?: PrRow } = {}) {
   const picker = useNewTaskSource({
     repoPath: ref("/r"),
     openIn: (_r, b) => (b === "busy" ? "Login rework" : null),
@@ -36,6 +36,8 @@ function mount(o: { branches?: () => Promise<GitBranch[]>; prs?: () => Promise<P
     loadPrs: o.prs ?? (async () => [pr(1), pr(2, { crossRepo: true })]),
     remoteProvider: async () => ({ provider: o.provider ?? "github", url: "https://github.com/o/r" }),
   });
+  // As `useNewTask.open` does: before the dialog is drawn.
+  if (o.preset) picker.presetPr(o.preset);
   const created: string[] = [];
   app = createApp(
     defineComponent({
@@ -175,5 +177,34 @@ describe("NewTaskDialog — Start from", () => {
     await flush();
     expect(text()).toContain(tw("newTaskPrOther"));
     expect(rows()).toHaveLength(0);
+  });
+});
+
+describe("NewTaskDialog — opened on a PR", () => {
+  const preset: PrRow = { number: 812, title: "Colleague fix", author: "bo", head: "", draft: false, fork: false };
+
+  it("names the task, shows the PR selected while loading, after it and on a list error", async () => {
+    let fail: (e: Error) => void = () => {};
+    const { created } = mount({ preset, prs: () => new Promise((_r, reject) => (fail = reject)) });
+    await flush();
+    expect(nameInput().value).toBe("Colleague fix");
+    const selected = () => rows().filter((r) => r.getAttribute("aria-selected") === "true").map((r) => r.querySelector(".ws-newtask__row-num")!.textContent);
+    expect(selected()).toEqual(["#812"]);
+    expect(text()).toContain(tw("newTaskLoadingPrs"));
+    expect(text()).toContain(tw("newTaskTargetPrUnknown", 812));
+    expect(rows()[0].querySelector(".ws-newtask__row-meta")!.textContent).toBe("bo");
+    fail(new Error("offline"));
+    await flush();
+    expect(text()).toContain(tw("newTaskListFailed", "offline"));
+    expect(selected()).toEqual(["#812"]);
+    create().click();
+    expect(created).toEqual(["Colleague fix"]);
+  });
+
+  it("cannot create from it where pull requests are unavailable", async () => {
+    mount({ preset, provider: "gitlab" });
+    await flush();
+    expect(text()).toContain(tw("newTaskPrOther"));
+    expect(create().disabled).toBe(true);
   });
 });

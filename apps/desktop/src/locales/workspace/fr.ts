@@ -81,6 +81,7 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskTargetWorkRemote: "La tâche crée {0}, qui suit {1} : pull et push fonctionnent.",
   newTaskTargetPrSame: "La tâche travaille sur {0}, la branche de la PR elle-même : un push va dans la PR.",
   newTaskTargetPrFork: "La tâche travaille sur {0}, une copie locale de la branche de la PR.",
+  newTaskTargetPrUnknown: "La tâche travaille sur la branche de la PR #{0}.",
   newTaskForkNote: "Depuis un fork : vous pouvez travailler et commiter ici ; pousser vers le fork n'est pas pris en charge.",
   newTaskBadgeFork: "fork",
   newTaskBadgeDraft: "brouillon",

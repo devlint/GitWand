@@ -71,6 +71,19 @@ describe("useNewTask — source", () => {
     expect(create).toHaveBeenCalledWith("/r", { name: "Five", kind: "task", source: { kind: "pr", number: 5 } });
   });
 
+  it("open with a PR starts on it, and create sends its number", async () => {
+    const nt = make();
+    const reset = vi.spyOn(nt.picker, "reset");
+    const preset = vi.spyOn(nt.picker, "presetPr");
+    const row = { number: 812, title: "Colleague fix", author: "a", head: "", draft: false, fork: false };
+    nt.open("/r", { pr: row });
+    expect(preset).toHaveBeenCalledWith(row);
+    expect(reset.mock.invocationCallOrder[0]).toBeLessThan(preset.mock.invocationCallOrder[0]);
+    await flush();
+    await nt.create("Colleague fix");
+    expect(create).toHaveBeenCalledWith("/r", { name: "Colleague fix", kind: "task", source: { kind: "pr", number: 812 } });
+  });
+
   it("opening again starts from the default base", async () => {
     const nt = make();
     nt.open("/r");

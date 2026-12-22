@@ -88,6 +88,7 @@ const en = {
   newTaskTargetWorkRemote: "The task creates {0}, tracking {1}: pull and push work.",
   newTaskTargetPrSame: "The task works on {0}, the PR's own branch: a push goes to the PR.",
   newTaskTargetPrFork: "The task works on {0}, a local copy of the PR's branch.",
+  newTaskTargetPrUnknown: "The task works on the branch of PR #{0}.",
   newTaskForkNote: "From a fork: you can work and commit here; pushing to the fork is not supported.",
   newTaskBadgeFork: "fork",
   newTaskBadgeDraft: "draft",

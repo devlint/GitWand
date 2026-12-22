@@ -81,6 +81,7 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskTargetWorkRemote: "La tarea crea {0}, que sigue a {1}: pull y push funcionan.",
   newTaskTargetPrSame: "La tarea trabaja en {0}, la propia rama de la PR: un push va a la PR.",
   newTaskTargetPrFork: "La tarea trabaja en {0}, una copia local de la rama de la PR.",
+  newTaskTargetPrUnknown: "La tarea trabaja en la rama de la PR #{0}.",
   newTaskForkNote: "Desde un fork: puedes trabajar y hacer commits aquí; enviar al fork no está soportado.",
   newTaskBadgeFork: "fork",
   newTaskBadgeDraft: "borrador",

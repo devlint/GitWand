@@ -98,6 +98,11 @@ export function prRows(prs: readonly PullRequest[]): PrRow[] {
   }));
 }
 
+/** Pure. A home PR as a picker row. */
+export function prRowOf(pr: PullRequest): PrRow {
+  return prRows([pr])[0];
+}
+
 /** Pure. Rows whose text contains every word of `query`, case-insensitive. */
 export function filterBranches(rows: readonly BranchRow[], query: string): BranchRow[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -149,6 +154,8 @@ export interface NewTaskPicker {
   setFrom(next: StartFrom): void;
   chooseBranch(row: BranchRow): void;
   choosePr(row: PrRow): void;
+  /** Starts on "From a pull request" with `row` chosen, then loads the list; a row the list lacks stays chosen. */
+  presetPr(row: PrRow): void;
   setBranchMode(mode: BranchMode): void;
   /** Enter in the filter: selects the first match. */
   chooseFirst(): void;
@@ -170,6 +177,8 @@ export function useNewTaskSource(deps: NewTaskSourceDeps): NewTaskPicker {
   const prAvailability = ref<PrAvailability>("unknown");
   const branchRef = ref<string | null>(null);
   const prNumber = ref<number | null>(null);
+  /** The PR the dialog was opened on, until another one is chosen. */
+  const preset = shallowRef<PrRow | null>(null);
   const branchMode = ref<BranchMode>("work");
   /** Bumped by `reset` and by each load: an answer for an earlier one is dropped. */
   let generation = 0;
@@ -222,7 +231,16 @@ export function useNewTaskSource(deps: NewTaskSourceDeps): NewTaskPicker {
   }
 
   const selectedBranch = computed(() => branches.value.rows.find((r) => r.ref === branchRef.value) ?? null);
-  const selectedPr = computed(() => prs.value.rows.find((r) => r.number === prNumber.value) ?? null);
+  /** The loaded PRs, plus the preset one while the list lacks it (loading, failed, or past its limit). */
+  const prChoices = computed<PrRow[]>(() => {
+    const row = preset.value;
+    const rows = prs.value.rows;
+    // Where there are no PRs to list, the preset is not shown, so not chosen either.
+    const unavailable = prAvailability.value === "other" || prAvailability.value === "none";
+    if (!row || unavailable || rows.some((r) => r.number === row.number)) return rows;
+    return [row, ...rows];
+  });
+  const selectedPr = computed(() => prChoices.value.find((r) => r.number === prNumber.value) ?? null);
 
   function chooseBranch(row: BranchRow) {
     branchRef.value = row.ref;
@@ -240,11 +258,18 @@ export function useNewTaskSource(deps: NewTaskSourceDeps): NewTaskPicker {
   }
 
   function choosePr(row: PrRow) {
+    if (row.number !== preset.value?.number) preset.value = null;
     prNumber.value = row.number;
   }
 
+  function presetPr(row: PrRow) {
+    preset.value = row;
+    prNumber.value = row.number;
+    setFrom("pr");
+  }
+
   const visibleBranches = computed(() => filterBranches(branches.value.rows, filter.value));
-  const visiblePrs = computed(() => filterPrs(prs.value.rows, filter.value));
+  const visiblePrs = computed(() => filterPrs(prChoices.value, filter.value));
 
   function chooseFirst() {
     if (from.value === "branch") {
@@ -294,6 +319,7 @@ export function useNewTaskSource(deps: NewTaskSourceDeps): NewTaskPicker {
     prAvailability.value = "unknown";
     branchRef.value = null;
     prNumber.value = null;
+    preset.value = null;
     branchMode.value = "work";
   }
 
@@ -314,6 +340,7 @@ export function useNewTaskSource(deps: NewTaskSourceDeps): NewTaskPicker {
     setFrom,
     chooseBranch,
     choosePr,
+    presetPr,
     setBranchMode,
     chooseFirst,
     retry,
