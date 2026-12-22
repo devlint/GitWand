@@ -23,6 +23,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::ipc::{CommandArg, CommandItem, InvokeError};
+use tauri::Runtime;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -410,28 +412,38 @@ impl Registry {
     }
 
     fn admit(&self, dir: &Path) -> Result<Admission, AdmitError> {
+        self.resolve(dir).map(|(_, admission)| admission)
+    }
+
+    /// `dir` made canonical once, and what admits exactly that folder.
+    fn resolve(&self, dir: &Path) -> Result<(PathBuf, Admission), AdmitError> {
         if !dir.is_absolute() {
             return Err(AdmitError::Missing("not an absolute path".to_string()));
         }
         let dir = dir
             .canonicalize()
             .map_err(|e| AdmitError::Missing(e.to_string()))?;
+        match self.admit_canonical(&dir) {
+            Some(admission) => Ok((dir, admission)),
+            None => Err(AdmitError::NotOpened(dir)),
+        }
+    }
+
+    fn admit_canonical(&self, dir: &Path) -> Option<Admission> {
         // The lock is not held while the folder's files are read: a slow
         // volume must not hold up the other repositories.
         let repos = self.state().repos.clone();
-        if let Some(admission) = admission_in(&repos, &dir) {
-            return Ok(admission);
+        if let Some(admission) = admission_in(&repos, dir) {
+            return Some(admission);
         }
         // Another GitWand process may have registered it meanwhile.
         let mut s = self.state();
-        if s.refresh() {
-            let repos = s.repos.clone();
-            drop(s);
-            if let Some(admission) = admission_in(&repos, &dir) {
-                return Ok(admission);
-            }
+        if !s.refresh() {
+            return None;
         }
-        Err(AdmitError::NotOpened(dir))
+        let repos = s.repos.clone();
+        drop(s);
+        admission_in(&repos, dir)
     }
 
     fn register(&self, path: &Path, kind: Kind, via: Via) -> Result<Saved, String> {
@@ -495,6 +507,12 @@ impl Registry {
         s.repos.clone()
     }
 
+    fn has_workspace_dir(&self, canonical: &Path) -> bool {
+        self.list()
+            .iter()
+            .any(|e| e.kind == Kind::WorkspaceDir && entry_key(e) == key(canonical))
+    }
+
     fn migrated(&self) -> bool {
         let mut s = self.state();
         s.refresh();
@@ -552,6 +570,161 @@ fn admission_in(repos: &[OpenedRepo], dir: &Path) -> Option<Admission> {
         .iter()
         .find(|(k, _)| is_main_root(k))
         .map(|(_, e)| Admission::LinkedWorktree((*e).clone()))
+}
+
+// ─── Command arguments ────────────────────────────────────────
+
+/// `given` as a path, refused with the messages of `safe_repo_path` when it
+/// is blank or relative. Not trimmed: a folder's name may end with a space.
+fn absolute(given: &str) -> Result<&Path, String> {
+    let dir = Path::new(given);
+    if given.trim().is_empty() {
+        Err("cwd must not be empty".to_string())
+    } else if !dir.is_absolute() {
+        Err(format!("cwd must be absolute (got: {given})"))
+    } else {
+        Ok(dir)
+    }
+}
+
+/// The plain spelling of an admitted canonical path, which must be a folder.
+fn existing_dir(dir: &Path) -> Result<String, String> {
+    if dir.is_dir() {
+        Ok(display_path(dir))
+    } else {
+        Err("not a directory".to_string())
+    }
+}
+
+/// The folder a command works in, admitted. A command that takes a `RepoDir`
+/// cannot run on a folder the user did not open. Not `Deserialize`: this
+/// is the only way in, and the refusal reaches the frontend unwrapped.
+#[derive(Clone, Debug)]
+pub struct RepoDir {
+    canonical: String,
+    given: String,
+    admission: Admission,
+}
+
+impl RepoDir {
+    pub fn parse(given: &str) -> Result<Self, String> {
+        Self::parse_in(&REGISTRY, given)
+    }
+
+    fn parse_in(registry: &Registry, given: &str) -> Result<Self, String> {
+        let (dir, admission) = registry
+            .resolve(absolute(given)?)
+            .map_err(|e| e.to_string())?;
+        Ok(RepoDir {
+            canonical: existing_dir(&dir)?,
+            given: given.to_string(),
+            admission,
+        })
+    }
+
+    /// The canonical folder, usable as a working directory on every platform.
+    pub fn as_str(&self) -> &str {
+        &self.canonical
+    }
+
+    /// What the webview sent: only for a command that stores the path for the
+    /// frontend to match later.
+    pub fn given(&self) -> &str {
+        &self.given
+    }
+
+    /// A file of this folder, validated by `safe_repo_path`. In a broad
+    /// repository it must also be tracked by git: opening the home directory
+    /// as a repository does not open `~/.ssh`. A folder is then refused too.
+    pub fn file(&self, rel: &str) -> Result<PathBuf, String> {
+        let path = crate::git::safe_repo_path(&self.canonical, rel)?;
+        if self.admission.entry().broad && !self.tracks(&path, rel)? {
+            return Err(format!(
+                "not tracked by git in this home-level repository: {rel}"
+            ));
+        }
+        Ok(path)
+    }
+
+    /// Whether `path`, already resolved, is a file of the git index.
+    fn tracks(&self, path: &Path, rel: &str) -> Result<bool, String> {
+        let failed = |why: String| format!("cannot check that git tracks {rel}: {why}");
+        // A symlink left here leads nowhere yet; writing to it would create
+        // its target, which is not the tracked file. A folder may be a nested
+        // repository's (a tracked gitlink).
+        let kind = path.symlink_metadata().map(|m| m.file_type());
+        if kind.is_ok_and(|k| k.is_symlink() || k.is_dir()) {
+            return Ok(false);
+        }
+        // The index is that of the checkout: the broad root's own, or that of
+        // its linked worktree.
+        let top = Path::new(&self.canonical)
+            .canonicalize()
+            .ok()
+            .and_then(|dir| locate(&dir))
+            .ok_or_else(|| failed("no repository found".to_string()))?
+            .top;
+        let in_top = path.strip_prefix(&top).map_err(|e| failed(e.to_string()))?;
+        let out = crate::git::git_cmd()
+            .args(["--literal-pathspecs", "ls-files", "--error-unmatch", "--"])
+            .arg(in_top)
+            .current_dir(display_path(&top))
+            .output()
+            .map_err(|e| failed(e.to_string()))?;
+        match out.status.code() {
+            // A deleted folder still matches the tracked files it had, all
+            // of them deeper than the path itself. One line per match (git
+            // quotes a line break in a name), so counting `/` is enough.
+            Some(0) => {
+                let depth = in_top.components().count();
+                Ok(out
+                    .stdout
+                    .split(|b| *b == b'\n')
+                    .filter(|line| !line.is_empty())
+                    .all(|line| line.iter().filter(|b| **b == b'/').count() + 1 == depth))
+            }
+            Some(1) => Ok(false),
+            _ => Err(failed(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            )),
+        }
+    }
+}
+
+impl<'de, R: Runtime> CommandArg<'de, R> for RepoDir {
+    fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
+        Ok(RepoDir::parse(&String::from_command(command)?)?)
+    }
+}
+
+/// An admitted repository folder, or a folder opened for its workspace file
+/// (that folder itself, not what it contains).
+#[derive(Clone, Debug)]
+pub struct RepoOrWorkspaceDir(PathBuf);
+
+impl RepoOrWorkspaceDir {
+    pub fn parse(given: &str) -> Result<Self, String> {
+        Self::parse_in(&REGISTRY, given)
+    }
+
+    fn parse_in(registry: &Registry, given: &str) -> Result<Self, String> {
+        let dir = match registry.resolve(absolute(given)?) {
+            Ok((dir, _)) => dir,
+            Err(AdmitError::NotOpened(dir)) if registry.has_workspace_dir(&dir) => dir,
+            Err(e) => return Err(e.to_string()),
+        };
+        Ok(RepoOrWorkspaceDir(existing_dir(&dir)?.into()))
+    }
+
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl<'de, R: Runtime> CommandArg<'de, R> for RepoOrWorkspaceDir {
+    fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
+        Ok(RepoOrWorkspaceDir::parse(&String::from_command(command)?)?)
+    }
 }
 
 #[cfg(test)]
@@ -1030,5 +1203,256 @@ mod tests {
             e.to_string(),
             format!("repo-not-opened: {}", plain_path(&repo.path))
         );
+    }
+
+    // ─── RepoDir ──────────────────────────────────────────────
+
+    fn parse(r: &Registry, dir: &Path) -> Result<RepoDir, String> {
+        RepoDir::parse_in(r, dir.to_str().unwrap())
+    }
+
+    fn untracked(rel: &str) -> String {
+        format!("not tracked by git in this home-level repository: {rel}")
+    }
+
+    #[test]
+    fn parse_refuses_with_the_fixed_string() {
+        let repo = TempRepo::new();
+        let spelled = repo.path.join("..").join("repo");
+        assert_eq!(
+            parse(&registry(), &spelled).unwrap_err(),
+            format!("repo-not-opened: {}", plain_path(&repo.path))
+        );
+    }
+
+    #[test]
+    fn parse_missing_keeps_todays_message() {
+        let repo = TempRepo::new();
+        let r = with_repo(&repo);
+        let gone = repo.path.join("gone");
+        let e = parse(&r, &gone).unwrap_err();
+        assert!(e.starts_with("cwd does not resolve:"), "{e}");
+        for given in [gone.to_str().unwrap(), "", " ", "relative"] {
+            assert_eq!(
+                RepoDir::parse_in(&r, given).unwrap_err(),
+                crate::git::safe_repo_path(given, ".").unwrap_err()
+            );
+        }
+    }
+
+    #[test]
+    fn parse_refuses_a_file() {
+        let repo = TempRepo::new();
+        let e = parse(&with_repo(&repo), &repo.path.join("README.md")).unwrap_err();
+        assert_eq!(e, "not a directory");
+    }
+
+    #[test]
+    fn repo_dir_holds_both_spellings() {
+        let repo = TempRepo::new();
+        let spelled = repo.path.join("..").join("repo");
+        let dir = parse(&with_repo(&repo), &spelled).unwrap();
+        assert_eq!(dir.as_str(), plain_path(&repo.path));
+        assert_eq!(dir.given(), spelled.to_str().unwrap());
+    }
+
+    #[test]
+    fn file_stays_inside_the_folder() {
+        let repo = TempRepo::new();
+        repo.write("new.txt", "untracked");
+        let dir = parse(&with_repo(&repo), &repo.path).unwrap();
+        // Not a broad root: an untracked file is as good as any.
+        assert_eq!(dir.file("new.txt").unwrap(), repo.path.join("new.txt"));
+        assert!(dir.file("../outside").unwrap_err().contains("escapes cwd"));
+    }
+
+    #[test]
+    fn broad_root_reaches_tracked_files_only() {
+        let (home, r) = broad_home();
+        home.commit("conf/app.toml", "a", "a");
+        home.write("conf/secret", "s");
+        home.write(".ssh/config", "s");
+        let dir = parse(&r, &home.path).unwrap();
+        assert_eq!(
+            dir.file("conf/app.toml").unwrap(),
+            home.path.join("conf/app.toml")
+        );
+        for rel in [
+            "conf/secret",
+            ".ssh/config",
+            ".git/config",
+            "missing",
+            // A folder is not a tracked file, even with tracked files below.
+            "conf",
+            ".",
+        ] {
+            assert_eq!(dir.file(rel).unwrap_err(), untracked(rel));
+        }
+        // Tracked, then deleted: it can still be written back.
+        std::fs::remove_file(home.path.join("conf/app.toml")).unwrap();
+        assert!(dir.file("conf/app.toml").is_ok());
+        // Its folder is gone too: a file in place of it was never tracked.
+        std::fs::remove_dir_all(home.path.join("conf")).unwrap();
+        assert_eq!(dir.file("conf").unwrap_err(), untracked("conf"));
+    }
+
+    #[test]
+    fn broad_root_rule_holds_from_a_subfolder() {
+        let (home, r) = broad_home();
+        home.commit("conf/README.md", "a", "a");
+        home.write("notes/README.md", "untracked, but tracked at the root");
+        assert!(parse(&r, &home.path.join("conf"))
+            .unwrap()
+            .file("README.md")
+            .is_ok());
+        assert_eq!(
+            parse(&r, &home.path.join("notes"))
+                .unwrap()
+                .file("README.md")
+                .unwrap_err(),
+            untracked("README.md")
+        );
+    }
+
+    #[test]
+    fn broad_root_rule_holds_in_its_linked_worktrees() {
+        let (home, r) = broad_home();
+        let wt = home.sandbox.join("wt");
+        home.git(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+        std::fs::write(wt.join("secret"), "s").unwrap();
+        let dir = parse(&r, &wt).unwrap();
+        assert_eq!(dir.file("README.md").unwrap(), wt.join("README.md"));
+        assert_eq!(dir.file("secret").unwrap_err(), untracked("secret"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broad_root_refuses_a_tracked_symlink_to_an_untracked_file() {
+        use std::os::unix::fs::symlink;
+        let (home, r) = broad_home();
+        home.write(".ssh/config", "s");
+        symlink(".ssh/config", home.path.join("link")).unwrap();
+        symlink(".ssh/new-key", home.path.join("dangling")).unwrap();
+        symlink("README.md", home.path.join("readme")).unwrap();
+        home.git(&["add", "link", "dangling", "readme"]);
+        let dir = parse(&r, &home.path).unwrap();
+        for rel in ["link", "dangling"] {
+            assert_eq!(dir.file(rel).unwrap_err(), untracked(rel));
+        }
+        assert_eq!(dir.file("readme").unwrap(), home.path.join("README.md"));
+    }
+
+    #[test]
+    fn broad_root_accepts_a_conflicted_file() {
+        let (home, r) = broad_home();
+        home.git(&["checkout", "-q", "-b", "other"]);
+        home.commit("README.md", "theirs\n", "theirs");
+        home.git(&["checkout", "-q", "main"]);
+        home.commit("README.md", "ours\n", "ours");
+        let merge = crate::git::git_cmd()
+            .args(["merge", "other"])
+            .current_dir(&home.path)
+            .output()
+            .unwrap();
+        assert!(!merge.status.success());
+        assert!(!home.git(&["ls-files", "-u"]).is_empty());
+        assert!(parse(&r, &home.path).unwrap().file("README.md").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broad_root_takes_names_literally() {
+        let (home, r) = broad_home();
+        home.write(":(top)x", "tracked");
+        home.git(&["--literal-pathspecs", "add", ":(top)x"]);
+        // As pathspecs, both would match the tracked README.md.
+        home.write(":(top)README.md", "s");
+        home.write("*.md", "s");
+        let dir = parse(&r, &home.path).unwrap();
+        assert_eq!(dir.file(":(top)x").unwrap(), home.path.join(":(top)x"));
+        for rel in [":(top)README.md", "*.md"] {
+            assert_eq!(dir.file(rel).unwrap_err(), untracked(rel));
+        }
+    }
+
+    #[test]
+    fn workspace_dir_argument_accepts_a_repository_or_an_entry() {
+        let repo = TempRepo::new();
+        let ws = repo.sandbox.join("ws");
+        std::fs::create_dir_all(ws.join("below")).unwrap();
+        let r = with_repo(&repo);
+        r.register(&ws, Kind::WorkspaceDir, Via::Dialog).unwrap();
+        let parse = |p: &Path| RepoOrWorkspaceDir::parse_in(&r, p.to_str().unwrap());
+        for dir in [&repo.path, &ws] {
+            assert_eq!(parse(dir).unwrap().as_path(), Path::new(&plain_path(dir)));
+        }
+        // The entry is the folder itself, not what it contains.
+        for dir in [&ws.join("below"), &repo.sandbox] {
+            assert_eq!(
+                parse(dir).unwrap_err(),
+                format!("repo-not-opened: {}", plain_path(dir))
+            );
+        }
+        assert!(parse(&ws.join("gone"))
+            .unwrap_err()
+            .starts_with("cwd does not resolve:"));
+    }
+
+    static BODY_RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    #[tauri::command]
+    fn repo_dir_probe(cwd: RepoDir) -> String {
+        BODY_RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        cwd.as_str().to_string()
+    }
+
+    /// Through a real `invoke`, so through the process-wide registry: this
+    /// test registers only its own temporary folder, which no other test uses.
+    #[test]
+    fn command_body_does_not_run_when_refused() {
+        use std::sync::atomic::Ordering;
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![repo_dir_probe])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let invoke = |cwd: serde_json::Value| {
+            let url = if cfg!(windows) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            };
+            tauri::test::get_ipc_response(
+                &webview,
+                tauri::webview::InvokeRequest {
+                    cmd: "repo_dir_probe".into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: url.parse().unwrap(),
+                    body: serde_json::json!({ "cwd": cwd }).into(),
+                    headers: Default::default(),
+                    invoke_key: tauri::test::INVOKE_KEY.to_string(),
+                },
+            )
+            .map(|b| b.deserialize::<String>().unwrap())
+        };
+
+        let repo = TempRepo::new();
+        let path = plain_path(&repo.path);
+        // The frontend gets the string itself, not wrapped in Tauri's
+        // "invalid args" message.
+        assert_eq!(
+            invoke(path.clone().into()),
+            Err(format!("repo-not-opened: {path}").into())
+        );
+        assert!(invoke(serde_json::Value::Null).is_err());
+        assert_eq!(BODY_RUNS.load(Ordering::SeqCst), 0);
+
+        register(&repo.path, Kind::Repo, Via::Dialog).unwrap();
+        assert_eq!(invoke(path.clone().into()), Ok(path.clone()));
+        assert_eq!(BODY_RUNS.load(Ordering::SeqCst), 1);
+        assert!(forget(&path));
     }
 }
