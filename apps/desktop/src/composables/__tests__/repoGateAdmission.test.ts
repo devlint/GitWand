@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { effectScope, nextTick, ref, type EffectScope } from "vue";
 
 vi.mock("../../utils/backend", () => ({
-  repoAdmitListed: vi.fn(async () => ({ admitted: [], leftOut: [], remaining: 0, sessionOnly: null })),
+  repoAdmitListed: vi.fn(async () => ({ admitted: [], leftOut: [], noAnswer: [], remaining: 0, sessionOnly: null })),
   repoAdmissionCheck: vi.fn(),
   repoOpenDialog: vi.fn(),
   repoRegistryForget: vi.fn(async () => true),

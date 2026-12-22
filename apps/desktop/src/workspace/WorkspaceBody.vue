@@ -32,6 +32,7 @@ import { blockedLine } from "../utils/repoBlock";
 import RepoBlockAction from "../components/RepoBlockAction.vue";
 import { useBlockedRecheck } from "../composables/useBlockedRecheck";
 import { repoNotOpenedPath } from "../utils/repoRefusal";
+import { applyGitPath, onGitPathRefused } from "../utils/gitPath";
 import { onSessionOnly } from "../utils/sessionOnly";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
 import { useUpdateCheck } from "../composables/useUpdateCheck";
@@ -66,7 +67,6 @@ import {
   gitSubmoduleCheckUpdates,
   isTauri,
   openExternalUrl,
-  setGitConfig,
   terminalClose,
 } from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
@@ -564,6 +564,7 @@ function dismissError(text: string) {
 setTasksReport(reportError);
 // A folder access that could not be saved (a pick, or the start's question).
 onSessionOnly((reason) => reportError(t("repoAccess.sessionOnly", reason)));
+onGitPathRefused((path, why) => reportError(`${t("settings.gitPathRefused", path)} ${why}`));
 onBeforeUnmount(() => setTasksReport(null));
 /** Informational lines beside the errors (an issue created), each gone after 8 s. */
 const { notices, push: pushNotice, dismiss: dismissNotice, pause: pauseNotice, resume: resumeNotice } = useWorkspaceNotices();
@@ -2091,12 +2092,8 @@ async function onSettingsClose() {
   settingsInitialTab.value = undefined;
   refreshSettings();
   aiAvailability.reread();
-  try {
-    // A git path changed in Settings applies now, as in the classic interface.
-    await setGitConfig(settings.value.gitPath);
-  } catch {
-    // Non-fatal: falls back to the system "git".
-  }
+  // A git path changed in Settings applies now, as in the classic interface.
+  await applyGitPath(settings.value.gitPath);
 }
 
 // ─── Updates: as the classic interface, a check 5 s after start ──────

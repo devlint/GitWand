@@ -40,7 +40,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
       h.order.push("setGitConfig");
     }),
     repoOpenDialog: vi.fn(async () => null),
-    repoAdmitListed: vi.fn(async () => ({ admitted: [], leftOut: [], remaining: 0, sessionOnly: null })),
+    repoAdmitListed: vi.fn(async () => ({ admitted: [], leftOut: [], noAnswer: [], remaining: 0, sessionOnly: null })),
     repoAdmissionCheck: vi.fn(async (paths: string[]) => paths.map((path) => ({ path, state: "admitted" }))),
     registerBrowserFolderPicker: vi.fn(),
     listDir: vi.fn(async () => {
@@ -1073,7 +1073,7 @@ describe("WorkspaceShell — review follow-ups", () => {
       openRepos(["/q1", "/q2"]);
       let settleQuestion!: () => void;
       vi.mocked(repoAdmitListed).mockImplementationOnce(
-        () => new Promise((r) => (settleQuestion = () => r({ admitted: [], leftOut: [], remaining: 0, sessionOnly: null }))),
+        () => new Promise((r) => (settleQuestion = () => r({ admitted: [], leftOut: [], noAnswer: [], remaining: 0, sessionOnly: null }))),
       );
       void useRepoAdmission().migrateOnce(["/q1", "/q2"]);
       const fetched = vi.spyOn(globalThis, "fetch");

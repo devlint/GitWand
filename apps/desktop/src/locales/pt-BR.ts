@@ -1618,6 +1618,7 @@ const ptBR: Locale = {
     editorPlaceholder: "ex. code, vim, nano",
     gitPath: "Caminho do Git",
     gitPathAuto: "Automático",
+    gitPathRefused: "O GitWand não pode usar o caminho do Git “{0}”. Ele usa o Git padrão.",
     defaultBranch: "Branch padrão",
     commitSignature: "Adicionar «🪄 Commit via GitWand» à descrição",
     commitSignatureHint: "Uma pequena assinatura adicionada automaticamente — removível a qualquer momento",

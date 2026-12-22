@@ -1,7 +1,8 @@
 import { createApp, type App, type Component } from "vue";
 import "./assets/main.css";
 import { vTooltip } from "./directives/tooltip";
-import { isTauri, setGitConfig } from "./utils/backend";
+import { isTauri } from "./utils/backend";
+import { applyGitPath } from "./utils/gitPath";
 import { onMarkdownLinkClick } from "./composables/useSafeHtml";
 import { useSettings } from "./composables/useSettings";
 
@@ -21,7 +22,6 @@ export function createGitWandApp(root: Component): App {
     });
   }
   // Push the configured git binary to the backend before any git command.
-  // Non-fatal: falls back to the system "git".
-  setGitConfig(useSettings().settings.value.gitPath).catch(() => {});
+  void applyGitPath(useSettings().settings.value.gitPath);
   return createApp(root).directive("tooltip", vTooltip);
 }

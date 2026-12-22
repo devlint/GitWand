@@ -115,6 +115,8 @@ export interface ListedAnswer {
   admitted: string[];
   /** Missing, no repository, home-level, not displayable, replaced since, or declined. */
   leftOut: string[];
+  /** Those whose disk did not answer in time: in no question. */
+  noAnswer: string[];
   /** Repositories the question had no room for: ask again for those. */
   remaining: number;
   /** Why this ends when the app quits: the grants, or the fact that the migration ran. */
@@ -2401,7 +2403,8 @@ export async function revealInFileManager(cwd: string, path: string): Promise<vo
 
 /**
  * Configure the git binary path used by all Rust git commands.
- * Pass an empty string to reset to the system default ("git").
+ * Pass an empty string to reset to the system default ("git"). Rejects with
+ * the reason when the path is no git: the default one is then used.
  */
 export async function setGitConfig(gitPath: string): Promise<void> {
   if (isTauri()) {

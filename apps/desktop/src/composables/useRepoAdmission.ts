@@ -165,7 +165,9 @@ async function confirmClone(path: string): Promise<void> {
 async function ask(paths: string[]): Promise<void> {
   for (;;) {
     try {
-      return reportSessionOnly((await repoAdmitListed({ reason: "migration", paths }, useI18n().locale.value)).sessionOnly);
+      const answer = await repoAdmitListed({ reason: "migration", paths }, useI18n().locale.value);
+      for (const path of answer.noAnswer) states.set(path, "no-answer");
+      return reportSessionOnly(answer.sessionOnly);
     } catch (err) {
       // The window was reloaded with the question on screen: its answer still counts.
       if (!/already on screen/.test(String(err))) return console.info("[repo access]", err);

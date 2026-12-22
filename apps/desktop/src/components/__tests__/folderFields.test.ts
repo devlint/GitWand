@@ -126,7 +126,7 @@ describe("ScopePicker", () => {
 describe("WorkspacePanel", () => {
   const cfg = (...paths: string[]) => ({ name: "Team", repos: paths.map((path) => ({ path, name: path.slice(1) })) });
   const report = (state: "admitted" | "not-opened" | "missing", ...paths: string[]) => paths.map((path) => ({ path, state }));
-  const listed = (over: object) => ({ admitted: [], leftOut: [], remaining: 0, sessionOnly: null, ...over });
+  const listed = (over: object) => ({ admitted: [], leftOut: [], noAnswer: [], remaining: 0, sessionOnly: null, ...over });
 
   async function openPicked() {
     pickFolder.mockResolvedValueOnce("/ws");

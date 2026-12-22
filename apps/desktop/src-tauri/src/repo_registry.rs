@@ -1068,17 +1068,11 @@ impl Registry {
     }
 
     fn admit_canonical(&self, dir: &Path) -> Option<Admission> {
-        // The lock is not held while the folder's files are read: a slow
-        // volume must not hold up the other repositories.
-        let repos = self.state().repos.clone();
-        if let Some(admission) = admission_in(&repos, dir, self.home.as_deref()) {
-            return Some(admission);
-        }
-        // Another GitWand process may have registered it meanwhile.
+        // Another GitWand process may have opened it, or forgotten it. The
+        // lock is not held while the folder's files are read: a slow volume
+        // must not hold up the other repositories.
         let mut s = self.state();
-        if !s.refresh(Lock::Try) {
-            return None;
-        }
+        s.refresh(Lock::Try);
         let repos = s.repos.clone();
         drop(s);
         admission_in(&repos, dir, self.home.as_deref())
@@ -1234,6 +1228,16 @@ impl Registry {
         let mut repos = self.list();
         let target = key(Path::new(path));
         repos.retain(|e| entry_key(e) != target);
+        self.copy_of(repos)
+    }
+
+    /// This registry as it is now, with no file: for a look that may end long
+    /// after its answer stopped being waited for.
+    pub fn snapshot(&self) -> Self {
+        self.copy_of(self.list())
+    }
+
+    fn copy_of(&self, repos: Vec<OpenedRepo>) -> Self {
         Registry {
             home: self.home.clone(),
             state: Mutex::new(State {
@@ -2172,6 +2176,19 @@ mod tests {
         open(&b, &second);
         a.set_migrated();
         assert_eq!(a.list().len(), 2);
+    }
+
+    #[test]
+    fn a_folder_another_process_forgot_is_refused_at_once() {
+        let repo = TempRepo::new();
+        let store = repo.sandbox.join("opened-repos.json");
+        let (a, b) = (registry(), registry());
+        a.init_store(store.clone());
+        open(&a, &repo.path);
+        b.init_store(store);
+        assert!(b.admit(&repo.path).is_ok());
+        assert!(a.forget(&plain_path(&repo.path)).unwrap());
+        assert_not_opened(b.admit(&repo.path), &repo.path);
     }
 
     #[test]

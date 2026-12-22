@@ -1642,6 +1642,7 @@ const en = {
     editorPlaceholder: "e.g. code, vim, nano",
     gitPath: "Git path",
     gitPathAuto: "Automatic",
+    gitPathRefused: "GitWand cannot use the Git path “{0}”. It uses the default Git instead.",
     defaultBranch: "Default branch",
     commitSignature: "Add \u201c\u{1FA84} Commit via GitWand\u201d to description",
     commitSignatureHint: "A small signature added automatically \u2014 removable anytime",

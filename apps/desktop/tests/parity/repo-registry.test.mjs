@@ -50,6 +50,32 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(box, { recursive: true, force: true }));
 
+describe("a page of another site", () => {
+  let dev;
+  beforeAll(async () => { dev = await startDevServer(); });
+  afterAll(() => dev.stop());
+
+  const FOREIGN = [{ origin: "https://evil.example" }, { "sec-fetch-site": "cross-site" }];
+
+  it("reaches no route, with an effect or not", async () => {
+    const repo = initRepo(at("cors"));
+    const q = `cwd=${encodeURIComponent(repo)}`;
+    for (const headers of FOREIGN) {
+      for (const route of [`/api/git-status?${q}`, `/api/conflicted-files?${q}`, `/api/git-log?${q}`, "/api/repo-registry", "/api/no-such-route"]) {
+        expect((await dev.fetch(route, { headers })).status, route).toBe(403);
+      }
+      expect((await post(dev, "/api/repo-registry-forget", { path: repo }, headers)).status).toBe(403);
+      expect((await post(dev, "/api/git-discard", { cwd: repo, paths: ["src/a.txt"] }, headers)).status).toBe(403);
+    }
+  });
+
+  it("the app's own page does, and what is not a browser", async () => {
+    for (const headers of [{}, { origin: "http://localhost:1420", "sec-fetch-site": "same-site" }]) {
+      expect((await dev.fetch("/api/repo-registry", { headers })).status).toBe(200);
+    }
+  });
+});
+
 async function post(dev, route, body, headers = {}) {
   const res = await dev.fetch(route, {
     method: "POST",
@@ -2022,6 +2048,7 @@ describe("devRepoRegistry", () => {
     expect(r.admitListed("migration", { paths: [home, src, odd, at("absent"), repo] })).toEqual({
       admitted: [src, repo],
       leftOut: [home, odd, at("absent")],
+      noAnswer: [],
       remaining: 0,
       sessionOnly: null,
     });
@@ -2160,6 +2187,7 @@ describe("devRepoRegistry", () => {
       expect(ask()).toMatchObject({
         admitted: repos.slice(0, opened),
         leftOut: [],
+        noAnswer: [],
         remaining: repos.length - opened,
       });
     }

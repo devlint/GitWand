@@ -1617,6 +1617,7 @@ const es: Locale = {
     editorPlaceholder: "p. ej. code, vim, nano",
     gitPath: "Ruta de Git",
     gitPathAuto: "Automática",
+    gitPathRefused: "GitWand no puede usar la ruta de Git «{0}». Usa el Git predeterminado.",
     defaultBranch: "Rama por defecto",
     commitSignature: "Añadir «🪄 Commit vía GitWand» a la descripción",
     commitSignatureHint: "Una pequeña firma añadida automáticamente — se puede quitar en cualquier momento",

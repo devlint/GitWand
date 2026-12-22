@@ -1626,6 +1626,7 @@ const fr: Locale = {
     editorPlaceholder: "ex: code, vim, nano",
     gitPath: "Chemin de Git",
     gitPathAuto: "Automatique",
+    gitPathRefused: "GitWand ne peut pas utiliser le chemin de Git « {0} ». Il utilise le Git par défaut.",
     defaultBranch: "Branche par d\u00e9faut",
     commitSignature: "Ajouter \u00ab \u{1FA84} Commit via GitWand \u00bb dans la description",
     commitSignatureHint: "Un petit clin d\u2019\u0153il ajout\u00e9 automatiquement \u2014 supprimable \u00e0 tout moment",

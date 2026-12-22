@@ -3317,15 +3317,13 @@ function corsHeaders(req) {
 }
 
 /**
- * Reject a side-effecting request that a foreign page triggered. Returns true
- * when the request was refused (the caller must stop).
+ * Reject a request that a foreign page triggered: asked once, before every
+ * route (`handleRequest`). Returns true when it was refused (the caller must stop).
  *
  * `corsHeaders` above only *echoes* an allow-listed origin, it never refuses
  * a request, so the browser blocks the attacker's view of the *response*
- * while this server still executes it. For the JSON `POST` routes that is
- * enough: `Content-Type: application/json` forces a preflight no foreign page
- * can satisfy. The SSE routes are plain `GET`s with real side effects (clone,
- * fetch, PTY spawn, watcher), and a `GET` needs no preflight: any page the
+ * while this server still executes it. Neither a `GET` (clone, fetch, PTY
+ * spawn, watcher) nor a `text/plain` `POST` needs a preflight: any page the
  * developer visits while `pnpm dev:web` runs could otherwise fire
  * `<img src="http://localhost:PORT/api/git-clone-stream?url=...&dest=...">`
  * and have it run, response-blocked but executed.
@@ -4734,7 +4732,6 @@ function spawnFailureDetail(result, generic) {
 
 /** Shared handler of the two `.gitwand/<dir>` listing routes: same checks, same responses. */
 function serveRunDirListing(req, res, url, lister) {
-  if (rejectCrossOrigin(req, res)) return;
   try {
     const cwd = repoRegistry.requireOpened(url.searchParams.get("taskPath")).path;
     if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
@@ -4750,11 +4747,10 @@ function jsonResponse(req, res, data, status = 200) {
 }
 
 /**
- * One route of the repository registry: refuses a foreign page, then answers
- * what `handler` returns, or its error.
+ * One route of the repository registry: answers what `handler` returns, or
+ * its error.
  */
 async function serveRegistry(req, res, handler) {
-  if (rejectCrossOrigin(req, res)) return;
   try {
     const body = req.method === "POST" ? await readBody(req) : {};
     return jsonResponse(req, res, handler(body));
@@ -5411,6 +5407,9 @@ async function handleRequest(req, res) {
 
   // The hook endpoint sits outside /api: curl, no Origin, bearer token only.
   if (url.pathname === "/hook") return handleAgentHook(req, res, url);
+
+  // Every other route: a page of another site reads and starts nothing.
+  if (rejectCrossOrigin(req, res)) return;
 
   try {
     // GET /api/conflicted-files?cwd=/path/to/repo
@@ -7054,8 +7053,6 @@ async function handleRequest(req, res) {
     // `{result: GitPushPullResult}`. Reuses the clone parser — `git fetch
     // --progress` emits the same vocabulary.
     if (url.pathname === "/api/git-fetch-stream" && req.method === "GET") {
-      // Side-effecting GET: refuse anything a foreign page triggered.
-      if (rejectCrossOrigin(req, res)) return;
       const cwd = url.searchParams.get("cwd");
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
       // `git_fetch`'s `remote`: one remote instead of the default.
@@ -9236,7 +9233,6 @@ async function handleRequest(req, res) {
     // GET /api/gh-job-log-tail?cwd=<path>&jobId=<n>  — mirrors `gh_job_log_tail`:
     // the last 64 KiB of a GitHub Actions job log, from the first full line.
     if (url.pathname === "/api/gh-job-log-tail" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
       const cwd = url.searchParams.get("cwd");
       const rawId = url.searchParams.get("jobId");
       if (!cwd || !rawId) return jsonResponse(req, res, { error: "Missing cwd or jobId" }, 400);
@@ -11671,7 +11667,6 @@ async function handleRequest(req, res) {
 
     // POST /api/git-hook-read-pre-commit  { cwd } — mirrors git_hook_read_pre_commit
     if (url.pathname === "/api/git-hook-read-pre-commit" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const dir = openedDir(req, res, (await readBody(req)).cwd);
       if (!dir) return;
       try {
@@ -13108,7 +13103,6 @@ async function handleRequest(req, res) {
 
     // POST /api/git-clone  { url, dest }
     if (url.pathname === "/api/git-clone" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const { url: gitUrl, dest } = await readBody(req);
       const u = (gitUrl || "").trim();
       const d = (dest || "").trim();
@@ -13133,8 +13127,6 @@ async function handleRequest(req, res) {
     // streams `{stage,percent,message}` progress, then `{done: dest}` or
     // `{error}`.
     if (url.pathname === "/api/git-clone-stream" && req.method === "GET") {
-      // Side-effecting GET: refuse anything a foreign page triggered.
-      if (rejectCrossOrigin(req, res)) return;
       const u = (url.searchParams.get("url") || "").trim();
       const d = (url.searchParams.get("dest") || "").trim();
       if (!u || !d) {
@@ -13199,7 +13191,6 @@ async function handleRequest(req, res) {
 
     // POST /api/gh-fork  { url, parentDir }
     if (url.pathname === "/api/gh-fork" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const { url: ghUrl, parentDir } = await readBody(req);
       const u = (ghUrl || "").trim();
       const parent = (parentDir || "").trim();
@@ -13459,7 +13450,6 @@ async function handleRequest(req, res) {
 
     // ── Agent hooks: event stream and the Claude settings.json hooks ──────────
     if (url.pathname === "/api/agent-hook-events" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
       const sseOrigin = req.headers.origin;
       const sseAllowOrigin = sseOrigin && ALLOWED_ORIGINS.has(sseOrigin) ? sseOrigin : "";
       res.writeHead(200, {
@@ -13476,26 +13466,21 @@ async function handleRequest(req, res) {
     }
     // Permission requests (agent_permissions.rs commands).
     if (url.pathname === "/api/agent-permissions-attach" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       req.resume();
       permissionHub.attach();
       return jsonResponse(req, res, null);
     }
-    // Also the `pagehide` beacon (`navigator.sendBeacon`, no body): a beacon
-    // POST carries the page's Origin, so the check below passes for the app
-    // and refuses any other page. The body, if any, is ignored.
+    // Also the `pagehide` beacon (`navigator.sendBeacon`, no body), which
+    // carries the page's Origin as any POST. The body, if any, is ignored.
     if (url.pathname === "/api/agent-permissions-detach" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       req.resume();
       permissionHub.detach(Date.now());
       return jsonResponse(req, res, null);
     }
     if (url.pathname === "/api/agent-permissions-pending" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
       return jsonResponse(req, res, permissionHub.pending());
     }
     if (url.pathname === "/api/agent-permission-answer" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const read = await readCappedBody(req, AGENT_PERMISSION_ANSWER_MAX_BODY);
       if (read.tooLarge) return jsonResponse(req, res, { error: "Body too large" }, 413);
       let body;
@@ -13518,7 +13503,6 @@ async function handleRequest(req, res) {
       return jsonResponse(req, res, devClaudeHooksStatus(devClaudeConfigDir()));
     }
     if (url.pathname === "/api/claude-hooks-install" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       try {
         return jsonResponse(req, res, devClaudeHooksInstall(devClaudeConfigDir()));
       } catch (err) {
@@ -13526,7 +13510,6 @@ async function handleRequest(req, res) {
       }
     }
     if (url.pathname === "/api/claude-hooks-remove" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       try {
         return jsonResponse(req, res, devClaudeHooksRemove(devClaudeConfigDir()));
       } catch (err) {
@@ -13541,9 +13524,6 @@ async function handleRequest(req, res) {
 
     // ── Terminal PTY (dev echo) ───────────────────────────────────────────────
     if (url.pathname === "/api/terminal-open" && req.method === "GET") {
-      // Side-effecting GET (spawns a shell): refuse anything a foreign page
-      // triggered. Predates the v3.10.0 stream routes but is the same hole.
-      if (rejectCrossOrigin(req, res)) return;
       const given = url.searchParams.get("cwd");
       const dir = openedDirOfStream(req, res, given);
       if (!dir) return;
@@ -13579,7 +13559,6 @@ async function handleRequest(req, res) {
     // GET /api/worktree-run-hook?cwd&path&hook&hash&cols&rows — mirrors
     // worktree_run_hook, same SSE protocol as /api/terminal-open.
     if (url.pathname === "/api/worktree-run-hook" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
       const dir = openedDirOfStream(req, res, url.searchParams.get("cwd"));
       if (!dir) return;
       const cols = Math.max(1, parseInt(url.searchParams.get("cols") || "80", 10));
@@ -13655,8 +13634,6 @@ async function handleRequest(req, res) {
     }
     // GET /api/terminal-list — mirrors terminal_list: live and ended, by id.
     if (url.pathname === "/api/terminal-list" && req.method === "GET") {
-      // Names the sessions and their directories: same-origin only, as attach.
-      if (rejectCrossOrigin(req, res)) return;
       devPruneEndedPtys();
       const list = [
         ...[...devPtys].map(([id, e]) => ({ id, cwd: e.shown, kind: e.kind, alive: true, exitCode: null, cols: e.cols, rows: e.rows })),
@@ -13668,8 +13645,6 @@ async function handleRequest(req, res) {
     // protocol as /api/terminal-open: `{id}`, the buffer as one `{replay}`,
     // then live `{chunk}`s, or `{eof}` for an ended session (then forgotten).
     if (url.pathname === "/api/terminal-attach" && req.method === "GET") {
-      // Takes the stream away from the page that has it: same-origin only.
-      if (rejectCrossOrigin(req, res)) return;
       const id = Number(url.searchParams.get("id"));
       devPruneEndedPtys();
       res.writeHead(200, devSseHeaders(req));
@@ -13697,7 +13672,6 @@ async function handleRequest(req, res) {
     // ── v4 background runs (mirror of commands/agent_runs.rs) ──────────────────
     // GET /api/run-agent-info?agent=claude|codex|vibe|opencode → { installed, supported, login, platformRefused }.
     if (url.pathname === "/api/run-agent-info" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
       let agent;
       try {
         agent = parseAgent(url.searchParams.get("agent") || "");
@@ -13736,7 +13710,6 @@ async function handleRequest(req, res) {
     // POST /api/run-start { taskPath, agent, prompt, level, maxTurns, maxBudgetUsd, resume } → { id }.
     // The prompt is in the body, never in a URL, and goes to the child's stdin.
     if (url.pathname === "/api/run-start" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const body = await readBody(req);
       const dir = openedDir(req, res, body.taskPath);
       if (!dir) return;
@@ -13867,7 +13840,6 @@ async function handleRequest(req, res) {
     }
     // POST /api/run-send { id, text }: a follow-up. Claude: one stream-json user message; Codex and Vibe: the next turn; OpenCode: a prompt to its server.
     if (url.pathname === "/api/run-send" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const { id, text } = await readBody(req);
       let clean;
       try {
@@ -13890,7 +13862,6 @@ async function handleRequest(req, res) {
     }
     // POST /api/run-stop { id }: kills the run's tree but keeps its entry, so its exit reaches the stream.
     if (url.pathname === "/api/run-stop" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const { id } = await readBody(req);
       const entry = devPtys.get(id);
       if (entry && !entry.proc.run) return jsonResponse(req, res, { error: "not a run" }, 409);
@@ -13901,9 +13872,6 @@ async function handleRequest(req, res) {
 
     // ── Live Repo watcher (dev equivalent of the Tauri Channel) ───────────────
     if (url.pathname === "/api/watch-repo" && req.method === "GET") {
-      // Side-effecting GET (opens a recursive fs watch): refuse anything a
-      // foreign page triggered.
-      if (rejectCrossOrigin(req, res)) return;
       const dir = openedDirOfStream(req, res, url.searchParams.get("cwd"));
       if (!dir) return;
       const cwd = dir.path;

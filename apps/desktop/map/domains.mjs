@@ -128,6 +128,8 @@ export const DOMAINS = {
       "utils/repoStats.ts",
       "utils/restackRefusal.ts",
       "utils/sessionOnly.ts",
+      "utils/keptNotice.ts",
+      "utils/gitPath.ts",
       "utils/stackOnError.ts",
     ],
     rustModules: [

@@ -19,10 +19,15 @@ use crate::worktree::hooks::display_path;
 use serde::Serialize;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant};
 
 /// The most folders a migration takes: 10 tabs and 15 history entries.
 const MAX_LISTED: usize = 25;
+
+/// How long one listed folder has to answer. A sleeping disk may need more:
+/// its repository is then opened by itself, later.
+const LOOK_WAIT: Duration = Duration::from_secs(5);
 
 /// The most lines of paths in one question. A native alert does not scroll:
 /// a longer list would push its first lines or its buttons off the screen.
@@ -57,6 +62,8 @@ pub struct ListedAnswer {
     /// because of their characters or their length, replaced since they were
     /// shown, or declined.
     pub left_out: Vec<String>,
+    /// Those whose disk did not answer in time: in no question, so not opened.
+    pub no_answer: Vec<String>,
     /// Repositories the question had no room for (`workspace-file`).
     pub remaining: usize,
     /// Why this ends when the app quits, when it could not be saved: what was
@@ -210,6 +217,54 @@ impl Listed {
     }
 }
 
+/// What one listed folder turned out to be.
+enum Looked {
+    Admitted,
+    /// The repository to ask about.
+    Root(PathBuf),
+    /// Nothing that a question may open.
+    Nothing,
+}
+
+type Look = Arc<dyn Fn(&Registry, &str) -> Looked + Send + Sync>;
+
+fn look_at(reg: &Registry, path: &str) -> Looked {
+    if reg.admit(Path::new(path)).is_ok() {
+        return Looked::Admitted;
+    }
+    listable_root(reg, path).map_or(Looked::Nothing, Looked::Root)
+}
+
+/// Looks at each folder on a thread of its own, `None` for one that takes
+/// longer than `limit`: a dead network disk may never answer. What such a
+/// thread finds later goes nowhere.
+fn look_at_all(
+    reg: &Registry,
+    paths: &[String],
+    look: &Look,
+    limit: Duration,
+) -> Vec<Option<Looked>> {
+    let reg = Arc::new(reg.snapshot());
+    let mut all = Vec::new();
+    for part in paths.chunks(MAX_LISTED) {
+        let (tx, rx) = mpsc::channel();
+        for (i, path) in part.iter().cloned().enumerate() {
+            let (tx, look, reg) = (tx.clone(), look.clone(), reg.clone());
+            std::thread::spawn(move || tx.send((i, look(&reg, &path))));
+        }
+        drop(tx);
+        let deadline = Instant::now() + limit;
+        let mut found: Vec<_> = part.iter().map(|_| None).collect();
+        while let Ok((i, looked)) =
+            rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            found[i] = Some(looked);
+        }
+        all.append(&mut found);
+    }
+    all
+}
+
 /// Asks about every listed folder that can be opened this way, and registers
 /// those the user accepts. A migration too long for one question asks several,
 /// each answered for its own folders; a workspace file asks one per call.
@@ -218,6 +273,18 @@ fn admit_listed(
     listed: Listed,
     locale: Option<&str>,
     ask: Ask,
+) -> Result<ListedAnswer, String> {
+    let look: Look = Arc::new(look_at);
+    admit_listed_in(reg, listed, locale, ask, &look, LOOK_WAIT)
+}
+
+fn admit_listed_in(
+    reg: &Registry,
+    listed: Listed,
+    locale: Option<&str>,
+    ask: Ask,
+    look: &Look,
+    limit: Duration,
 ) -> Result<ListedAnswer, String> {
     let migration = matches!(listed, Listed::Migration(_));
     let paths = match listed {
@@ -239,16 +306,21 @@ fn admit_listed(
     // The repositories to ask about, each once, with the paths they cover:
     // the question shows what is granted, not how the caller spelled it.
     let mut roots: Vec<(PathBuf, Vec<&String>)> = Vec::new();
-    for path in &paths {
-        if reg.admit(Path::new(path)).is_ok() {
-            continue;
-        }
-        if let Some(root) = listable_root(reg, path) {
-            match roots.iter_mut().find(|(r, _)| *r == root) {
+    let mut answered = Vec::new();
+    let mut no_answer = Vec::new();
+    for (path, looked) in paths.iter().zip(look_at_all(reg, &paths, look, limit)) {
+        match looked {
+            Some(Looked::Root(root)) => match roots.iter_mut().find(|(r, _)| *r == root) {
                 Some((_, covered)) => covered.push(path),
                 None => roots.push((root, vec![path])),
+            },
+            Some(_) => {}
+            None => {
+                no_answer.push(path.clone());
+                continue;
             }
         }
+        answered.push(path.clone());
     }
     let names: Vec<String> = roots.iter().map(|(r, _)| display_path(r)).collect();
     let mut parts = questions(&names);
@@ -260,6 +332,7 @@ fn admit_listed(
 
     let mut answer = ListedAnswer {
         remaining: not_shown.len(),
+        no_answer,
         ..Default::default()
     };
     let mut accepted = Vec::new();
@@ -292,11 +365,14 @@ fn admit_listed(
         }
         answer.session_only = session_only(saved);
     }
-    for path in &paths {
-        if reg.admit(Path::new(path)).is_ok() {
-            answer.admitted.push(path.clone());
-        } else if !not_shown.iter().any(|(_, covered)| covered.contains(&path)) {
-            answer.left_out.push(path.clone());
+    let waits = |path: &String| not_shown.iter().any(|(_, c)| c.contains(&path));
+    let looked = look_at_all(reg, &answered, look, limit);
+    for (path, looked) in answered.into_iter().zip(looked) {
+        match looked {
+            Some(Looked::Admitted) => answer.admitted.push(path),
+            None => answer.no_answer.push(path),
+            Some(_) if !waits(&path) => answer.left_out.push(path),
+            Some(_) => {}
         }
     }
     Ok(answer)
@@ -1451,6 +1527,61 @@ mod tests {
             last = got.remaining;
         }
         assert_eq!(paths_of(&r)[1..], all);
+    }
+
+    #[test]
+    fn a_folder_that_does_not_answer_holds_up_no_other_and_is_never_added() {
+        let repo = TempRepo::new();
+        let near = init(&repo.sandbox.join("near"));
+        let away = init(&repo.sandbox.join("away"));
+        let r = reg();
+        // The first look at `away` waits for the disk; it ends after the limit.
+        let (wake, disk) = std::sync::mpsc::channel::<()>();
+        let (done, late) = std::sync::mpsc::channel();
+        let (disk, done) = (Mutex::new(disk), Mutex::new(done));
+        let slow = away.clone();
+        let look: Look = Arc::new(move |reg, path| {
+            if path == slow {
+                let _ = disk.lock().unwrap().recv();
+                let found = look_at(reg, path);
+                let _ = done.lock().unwrap().send(matches!(found, Looked::Root(_)));
+                return found;
+            }
+            look_at(reg, path)
+        });
+        let ask = |p: &Prompt| {
+            assert_eq!(
+                *p,
+                migration_prompt(None, std::slice::from_ref(&near), (1, 1))
+            );
+            // It answers while the question is on screen, which does not name it.
+            wake.send(()).unwrap();
+            assert!(late.recv().unwrap());
+            true
+        };
+        let listed = Listed::Migration(vec![away.clone(), near.clone()]);
+        let limit = Duration::from_millis(300);
+        let got = admit_listed_in(&r, listed, None, &ask, &look, limit).unwrap();
+        assert_eq!(got.admitted, [near.as_str()]);
+        assert_eq!(got.no_answer, [away.as_str()]);
+        assert!(got.left_out.is_empty());
+        assert_eq!(paths_of(&r), [near]);
+        assert!(r.admit(Path::new(&away)).is_err());
+    }
+
+    #[test]
+    fn folders_that_do_not_answer_are_waited_for_together() {
+        let look: Look = Arc::new(|_, _| {
+            std::thread::sleep(Duration::from_secs(3));
+            Looked::Nothing
+        });
+        let paths: Vec<String> = (0..MAX_LISTED).map(|i| format!("/away/{i}")).collect();
+        let start = std::time::Instant::now();
+        let limit = Duration::from_millis(100);
+        let listed = Listed::Migration(paths.clone());
+        let got = admit_listed_in(&reg(), listed, None, &never, &look, limit).unwrap();
+        assert_eq!(got.no_answer, paths);
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

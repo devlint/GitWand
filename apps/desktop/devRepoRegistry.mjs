@@ -774,6 +774,8 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     const answer = {
       admitted: [],
       leftOut: [],
+      // Never filled here: Node looks at the folders one after the other, without a limit.
+      noAnswer: [],
       remaining: all.length - asked,
       sessionOnly: null,
     };

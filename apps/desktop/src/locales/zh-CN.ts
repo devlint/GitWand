@@ -1695,6 +1695,7 @@ const zhCN: Locale = {
     editorPlaceholder: "例如 code、vim、nano",
     gitPath: "Git 路径",
     gitPathAuto: "自动",
+    gitPathRefused: "GitWand 无法使用 Git 路径“{0}”，将改用默认的 Git。",
     defaultBranch: "默认分支",
     commitSignature: "在描述中添加 \u201c🪄 Commit via GitWand\u201d",
     commitSignatureHint: "自动添加的小签名 — 可随时移除",

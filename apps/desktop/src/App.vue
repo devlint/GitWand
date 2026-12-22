@@ -166,7 +166,7 @@ import {
   type SettingsSectionTarget,
 } from "./composables/branchPickerBridge";
 import { openInExternalEditor } from "./utils/openInExternalEditor";
-import { gitStash, gitStashPop, gitStashList, setGitConfig, gitDiscard, gitAddToGitignore, gitDeleteBranch, gitDeleteTag, gitDeleteRemoteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
+import { gitStash, gitStashPop, gitStashList, gitDiscard, gitAddToGitignore, gitDeleteBranch, gitDeleteTag, gitDeleteRemoteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
 import { useWorktreeCreation, registerCreationConfirm, registerSetupRunner } from "./composables/useWorktreeCreation";
 import { registerRemovalHost } from "./composables/useWorktreeRemoval";
 import { registerMergeBackHost } from "./composables/useWorktreeMergeBack";
@@ -202,6 +202,7 @@ const { isOffline: navIsOffline } = useNetworkStatus();
 const { isOnline: probedOnline, probeConnectivity } = useConnectivity();
 const isOffline = computed(() => navIsOffline.value || !probedOnline.value);
 import { repoNotOpenedPath } from "./utils/repoRefusal";
+import { applyGitPath, onGitPathRefused } from "./utils/gitPath";
 import { onSessionOnly } from "./utils/sessionOnly";
 import { isTauri, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
 import { useCreateIssue, CREATE_ISSUE_KEY, isNewIssueShortcut, newIssueShortcutLabel } from "./composables/useCreateIssue";
@@ -3881,6 +3882,7 @@ function onCommitSignatureChange(enabled: boolean) {
 
 // A folder access that could not be saved (a pick, a clone, the start's question): stays until dismissed.
 onSessionOnly((reason) => showDetailToast(t("repoAccess.sessionOnly", reason), null, 0, { key: "session-only" }));
+onGitPathRefused((path, why) => showDetailToast(t("settings.gitPathRefused", path), why, 0, { key: "git-path" }));
 
 // ─── Folder picker (browser mode) ───────────────────────
 const { showFolderPicker, pickerStart, onFolderPicked } = useBrowserFolderPicker();
@@ -3978,20 +3980,12 @@ function onKeyDown(e: KeyboardEvent) {
   }
 }
 
-// Push git path to Tauri backend when settings change (at startup: bootstrap.ts)
-async function applyGitConfig() {
-  try {
-    await setGitConfig(settings.value.gitPath);
-  } catch {
-    // Non-fatal — falls back to system "git"
-  }
-}
-
 function onSettingsClose() {
   showSettings.value = false;
   settingsInitialSection.value = undefined;
   refreshSettings();
-  applyGitConfig();
+  // At startup: bootstrap.ts.
+  void applyGitPath(settings.value.gitPath);
   // v2.5 — `.gitwandrc.llmFallback` may have been edited in the AI tab.
   // Re-read it so the next merge resolution picks up the new config
   // without needing to re-open the repo. Fire-and-forget — failure is

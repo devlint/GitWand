@@ -1,8 +1,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 // ─── Transparent command log ──────────────────────────────────
 // A bounded ring buffer (cap = 200) records every git write-command
@@ -216,7 +216,85 @@ fn is_absent(path: &Path, canonicalize_err: &std::io::Error) -> bool {
         && matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
-pub(crate) static GIT_BINARY: OnceLock<Mutex<String>> = OnceLock::new();
+static GIT_BINARY: OnceLock<Mutex<String>> = OnceLock::new();
+
+/// How long a chosen git has to say its version.
+const GIT_WAIT: Duration = Duration::from_secs(5);
+
+/// Uses the git the user chose in Settings, or the default one for an empty
+/// path. The webview gives the path, so it may not name any program: only a
+/// file called `git` that answers as git does. Anything else is refused with
+/// the reason, and the default git is used.
+pub(crate) fn choose_git(path: &str) -> Result<(), String> {
+    let current = GIT_BINARY.get_or_init(|| Mutex::new("git".to_string()));
+    choose_git_in(current, path, GIT_WAIT)
+}
+
+fn choose_git_in(current: &Mutex<String>, path: &str, wait: Duration) -> Result<(), String> {
+    let path = path.trim();
+    // Held during the check: a git command waits for the git it must run.
+    let mut current = current.lock().unwrap_or_else(|e| e.into_inner());
+    if path == *current {
+        return Ok(());
+    }
+    *current = "git".to_string();
+    if path.is_empty() || path == "git" {
+        return Ok(());
+    }
+    // On its own thread: a dead network disk may never answer.
+    let (tx, rx) = mpsc::channel();
+    let asked = path.to_string();
+    std::thread::spawn(move || tx.send(check_git(&asked, wait)));
+    rx.recv_timeout(wait + Duration::from_secs(1))
+        .unwrap_or_else(|_| Err("it did not answer in time".to_string()))?;
+    *current = path.to_string();
+    Ok(())
+}
+
+/// Whether `path` is a git: by its name before anything runs, then by what it
+/// answers. Not resolved first: a package manager's link, or a wrapper, is
+/// what the user means.
+fn check_git(path: &str, wait: Duration) -> Result<(), String> {
+    let file = Path::new(path);
+    if !file.is_absolute() {
+        return Err("it is not a full path".to_string());
+    }
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let named_git = ["git", "git.exe"]
+        .iter()
+        .any(|git| *git == name || (cfg!(windows) && name.eq_ignore_ascii_case(git)));
+    if !named_git {
+        return Err("the program is not named git".to_string());
+    }
+    if !file.is_file() {
+        return Err("there is no file there".to_string());
+    }
+    let mut child = hidden_cmd(path)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("it could not be run: {e}"))?;
+    let out = child.stdout.take();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let mut said = Vec::new();
+        if let Some(out) = out {
+            let _ = out.take(256).read_to_end(&mut said);
+        }
+        tx.send(said)
+    });
+    let said = rx.recv_timeout(wait);
+    let _ = child.kill();
+    let _ = child.wait();
+    match said {
+        Ok(said) if said.starts_with(b"git version ") => Ok(()),
+        Ok(_) => Err("it does not answer as git does".to_string()),
+        Err(_) => Err("it did not answer in time".to_string()),
+    }
+}
 
 pub(crate) fn git_binary() -> String {
     GIT_BINARY
@@ -1206,5 +1284,82 @@ mod tests {
         .into_iter()
         .collect();
         assert!(appimage_path_fixes(&lookup(&env)).is_empty());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod chosen_git_tests {
+    use super::*;
+    use crate::worktree::test_support::TempRepo;
+    use std::os::unix::fs::PermissionsExt;
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    fn program(dir: &Path, name: &str, script: &str) -> String {
+        let file = dir.join(name);
+        std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        file.to_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_wrapper_named_git_is_used_as_it_is() {
+        let repo = TempRepo::new();
+        let dir = repo.sandbox.as_path();
+        let wrapper = program(dir, "git", "exec git \"$@\"");
+        let current = Mutex::new("git".to_string());
+        choose_git_in(&current, &format!("  {wrapper} "), WAIT).unwrap();
+        assert_eq!(*current.lock().unwrap(), wrapper);
+        // A link named git, as package managers make.
+        let link = dir.join("bin");
+        std::fs::create_dir(&link).unwrap();
+        let link = link.join("git");
+        std::os::unix::fs::symlink(&wrapper, &link).unwrap();
+        choose_git_in(&current, link.to_str().unwrap(), WAIT).unwrap();
+        assert_eq!(*current.lock().unwrap(), link.to_str().unwrap());
+        for default in ["", "  ", "git"] {
+            choose_git_in(&current, default, WAIT).unwrap();
+            assert_eq!(*current.lock().unwrap(), "git");
+        }
+    }
+
+    #[test]
+    fn anything_else_is_refused_with_the_reason_and_the_default_git_is_back() {
+        let repo = TempRepo::new();
+        let dir = repo.sandbox.as_path();
+        let other = dir.join("other");
+        std::fs::create_dir(&other).unwrap();
+        let ran = dir.join("ran");
+        let mark = format!("touch '{}'; echo git version 2", ran.display());
+        std::fs::create_dir_all(dir.join("folder/git")).unwrap();
+        for (path, why) in [
+            ("/bin/sh".to_string(), "not named git"),
+            (program(dir, "gitx", &mark), "not named git"),
+            ("bin/git".to_string(), "not a full path"),
+            (dir.join("none/git").display().to_string(), "no file"),
+            (dir.join("folder/git").display().to_string(), "no file"),
+            (
+                program(&other, "git", "echo hello"),
+                "does not answer as git",
+            ),
+        ] {
+            let current = Mutex::new("/before/git".to_string());
+            let said = choose_git_in(&current, &path, WAIT).unwrap_err();
+            assert!(said.contains(why), "{path}: {said}");
+            assert_eq!(*current.lock().unwrap(), "git", "{path}");
+        }
+        assert!(!ran.exists());
+    }
+
+    #[test]
+    fn one_that_never_answers_is_given_up_on() {
+        let repo = TempRepo::new();
+        let dir = repo.sandbox.as_path();
+        let slow = program(dir, "git", "exec sleep 30");
+        let current = Mutex::new("git".to_string());
+        let start = std::time::Instant::now();
+        let said = choose_git_in(&current, &slow, Duration::from_millis(300)).unwrap_err();
+        assert!(said.contains("did not answer"), "{said}");
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 }

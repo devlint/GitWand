@@ -18,7 +18,7 @@ let backend: { [K in "repoAdmitListed" | "repoAdmissionCheck" | "repoOpenDialog"
 let useRepoAdmission: typeof import("../useRepoAdmission").useRepoAdmission;
 let sessionOnlyReason: typeof import("../../utils/sessionOnly").sessionOnlyReason;
 
-const answer = { admitted: [], leftOut: [], remaining: 0, sessionOnly: null };
+const answer = { admitted: [], leftOut: [], noAnswer: [], remaining: 0, sessionOnly: null };
 
 // The state and the "once" live at module level: a new module per test.
 beforeEach(async () => {
@@ -89,6 +89,15 @@ describe("the end of the migration", () => {
     backend.repoAdmitListed.mockResolvedValue({ ...answer, leftOut: ["/a"], sessionOnly: "disk full" });
     await useRepoAdmission().migrateOnce(["/a"]);
     expect(sessionOnlyReason.value).toBe("disk full");
+  });
+
+  it("a folder whose disk did not answer has that state at once, and is looked at again when it is entered", async () => {
+    backend.repoAdmitListed.mockResolvedValue({ ...answer, noAnswer: ["/net"] });
+    const a = useRepoAdmission();
+    await a.migrateOnce(["/net"]);
+    expect(a.blockOf("/net")).toBe("no-answer");
+    backend.repoAdmissionCheck.mockResolvedValue([{ path: "/net", state: "not-opened" }]);
+    expect(await a.enter("/net")).toBe("not-opened");
   });
 
   it("removes the workspace folder an earlier version remembered", async () => {

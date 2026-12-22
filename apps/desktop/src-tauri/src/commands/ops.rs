@@ -4,7 +4,6 @@ use crate::types::*;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::Instant;
 
 /// Take a Time Machine snapshot before a destructive operation (v3.8).
@@ -4969,18 +4968,13 @@ pub(crate) async fn git_autocomplete(cwd: String, partial: String) -> Result<Vec
 
 // ─── Git config ────────────────────────────────────────────
 
+/// Sets the git every command runs (see `choose_git`). An error says why the
+/// default one is used instead.
 #[tauri::command]
 pub(crate) async fn set_git_config(git_path: String) -> Result<(), String> {
-    let mut binary = GIT_BINARY
-        .get_or_init(|| Mutex::new("git".to_string()))
-        .lock()
-        .unwrap();
-    *binary = if git_path.trim().is_empty() {
-        "git".to_string()
-    } else {
-        git_path.trim().to_string()
-    };
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || crate::git::cmd::choose_git(&git_path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 // ─── Conflicted files ──────────────────────────────────────
