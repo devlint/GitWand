@@ -224,7 +224,8 @@ fn is_git_dir(dir: &Path) -> bool {
         && dir.join("refs").is_dir()
 }
 
-/// The repository of the checkout at `top`, which has a `.git`.
+/// The repository of the checkout at `top`, `None` when `top` has no `.git` or
+/// a broken one.
 fn from_dot_git(top: &Path) -> Option<Located> {
     let itself = Located {
         root: top.to_path_buf(),
@@ -549,27 +550,31 @@ fn admission_in(repos: &[OpenedRepo], dir: &Path) -> Option<Admission> {
     if let Some((_, e)) = roots.iter().find(|(k, _)| *k == dir_key) {
         return Some(Admission::Root((*e).clone()));
     }
-    let located = locate(dir);
-    let is_main_root = |k: &PathBuf| {
-        located
-            .as_ref()
-            .is_some_and(|l| key(&l.root).as_ref() == Some(k))
-    };
-    let linked = located.as_ref().is_some_and(|l| l.linked);
+    // The checkout the folder is in, the only one a broad root speaks for:
+    // it does not cover the repositories below it, or opening the home
+    // directory would open every one of them.
+    let nearest = locate(dir);
+    let is_nearest = |top: &Path| nearest.as_ref().is_some_and(|l| l.top == top);
     for (k, e) in roots.iter().filter(|(k, _)| dir_key.starts_with(k)) {
-        // A broad root does not cover the repositories below it: opening
-        // the home directory would open every one of them.
-        if !e.broad || (is_main_root(k) && !linked) {
+        let own = || {
+            nearest
+                .as_ref()
+                .is_some_and(|l| !l.linked && key(&l.root).as_ref() == Some(k))
+        };
+        if !e.broad || own() {
             return Some(Admission::Inside((*e).clone()));
         }
     }
-    if !linked {
-        return None;
-    }
-    roots
-        .iter()
-        .find(|(k, _)| is_main_root(k))
-        .map(|(_, e)| Admission::LinkedWorktree((*e).clone()))
+    // Every checkout above the folder, not only the nearest: a submodule or a
+    // nested repository in a task's worktree is as open as the worktree.
+    dir.ancestors()
+        .filter_map(from_dot_git)
+        .filter(|l| l.linked)
+        .find_map(|l| {
+            let root = key(&l.root)?;
+            let (_, e) = roots.iter().find(|(k, _)| *k == root)?;
+            (!e.broad || is_nearest(&l.top)).then(|| Admission::LinkedWorktree((*e).clone()))
+        })
 }
 
 // ─── Command arguments ────────────────────────────────────────
@@ -891,6 +896,68 @@ mod tests {
 
         std::fs::remove_file(&back).unwrap();
         assert_not_opened(r.admit(&wt), &wt);
+    }
+
+    #[test]
+    fn submodule_and_nested_repo_in_a_linked_worktree_are_admitted() {
+        let repo = TempRepo::new();
+        let lib = TempRepo::new();
+        let wt = repo.sandbox.join("wt");
+        repo.git(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+        git_at(
+            &wt,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                lib.path.to_str().unwrap(),
+                "sub",
+            ],
+        );
+        assert!(wt.join("sub/.git").is_file());
+        init_repo(&wt.join("nested"));
+        std::fs::create_dir_all(wt.join("nested/src")).unwrap();
+        let r = with_repo(&repo);
+        for dir in ["sub", "nested", "nested/src"] {
+            match r.admit(&wt.join(dir)) {
+                Ok(Admission::LinkedWorktree(e)) => assert_eq!(e.path, plain_path(&repo.path)),
+                other => panic!("{dir}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn nested_repo_in_a_worktree_of_a_broad_root_is_refused() {
+        let (home, r) = broad_home();
+        home.commit("conf/a.txt", "a", "a");
+        let wt = home.sandbox.join("wt");
+        home.git(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+        let nested = wt.join("nested");
+        init_repo(&nested);
+        std::fs::create_dir_all(nested.join("src")).unwrap();
+        for dir in [&wt, &wt.join("conf")] {
+            assert!(matches!(r.admit(dir), Ok(Admission::LinkedWorktree(_))));
+        }
+        for dir in [&nested, &nested.join("src")] {
+            assert_not_opened(r.admit(dir), dir);
+        }
+    }
+
+    #[test]
+    fn forged_git_file_in_an_ancestor_is_refused() {
+        let repo = TempRepo::new();
+        let wt = repo.sandbox.join("wt");
+        repo.git(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+        let r = with_repo(&repo);
+        let evil = repo.sandbox.join("evil");
+        init_repo(&evil.join("nested"));
+        std::fs::create_dir_all(evil.join("plain")).unwrap();
+        std::fs::copy(wt.join(".git"), evil.join(".git")).unwrap();
+        for dir in [evil.join("nested"), evil.join("plain")] {
+            assert_not_opened(r.admit(&dir), &dir);
+        }
     }
 
     #[test]
