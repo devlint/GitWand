@@ -4071,7 +4071,7 @@ mod clone_fetch_channel_tests {
 /// True for a folder name git could take for its own `.git`: any case, the
 /// Windows spellings of the same folder (trailing dots and spaces, `git~1`,
 /// an alternate stream), and the invisible characters HFS+ ignores.
-fn is_git_folder_name(name: &str) -> bool {
+pub(crate) fn is_git_folder_name(name: &str) -> bool {
     let visible: String = name
         .chars()
         .filter(|c| {

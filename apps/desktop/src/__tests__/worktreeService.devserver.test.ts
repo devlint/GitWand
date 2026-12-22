@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -231,5 +231,107 @@ describe("dev-server worktree service", { timeout: 30_000 }, () => {
     const failing = { ...prims, applySnapshotState: () => { throw new Error("boom"); } };
     expect(() => devRestoreAsWorktree(path, "1-abc", "x", failing)).toThrow(/could not be restored/);
     expect(execFileSync("git", ["branch", "--list", "restore/x"], { cwd: path, encoding: "utf-8" }).trim()).toBe("");
+  });
+
+  // Same cases as `worktree/settings.rs` and `worktree/create.rs`.
+  describe("a folder set by the repository", () => {
+    const setDir = (path: string, dir: string) =>
+      writeFileSync(join(path, ".gitwandrc"), JSON.stringify({ worktree: { dir } }));
+    const create = (path: string, over: object = {}) => devCreateWorktree(path, { name: "x", kind: "manual", ...over });
+
+    it("needs no question in the usual places", () => {
+      const { sandbox, path } = repo();
+      const cases: [string, string][] = [
+        ["wt", join(path, "wt")],
+        [".worktrees/a b/é", join(path, ".worktrees", "a b", "é")],
+        ["missing/../wt2", join(path, "wt2")],
+        ["../trees", join(sandbox, "trees")],
+        [join(sandbox, "trees2"), join(sandbox, "trees2")],
+      ];
+      cases.forEach(([dir, folder], i) => {
+        setDir(path, dir);
+        expect(create(path, { name: `n${i}` }).path, dir).toBe(join(folder, `n${i}`));
+      });
+    });
+
+    it("is refused elsewhere until that same folder is confirmed", () => {
+      const { sandbox, path } = repo();
+      const cases: [string, string][] = [
+        ["..", sandbox],
+        ["../.hidden", join(sandbox, ".hidden")],
+        ["../a/b", join(sandbox, "a", "b")],
+        [join(sandbox, "a", "c"), join(sandbox, "a", "c")],
+      ];
+      cases.forEach(([dir, folder], i) => {
+        setDir(path, dir);
+        const name = `n${i}`;
+        const refusal = `worktree-dir-unconfirmed: ${folder}`;
+        expect(() => create(path, { name }), dir).toThrow(refusal);
+        expect(() => create(path, { name, confirmedDir: "/elsewhere" }), dir).toThrow(refusal);
+        expect(existsSync(join(folder, name))).toBe(false);
+        expect(create(path, { name, confirmedDir: folder }).path, dir).toBe(join(folder, name));
+      });
+    });
+
+    it("is refused in a git folder, even confirmed", () => {
+      const { sandbox, path } = repo();
+      execFileSync("git", ["clone", "-q", "--bare", path, join(sandbox, "remote.git")]);
+      for (const [dir, folder] of [
+        [".git/hooks", join(path, ".git", "hooks")],
+        ["wt/.GIT/x", join(path, "wt", ".GIT", "x")],
+        ["../remote.git", join(sandbox, "remote.git")],
+      ]) {
+        setDir(path, dir);
+        expect(() => create(path, { confirmedDir: folder }), dir).toThrow(/is in a git folder/);
+      }
+    });
+
+    it.skipIf(process.platform === "win32")("is judged where its links lead", () => {
+      const { sandbox, path } = repo();
+      const outside = join(sandbox, "a", "b", "c");
+      mkdirSync(outside, { recursive: true });
+      symlinkSync(outside, join(path, "out"));
+      symlinkSync(".git", join(path, "meta"));
+      symlinkSync("nowhere", join(path, "dead"));
+      setDir(path, "out");
+      expect(() => create(path)).toThrow(`worktree-dir-unconfirmed: ${outside}`);
+      setDir(path, "out/../../../c/d");
+      expect(() => create(path)).toThrow(`worktree-dir-unconfirmed: ${join(sandbox, "c", "d")}`);
+      setDir(path, "meta/x");
+      expect(() => create(path)).toThrow(/is in a git folder/);
+      setDir(path, "dead");
+      expect(() => create(path)).toThrow(/cannot resolve/);
+
+      // A path filled in from a usual folder, through a link below it.
+      setDir(path, "wt");
+      mkdirSync(join(path, "wt"));
+      symlinkSync(outside, join(path, "wt", "feature"));
+      const filled = { path: join(path, "wt", "feature", "x"), pathFromSettings: true };
+      expect(() => create(path, filled)).toThrow(`worktree-dir-unconfirmed: ${outside}`);
+    });
+
+    it("concerns a path filled in from it, not one the user typed", () => {
+      const { sandbox, path } = repo();
+      const folder = join(sandbox, "a", "b");
+      setDir(path, "../a/b");
+      const filled = join(folder, "feature", "x");
+      expect(() => create(path, { path: filled, pathFromSettings: true })).toThrow(`worktree-dir-unconfirmed: ${folder}`);
+      expect(create(path, { path: filled, pathFromSettings: true, confirmedDir: folder }).path).toBe(filled);
+      const typed = join(folder, "typed");
+      expect(create(path, { name: "typed", path: typed }).path).toBe(typed);
+    });
+
+    it("is asked about by a restore too", () => {
+      const { sandbox, path } = repo();
+      const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: path, encoding: "utf-8" }).trim();
+      setDir(path, "../a/b");
+      const prims = {
+        listSnapshots: () => [{ id: "1-abc", kind: "removal", headSha, worktree: { path: "/gone/fix", branch: "task/fix", name: "fix" } }],
+        applySnapshotState: () => {},
+      };
+      const folder = join(sandbox, "a", "b");
+      expect(() => devRestoreAsWorktree(path, "1-abc", null, prims)).toThrow(`worktree-dir-unconfirmed: ${folder}`);
+      expect(devRestoreAsWorktree(path, "1-abc", null, prims, folder).path).toBe(join(folder, "fix-restored"));
+    });
   });
 });

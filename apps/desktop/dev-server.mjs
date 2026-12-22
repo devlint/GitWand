@@ -26,7 +26,7 @@ import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
 import { devPrNumber } from "./dev-pr-repo.mjs";
 import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devValidateBranchName } from "./dev-stack-service.mjs";
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
-import { devCreateWorktree, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
+import { devCreateWorktree, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreeUrl, devRestoreAsWorktree, devShownDir, isGitFolderName } from "./dev-worktree-service.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
 // output, resize, and control sequences without any manual workarounds.
@@ -2754,16 +2754,6 @@ function rejectCrossOrigin(req, res) {
   res.writeHead(403, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ error: "Cross-origin request refused" }));
   return true;
-}
-
-/** Mirror of Rust `is_git_folder_name` (commands/ops.rs). */
-function isGitFolderName(name) {
-  const base = name
-    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "")
-    .split(":")[0]
-    .replace(/[. ]+$/, "")
-    .toLowerCase();
-  return base === ".git" || base === "git~1";
 }
 
 /** Mirror of Rust `check_clone_destination`: the refusal, or null. */
@@ -9864,18 +9854,18 @@ async function handleRequest(req, res) {
         const main = mainWorktreeRoot(resolve(cwd));
         return jsonResponse(req, res, {
           base: devResolveBase(main),
-          dir: devWorktreesDir(main, devReadSettings(main)),
+          dir: devShownDir(main, devReadSettings(main)),
         });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
     }
 
-    // POST /api/worktree-create  { cwd, name, base?, branch?, path?, kind } — mirrors worktree_create
+    // POST /api/worktree-create  { cwd, name, base?, branch?, path?, kind, confirmedDir?, pathFromSettings? } — mirrors worktree_create
     if (url.pathname === "/api/worktree-create" && req.method === "POST") {
       try {
-        const { cwd, name, base, branch, path, kind } = await readBody(req);
-        return jsonResponse(req, res, devCreateWorktree(resolve(cwd), { name, base, branch, path, kind }));
+        const { cwd, name, base, branch, path, kind, confirmedDir, pathFromSettings } = await readBody(req);
+        return jsonResponse(req, res, devCreateWorktree(resolve(cwd), { name, base, branch, path, kind, confirmedDir, pathFromSettings }));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -9972,11 +9962,11 @@ async function handleRequest(req, res) {
       }
     }
 
-    // POST /api/snapshot-restore-as-worktree  { cwd, id, name? } — mirrors snapshot_restore_as_worktree
+    // POST /api/snapshot-restore-as-worktree  { cwd, id, name?, confirmedDir? } — mirrors snapshot_restore_as_worktree
     if (url.pathname === "/api/snapshot-restore-as-worktree" && req.method === "POST") {
       try {
-        const { cwd, id, name } = await readBody(req);
-        return jsonResponse(req, res, devRestoreAsWorktree(resolve(cwd), String(id ?? ""), name ?? null, { listSnapshots, applySnapshotState }));
+        const { cwd, id, name, confirmedDir } = await readBody(req);
+        return jsonResponse(req, res, devRestoreAsWorktree(resolve(cwd), String(id ?? ""), name ?? null, { listSnapshots, applySnapshotState }, confirmedDir));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }

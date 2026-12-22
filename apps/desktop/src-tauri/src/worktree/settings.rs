@@ -2,7 +2,8 @@
 //! the **main** worktree. Same validity rules as `parseWorktreeConfig` in
 //! `packages/core/src/config.ts`: an invalid entry is dropped.
 
-use std::path::{Path, PathBuf};
+use super::hooks::display_path;
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IncludeMode {
@@ -104,6 +105,122 @@ pub(crate) fn worktrees_dir(main_root: &Path, s: &WorktreeSettings) -> PathBuf {
     }
 }
 
+/// The error of a creation in a folder only the repository's settings chose,
+/// followed by that folder. The frontend reads it (`worktreeDirConsent.ts`).
+pub(crate) const UNCONFIRMED_DIR: &str = "worktree-dir-unconfirmed: ";
+
+/// Where `d` leads from the main worktree, links followed. What does not
+/// exist yet is kept as written: there is no link in it.
+fn resolve_dir(main_root: &Path, d: &Path) -> Result<PathBuf, String> {
+    let mut out = if d.is_absolute() {
+        PathBuf::new()
+    } else {
+        main_root.to_path_buf()
+    };
+    for c in d.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Prefix(_) | Component::RootDir => out.push(c),
+            Component::Normal(_) => {
+                out.push(c);
+                match out.symlink_metadata() {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    // A link that leads nowhere is an error here.
+                    _ => {
+                        out = out
+                            .canonicalize()
+                            .map_err(|e| format!("cannot resolve {}: {e}", out.display()))?
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Whether a resolved folder is git's own: named like one, or below a folder
+/// laid out like one (a bare repository).
+fn in_git_folder(dir: &Path) -> bool {
+    dir.components().any(|c| match c {
+        Component::Normal(n) => crate::commands::ops::is_git_folder_name(&n.to_string_lossy()),
+        _ => false,
+    }) || dir
+        .ancestors()
+        .any(|a| a.join("HEAD").is_file() && a.join("objects").is_dir() && a.join("refs").is_dir())
+}
+
+/// The usual places, which need no question: inside the main worktree, or a
+/// visible folder directly beside it.
+fn is_usual_place(main_root: &Path, dir: &Path) -> bool {
+    dir.starts_with(main_root)
+        || (dir.parent().is_some()
+            && dir.parent() == main_root.parent()
+            && dir
+                .file_name()
+                .is_some_and(|n| !n.to_string_lossy().starts_with('.')))
+}
+
+/// `worktrees_dir` as the frontend shows it and fills a path in from it:
+/// links and `..` resolved, so the user reads where it really is.
+pub(crate) fn shown_dir(main_root: &Path, s: &WorktreeSettings) -> String {
+    let resolved = s
+        .dir
+        .as_ref()
+        .and_then(|d| resolve_dir(main_root, Path::new(d)).ok());
+    match resolved {
+        Some(dir) => display_path(&dir),
+        None => worktrees_dir(main_root, s).to_string_lossy().to_string(),
+    }
+}
+
+/// What a creation request says about the folder of the settings.
+#[derive(Debug, Default)]
+pub(crate) struct DirConsent {
+    /// The folder the user accepted, as the refusal gave it.
+    pub confirmed: Option<String>,
+    /// The request's path was filled in from the settings, not by the user.
+    pub path_from_settings: bool,
+}
+
+/// `worktree.dir` comes with the clone: resolves it, and refuses a git folder,
+/// or an unusual place the user has not confirmed. `filled` is a worktree path
+/// filled in from the setting: it is checked and returned instead of the
+/// folder. Without the setting, nothing to check.
+pub(crate) fn checked_dir(
+    main_root: &Path,
+    s: &WorktreeSettings,
+    filled: Option<&Path>,
+    confirmed: Option<&str>,
+) -> Result<PathBuf, String> {
+    let Some(d) = &s.dir else {
+        return Ok(filled.map_or_else(|| worktrees_dir(main_root, s), Path::to_path_buf));
+    };
+    let dir = resolve_dir(main_root, Path::new(d))?;
+    let path = match filled {
+        Some(p) => resolve_dir(main_root, p)?,
+        None => dir.clone(),
+    };
+    // One question for the whole folder, unless a link below it leads out.
+    let place = match path.parent() {
+        Some(parent) if !path.starts_with(&dir) => parent,
+        _ => &dir,
+    };
+    if in_git_folder(&path) {
+        return Err(format!(
+            "The worktree folder set by this repository is in a git folder: {}",
+            display_path(place)
+        ));
+    }
+    let asked = display_path(place);
+    if !is_usual_place(main_root, place) && confirmed != Some(asked.as_str()) {
+        return Err(format!("{UNCONFIRMED_DIR}{asked}"));
+    }
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,5 +272,151 @@ mod tests {
             include: vec![],
         };
         assert_eq!(worktrees_dir(main, &abs), PathBuf::from("/abs"));
+    }
+
+    fn with_dir(dir: &str) -> WorktreeSettings {
+        WorktreeSettings {
+            dir: Some(dir.into()),
+            include: vec![],
+        }
+    }
+
+    fn check(repo: &TempRepo, dir: &str) -> Result<PathBuf, String> {
+        checked_dir(&repo.path, &with_dir(dir), None, None)
+    }
+
+    #[test]
+    fn usual_places_need_no_question() {
+        let repo = TempRepo::new();
+        let sibling = repo.sandbox.join("trees");
+        for (dir, expected) in [
+            ("wt", repo.path.join("wt")),
+            (".worktrees/a b/é", repo.path.join(".worktrees/a b/é")),
+            ("missing/../wt", repo.path.join("wt")),
+            (".", repo.path.clone()),
+            ("../trees", sibling.clone()),
+            (sibling.to_str().unwrap(), sibling.clone()),
+            ("../repo", repo.path.clone()),
+        ] {
+            assert_eq!(check(&repo, dir), Ok(expected), "{dir}");
+        }
+        let default = checked_dir(&repo.path, &WorktreeSettings::default(), None, None);
+        assert_eq!(default, Ok(repo.sandbox.join("repo.worktrees")));
+    }
+
+    #[test]
+    fn other_places_are_refused_until_confirmed() {
+        let repo = TempRepo::new();
+        let sandbox = &repo.sandbox;
+        for (dir, folder) in [
+            ("..", sandbox.clone()),
+            ("../.hidden", sandbox.join(".hidden")),
+            ("../a/b", sandbox.join("a/b")),
+            ("wt/../../a/b", sandbox.join("a/b")),
+            (sandbox.join("a/b").to_str().unwrap(), sandbox.join("a/b")),
+        ] {
+            let shown = display_path(&folder);
+            assert_eq!(
+                check(&repo, dir),
+                Err(format!("worktree-dir-unconfirmed: {shown}")),
+                "{dir}"
+            );
+            let s = with_dir(dir);
+            let ok = checked_dir(&repo.path, &s, None, Some(&shown));
+            assert_eq!(ok, Ok(folder), "{dir}");
+            let other = checked_dir(&repo.path, &s, None, Some("/elsewhere"));
+            assert!(other.is_err(), "{dir}");
+        }
+    }
+
+    #[test]
+    fn git_folders_are_refused_even_confirmed() {
+        let repo = TempRepo::new();
+        repo.add_bare_origin();
+        for (dir, folder) in [
+            (".git", repo.path.join(".git")),
+            (".git/hooks", repo.path.join(".git/hooks")),
+            ("wt/.GIT/x", repo.path.join("wt/.GIT/x")),
+            ("../remote.git", repo.sandbox.join("remote.git")),
+            ("../remote.git/x", repo.sandbox.join("remote.git/x")),
+        ] {
+            let err = checked_dir(
+                &repo.path,
+                &with_dir(dir),
+                None,
+                Some(&display_path(&folder)),
+            )
+            .unwrap_err();
+            assert!(err.contains("is in a git folder"), "{dir}: {err}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_followed() {
+        use std::os::unix::fs::symlink;
+        let repo = TempRepo::new();
+        let outside = repo.sandbox.join("a/b/c");
+        std::fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, repo.path.join("out")).unwrap();
+        symlink(".git", repo.path.join("meta")).unwrap();
+        symlink("nowhere", repo.path.join("dead")).unwrap();
+        for dir in ["out", "out/x"] {
+            let folder = outside.join(dir.strip_prefix("out/").unwrap_or(""));
+            let folder = folder.components().collect::<PathBuf>();
+            assert_eq!(
+                check(&repo, dir),
+                Err(format!("worktree-dir-unconfirmed: {}", folder.display()))
+            );
+        }
+        // `..` after a link starts from where the link leads.
+        assert_eq!(
+            check(&repo, "out/../../../c/d"),
+            Err(format!(
+                "worktree-dir-unconfirmed: {}",
+                repo.sandbox.join("c/d").display()
+            ))
+        );
+        assert!(check(&repo, "meta/x")
+            .unwrap_err()
+            .contains("in a git folder"));
+        assert!(check(&repo, "dead").is_err());
+
+        // A path filled in from a usual folder, through a link below it.
+        std::fs::create_dir_all(repo.path.join("wt")).unwrap();
+        symlink(&outside, repo.path.join("wt/feature")).unwrap();
+        let filled =
+            |p: &str| checked_dir(&repo.path, &with_dir("wt"), Some(&repo.path.join(p)), None);
+        assert_eq!(filled("wt/fix/x"), Ok(repo.path.join("wt/fix/x")));
+        assert_eq!(
+            filled("wt/feature/x"),
+            Err(format!("worktree-dir-unconfirmed: {}", outside.display()))
+        );
+        assert_eq!(
+            filled("wt/feature"),
+            Err(format!(
+                "worktree-dir-unconfirmed: {}",
+                repo.sandbox.join("a/b").display()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_filled_path_asks_about_the_whole_folder() {
+        let repo = TempRepo::new();
+        let folder = repo.sandbox.join("a/b");
+        let s = with_dir("../a/b");
+        let path = folder.join("feature/x");
+        assert_eq!(
+            checked_dir(&repo.path, &s, Some(&path), None),
+            Err(format!(
+                "worktree-dir-unconfirmed: {}",
+                display_path(&folder)
+            ))
+        );
+        assert_eq!(
+            checked_dir(&repo.path, &s, Some(&path), Some(&display_path(&folder))),
+            Ok(path)
+        );
     }
 }

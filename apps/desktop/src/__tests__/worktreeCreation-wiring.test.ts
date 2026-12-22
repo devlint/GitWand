@@ -27,4 +27,9 @@ describe("worktree creation wiring", () => {
     expect(manager).not.toMatch(/gitWorktreeAdd\(/);
     expect(manager).toMatch(/kind: "manual"/);
   });
+
+  it("both interfaces register the dialog that asks about a folder set by the repository", () => {
+    expect(appVue).toMatch(/registerCreationConfirm\(askConfirm\)/);
+    expect(read("../workspace/WorkspaceBody.vue")).toMatch(/registerCreationConfirm\(confirm\)/);
+  });
 });

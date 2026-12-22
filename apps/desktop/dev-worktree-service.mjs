@@ -15,10 +15,11 @@ import {
   readlinkSync,
   realpathSync,
   renameSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
 import { devAssertTrusted, devHooksFromRcText, mainWorktreeRoot, readRcText } from "./dev-worktree-trust.mjs";
 
 export const FETCH_TIMEOUT_MS = 20_000;
@@ -84,10 +85,97 @@ export function devReadSettings(mainRoot) {
   return { dir: nonBlank(wt?.dir), include };
 }
 
-export function devWorktreesDir(mainRoot, settings) {
+function devWorktreesDir(mainRoot, settings) {
   if (settings.dir && isAbsolute(settings.dir)) return settings.dir;
   if (settings.dir) return join(mainRoot, settings.dir);
   return join(dirname(mainRoot), `${basename(mainRoot)}.worktrees`);
+}
+
+/** Mirror of Rust `is_git_folder_name` (commands/ops.rs). */
+export function isGitFolderName(name) {
+  const base = name
+    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "")
+    .split(":")[0]
+    .replace(/[. ]+$/, "")
+    .toLowerCase();
+  return base === ".git" || base === "git~1";
+}
+
+const UNCONFIRMED_DIR = "worktree-dir-unconfirmed: ";
+
+/** Mirror of `settings::resolve_dir`: links followed, what does not exist kept as written. */
+function resolveDir(mainRoot, d) {
+  const root = isAbsolute(d) ? parse(d).root : "";
+  let out = root || mainRoot;
+  for (const part of d.slice(root.length).split(sep === "\\" ? /[\\/]/ : "/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      out = dirname(out);
+      continue;
+    }
+    out = join(out, part);
+    try {
+      lstatSync(out);
+    } catch (e) {
+      if (e.code === "ENOENT") continue;
+      throw new Error(`cannot resolve ${out}: ${e.message}`);
+    }
+    try {
+      out = realpathSync.native(out);
+    } catch (e) {
+      throw new Error(`cannot resolve ${out}: ${e.message}`);
+    }
+  }
+  return out;
+}
+
+const statOf = (p) => {
+  try {
+    return statSync(p);
+  } catch {
+    return null;
+  }
+};
+const isInside = (dir, root) => dir === root || dir.startsWith(root.endsWith(sep) ? root : root + sep);
+
+/** Mirror of `settings::in_git_folder`. */
+function inGitFolder(dir) {
+  if (dir.split(sep).some(isGitFolderName)) return true;
+  for (let a = dir; ; a = dirname(a)) {
+    if (statOf(join(a, "HEAD"))?.isFile() && statOf(join(a, "objects"))?.isDirectory() && statOf(join(a, "refs"))?.isDirectory()) {
+      return true;
+    }
+    if (a === dirname(a)) return false;
+  }
+}
+
+/** Mirror of `settings::is_usual_place`. */
+const isUsualPlace = (mainRoot, dir) =>
+  isInside(dir, mainRoot) ||
+  (dir !== dirname(dir) && dirname(dir) === dirname(mainRoot) && !basename(dir).startsWith("."));
+
+/** Mirror of `settings::checked_dir`. */
+function devCheckedDir(mainRoot, settings, filled, confirmed) {
+  if (!settings.dir) return filled ?? devWorktreesDir(mainRoot, settings);
+  const dir = resolveDir(mainRoot, settings.dir);
+  const path = filled ? resolveDir(mainRoot, filled) : dir;
+  // One question for the whole folder, unless a link below it leads out.
+  const place = isInside(path, dir) ? dir : dirname(path);
+  if (inGitFolder(path)) {
+    throw new Error(`The worktree folder set by this repository is in a git folder: ${place}`);
+  }
+  if (!isUsualPlace(mainRoot, place) && confirmed !== place) throw new Error(`${UNCONFIRMED_DIR}${place}`);
+  return path;
+}
+
+/** Mirror of `settings::shown_dir`. */
+export function devShownDir(mainRoot, settings) {
+  try {
+    if (settings.dir) return resolveDir(mainRoot, settings.dir);
+  } catch {
+    /* as written */
+  }
+  return devWorktreesDir(mainRoot, settings);
 }
 
 // ── Base ────────────────────────────────────────────────────────────────────
@@ -295,7 +383,10 @@ function usablePath(p) {
   return path;
 }
 
-/** Mirror of `create::create_worktree`. `req.kind` is `"task"` or `"manual"`. */
+/**
+ * Mirror of `create::create_worktree_in`. `req.kind` is `"task"` or `"manual"`;
+ * `req.confirmedDir` and `req.pathFromSettings` are its `DirConsent`.
+ */
 export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS } = {}) {
   if (req.kind !== "task" && req.kind !== "manual") throw new Error(`Unknown worktree kind: ${req.kind}`);
   const main = mainWorktreeRoot(cwd);
@@ -308,6 +399,11 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
   if (branch.startsWith("-") || gitOk(main, ["check-ref-format", "--branch", branch]) === null) {
     throw new Error(`Not a valid branch name: ${branch}`);
   }
+  // Before anything is fetched: the user may have to be asked.
+  const defaultPath = nonBlank(req.path) === null;
+  const givenPath = defaultPath ? null : usablePath(req.path);
+  const checked =
+    defaultPath || req.pathFromSettings === true ? devCheckedDir(main, settings, givenPath, req.confirmedDir) : givenPath;
   const explicitBase = nonBlank(req.base)?.trim() ?? null;
   const checkout = !defaultBranch && branchExists(main, branch);
   if (checkout && explicitBase) throw new Error(`Branch ${branch} already exists.`);
@@ -317,14 +413,12 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
       ? devResolveExplicitBase(main, explicitBase)
       : devResolveBase(main, { fetchTimeoutMs });
 
-  const defaultPath = nonBlank(req.path) === null;
-  const dir = devWorktreesDir(main, settings);
-  let path = defaultPath ? join(dir, slug) : usablePath(req.path);
+  let path = defaultPath ? join(checked, slug) : checked;
   for (let n = 2; (defaultPath && existsSync(path)) || (defaultBranch && branchExists(main, branch)); n++) {
     // Room for the suffix within the 63-char cap: `{name}` must stay unique.
     const suffix = `-${n}`;
     const name = `${slug.slice(0, 63 - suffix.length).replace(/-+$/, "")}${suffix}`;
-    if (defaultPath) path = join(dir, name);
+    if (defaultPath) path = join(checked, name);
     if (defaultBranch) branch = `task/${name}`;
   }
   mkdirSync(dirname(path), { recursive: true });
@@ -848,7 +942,7 @@ export const RESTORABLE_KINDS = ["removal", "merge-back-task"];
  * Mirror of `restore::restore_as_worktree`. The dev-server hands in its own
  * snapshot primitives (`listSnapshots`, `applySnapshotState`).
  */
-export function devRestoreAsWorktree(repo, id, name, { listSnapshots, applySnapshotState }) {
+export function devRestoreAsWorktree(repo, id, name, { listSnapshots, applySnapshotState }, confirmedDir = null) {
   const main = mainWorktreeRoot(repo);
   const snap = listSnapshots(main).find((s) => s.id === id);
   if (!snap) throw new Error(`Snapshot ${id} not found.`);
@@ -860,7 +954,7 @@ export function devRestoreAsWorktree(repo, id, name, { listSnapshots, applySnaps
   if (!slug) throw new Error("The name needs at least one letter or digit.");
   let branch = `restore/${slug}`;
   for (let n = 2; branchExists(main, branch); n++) branch = `restore/${slug}-${n}`;
-  const created = devCreateWorktree(main, { name: `${slug}-restored`, base: snap.headSha, branch, kind: "task" });
+  const created = devCreateWorktree(main, { name: `${slug}-restored`, base: snap.headSha, branch, kind: "task", confirmedDir });
   const common = devCommonDir(main);
   // Mirror of the base fallback in `restore::restore_as_worktree`.
   let baseRef;
