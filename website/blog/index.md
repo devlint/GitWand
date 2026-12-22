@@ -6,6 +6,12 @@ description: Technical articles on Git workflows, AI-powered conflict resolution
 # Blog
 
 <div class="blog-list">
+  <a href="/blog/undo-merge-or-rebase" class="blog-card">
+    <div class="blog-meta">December 22, 2026 · 11 min read</div>
+    <h2 class="blog-title">After a conflict goes wrong: undoing a merge or a rebase, at each stage</h2>
+    <p class="blog-excerpt">The right undo depends on where you are. Still in the operation: <code>--abort</code> throws away every resolution, staged or not, while <code>--quit</code> keeps everything and leaves the conflict in the index. Merge committed: <code>git reset --merge ORIG_HEAD</code>. Merge pushed: <code>git revert -m 1</code>, and why <strong>the next merge of that branch silently skips the reverted changes</strong>. Rebase finished: the branch reflog, not <code>HEAD</code>'s. Plus how to keep your resolutions with <code>git rerere</code> before aborting, and where GitWand's own undo falls short.</p>
+    <span class="blog-read">Read article →</span>
+  </a>
   <a href="/blog/merge-tools-compared" class="blog-card">
     <div class="blog-meta">December 15, 2026 · 13 min read</div>
     <h2 class="blog-title">Merge tools compared: Meld, KDiff3, Beyond Compare, P4Merge, VS Code, JetBrains and GitWand</h2>
