@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Removing a worktree names the ignored files it deletes for good.** The snapshot taken before a removal holds modified and untracked files, never the ones git ignores (`.env`, a local database, `node_modules`). The removal dialog only said so in general; it now gives their count and the first names, files before folders. After a merge-back, "Remove the worktree" no longer starts by itself when there are some (or when they could not be read): it asks first.
+- **The desktop main-bundle budget is raised to 1,018 KB** (measured at 1,041,978 bytes): line endings in rebuilt patches and the ignored-files warning.
 
 ### Fixed
 
