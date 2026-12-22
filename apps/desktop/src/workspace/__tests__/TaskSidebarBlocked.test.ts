@@ -2,6 +2,9 @@
 /** The sidebar's repository whose folder may not be used: its row, and no new task. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, h, type App } from "vue";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { vTooltip } from "../../directives/tooltip";
 import TaskSidebar from "../TaskSidebar.vue";
 import { fallbackTask, taskGroup, type TaskGroup } from "../useTasks";
 import { t } from "../../composables/useI18n";
@@ -23,7 +26,7 @@ function render(groups: TaskGroup[], on: Record<string, unknown> = {}) {
         waitingFirst: false, now: 0, requestCount: 0, activityUnread: 0, ...on,
       }),
   });
-  app.directive("tooltip", {});
+  app.directive("tooltip", vTooltip);
   app.mount(host);
   return host;
 }
@@ -47,7 +50,11 @@ describe("TaskSidebar, a blocked repository", () => {
   it("its New task is off; the footer's goes to the next repository, and is off without one", () => {
     const onNewTask = vi.fn();
     const host = render([blocked("missing"), plain], { onNewTask });
-    expect(plus(host).disabled).toBe(true);
+    // Not `disabled`: its reason must be reachable with the keyboard and the mouse.
+    expect([plus(host).disabled, plus(host).getAttribute("aria-disabled")]).toEqual([false, "true"]);
+    expect(plus(host).getAttribute("aria-label")).toBe(tw("access.noNewTask", "alpha"));
+    plus(host).click();
+    expect(onNewTask).not.toHaveBeenCalled();
     newTask(host).click();
     expect(onNewTask).toHaveBeenCalledWith("/b");
     app!.unmount();
@@ -68,4 +75,11 @@ describe("TaskSidebar, a blocked repository", () => {
       expect(host.querySelector(".ws-group__count")).toBeNull();
     });
   });
+});
+
+it("the count and the waiting pills keep their shared rule, apart from the warning's", () => {
+  const css = readFileSync(join(process.cwd(), "src/workspace/TaskSidebar.vue"), "utf8");
+  const shared = /\.ws-group__count,\s*\.ws-group__waiting \{([^}]*)\}/.exec(css)?.[1];
+  expect(shared).toContain("min-width: 18px");
+  expect(css).toMatch(/\}\s*\.ws-group__blocked \{/);
 });

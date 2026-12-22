@@ -29,6 +29,7 @@ import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
 import { useBrowserFolderPicker } from "../composables/useBrowserFolderPicker";
 import { useRepoAdmission } from "../composables/useRepoAdmission";
 import { blockedLine } from "../utils/repoBlock";
+import { useBlockedRecheck } from "../composables/useBlockedRecheck";
 import { repoNotOpenedPath } from "../utils/repoRefusal";
 import { onSessionOnly } from "../utils/sessionOnly";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
@@ -664,7 +665,8 @@ function firstListing(): Promise<void> {
  * listed: the permission cards wait for it, so a card for a session it adopts
  * is never listed unlocated.
  */
-const firstAdoption = Promise.all([sessions.whenRestored(), firstListing()]).then(adoptByTask);
+const listedOnce = firstListing();
+const firstAdoption = Promise.all([sessions.whenRestored(), listedOnce]).then(adoptByTask);
 // Again whenever the task list or the unclaimed list changes (a repository
 // opened later). A session is taken at once, so overlapping passes adopt it once.
 watch([taskPaths, () => sessions.unclaimed.value], () => {
@@ -1512,10 +1514,27 @@ async function openBlocked(repoPath: string) {
   try {
     const path = await access.pickRepo(repoPath);
     if (path && path !== repoPath && access.blockOf(repoPath)) openRepoAt(path);
+    if (!path) return;
+    // The button that had the focus is gone: its repository's row takes it.
+    await tasks.refresh(repoPath);
+    await nextTick();
+    if (focusIsNowhere()) groupToggle(repoPath)?.focus();
   } catch (err) {
     reportError(errorText(err));
   }
 }
+function groupToggle(repoPath: string) {
+  const groupEls = [...document.querySelectorAll<HTMLElement>(".ws-group")];
+  return groupEls.find((el) => el.dataset.repo === repoPath)?.querySelector<HTMLElement>(".ws-group__toggle");
+}
+
+const blockedGroups = computed(() => groups.value.flatMap((g) => (g.blocked ? [{ path: g.repoPath, name: g.name, state: g.blocked }] : [])));
+useBlockedRecheck(() => blockedGroups.value);
+/** For the live region, filled only once it is on the page. */
+const blockedStatus = ref("");
+onMounted(() =>
+  watchEffect(() => (blockedStatus.value = blockedGroups.value.map((b) => `${b.name}: ${blockedLine(b.state)}`).join(" ")), { flush: "post" }),
+);
 
 /**
  * Opens `path` as a repository (picked, or a submodule from its panel) and
@@ -2125,7 +2144,7 @@ const { entries: logEntries, log } = useLogs();
 const launchpadPrs = useLaunchpadPrs();
 const { isSnoozed } = useLaunchpadPins();
 const workspacePrs = createWorkspacePrs({
-  repos: () => repoTabs.tabs.value.filter((r) => !access.blockOf(r.path)).map((r) => ({ path: r.path, name: r.name })),
+  repos: () => repoTabs.tabs.value.filter((r) => access.isUsable(r.path)).map((r) => ({ path: r.path, name: r.name })),
   taskRepos: () => new Set(groups.value.filter((g) => g.tasks.some((t) => !t.isMain)).map((g) => g.repoPath)),
   online: () => !isOffline.value,
   // The unfiltered list: a snoozed PR is still a task's PR.
@@ -2145,7 +2164,8 @@ const workspacePrs = createWorkspacePrs({
   },
   now: Date.now,
 });
-onMounted(() => workspacePrs.start());
+// Once the repositories are listed: one read, which knows their tasks.
+onMounted(() => void listedOnce.then(() => bodyGone || workspacePrs.start()));
 onBeforeUnmount(() => workspacePrs.stop());
 
 // ─── Bots: started by a failing CI on a task's PR, beside the runs they start (D13) ──
@@ -2510,6 +2530,7 @@ async function backToClassic() {
         </button>
       </div>
 
+      <p class="ws-mode__sr" role="status" data-blocked-status>{{ blockedStatus }}</p>
       <!-- One live region, always there: a region inserted with its text is not announced. -->
       <div class="ws-notices" role="status" aria-live="polite">
         <div

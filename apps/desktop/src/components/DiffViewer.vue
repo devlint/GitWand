@@ -204,7 +204,7 @@ function scrollToFinding(line: number, side: "LEFT" | "RIGHT") {
   el?.scrollIntoView({ block: "center" });
 }
 
-defineExpose({ scrollToFinding });
+defineExpose({ scrollToFinding, editing: computed(() => editingHunkIdx.value !== null) });
 
 const hasContent = computed(() => {
   return props.diff && props.diff.hunks.length > 0;

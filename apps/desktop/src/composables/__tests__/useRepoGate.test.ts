@@ -49,6 +49,8 @@ function gate(first: string | null, disk: Record<string, State>) {
       close: () => void (log.push("close"), (loaded.value = null)),
       prepare: async (p) => void log.push(`prepare ${p}`),
       shown: async (p) => void log.push(`shown ${p}`),
+      resume: async (p) => void log.push(`resume ${p}`),
+      mayClose: () => true,
     }),
   )!;
   return { active, loaded, log, ...g };

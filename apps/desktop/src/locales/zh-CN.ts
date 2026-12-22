@@ -2808,6 +2808,7 @@ const zhCN: Locale = {
     notOpened: "GitWand 尚未获得此文件夹在这台电脑上的访问权限。",
     missing: "此文件夹已不存在，或其所在磁盘未连接。",
     notARepository: "GitWand 在此文件夹中未找到可用的 Git 仓库。",
+    loseEdits: "GitWand 已无法访问“{0}”。关闭它会放弃尚未保存的冲突解决结果和编辑内容。",
     open: "打开…",
   },
 

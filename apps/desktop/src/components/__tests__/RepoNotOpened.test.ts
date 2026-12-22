@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp, h, type App } from "vue";
 
-const refresh = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("../../composables/useRepoAdmission", () => ({ useRepoAdmission: () => ({ refresh }) }));
+const recheck = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../../composables/useRepoAdmission", () => ({ useRepoAdmission: () => ({ recheck }) }));
 import RepoNotOpened from "../RepoNotOpened.vue";
 import RepoNotOpenedRow from "../../workspace/RepoNotOpenedRow.vue";
 import { t } from "../../composables/useI18n";
@@ -13,7 +13,7 @@ let app: App | null = null;
 afterEach(() => {
   app?.unmount();
   document.body.innerHTML = "";
-  refresh.mockClear();
+  recheck.mockClear();
 });
 
 function mount(component: typeof RepoNotOpened | typeof RepoNotOpenedRow, props: Record<string, unknown>) {
@@ -58,5 +58,12 @@ it("the row's button names its repository", () => {
 it("the classic tab looks again when the window comes back (a disk plugged in)", () => {
   mount(RepoNotOpened, { path: "/code/app", state: "missing" });
   window.dispatchEvent(new Event("focus"));
-  expect(refresh).toHaveBeenCalledWith(["/code/app"]);
+  expect(recheck).toHaveBeenCalledWith(["/code/app"]);
+});
+
+it("over a repository kept on screen, it is the same sentence and button", () => {
+  const { host, onOpen } = mount(RepoNotOpened, { path: "/code/app", state: "not-opened", notice: true });
+  expect(host.querySelector(".repo-blocked--notice")!.textContent).toContain(t("repoAccess.notOpened"));
+  host.querySelector("button")!.click();
+  expect(onOpen).toHaveBeenCalledTimes(1);
 });

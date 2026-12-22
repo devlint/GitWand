@@ -2799,6 +2799,7 @@ const ptBR: Locale = {
     notOpened: "O GitWand ainda não tem acesso a esta pasta neste computador.",
     missing: "Esta pasta não está mais aqui, ou o disco dela não está conectado.",
     notARepository: "O GitWand não encontrou nenhum repositório Git utilizável nesta pasta.",
+    loseEdits: "O GitWand não tem mais acesso a “{0}”. Fechá-lo descarta as resoluções de conflitos e as edições não salvas.",
     open: "Abrir…",
   },
 

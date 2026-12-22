@@ -2832,6 +2832,7 @@ const en = {
     notOpened: "GitWand has not been given this folder on this machine.",
     missing: "This folder is not there any more, or its disk is not connected.",
     notARepository: "GitWand found no usable Git repository in this folder.",
+    loseEdits: "GitWand may no longer use “{0}”. Closing it discards the conflict resolutions and edits you have not saved.",
     open: "Open…",
   },
 

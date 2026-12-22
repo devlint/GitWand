@@ -80,6 +80,7 @@ export const DOMAINS = {
       "composables/useIdentity.ts",
       "composables/usePinnedBranches.ts",
       // The registry of opened repositories, as the interface sees it.
+      "composables/useBlockedRecheck.ts",
       "composables/useRepoAdmission.ts",
       // The classic tab: loads a repository once its folder may be used.
       "composables/useRepoGate.ts",

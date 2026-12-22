@@ -2808,6 +2808,7 @@ const fr: Locale = {
     notOpened: "GitWand n'a pas encore accès à ce dossier sur cette machine.",
     missing: "Ce dossier n'est plus là, ou son disque n'est pas connecté.",
     notARepository: "GitWand n'a pas trouvé de dépôt Git utilisable dans ce dossier.",
+    loseEdits: "GitWand n'a plus accès à « {0} ». Le fermer abandonne les résolutions de conflits et les modifications non enregistrées.",
     open: "Ouvrir…",
   },
 

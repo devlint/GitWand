@@ -156,6 +156,28 @@ describe("a folder that is not a repository is not one never opened", () => {
     expect(a.stateOf(broken)).toBe("admitted");
   });
 
+  it("repaired by hand: Open is back when the window is, not at the picker's own return", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const broken = join(base, "broken");
+      mkdirSync(broken);
+      writeFileSync(join(broken, ".git"), `gitdir: ${join(base, "gone/.git/worktrees/x")}\n`);
+      pickItself();
+      const a = useRepoAdmission();
+      await a.pickRepo(broken);
+      // Closing a native picker gives the window its focus back.
+      await a.recheck([broken]);
+      expect(a.stateOf(broken)).toBe("not-a-repository");
+      rmSync(join(broken, ".git"));
+      execFileSync("git", ["init", "-q", broken]);
+      vi.setSystemTime(Date.now() + 5_000);
+      await a.recheck([broken]);
+      expect(a.stateOf(broken)).toBe("not-opened");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a tab whose .git was deleted goes from not-opened to not-a-repository", async () => {
     const tab = repo("tab");
     const a = useRepoAdmission();
@@ -182,7 +204,7 @@ describe("refresh and stateOf", () => {
     ]);
   });
 
-  it("a failed check leaves unknown, never not-opened, even after a refusal", async () => {
+  it("a failed check invents no refusal, and lifts none", async () => {
     const a = useRepoAdmission();
     backend.repoAdmissionCheck.mockRejectedValueOnce(new Error("away"));
     await a.refresh(["/a"]);
@@ -191,7 +213,7 @@ describe("refresh and stateOf", () => {
     await a.refresh(["/a"]);
     backend.repoAdmissionCheck.mockRejectedValueOnce(new Error("away"));
     await a.refresh(["/a"]);
-    expect(a.stateOf("/a")).toBe("unknown");
+    expect(a.stateOf("/a")).toBe("not-opened");
   });
 
   it("a late answer does not replace a newer one", async () => {
@@ -308,6 +330,15 @@ describe("a reload while the start's question is on screen", () => {
 });
 
 describe("what makes the states be read again", () => {
+  it("a look that fails changes nothing", async () => {
+    const a = useRepoAdmission();
+    backend.repoAdmissionCheck.mockResolvedValueOnce([{ path: "/a", state: "missing" }]);
+    await a.refresh(["/a"]);
+    backend.repoAdmissionCheck.mockRejectedValueOnce(new Error("away"));
+    await a.recheck(["/a"]);
+    expect(a.stateOf("/a")).toBe("missing");
+  });
+
   it("forgetting a folder, a removal that could not be saved included", async () => {
     const a = useRepoAdmission();
     backend.repoAdmissionCheck.mockResolvedValue([{ path: "/a", state: "admitted" }]);

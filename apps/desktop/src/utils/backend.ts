@@ -1359,6 +1359,7 @@ export async function gitRepoState(cwd: string): Promise<RepoOperationState> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cwd }),
   });
+  if (!res.ok) throw new Error(`git repo state failed: ${res.status}`);
   return res.json();
 }
 

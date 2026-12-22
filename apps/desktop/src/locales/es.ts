@@ -2799,6 +2799,7 @@ const es: Locale = {
     notOpened: "GitWand todavía no tiene acceso a esta carpeta en este equipo.",
     missing: "Esta carpeta ya no está, o su disco no está conectado.",
     notARepository: "GitWand no encontró ningún repositorio Git utilizable en esta carpeta.",
+    loseEdits: "GitWand ya no tiene acceso a «{0}». Al cerrarlo se descartan las resoluciones de conflictos y los cambios sin guardar.",
     open: "Abrir…",
   },
 

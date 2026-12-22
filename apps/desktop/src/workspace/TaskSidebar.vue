@@ -225,9 +225,10 @@ function ordered(tasks: TaskGroup["tasks"]) {
           <button
             type="button"
             class="btn btn--icon ws-group__action"
-            :disabled="!!group.blocked"
+            :class="{ 'btn--disabled': group.blocked }"
+            :aria-disabled="group.blocked ? 'true' : undefined"
             v-tooltip="tw(group.blocked ? 'access.noNewTask' : 'newTaskIn', group.name)"
-            @click="emit('new-task', group.repoPath)"
+            @click="group.blocked || emit('new-task', group.repoPath)"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
@@ -481,12 +482,12 @@ function ordered(tasks: TaskGroup["tasks"]) {
 .ws-group--collapsed .ws-group__chevron {
   transform: rotate(-90deg);
 }
-.ws-group__count,
 .ws-group__blocked {
   display: inline-flex;
   margin-left: auto;
-  color: var(--color-warning);
+  color: var(--ws-waiting-text);
 }
+.ws-group__count,
 .ws-group__waiting {
   flex: none;
   min-width: 18px;

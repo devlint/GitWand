@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { IS_MAC } from "./utils/platform";
+import { focusIsNowhere } from "./utils/focusVisible";
+import { blockedLine } from "./utils/repoBlock";
 import { isBisect, movesBisect, pollsRepoState, showsOperationBanner } from "./utils/operationKinds";
 import { useBisectStart } from "./composables/useBisectStart";
 import { ref, computed, watch, onMounted, onUnmounted, provide, defineAsyncComponent, nextTick } from "vue";
@@ -660,6 +662,7 @@ async function refreshWorktreeCount(projectPath: string) {
  */
 async function loadProjectWorktrees(projectPath: string) {
   try {
+    if (await enter(projectPath)) return [];
     const entries = await gitWorktreeList(projectPath);
     const count = entries.filter((w) => !w.is_main && !w.is_prunable).length;
     worktreeCounts.value = { ...worktreeCounts.value, [projectPath]: count };
@@ -685,8 +688,9 @@ async function loadProjectWorktrees(projectPath: string) {
 // It follows `activeRepoPath` (not `activeTabId`) so that switching a project's
 // active worktree in place — via the submenu — reloads the right checkout
 // without opening a new tab.
-const { blockOf, isUsable, enter, confirmClone, pickRepo } = useRepoAdmission();
-const { opening: repoOpening, blocked, openRepo } = useRepoGate({
+const { blockOf, isUsable, enter, refresh: checkFolders, confirmClone, pickRepo } = useRepoAdmission();
+const mergeEditorRef = ref<{ editing: boolean } | null>(null);
+const { opening: repoOpening, blocked, notice: repoNotice, openRepo } = useRepoGate({
   active: activeRepoPath,
   loaded: repoFolderPath,
   load: loadRepo,
@@ -700,7 +704,29 @@ const { opening: repoOpening, blocked, openRepo } = useRepoGate({
     const projectTab = repoTabs.value.find((t) => t.id === activeTabId.value);
     if (projectTab) void refreshWorktreeCount(projectTab.path);
   },
+  async resume() {
+    await Promise.all([repoRefresh(), refreshRepoState(), loadStashes()]);
+  },
+  // The File Explorer's tabs outlive the repository; these do not.
+  mayClose(path) {
+    const resolving = canUndo.value && repoStats.value.conflicted > 0;
+    if (!resolving && !diffViewerRef.value?.editing && !mergeEditorRef.value?.editing) return true;
+    return askConfirm({
+      title: t("files.unsavedTitle"),
+      message: t("repoAccess.loseEdits", path),
+      confirmLabel: t("files.discardChanges"),
+      danger: true,
+    });
+  },
 });
+/** The folder background reads follow: none while the one on screen may not be used. */
+const liveFolder = computed(() => (repoNotice.value ? null : repoFolderPath.value));
+const blockedText = computed(() => {
+  const state = blocked.value ?? repoNotice.value;
+  return state ? blockedLine(state) : "";
+});
+// The notice says why the last read failed.
+watch(repoNotice, (state) => { if (state) repoError.value = null; });
 
 // Count worktrees for every open project on boot so each chip's caret is
 // correct without the user having to focus that tab first.
@@ -761,6 +787,8 @@ let errorTimer: ReturnType<typeof setTimeout> | null = null;
 watch(repoError, (val) => {
   if (errorTimer) { clearTimeout(errorTimer); errorTimer = null; }
   if (val) {
+    // The folder may have gone away (a disk disconnected): nothing else says so.
+    if (repoFolderPath.value) void checkFolders([repoFolderPath.value]);
     pushErrorLog(val);
     const delay = Math.min(12000, 3000 + val.length * 40);
     errorTimer = setTimeout(() => { repoError.value = null; }, delay);
@@ -1427,10 +1455,14 @@ async function handleOpenFolder() {
 }
 
 /** "Open…" on a tab whose folder was not opened: that folder loads here, another one in its own tab. */
+const mainEl = ref<HTMLElement | null>(null);
 async function openBlockedRepo(path: string) {
   try {
     const picked = await pickRepo(path);
     if (picked && picked !== path && blockOf(path)) await handleOpenPath(picked);
+    // The button that had the focus is gone.
+    await nextTick();
+    if (focusIsNowhere()) mainEl.value?.focus();
   } catch (err: any) {
     repoError.value = err?.message ?? String(err);
   }
@@ -3027,6 +3059,7 @@ async function refreshRepoState() {
     repoDiskOperation.value = null;
     return;
   }
+  if (repoNotice.value) return;
   try {
     const state = await gitRepoState(repoFolderPath.value);
     repoDiskOperation.value = state.state;
@@ -4143,7 +4176,7 @@ const poller = useRepoPoller({
     await probeConnectivity(cwd);
   },
 });
-watch(repoFolderPath, (p) => poller.setFolderPath(p), { immediate: true });
+watch(liveFolder, (p) => poller.setFolderPath(p), { immediate: true });
 
 const trackedIgnored = useTrackedIgnored();
 watch(repoFolderPath, (p) => { void trackedIgnored.check(p); }, { immediate: true });
@@ -4178,7 +4211,7 @@ watch([repoOperationState, repoWatcher.healthy], ([op, healthy]) => {
 });
 
 watch(
-  [repoFolderPath, () => settings.value.liveRepoWatcher],
+  [liveFolder, () => settings.value.liveRepoWatcher],
   ([path, enabled]) => {
     repoWatcher.setFolderPath(enabled ? path : null);
   },
@@ -4722,7 +4755,9 @@ onUnmounted(() => {
       @open-time-machine="showTimeMachine = true" />
 
     <div class="app-body" :style="{ '--sidebar-width': sidebarWidth + 'px' }">
-      <main class="main">
+      <main ref="mainEl" class="main" tabindex="-1">
+        <!-- Always there: a region inserted with its text is not announced. -->
+        <p class="sr-only" role="status">{{ blockedText }}</p>
         <Transition name="error-toast">
           <div v-if="repoError" class="error-toast" role="alert">
             <svg class="error-toast-icon" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
@@ -4758,6 +4793,9 @@ onUnmounted(() => {
           </div>
 
           <template v-else>
+            <RepoNotOpened v-if="repoNotice && activeRepoPath" notice :path="activeRepoPath" :state="repoNotice"
+              @open="openBlockedRepo(activeRepoPath)" />
+
             <!-- Plain rebase-in-progress banner (pull --rebase paused on conflicts).
                  Non-blocking: sits at the top of the view so the resolution area
                  below stays reachable. -->
@@ -4841,7 +4879,7 @@ onUnmounted(() => {
                       <button class="me-memory-btn me-memory-btn--save" @click="acceptMemorizeToast">{{ t("mergeEditor.memorySave") }}</button>
                       <button class="me-memory-btn" @click="dismissMemorizeToast">{{ t("common.close") }}</button>
                     </div>
-                    <MergeEditor v-if="showingMergeEditor && mergeSelectedFile" :file="mergeSelectedFile"
+                    <MergeEditor v-if="showingMergeEditor && mergeSelectedFile" ref="mergeEditorRef" :file="mergeSelectedFile"
                       :cwd="repoFolderPath ?? undefined"
                       @resolve="handleResolveFile" @resolve-hunk="(path, idx, choice) => handleResolveHunk(path, idx, choice)"
                       @resolve-hunk-custom="(path, idx, content) => handleResolveHunkCustom(path, idx, content)"
@@ -5588,6 +5626,10 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   position: relative;
+}
+/* Focused by code only, when the control that had the focus is gone. */
+.main:focus {
+  outline: none;
 }
 
 /* ── Full-screen view scaffold (rail + content, composed per view) ── */

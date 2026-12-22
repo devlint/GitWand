@@ -217,7 +217,10 @@ const BUDGETS = {
   // each folder (useRepoAdmission), the gate before a repository loads
   // (useRepoGate), the refusal worded at the transport, 3 more strings. The
   // panel itself (RepoNotOpened) is lazy.
-  main_max_kb: 1034,
+  // Its review: 1,036 KB (2026-12-22, same authorisation), measured at 1,060,955
+  // bytes (+2,167 B): a repository kept on screen while its folder is missing,
+  // the question before unsaved edits are dropped, checks asked in one batch.
+  main_max_kb: 1036,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -385,7 +388,10 @@ const BUDGETS = {
   //   sidebar row and the centre's panels, their strings in the 5 languages,
   //   and the 3 KB of main above; raised to the measured figure by the same
   //   authorisation.
-  total_max_kb: 5_814,
+  //   2026-12-22 (its review) 5819 KB — the same 2 KB of main, the notice, the
+  //   recheck of missing folders, 1 string in the 5 languages; measured, same
+  //   authorisation.
+  total_max_kb: 5_819,
 };
 
 if (!safeStatDir(DIST)) {

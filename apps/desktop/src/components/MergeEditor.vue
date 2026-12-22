@@ -83,6 +83,7 @@ const emit = defineEmits<{
 // ─── Inline Edit State ──────────────────────────────────
 const editingHunkIndex = ref<number | null>(null);
 const editContent = ref("");
+defineExpose({ editing: computed(() => editingHunkIndex.value !== null) });
 
 /**
  * How the open edit box was filled. The label above the box and the
