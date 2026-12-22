@@ -26,6 +26,7 @@ import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import PermissionCard from "./PermissionCard.vue";
 import { activityTone, type ActivityTone } from "./activityChrome";
 import type { FeedEntry } from "./activityFeed";
+import { feedTitle } from "./feedNavigation";
 import type { HomeModel, HomeNotice, QuietRow, RunningRow, TaskItem, UnownedItem } from "./homeItems";
 import { waitingMinutes } from "./taskSummary";
 import type { PendingRequest } from "./usePermissionRequests";
@@ -442,7 +443,7 @@ function quietText(r: QuietRow): string {
         <li v-for="e in model.since" :key="e.id">
           <button type="button" class="ws-home__row ws-home__entry" :data-entry="e.id" :data-tone="activityTone(e.kind)" @click="emit('entry', e)">
             <span class="ws-home__dot" aria-hidden="true" />
-            <span class="ws-home__line">{{ e.title }}</span>
+            <span class="ws-home__line">{{ feedTitle(e) }}</span>
             <span class="ws-home__repo">{{ feedLabelOf(e).task }}</span>
             <span class="ws-home__state">{{ timeOf(e.at) }}</span>
           </button>

@@ -124,6 +124,11 @@ describe("HomeView: sections", () => {
     expect((v.events[1][1] as FeedEntry).id).toBe("a");
   });
 
+  it("Since: a review's decision is said in words, not as the forge's code", () => {
+    const v = render(model({ since: [{ ...entry("a"), kind: "review-decided", title: "APPROVED — #9: Fix it" }] }));
+    expect(v.$(".ws-home__entry .ws-home__line")!.textContent).toBe("Approved — #9: Fix it");
+  });
+
   it("an entry of another day carries its day", () => {
     const v = render(model({ since: [entry("a"), entry("b", NOW - 24 * 60 * MIN)] }));
     const [today, yesterday] = v.all(".ws-home__entry .ws-home__state").map((e) => e.textContent!);

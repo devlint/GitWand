@@ -102,6 +102,11 @@ describe("ActivityPanel", () => {
     expect(a.querySelector("svg")).not.toBeNull();
   });
 
+  it("a review's decision is said in words, not as the forge's code", () => {
+    const { host } = render([entry("a", NOW, "review-decided", { title: "CHANGES_REQUESTED — #9: Fix it" })]);
+    expect(host.querySelector(".ws-activity__title")!.textContent).toBe("Changes requested — #9: Fix it");
+  });
+
   it("unread rows carry the unread class", () => {
     const { host } = render([entry("a", NOW - HOUR), entry("b", NOW - 2 * HOUR, "blocked", { read: true })]);
     const [a, b] = rows(host);

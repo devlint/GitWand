@@ -11,6 +11,7 @@ import { tw } from "../utils/workspaceStrings";
 import WorkspaceEmpty from "./WorkspaceEmpty.vue";
 import { activityTone } from "./activityChrome";
 import type { FeedEntry, FeedKind } from "./activityFeed";
+import { feedTitle } from "./feedNavigation";
 
 /** The bell's path data, drawn in the head (14 px) and the empty state (20 px). */
 const BELL_PATHS = ["M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9", "M13.7 21a2 2 0 0 1-3.4 0"];
@@ -208,7 +209,7 @@ onBeforeUnmount(() => {
                   <span class="ws-activity__task">{{ label.task }}</span>
                   <span v-if="label.gone" class="ws-activity__gone">{{ tw("feed.gone") }}</span>
                 </span>
-                <span class="ws-activity__title">{{ e.title }}</span>
+                <span class="ws-activity__title">{{ feedTitle(e) }}</span>
                 <span v-if="e.body" class="ws-activity__body">{{ e.body }}</span>
               </span>
             </component>
