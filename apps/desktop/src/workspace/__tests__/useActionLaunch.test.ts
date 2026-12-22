@@ -14,7 +14,7 @@ vi.mock("../personalActions", async (orig) => {
   const real = await orig<typeof import("../personalActions")>();
   return { ...real, savePersonalAction: vi.fn(real.savePersonalAction) };
 });
-import { createActionLaunch, type ActionLaunchDeps } from "../useActionLaunch";
+import { actionPreset, createActionLaunch, resolveRefusalText, type ActionLaunchDeps } from "../useActionLaunch";
 import type { Task } from "../useTasks";
 import type { ActionPreset } from "../runLaunch";
 import type { RunAgentInfo } from "../../utils/backend-runs";
@@ -97,7 +97,7 @@ describe("openPicker", () => {
     expect(deps.list).toHaveBeenCalledWith(TASK.path);
     const p = launch.picker.value!;
     expect(p.listError).toBeNull();
-    expect(p.catalog!.map((e) => e.source)).toEqual(["repository", "builtin", "builtin"]);
+    expect(p.catalog!.map((e) => e.source)).toEqual(["repository", "builtin", "builtin", "builtin"]);
     expect(p.listing!.repoRoot).toBe("/main-root");
   });
 
@@ -107,7 +107,7 @@ describe("openPicker", () => {
     await launch.openPicker(TASK);
     const p = launch.picker.value!;
     expect(p.listError).toBe("boom");
-    expect(p.catalog!.map((e) => e.source)).toEqual(["personal", "builtin", "builtin"]);
+    expect(p.catalog!.map((e) => e.source)).toEqual(["personal", "builtin", "builtin", "builtin"]);
   });
 });
 
@@ -128,7 +128,7 @@ describe("choose: trust", () => {
     expect(deps.openForm).toHaveBeenCalledTimes(1);
     const [task, preset, thirdParty] = deps.openForm.mock.calls[0];
     expect(task).toBe(TASK);
-    expect(preset).toMatchObject({ prompt: "work on main", source: "repository", level: "read", fileName: "t.md", name: "T" });
+    expect(preset).toMatchObject({ key: "t", prompt: "work on main", source: "repository", level: "read", fileName: "t.md", name: "T" });
     expect(thirdParty).toBe(false);
     expect(launch.trustAsk.value).toBeNull();
     expect(launch.picker.value).toBeNull();
@@ -263,6 +263,7 @@ describe("choose: personal and variables", () => {
     expect(deps.start.mock.calls[0][0]).toBe(TASK);
     expect(deps.start.mock.calls[0][1]).toEqual({
       agent: "claude", prompt: "do it", level: "read", maxTurns: 12, maxBudgetUsd: null, resumeOf: null,
+      origin: { kind: "action", key: personalKey(p), source: "personal", name: "Mine" },
     });
     expect(launch.picker.value).toBeNull();
   });
@@ -415,6 +416,7 @@ describe("runByKey", () => {
     expect(deps.openForm).toHaveBeenCalledTimes(1);
     const [, preset] = deps.openForm.mock.calls[0];
     expect(preset!.source).toBe("builtin");
+    expect(preset!.key).toBe("fix-ci");
     expect(preset!.prompt).toContain("build");
     expect(preset!.prompt).toContain("PR #7");
     expect(deps.openForm.mock.calls[0][2]).toBe(true);
@@ -484,6 +486,61 @@ describe("runByKey", () => {
     expect(deps.agentInfo).not.toHaveBeenCalled();
     expect(deps.openForm).toHaveBeenCalledTimes(1);
     expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "personal", prompt: "do it" });
+  });
+
+  it("withoutPersonal: a personal Fix CI is left out, the built-in opens in the form (R14)", async () => {
+    mine({ name: "Fix CI", instruction: "do it", startWithoutAsking: true });
+    const { launch, deps } = setup();
+    const r = await launch.run.runByKey(TASK.path, "fix-ci", { failed: FAILED, prNumber: 7, prUrl: PR.url }, { withoutPersonal: true });
+    expect(r).toBeNull();
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+    expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "builtin", key: "fix-ci" });
+  });
+
+  it("withoutPersonal: a personal-only key is not found and says so", async () => {
+    const p = mine({ name: "Only mine", instruction: "do it" });
+    const { launch, deps } = setup();
+    const key = personalKey(p);
+    const r = await launch.run.runByKey(TASK.path, key, { prNumber: 7, prUrl: PR.url }, { withoutPersonal: true });
+    expect(r).toBe(en["action.noSuchKey"].replace("{0}", key));
+    expect(deps.openForm).not.toHaveBeenCalled();
+  });
+
+  it("a repository key opens its trusted file in the form, with the facts given (the feed's button)", async () => {
+    const f = file("ci-fixer.md", "---\nlevel: write\n---\nfix PR {target}");
+    const { launch, deps, trust } = setup({ listings: [listing([f])] });
+    trust.trust("/main-root", [{ name: "ci-fixer.md", hash: f.hash! }]);
+    const r = await launch.run.runByKey(TASK.path, "ci-fixer", { prNumber: 7, prUrl: PR.url, headSha: "abc" }, { withoutPersonal: true });
+    expect(r).toBeNull();
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+    expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "repository", key: "ci-fixer", level: "write", fileName: "ci-fixer.md" });
+  });
+
+  it("withoutPersonal: an untrusted repository Action still asks for trust first", async () => {
+    const f = file("ci-fixer.md", "fix it");
+    const { launch, deps } = setup({ listings: [listing([f])] });
+    const p = launch.run.runByKey(TASK.path, "ci-fixer", { prNumber: 7, prUrl: PR.url }, { withoutPersonal: true });
+    await until(() => launch.trustAsk.value);
+    expect(deps.openForm).not.toHaveBeenCalled();
+    await answer(launch, true, [{ key: "ci-fixer", name: "ci-fixer.md", hash: f.hash! }]);
+    expect(await p).toBeNull();
+    expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "repository", prompt: "fix it" });
+  });
+
+  it("a key nothing resolves is a sentence, and opens nothing", async () => {
+    const { launch, deps } = setup();
+    expect(await launch.run.runByKey(TASK.path, "gone-action")).toBe(en["action.noSuchKey"].replace("{0}", "gone-action"));
+    expect(deps.openForm).not.toHaveBeenCalled();
+  });
+
+  it("a long unknown key is cut at 64 code points, never inside a surrogate pair", async () => {
+    const { launch } = setup();
+    const key = "a".repeat(63) + "😀" + "tail";
+    const r = (await launch.run.runByKey(TASK.path, key))!;
+    expect(r).toBe(en["action.noSuchKey"].replace("{0}", "a".repeat(63) + "😀"));
+    expect(r).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
   });
 
   it("an unknown task path is a sentence without the path", async () => {
@@ -807,5 +864,21 @@ describe("keys", () => {
     const { launch } = setup();
     await launch.openPicker(TASK);
     expect(entryForKey(launch.picker.value!.catalog!, personalKey(p))!.personalId).toBe(p.id);
+  });
+});
+
+describe("shared with the Bots", () => {
+  const ENTRY: CatalogEntry = {
+    key: "fix-ci", source: "builtin", name: "Fix the CI", description: null, agent: null, unknownAgent: null, level: "write",
+    maxTurns: null, maxBudgetUsd: null, instruction: "x", startWithoutAsking: false, personalId: null, file: null,
+    state: "ready", error: null, shadowedBy: null, sameNameAs: null,
+  };
+  it("actionPreset carries the key, marks hidden characters and refuses a text too long once marked", () => {
+    expect(actionPreset(ENTRY, "a\u200bb")).toMatchObject({ key: "fix-ci", prompt: markInvisible("a\u200bb"), source: "builtin", level: "write", fileName: null });
+    expect(actionPreset(ENTRY, "\u200b".repeat(30_000))).toBeNull();
+  });
+  it("resolveRefusalText: a needs* code and a failure with its detail", () => {
+    expect(resolveRefusalText({ ok: false, refusal: "needsFailingChecks" })).toBe(en["action.needsFailingChecks"]);
+    expect(resolveRefusalText({ ok: false, refusal: "failed", detail: "boom" })).toBe("GitWand could not read what this Action needs: boom");
   });
 });

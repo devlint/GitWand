@@ -2,6 +2,7 @@
 /**
  * Lists the Actions a task can run: the repository's, your own and the built-in ones.
  * It only chooses: starting, trusting, editing and deleting are answered by the parent.
+ * The task's Bots follow, in their own section (`BotList`), when the parent passes them.
  */
 import { computed } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
@@ -10,6 +11,8 @@ import { useI18n } from "../composables/useI18n";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw, twCount } from "../utils/workspaceStrings";
 import { actionErrorText, untrustedEntries, type CatalogEntry } from "./actionCatalog";
+import BotList from "./BotList.vue";
+import type { BotListProps } from "./useBotControls";
 import type { Task } from "./useTasks";
 
 const props = defineProps<{
@@ -20,6 +23,8 @@ const props = defineProps<{
   truncated: boolean;
   refusal: string | null;
   busy: boolean;
+  /** The task's Bots; null or absent: no Bots section. */
+  bots?: BotListProps | null;
 }>();
 const emit = defineEmits<{
   run: [entry: CatalogEntry];
@@ -29,6 +34,8 @@ const emit = defineEmits<{
   delete: [personalId: string];
   blank: [];
   cancel: [];
+  "enable-bot": [file: string];
+  "disable-bot": [file: string];
 }>();
 
 const { t } = useI18n();
@@ -131,6 +138,16 @@ function levelLabel(e: CatalogEntry): string | null {
             </li>
           </ul>
         </section>
+        <BotList
+          v-if="bots"
+          :entries="bots.entries"
+          :error="bots.error"
+          :truncated="bots.truncated"
+          :busy="bots.busy || busy"
+          :enabled="bots.enabled"
+          @enable="(f) => emit('enable-bot', f)"
+          @disable="(f) => emit('disable-bot', f)"
+        />
       </template>
       <p v-if="refusal" class="ws-picker__error" role="alert">{{ refusal }}</p>
     </div>

@@ -18,6 +18,12 @@
  * failing CI to the task's agent and step 2 asks it to open the PR; each step
  * shows its own failure line, cleared by its next send.
  *
+ * With the Action service provided (`ACTION_RUN_KEY`), the residual offers "Give
+ * the rest to the agent…" (the built-in resolve-conflicts, through the launch
+ * form). While a run of it is active in the task (`RUN_ACTIVITY_KEY`, D15) the
+ * residual is locked; when the lock lifts, whatever ended the run, the residual
+ * is read again from disk and the state refreshed.
+ *
  * Mounted like FilesMode (lazy, once its task first shows Integration, then
  * kept): hidden, it reads nothing and polls nothing; shown, everything is read
  * again. Nothing in the main chunk imports it.
@@ -48,6 +54,7 @@ import { branchPublished } from "./pushStanding";
 import { notifyPrChanged } from "./prPaneSignal";
 import { AGENT_SEND_KEY } from "./agentSend";
 import { ACTION_RUN_KEY } from "./actionRun";
+import { RUN_ACTIVITY_KEY, isResidualLock } from "./runActivity";
 import { ciFailureText, openPrText } from "./agentWorkText";
 import { backendResidualDeps, createResidual } from "./useResidual";
 import { backendTaskUpdateDeps, createTaskUpdate, type UpdateResult } from "./useTaskUpdate";
@@ -148,6 +155,26 @@ const canFinish = computed(() => merging.value && snapshot.value!.status.conflic
 watch(snapshot, (s) => {
   if (!s || updater.running.value || s.repoState.state !== "merge" || !s.target || s.ownTarget) return;
   void residual.sync(s.status.conflicted);
+});
+
+// ── The residual lock (D15): an active run of resolve-conflicts in this task.
+const activity = inject(RUN_ACTIVITY_KEY, null);
+const residualLocked = computed(() => isResidualLock(activity?.activeOrigin(props.taskPath) ?? null));
+// The agent worked on the files: what the session holds is stale, read them all again.
+// Hidden, nothing is read (the state's own refresh is not gated): done on the next show.
+let reloadOnShow = false;
+const reloadResidual = () => void residual.reload().then(() => state.refresh());
+watch(residualLocked, (now, was) => {
+  if (!was || now) return;
+  // A lift seen while shown reloads now: a flag left by an earlier hidden lift is spent.
+  reloadOnShow = !shown.value;
+  if (shown.value) reloadResidual();
+});
+watch(shown, (on) => {
+  // Locked again meanwhile: its next lift reloads.
+  if (!on || !reloadOnShow || residualLocked.value) return;
+  reloadOnShow = false;
+  reloadResidual();
 });
 
 const standingLine = computed(() => {
@@ -443,6 +470,51 @@ async function onFixCiRun(): Promise<void> {
   }
 }
 
+// ── Give the rest to the agent (step 1, during a merge).
+const residualAgentPending = ref(false);
+const residualAgentError = ref("");
+const residualAgentRun = computed(() =>
+  actionRun ? { reason: actionRun.disabledReason(props.taskPath), pending: residualAgentPending.value } : null,
+);
+// A refusal goes with the merge it was about.
+watch(merging, (m) => {
+  if (!m) residualAgentError.value = "";
+});
+
+async function onGiveToAgent(): Promise<void> {
+  const s = snapshot.value;
+  if (!actionRun || residualAgentPending.value || residualLocked.value || !s || s.repoState.state !== "merge") return;
+  if (actionRun.disabledReason(props.taskPath) !== null) return;
+  residualAgentPending.value = true;
+  residualAgentError.value = "";
+  try {
+    // Hunk choices in a file with conflicts left live in the session only: the agent would not
+    // see them, and the reload after its run drops them. Asked first; no answer launches nothing.
+    const unsaved = residual.unsaved.value.length;
+    if (unsaved > 0) {
+      // Not asked is not declined: say why nothing started.
+      if (!askConfirm || askConfirmBusy?.()) {
+        residualAgentError.value = tw("integration.giveCannotAsk");
+        return;
+      }
+      const ok = await ask({
+        title: tw("integration.giveUnsavedTitle"),
+        message: unsaved === 1 ? tw("integration.giveUnsavedOne") : tw("integration.giveUnsavedOther", unsaved),
+        confirmLabel: tw("integration.giveUnsavedConfirm"),
+        danger: true,
+      });
+      if (!ok || !merging.value || residualLocked.value) return;
+    }
+    // Read after the question: git's set may have moved while it was open.
+    const conflicted = snapshot.value?.status.conflicted ?? s.status.conflicted;
+    // The conflicted set as git reports it: the resolver does not read it again (R5).
+    const refusal = await actionRun.runByKey(props.taskPath, "resolve-conflicts", { conflicted });
+    if (refusal && merging.value) residualAgentError.value = refusal;
+  } finally {
+    residualAgentPending.value = false;
+  }
+}
+
 function onAskPr(): void {
   const base = prBase.value;
   if (base === null || base === props.branch) return;
@@ -514,6 +586,8 @@ defineExpose({
                   :busy="residual.busy.value"
                   :error="residual.error.value"
                   :unreadable="residual.unreadable.value"
+                  :locked="residualLocked"
+                  :agent-run="residualAgentRun"
                   @select="(p: string) => session.selectFile(p)"
                   @resolve="residual.acceptProposal"
                   @resolve-hunk="residual.resolveHunk"
@@ -526,7 +600,9 @@ defineExpose({
                   @open-externally="(p: string) => emit('open-in-editor', p)"
                   @finish="residual.finish"
                   @abort="residual.abort"
+                  @give-to-agent="void onGiveToAgent()"
                 />
+                <p v-if="residualAgentError" class="im__line im__alert" role="alert">{{ residualAgentError }}</p>
               </template>
               <template v-else-if="snapshot.plan">
                 <p v-if="predictionLine" class="im__line">{{ predictionLine }}</p>

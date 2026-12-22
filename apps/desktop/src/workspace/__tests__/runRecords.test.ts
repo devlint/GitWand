@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { createRunRecords, RUNS_KEY, RUN_TABS_KEY, runTitle, type RunRecord } from "../runRecords";
+import { createRunRecords, readOrigin, RUNS_KEY, RUN_TABS_KEY, runTitle, type RunOrigin, type RunRecord } from "../runRecords";
 
 const DAY = 24 * 3600 * 1000;
 function mem() {
@@ -8,7 +8,7 @@ function mem() {
 }
 const base = (over: Partial<Omit<RunRecord, "id">> = {}): Omit<RunRecord, "id"> => ({
   taskPath: "/t", agent: "claude", title: "x", level: "write", maxTurns: 30, maxBudgetUsd: null,
-  startedAt: 1_000_000_000_000, agentSessionId: "sess-1234", endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false,
+  startedAt: 1_000_000_000_000, agentSessionId: "sess-1234", endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false, origin: null,
   ...over,
 });
 function make(now = { t: 1_000_000_000_000 }, local = mem(), session = mem()) {
@@ -137,5 +137,35 @@ describe("records of Vibe and OpenCode runs", () => {
     local.setItem(RUNS_KEY, JSON.stringify(raw));
     const b = createRunRecords({ local, session: mem(), now });
     expect(b.all().map((r) => r.id)).toEqual([rec.id]);
+  });
+});
+
+describe("run origin", () => {
+  const bot: RunOrigin = { kind: "bot", bot: "ci", botName: "Fix the CI", trigger: "ci-failed", actionKey: "fix-ci", prUrl: "https://x/pull/7", prNumber: 7, eventId: "e1" };
+  it("a bot origin reads back equal after a reload", () => {
+    const { r, local } = make();
+    r.add(base({ origin: bot }));
+    const again = createRunRecords({ local, session: mem(), now: () => 1_000_000_000_000 });
+    expect(again.all()[0].origin).toEqual(bot);
+  });
+  it("a stored record with no origin reads origin null", () => {
+    const local = mem();
+    local.m.set(RUNS_KEY, JSON.stringify({ v: 1, runs: [{ ...base(), id: "a", origin: undefined }] }));
+    expect(make(undefined, local).r.all()[0].origin).toBeNull();
+  });
+  it("a malformed origin is dropped, the record is kept", () => {
+    const local = mem();
+    local.m.set(RUNS_KEY, JSON.stringify({ v: 1, runs: [{ ...base(), id: "a", origin: { kind: "bot", prNumber: "7" } }] }));
+    const all = make(undefined, local).r.all();
+    expect(all).toHaveLength(1);
+    expect(all[0].origin).toBeNull();
+  });
+  it("readOrigin cuts every string at 200 code points and rejects other shapes", () => {
+    const long = "😀".repeat(300);
+    const o = readOrigin({ kind: "action", key: "k", source: "personal", name: long });
+    expect(o && o.kind === "action" && Array.from(o.name)).toHaveLength(200);
+    expect(readOrigin({ kind: "action", key: "k", source: "other", name: "n" })).toBeNull();
+    expect(readOrigin(null)).toBeNull();
+    expect(readOrigin("x")).toBeNull();
   });
 });

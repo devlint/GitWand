@@ -11,7 +11,7 @@ import { applyRunToTab } from "../composables/useAgentStatus";
 import { attachTerminal, routeOutput } from "../composables/terminalOutput";
 import { onTabExit, onTabRemoved, useTerminalSessions, type TerminalTab } from "../composables/useTerminalSessions";
 import { runSend, runStart, runStop, type RunAgentId, type RunLevel } from "../utils/backend-runs";
-import { sharedRunRecords, __resetRunRecordsForTests, runTitle, type RunRecord, type RunRecords } from "./runRecords";
+import { sharedRunRecords, __resetRunRecordsForTests, runTitle, type RunOrigin, type RunRecord, type RunRecords } from "./runRecords";
 import { agentCaps, isRunAgent } from "./runAgents";
 import { endSentence } from "./runChrome";
 import { readerFor, type RunReader } from "./runReaders";
@@ -39,6 +39,8 @@ export interface StartRunOptions {
   maxTurns: number;
   maxBudgetUsd: number | null;
   resumeOf?: RunRecord;
+  /** What started the run; a resumed run keeps the origin of the run it resumes. */
+  origin?: RunOrigin | null;
 }
 
 // Module state, by tab id (ids are never reused in a page).
@@ -163,6 +165,7 @@ export function useRuns(over: Partial<RunDeps> = {}) {
           turns: null,
           costUsd: null,
           dismissed: false,
+          origin: null,
         });
         deps.records.linkSession(tab.sessionId, rec.id);
         // Its state is the record's source here, not the other way round.
@@ -276,6 +279,7 @@ export function useRuns(over: Partial<RunDeps> = {}) {
             turns: null,
             costUsd: null,
             dismissed: false,
+            origin: o.resumeOf ? (o.resumeOf.origin ?? null) : (o.origin ?? null),
           });
           deps.records.linkSession(id, rec.id);
           return id;

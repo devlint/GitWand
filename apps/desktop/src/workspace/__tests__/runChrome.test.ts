@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deniedText, durationText, endSentence, exitText, limitText, stepIcon, usageText } from "../runChrome";
+import { deniedText, durationText, endSentence, exitText, limitText, originLine, stepIcon, usageText } from "../runChrome";
 import type { RunStep } from "../runState";
 
 type End = Extract<RunStep, { kind: "end" }>;
@@ -143,5 +143,13 @@ describe("Vibe and OpenCode wording", () => {
     const idle = { ...end({ outcome: "done", turns: null }), subtype: "gitwand/idle" } as End;
     expect(endSentence(idle, { ...st, agent: "opencode" })).toBe("The turn ended while GitWand was reconnecting.");
     expect(endSentence({ ...idle, subtype: "succeeded" }, { ...st, agent: "opencode" })).toBe("Done");
+  });
+});
+
+describe("originLine", () => {
+  it("names the Bot and why it started, or the Action", () => {
+    expect(originLine({ kind: "bot", bot: "ci", botName: "Fix the CI", trigger: "ci-failed", actionKey: "fix-ci", prUrl: "u", prNumber: 7, eventId: "e" })).toBe("Started by Bot Fix the CI: CI failed on PR #7");
+    expect(originLine({ kind: "action", key: "fix-ci", source: "builtin", name: "Fix the CI" })).toBe("Action: Fix the CI");
+    expect(originLine(null)).toBeNull();
   });
 });

@@ -77,6 +77,22 @@ describe("permission request strings", () => {
   });
 });
 
+describe("placeholders", () => {
+  it("every key of every locale has the placeholders of English (a wrong {n} index passes the key typing)", async () => {
+    const es = (await vi.importActual<{ default: Record<string, string> }>("../../locales/workspace/es")).default;
+    const e = en as Record<string, string>;
+    const holes = (s: string) => [...new Set(s.match(/\{\d+\}/g) ?? [])].sort();
+    const dicts = { fr, es, "pt-BR": ptBR, "zh-CN": zhCN } as Record<string, Record<string, string>>;
+    const wrong: string[] = [];
+    for (const [code, dict] of Object.entries(dicts)) {
+      for (const k of Object.keys(e)) {
+        if (holes(dict[k] ?? "").join() !== holes(e[k]).join()) wrong.push(`${code} ${k}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
 describe("status text separators", () => {
   const { setLocale } = useI18n();
   afterEach(() => setLocale("en"));

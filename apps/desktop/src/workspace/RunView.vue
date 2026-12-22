@@ -12,7 +12,7 @@ import { defaultTabTitle, type TerminalTab } from "../composables/useTerminalSes
 import { tw } from "../utils/workspaceStrings";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import type { RunAgentId } from "../utils/backend-runs";
-import { deniedText, durationText, endSentence, exitText, limitText, stepIcon, usageText, type StepIcon } from "./runChrome";
+import { deniedText, durationText, endSentence, exitText, limitText, originLine, stepIcon, usageText, type StepIcon } from "./runChrome";
 import type { RunRecord } from "./runRecords";
 import { agentCaps } from "./runAgents";
 import { exitOutcome, type NoticeCode, type RunStep } from "./runState";
@@ -36,6 +36,7 @@ const record = computed<RunRecord | null>(() => {
   void props.tab.alive;
   return runs.records.recordForSession(props.tab.sessionId);
 });
+const origin = computed(() => originLine(record.value?.origin ?? null));
 const endedOutcome = computed(() => record.value?.outcome ?? exitOutcome(state.value, props.tab.exitCode));
 const caps = computed(() => agentCaps(state.value.agent));
 /** What the run says when its agent cannot ask (null: it can). */
@@ -222,6 +223,7 @@ const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
         {{ tw("run.stop") }}
       </button>
     </header>
+    <p v-if="origin" class="ws-runview__origin">{{ origin }}</p>
 
     <div ref="log" class="ws-runview__log" role="log" @scroll="onScroll">
       <template v-for="step in state.steps" :key="step.id">
@@ -337,6 +339,13 @@ const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
   flex-wrap: wrap;
   gap: var(--space-2);
   padding: 8px 12px;
+  border-bottom: 1px solid var(--ws-line);
+}
+.ws-runview__origin {
+  margin: 0;
+  padding: 4px 12px;
+  font-size: var(--font-size-sm);
+  color: var(--ws-muted, inherit);
   border-bottom: 1px solid var(--ws-line);
 }
 .ws-runview__title {

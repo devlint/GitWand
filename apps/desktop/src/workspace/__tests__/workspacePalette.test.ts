@@ -46,19 +46,19 @@ describe("workspacePaletteActions", () => {
     expect(list.slice(6).map((a) => a.id)).toEqual([
       "mode:session", "mode:files", "mode:integration",
       "new-task", "open-repo", "settings", "back-to-classic", "toggle-theme",
-      "help:welcome", "help:background-runs", "help:actions",
+      "help:welcome", "help:background-runs", "help:actions", "help:bots",
     ]);
   });
 
   it("help entries last, one per topic, with the help icon", () => {
     const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
-    expect(list.slice(-3).map((a) => a.id)).toEqual(["help:welcome", "help:background-runs", "help:actions"]);
+    expect(list.slice(-4).map((a) => a.id)).toEqual(["help:welcome", "help:background-runs", "help:actions", "help:bots"]);
     for (const a of list.slice(-3)) expect(a).toEqual({ id: a.id, label: `L:${a.id}`, icon: "help" });
   });
 
   it("help entries listed on an unreadable task, absent without a task", () => {
     const broken = workspacePaletteActions({ rail: { ...ready, disabledReason: "unreadable" }, hasTask: true, hasRepo: true, label });
-    expect(broken.filter((a) => a.id.startsWith("help:"))).toHaveLength(3);
+    expect(broken.filter((a) => a.id.startsWith("help:"))).toHaveLength(4);
     const none = workspacePaletteActions({ rail: { ...ready, disabledReason: "no task" }, hasTask: false, hasRepo: true, label });
     expect(none.some((a) => a.id.startsWith("help:"))).toBe(false);
   });
@@ -111,7 +111,7 @@ describe("workspacePaletteActions", () => {
 
   it("every entry has an icon", () => {
     const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
-    expect(list).toHaveLength(20);
+    expect(list).toHaveLength(21);
     for (const a of list) {
       expect(a.icon, a.id).toBeDefined();
       expect(TOOL_ICONS[a.icon!], a.id).toBeDefined();

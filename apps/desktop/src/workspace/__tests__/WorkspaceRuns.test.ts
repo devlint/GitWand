@@ -66,6 +66,7 @@ import { useTasks } from "../useTasks";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { __resetRunsForTests } from "../useRuns";
 import { summarizeSessions } from "../taskSummary";
+import { sharedRunRecords } from "../runRecords";
 import { tw } from "../../utils/workspaceStrings";
 import { beforeEach } from "vitest";
 
@@ -245,6 +246,32 @@ describe("WorkspaceShell — background runs", () => {
     form()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!.click();
     await settle();
     expect(fake.started[0]).toMatchObject({ taskPath: X, resume: "feedbeef-1234", level: "read", maxTurns: 12 });
+  });
+
+  it("Continue keeps the origin of the run it resumes", async () => {
+    const origin = { kind: "bot", bot: "ci", botName: "Fix the CI", trigger: "ci-failed", actionKey: "fix-ci", prUrl: "https://x/pull/7", prNumber: 7, eventId: "e1" };
+    localStorage.setItem(
+      "gitwand-runs",
+      JSON.stringify({
+        v: 1,
+        runs: [
+          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, agentSessionId: "feedbeef-1234", endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false, origin },
+        ],
+      }),
+    );
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await vi.waitFor(() => expect(container.querySelector(".ws-resume")).not.toBeNull(), { timeout: 5000 });
+    container.querySelector<HTMLElement>('[data-resume="continue"]')!.click();
+    await vi.waitFor(() => expect(form()).not.toBeNull(), { timeout: 5000 });
+    await settle();
+    await type("Carry on");
+    form()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!.click();
+    await settle();
+    expect(fake.started[0]).toMatchObject({ resume: "feedbeef-1234" });
+    const fresh = sharedRunRecords().all().find((r) => r.id !== "old")!;
+    expect(fresh.origin).toEqual(origin);
   });
 
   it("Dismiss hides a run from the strip", async () => {

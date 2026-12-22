@@ -11,7 +11,8 @@
  *    (a fixed id; none on `exec resume`, which has it already),
  *    turn.started, an agent_message echoing the prompt, a command_execution
  *    pair (two when the prompt says "two steps") and turn.completed.
- *    `FAKE_CODEX_SLOW=1` waits 1 s before the end. A prompt that says
+ *    `FAKE_CODEX_SLOW=1` waits 1 s before the end. With `$FAKE_CODEX_ENV`,
+ *    each turn also appends its `GIT_CONFIG_PARAMETERS` (JSON) to that file. A prompt that says
  *    "own session" starts a `sleep` in a session of its own (as Codex starts
  *    its commands), says its pid in an agent_message and stays in the turn.
  */
@@ -32,6 +33,7 @@ if (args[0] === "login") {
 }
 
 if (process.env.FAKE_CODEX_ARGV) appendFileSync(process.env.FAKE_CODEX_ARGV, JSON.stringify(args) + "\n");
+if (process.env.FAKE_CODEX_ENV) appendFileSync(process.env.FAKE_CODEX_ENV, JSON.stringify(process.env.GIT_CONFIG_PARAMETERS ?? null) + "\n");
 
 let prompt = "";
 process.stdin.setEncoding("utf8");

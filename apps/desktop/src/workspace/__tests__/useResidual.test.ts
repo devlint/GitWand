@@ -141,6 +141,49 @@ describe("createResidual", () => {
     expect(calls).toEqual(["memory:a.ts:theirs", "save:a.ts", `stage:${CWD}:a.ts`, "refresh-snapshot"]);
   });
 
+  it("a hunk decided in a file that still has conflicts is unsaved until the file is done", async () => {
+    const { residual } = setup([file("a.ts", 2), file("b.ts", 1)]);
+    expect(residual.unsaved.value).toEqual([]);
+    await residual.resolveHunk("a.ts", 0, "ours");
+    expect(residual.unsaved.value).toEqual(["a.ts"]);
+    // b.ts decided whole: saved and staged, never unsaved.
+    await residual.resolveHunk("b.ts", 0, "theirs");
+    expect(residual.unsaved.value).toEqual(["a.ts"]);
+    await residual.resolveHunkCustom("a.ts", 0, "x");
+    expect(residual.unsaved.value).toEqual([]);
+  });
+
+  it("a decided file whose save failed is unsaved until a later save works; abort forgets it", async () => {
+    const { residual, session } = setup([file("a.ts", 1), file("b.ts", 1)]);
+    session.saveFile.mockImplementationOnce(async () => {
+      session.error.value = "EACCES";
+    });
+    await residual.resolveHunk("a.ts", 0, "ours");
+    expect(residual.error.value).not.toBeNull();
+    expect(residual.unsaved.value).toEqual(["a.ts"]);
+    // The next decision on the file saves it: no longer unsaved.
+    await residual.resolveFileBulk("a.ts", "ours");
+    expect(residual.unsaved.value).toEqual([]);
+    session.saveFile.mockImplementationOnce(async () => {
+      session.error.value = "EACCES";
+    });
+    await residual.resolveHunk("b.ts", 0, "ours");
+    expect(residual.unsaved.value).toEqual(["b.ts"]);
+    await residual.abort();
+    expect(residual.unsaved.value).toEqual([]);
+  });
+
+  it("unsaved decisions are forgotten with the session (reload, a file git no longer reports)", async () => {
+    const a = setup([file("a.ts", 2), file("b.ts", 2)]);
+    await a.residual.resolveHunk("a.ts", 0, "ours");
+    await a.residual.resolveHunk("b.ts", 0, "ours");
+    expect(a.residual.unsaved.value).toEqual(["a.ts", "b.ts"]);
+    await a.residual.sync(["b.ts"]);
+    expect(a.residual.unsaved.value).toEqual(["b.ts"]);
+    await a.residual.reload();
+    expect(a.residual.unsaved.value).toEqual([]);
+  });
+
   it("an undecided file is neither saved nor staged", async () => {
     const { residual, session, deps, calls } = setup([file("a.ts", 2)]);
     await residual.resolveHunk("a.ts", 0, "ours");
@@ -473,5 +516,49 @@ describe("createResidual", () => {
     const finishing = residual.finish();
     await Promise.all([deciding, finishing]);
     expect(residual.error.value).toBe(tw("integration.saveFailed", "a.ts", "index.lock exists"));
+  });
+
+  it("reload drops the held files: the next sync opens the same set again from disk", async () => {
+    const { residual, session, calls } = setup([]);
+    session.openPath.mockImplementation(async () => {
+      session.files.value = [file("a.ts", 1, "a from disk")];
+    });
+    await residual.sync(["a.ts"]);
+    session.files.value = [file("a.ts", 1, "a edited in memory")];
+    await residual.sync(["a.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(1);
+
+    await residual.reload();
+    expect(session.files.value).toEqual([]);
+    expect(calls).toContain("reset");
+    await residual.sync(["a.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(2);
+    expect(session.files.value.map((f) => f.content)).toEqual(["a from disk"]);
+  });
+
+  it("reload waits for the queue: a decision in flight is applied before the files are dropped", async () => {
+    const { residual, session, calls } = setup([file("a.ts", 2)]);
+    let release!: () => void;
+    session.resolveHunkManual.mockImplementationOnce(async (p: string, i: number, c: string) => {
+      await new Promise<void>((r) => (release = r));
+      calls.push(`hunk:${p}:${i}:${c}`);
+    });
+    const deciding = residual.resolveHunk("a.ts", 0, "ours");
+    const reloading = residual.reload();
+    await Promise.resolve();
+    expect(calls).not.toContain("reset");
+    release();
+    await Promise.all([deciding, reloading]);
+    expect(calls).toEqual(["hunk:a.ts:0:ours", "reset"]);
+  });
+
+  it("reload clears unreadable: the next sync says again what it cannot read", async () => {
+    const { residual, session } = setup([]);
+    await residual.sync(["ghost.ts"]);
+    expect(residual.unreadable.value).not.toBeNull();
+    await residual.reload();
+    expect(residual.unreadable.value).toBeNull();
+    await residual.sync(["ghost.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(2);
   });
 });

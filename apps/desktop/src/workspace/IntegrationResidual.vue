@@ -7,7 +7,10 @@
  * Props in, events out: the host (IntegrationMode) wires them to the residual
  * (`useResidual`). Finish is the host's call (`canFinish`, from git's conflicted
  * set). While `busy` every action is disabled and the editor's events are
- * dropped. MergeEditor is lazy: its chunk loads only when a residual is shown.
+ * dropped. While `locked` (an agent's run works on these conflicts, D15) the
+ * editor's events are dropped too, Finish and Abort are disabled and a status
+ * line says why. With `agentRun`, "Give the rest to the agent…" asks the host
+ * to launch the built-in resolve-conflicts. MergeEditor is lazy: its chunk loads only when a residual is shown.
  */
 import { computed, defineAsyncComponent, useId, watch } from "vue";
 import type { ConflictFile } from "../composables/useGitWand";
@@ -27,6 +30,10 @@ const props = defineProps<{
   error: string | null;
   /** Conflicted files git reports that could not be read (shown beside `error`). */
   unreadable?: string | null;
+  /** An agent's run is resolving these conflicts (D15): nothing here may touch them. */
+  locked?: boolean;
+  /** "Give the rest to the agent…": shown when set; disabled while pending, busy, locked or with a reason. */
+  agentRun?: { reason: string | null; pending: boolean } | null;
 }>();
 
 const emit = defineEmits<{
@@ -42,6 +49,7 @@ const emit = defineEmits<{
   openExternally: [path: string];
   finish: [];
   abort: [];
+  "give-to-agent": [];
 }>();
 
 /** The selected file, else the first. */
@@ -60,10 +68,10 @@ const finishHintId = useId();
 
 const hunksLeft = (f: ConflictFile) => f.result?.stats?.totalConflicts ?? 0;
 
-/** The editor's events, dropped while an action runs. */
+/** The editor's events, dropped while an action runs or an agent's run holds the files. */
 function forward<A extends unknown[]>(fn: (...args: A) => void) {
   return (...args: A) => {
-    if (!props.busy) fn(...args);
+    if (!props.busy && !props.locked) fn(...args);
   };
 }
 const on = {
@@ -102,7 +110,7 @@ const on = {
           </li>
         </ul>
       </div>
-      <fieldset v-if="current" class="ir__editor" :disabled="busy">
+      <fieldset v-if="current" class="ir__editor" :disabled="busy || locked">
         <legend class="ir__sr">{{ tw("integration.conflictedFiles") }}</legend>
         <MergeEditor
           :file="current"
@@ -120,17 +128,26 @@ const on = {
         />
       </fieldset>
     </div>
+    <p v-if="locked" class="ir__locked" role="status">{{ tw("integration.residualLocked") }}</p>
     <p v-if="error" class="ir__alert" role="alert">{{ error }}</p>
     <p v-if="unreadable" class="ir__alert" role="alert">{{ unreadable }}</p>
     <div class="ir__actions">
       <button
         type="button"
         class="btn ws-btn--primary ws-btn--sm"
-        :disabled="!canFinish || busy"
+        :disabled="!canFinish || busy || locked"
         :aria-describedby="canFinish ? undefined : finishHintId"
         @click="emit('finish')"
       >{{ tw("integration.finish") }}</button>
-      <button type="button" class="btn ws-btn--danger ws-btn--sm" :disabled="busy" @click="emit('abort')">{{ tw("integration.abort") }}</button>
+      <button
+        v-if="agentRun && (files.length > 0 || unreadable)"
+        type="button"
+        class="btn ws-btn--secondary ws-btn--sm"
+        :disabled="agentRun.pending || busy || locked || agentRun.reason !== null"
+        :title="agentRun.reason ?? tw('action.builtin.resolveConflictsDescription')"
+        @click="emit('give-to-agent')"
+      >{{ tw("integration.giveToAgent") }}</button>
+      <button type="button" class="btn ws-btn--danger ws-btn--sm" :disabled="busy || locked" @click="emit('abort')">{{ tw("integration.abort") }}</button>
       <span v-if="!canFinish" :id="finishHintId" class="ir__hint">{{ tw("integration.finishBlocked") }}</span>
     </div>
   </div>
@@ -153,6 +170,7 @@ const on = {
 .ir__left { color: var(--ws-text-muted); font-size: var(--font-size-xs); }
 .ir__editor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; margin: 0; padding: 0; border: 0; }
 .ir__alert { margin: 0; font-size: 12px; color: var(--ws-danger-text); }
+.ir__locked { margin: 0; font-size: 12px; color: var(--ws-text-secondary); }
 .ir__actions { display: flex; align-items: center; gap: var(--space-2); }
 .ir__hint { font-size: 12px; color: var(--ws-text-muted); }
 .ir__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

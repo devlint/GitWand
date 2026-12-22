@@ -34,7 +34,8 @@ function deps(tab: { scope: string; tab: { id: number } } | null = null) {
 
 describe("isAgentKind", () => {
   it("agent kinds go to Session, the rest to Files", () => {
-    for (const k of ["blocked", "your-turn", "agent-finished", "agent-failed"] as const) expect(isAgentKind(k)).toBe(true);
+    for (const k of ["blocked", "your-turn", "agent-finished", "agent-failed", "bot-started", "bot-skipped"] as const)
+      expect(isAgentKind(k)).toBe(true);
     for (const k of ["pr-new", "pr-closed", "ci-failed", "ci-passed", "review-requested", "review-decided", "pr-comment"] as const)
       expect(isAgentKind(k)).toBe(false);
   });
@@ -77,6 +78,19 @@ describe("createGoToEntry", () => {
     const { calls, deps: d } = deps({ scope: "/wt/other", tab: { id: 7 } });
     createGoToEntry(d)(entry("your-turn", { sessionId: 3 }));
     expect(calls.some((c) => c[0] === "setActive")).toBe(false);
+  });
+
+  it("a bot-skipped entry: its task selected in Session mode", () => {
+    const { calls, deps: d } = deps(null);
+    createGoToEntry(d)(entry("bot-skipped", { prNumber: 7 }));
+    expect(calls).toEqual([["markRead", "e1"], ["select", "/wt/a", "/repo"], ["setMode", "/wt/a", "session"], ["close"]]);
+  });
+
+  it("a bot-started entry whose run tab is open: that tab active", () => {
+    const { calls, deps: d } = deps({ scope: "/wt/a", tab: { id: 9 } });
+    createGoToEntry(d)(entry("bot-started", { sessionId: 5 }));
+    expect(calls).toContainEqual(["setMode", "/wt/a", "session"]);
+    expect(calls).toContainEqual(["setActive", "/wt/a", 9]);
   });
 
   it("an agent entry without a session: no tab looked up", () => {

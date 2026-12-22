@@ -64,11 +64,13 @@ let props: {
   busy: boolean;
   error: string | null;
   unreadable: string | null;
+  locked: boolean;
+  agentRun: { reason: string | null; pending: boolean } | null;
 };
 
 const EVENTS = [
   "select", "resolveHunk", "resolveHunkCustom", "resolve", "resolveFileBulk", "applyFileMemory",
-  "resolveTreeConflict", "keepWorkingTree", "reconstructConflict", "openExternally", "finish", "abort",
+  "resolveTreeConflict", "keepWorkingTree", "reconstructConflict", "openExternally", "finish", "abort", "giveToAgent",
 ];
 
 async function settle(rounds = 10) {
@@ -89,6 +91,8 @@ async function mount(over: Partial<typeof props> = {}) {
     busy: false,
     error: null,
     unreadable: null,
+    locked: false,
+    agentRun: null,
     ...over,
   });
   host = document.createElement("div");
@@ -234,6 +238,84 @@ describe("IntegrationResidual", () => {
     await settle();
     expect(finish.disabled).toBe(true);
     expect(abort.disabled).toBe(true);
+  });
+});
+
+describe("IntegrationResidual — the agent and the lock", () => {
+  const give = () => button(tw("integration.giveToAgent"));
+
+  it("locked: Finish and Abort disabled, the status line shown, the editor's events dropped", async () => {
+    await mount({ canFinish: true, locked: true });
+    expect(button(tw("integration.finish"))!.disabled).toBe(true);
+    expect(button(tw("integration.abort"))!.disabled).toBe(true);
+    const status = [...host.querySelectorAll("[role='status']")].map((s) => s.textContent?.trim());
+    expect(status).toContain(tw("integration.residualLocked"));
+    events = [];
+    editor.emit!("resolve", "a.ts");
+    editor.emit!("resolveHunk", "a.ts", 0, "ours");
+    expect(events).toEqual([]);
+    props.locked = false;
+    await settle();
+    expect(button(tw("integration.finish"))!.disabled).toBe(false);
+    expect(host.textContent).not.toContain(tw("integration.residualLocked"));
+    editor.emit!("resolve", "a.ts");
+    expect(events).toEqual([["resolve", "a.ts"]]);
+  });
+
+  it("every conflict decided: no button, nothing is left to give", async () => {
+    await mount({ files: [], canFinish: true, agentRun: { reason: null, pending: false } });
+    expect(host.textContent).toContain(tw("integration.allDecided"));
+    expect(give()).toBeUndefined();
+  });
+
+  it("conflicts still loading: no button yet", async () => {
+    await mount({ files: [], canFinish: false, unreadable: null, agentRun: { reason: null, pending: false } });
+    expect(host.textContent).toContain(tw("integration.loadingConflicts"));
+    expect(give()).toBeUndefined();
+  });
+
+  it("conflicted files unreadable: the button stays, git still lists them for the agent", async () => {
+    await mount({ files: [], canFinish: false, unreadable: "cannot read a.ts", agentRun: { reason: null, pending: false } });
+    expect(give()!.disabled).toBe(false);
+  });
+
+  it("no agentRun: no button", async () => {
+    await mount();
+    expect(give()).toBeUndefined();
+  });
+
+  it("the button sits beside Finish, a small secondary, and emits give-to-agent", async () => {
+    await mount({ agentRun: { reason: null, pending: false } });
+    const b = give()!;
+    expect(b.className).toContain("ws-btn--secondary");
+    expect(b.className).toContain("ws-btn--sm");
+    expect(b.closest(".ir__actions")).not.toBeNull();
+    expect(b.disabled).toBe(false);
+    b.click();
+    expect(events).toContainEqual(["giveToAgent"]);
+  });
+
+  it("the button is disabled while pending, busy, locked, or with a reason (shown as its title)", async () => {
+    await mount({ agentRun: { reason: null, pending: true } });
+    expect(give()!.disabled).toBe(true);
+    props.agentRun = { reason: null, pending: false };
+    props.busy = true;
+    await settle();
+    expect(give()!.disabled).toBe(true);
+    props.busy = false;
+    await settle();
+    expect(give()!.disabled).toBe(false);
+    props.locked = true;
+    await settle();
+    expect(give()!.disabled).toBe(true);
+    props.locked = false;
+    props.agentRun = { reason: "Main task", pending: false };
+    await settle();
+    expect(give()!.disabled).toBe(true);
+    expect(give()!.title).toBe("Main task");
+    events = [];
+    give()!.click();
+    expect(events).toEqual([]);
   });
 });
 

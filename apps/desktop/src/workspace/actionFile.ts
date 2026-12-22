@@ -108,16 +108,25 @@ function len(s: string): number {
   return [...s].length;
 }
 
-function checkValue(key: Key, value: string): ActionFileErrorCode | null {
+/** Display rules shared by Action and Bot `name` / `description`. */
+export function checkDisplayValue(
+  key: "name" | "description",
+  value: string,
+): "invisibleChars" | "badDisplayName" | "badDescription" | null {
   // What the picker shows must be what the user reads: no invisible character.
-  if ((key === "name" || key === "description") && SHOWN.test(value)) return "invisibleChars";
+  if (SHOWN.test(value)) return "invisibleChars";
+  if (key === "name") {
+    const n = len(value.trim());
+    return n < 1 || n > NAME_MAX ? "badDisplayName" : null;
+  }
+  return len(value) > DESCRIPTION_MAX ? "badDescription" : null;
+}
+
+function checkValue(key: Key, value: string): ActionFileErrorCode | null {
   switch (key) {
-    case "name": {
-      const n = len(value.trim());
-      return n < 1 || n > NAME_MAX ? "badDisplayName" : null;
-    }
+    case "name":
     case "description":
-      return len(value) > DESCRIPTION_MAX ? "badDescription" : null;
+      return checkDisplayValue(key, value);
     case "agent":
       return isRunAgent(value) ? null : "badAgent";
     case "level":
@@ -135,44 +144,87 @@ function checkValue(key: Key, value: string): ActionFileErrorCode | null {
   }
 }
 
+export interface FrontMatter {
+  found: Record<string, string>;
+  lines: readonly string[];
+  bodyStart: number;
+  lineOf: Record<string, number>;
+}
+
+/** BOM dropped, CRLF folded, split on newlines. */
+export function splitLines(text: string): string[] {
+  return (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).replace(/\r\n/g, "\n").split("\n");
+}
+
+/**
+ * The shared front-matter reader (Actions and Bots): refused characters, then
+ * the strict `key: value` subset. `check` returns an error code for a bad
+ * value; `special` names a key that has its own error code. `fm` is null when
+ * the text has no opening `---`.
+ */
+export function readFrontMatter(
+  text: string,
+  o: {
+    keys: readonly string[];
+    check(key: string, value: string): string | null;
+    special?(key: string): string | null;
+  },
+): { ok: true; fm: FrontMatter | null } | { ok: false; error: { code: string; line?: number; key?: string } } {
+  const err = (code: string, line?: number, key?: string) => {
+    const error: { code: string; line?: number; key?: string } = { code };
+    if (line !== undefined) error.line = line;
+    if (key !== undefined) error.key = key;
+    return { ok: false as const, error };
+  };
+  const m = REFUSED.exec(text);
+  if (m) return err("invisibleChars", text.slice(0, m.index).split(/\r\n|\n/).length);
+
+  const lines = splitLines(text);
+  if (lines[0] !== "---") return { ok: true, fm: null };
+
+  let close = -1;
+  for (let i = 1; i < Math.min(lines.length, FRONT_MATTER_MAX_LINES); i++) {
+    if (lines[i] === "---") { close = i; break; }
+  }
+  if (close < 0) return err("unclosedFrontMatter");
+
+  const found: Record<string, string> = {};
+  const lineOf: Record<string, number> = {};
+  for (let i = 1; i < close; i++) {
+    const lineNo = i + 1;
+    const line = lines[i];
+    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
+    const mm = /^([A-Za-z][A-Za-z0-9]*):(?: (.*))?$/.exec(line);
+    if (!mm) return err("badLine", lineNo);
+    const key = mm[1];
+    const sp = o.special?.(key);
+    if (sp) return err(sp, lineNo, key);
+    if (!o.keys.includes(key)) return err("unknownKey", lineNo, key);
+    if (key in found) return err("duplicateKey", lineNo, key);
+    const value = readValue((mm[2] ?? "").trim());
+    if (value === null) return err("unsupportedValue", lineNo, key);
+    const bad = o.check(key, value);
+    if (bad) return err(bad, lineNo, key);
+    found[key] = value;
+    lineOf[key] = lineNo;
+  }
+  return { ok: true, fm: { found, lines, bodyStart: close + 1, lineOf } };
+}
+
 export function parseActionFile(
   fileName: string,
   text: string,
 ): { ok: true; action: ParsedAction } | { ok: false; error: ActionFileError } {
-  const m = REFUSED.exec(text);
-  if (m) return fail("invisibleChars", text.slice(0, m.index).split(/\r\n|\n/).length);
+  const r = readFrontMatter(text, {
+    keys: KEYS,
+    check: (k, v) => checkValue(k as Key, v),
+    special: (k) => (k === "startWithoutAsking" ? "startWithoutAsking" : null),
+  });
+  if (!r.ok) return { ok: false, error: r.error as ActionFileError };
+  const found = (r.fm?.found ?? {}) as Partial<Record<Key, string>>;
+  const body = r.fm ? r.fm.lines.slice(r.fm.bodyStart) : splitLines(text);
 
-  const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).replace(/\r\n/g, "\n").split("\n");
-
-  const found: Partial<Record<Key, string>> = {};
-  let bodyStart = 0;
-
-  if (lines[0] === "---") {
-    let close = -1;
-    for (let i = 1; i < Math.min(lines.length, FRONT_MATTER_MAX_LINES); i++) {
-      if (lines[i] === "---") { close = i; break; }
-    }
-    if (close < 0) return fail("unclosedFrontMatter");
-    for (let i = 1; i < close; i++) {
-      const lineNo = i + 1;
-      const line = lines[i];
-      if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
-      const mm = /^([A-Za-z][A-Za-z0-9]*):(?: (.*))?$/.exec(line);
-      if (!mm) return fail("badLine", lineNo);
-      const key = mm[1];
-      if (key === "startWithoutAsking") return fail("startWithoutAsking", lineNo, key);
-      if (!(KEYS as readonly string[]).includes(key)) return fail("unknownKey", lineNo, key);
-      if (key in found) return fail("duplicateKey", lineNo, key);
-      const value = readValue((mm[2] ?? "").trim());
-      if (value === null) return fail("unsupportedValue", lineNo, key);
-      const bad = checkValue(key as Key, value);
-      if (bad) return fail(bad, lineNo, key);
-      found[key as Key] = value;
-    }
-    bodyStart = close + 1;
-  }
-
-  const instruction = lines.slice(bodyStart).join("\n").trim();
+  const instruction = body.join("\n").trim();
   if (instruction === "") return fail("emptyInstruction");
   if (len(instruction) > INSTRUCTION_FILE_MAX) return fail("instructionTooLong");
 

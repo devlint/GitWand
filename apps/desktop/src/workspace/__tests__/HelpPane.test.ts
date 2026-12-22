@@ -57,7 +57,7 @@ describe("HelpPane", () => {
     expect(host.querySelector("h2.ws-pane-head__title")!.textContent!.trim()).toBe(tw("rail.view.help"));
     expect(host.querySelector("nav.ws-help__list")!.getAttribute("aria-label")).toBe(tw("help.topics"));
     const rows = [...host.querySelectorAll<HTMLElement>(".ws-help__topic")];
-    expect(rows.map((b) => b.dataset.topic)).toEqual(["welcome", "background-runs", "actions"]);
+    expect(rows.map((b) => b.dataset.topic)).toEqual(["welcome", "background-runs", "actions", "bots"]);
     expect(rows[0].querySelector("strong")!.textContent).toBe(tw("help.welcome.title"));
     expect(rows[0].querySelector("span")!.textContent).toBe(tw("help.welcome.blurb"));
     // The name is the title alone and the blurb its description, so they are not read run together.
@@ -68,7 +68,7 @@ describe("HelpPane", () => {
       expect(desc.tagName).toBe("SPAN");
       expect(b.contains(name) && b.contains(desc)).toBe(true);
     }
-    expect(new Set(rows.map((b) => b.getAttribute("aria-labelledby"))).size).toBe(3);
+    expect(new Set(rows.map((b) => b.getAttribute("aria-labelledby"))).size).toBe(4);
     expect(host.querySelector(".ws-help__page")).toBeNull();
   });
 
@@ -102,10 +102,21 @@ describe("HelpPane", () => {
     expect(page.querySelectorAll('[data-section="notes"] ul li')).toHaveLength(5);
     expect(page.querySelector("pre.ws-help__code code")!.textContent).toBe(tw("help.actions.exampleFile"));
     const see = [...page.querySelectorAll<HTMLElement>("[data-see]")];
-    expect(see.map((b) => b.dataset.see)).toEqual(["background-runs", "welcome"]);
+    expect(see.map((b) => b.dataset.see)).toEqual(["background-runs", "welcome", "bots"]);
     expect(see[0].textContent!.trim()).toBe(tw("help.runs.title"));
     // Intro paragraphs come first, before any section.
     expect(texts("article.ws-help__page > p")).toEqual([tw("help.actions.intro1"), tw("help.actions.intro2")]);
+  });
+
+  it("the Bots page lists its sections and shows the example file in a <pre>", async () => {
+    await mountPane("bots");
+    const page = host.querySelector<HTMLElement>("article.ws-help__page")!;
+    expect(page.dataset.topic).toBe("bots");
+    expect(page.querySelector("h3.ws-help__heading")!.textContent!.trim()).toBe("Bots");
+    expect(page.querySelectorAll('[data-section="howto"] ol li')).toHaveLength(5);
+    expect(page.querySelectorAll('[data-section="notes"] ul li')).toHaveLength(7);
+    expect(page.querySelector("pre.ws-help__code code")!.textContent).toBe(tw("help.bots.exampleFile"));
+    expect([...page.querySelectorAll<HTMLElement>("[data-see]")].map((b) => b.dataset.see)).toEqual(["actions", "background-runs"]);
   });
 
   it("a section with no keys is not rendered", async () => {

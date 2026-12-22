@@ -1276,8 +1276,12 @@ struct Launched {
 
 /// Spawns `cmd` with three pipes, in its own session (Unix `setsid`) or in a
 /// kill-on-close Job Object (Windows), so a stop takes the whole tree.
+/// Every turn of every run gets the push block first (D2): a refusal (a config
+/// git cannot read, or a git too old for a remote's own push URL) is the
+/// spawn error.
 fn launch_turn(mut cmd: std::process::Command, cwd: &std::path::Path) -> Result<Launched, String> {
     use std::process::Stdio;
+    super::run_push_block::apply_push_block(&mut cmd, cwd)?;
     cmd.current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

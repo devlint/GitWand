@@ -21,9 +21,13 @@ const props = defineProps<{
   labelOf(e: FeedEntry): { task: string; gone: boolean };
   /** The clock "Today" and "Yesterday" are read against. */
   now: number;
+  /** A "Run <Action>…" call is running: its buttons wait for it. */
+  launchBusy?: boolean;
 }>();
 const emit = defineEmits<{
   go: [entry: FeedEntry];
+  /** A Bot's skip line: start the same Action by hand, through the form. */
+  launch: [entry: FeedEntry];
   markAllRead: [];
   clear: [];
   close: [];
@@ -92,6 +96,8 @@ const FAMILY: Record<FeedKind, IconFamily> = {
   "review-requested": "review",
   "review-decided": "review",
   "pr-comment": "comment",
+  "bot-started": "ended",
+  "bot-skipped": "ended",
 };
 
 const root = ref<HTMLElement | null>(null);
@@ -206,6 +212,15 @@ onBeforeUnmount(() => {
                 <span v-if="e.body" class="ws-activity__body">{{ e.body }}</span>
               </span>
             </component>
+            <button
+              v-if="e.launch && !label.gone"
+              type="button"
+              class="btn ws-btn--secondary ws-btn--sm ws-activity__launch"
+              :disabled="launchBusy"
+              @click="emit('launch', e)"
+            >
+              {{ tw("feed.launchByHand", e.actionName || e.launch.key) }}
+            </button>
           </li>
         </ul>
       </section>
@@ -317,6 +332,13 @@ button.ws-activity__row:focus-visible {
 }
 .ws-activity__row[data-tone="danger"] .ws-activity__icon {
   color: var(--ws-danger-text);
+}
+.ws-activity__row[data-tone="working"] .ws-activity__icon {
+  color: var(--ws-working);
+}
+/* "Run <Action>…": under its row, aligned with the row's text. */
+.ws-activity__launch {
+  margin: 0 0 6px 8px;
 }
 .ws-activity__text {
   display: flex;

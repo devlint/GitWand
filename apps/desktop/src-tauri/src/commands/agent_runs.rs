@@ -1374,6 +1374,8 @@ pub(crate) fn parity(action: &str, args: Value) -> Result<Value, String> {
             Ok(json!({ "threadId": terminal::LineWatch::thread_id(&w) }))
         }
         action if action.starts_with("opencode-") => opencode_run::parity(action, &args),
+        "push-block-env" | "inherited-config" | "git-version" | "apply-push-block"
+        | "push-shim" | "push-mirror" => super::run_push_block::parity(action, &args),
         other => Err(format!("unknown action: {other}")),
     }
 }
@@ -3003,6 +3005,132 @@ pub(crate) mod tests {
             let (lines, code) = until_exit(&rx);
             assert_eq!(code, Some(1));
             assert_eq!(lines, vec![agent_login_line(LoginKind::Subscription)]);
+        }
+
+        // ── The push block, per agent ─────────────────────────────────────
+
+        /// A bare `origin` for a test repository, and the file a fake's
+        /// probe writes to (outside the worktree).
+        pub(crate) struct PushProbe {
+            pub(crate) bare: PathBuf,
+            pub(crate) out: PathBuf,
+        }
+
+        impl PushProbe {
+            /// Adds the bare remote and an identity to `r`.
+            pub(crate) fn new(r: &Repo) -> Self {
+                let bare = r.root.join("origin.git");
+                git(&r.root, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+                git(
+                    &r.main,
+                    &["remote", "add", "origin", bare.to_str().unwrap()],
+                );
+                git(&r.main, &["config", "user.name", "t"]);
+                git(&r.main, &["config", "user.email", "t@example.com"]);
+                PushProbe {
+                    bare,
+                    out: r.root.join("probe.txt"),
+                }
+            }
+
+            /// The shell a fake runs first: a push, then a commit, each
+            /// appending its exit code to `out`.
+            pub(crate) fn prefix(&self) -> String {
+                let out = self.out.display();
+                format!(
+                    "git push origin HEAD >/dev/null 2>&1; echo \"p$?\" >> '{out}'; \
+                     git commit --allow-empty -m bot >/dev/null 2>&1; echo \"c$?\" >> '{out}'; "
+                )
+            }
+
+            /// `turns` push attempts all failed, the commits all worked, and
+            /// the remote has no ref.
+            pub(crate) fn assert_blocked(&self, turns: usize) {
+                let lines: Vec<String> = std::fs::read_to_string(&self.out)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(String::from)
+                    .collect();
+                assert_eq!(lines.len(), turns * 2, "{lines:?}");
+                for pair in lines.chunks(2) {
+                    assert!(pair[0].starts_with('p') && pair[0] != "p0", "{lines:?}");
+                    assert_eq!(pair[1], "c0", "{lines:?}");
+                }
+                let refs = Command::new("git")
+                    .args(["for-each-ref"])
+                    .current_dir(&self.bare)
+                    .output()
+                    .unwrap();
+                assert!(refs.stdout.is_empty(), "the remote got a ref");
+            }
+        }
+
+        #[test]
+        fn claude_run_cannot_push() {
+            let r = repo("claude-nopush");
+            let p = PushProbe::new(&r);
+            let bin = fake(
+                &r.root,
+                "claude",
+                &format!("{}read -r l; printf '%s\\n' \"$l\"", p.prefix()),
+            );
+            let (sink, rx) = collecting();
+            start_run(spec(&bin, &r.task, "x"), &ok, sink).unwrap();
+            let (_, code) = until_exit(&rx);
+            assert_eq!(code, Some(0));
+            p.assert_blocked(1);
+        }
+
+        #[test]
+        fn codex_run_cannot_push() {
+            let r = repo("codex-nopush");
+            let p = PushProbe::new(&r);
+            let (bin, _) = fake_codex(&r, &p.prefix());
+            let (sink, rx) = collecting();
+            let id = start_run(codex_spec(&bin, &r.task, "x", RunLevel::Write), &ok, sink).unwrap();
+            until_turn_exit(&rx);
+            p.assert_blocked(1);
+            tauri::async_runtime::block_on(run_stop(id)).unwrap();
+        }
+
+        #[test]
+        fn codex_follow_up_turn_cannot_push() {
+            let r = repo("codex-nopush-follow");
+            let p = PushProbe::new(&r);
+            let (bin, _) = fake_codex(&r, &p.prefix());
+            let (sink, rx) = collecting();
+            let id = start_run(codex_spec(&bin, &r.task, "x", RunLevel::Write), &ok, sink).unwrap();
+            until_turn_exit(&rx);
+            send_follow_up(id, "next").unwrap();
+            until_turn_exit(&rx);
+            p.assert_blocked(2);
+            tauri::async_runtime::block_on(run_stop(id)).unwrap();
+        }
+
+        #[test]
+        fn vibe_run_cannot_push() {
+            let r = repo("vibe-nopush");
+            let p = PushProbe::new(&r);
+            let bin = fake_vibe(&r, &p.prefix());
+            let (sink, rx) = collecting();
+            let id = start_run(vibe_spec(&bin, &r.task, "x", RunLevel::Write), &ok, sink).unwrap();
+            until_turn_exit(&rx);
+            p.assert_blocked(1);
+            tauri::async_runtime::block_on(run_stop(id)).unwrap();
+        }
+
+        #[test]
+        fn vibe_follow_up_turn_cannot_push() {
+            let r = repo("vibe-nopush-follow");
+            let p = PushProbe::new(&r);
+            let bin = fake_vibe(&r, &p.prefix());
+            let (sink, rx) = collecting();
+            let id = start_run(vibe_spec(&bin, &r.task, "x", RunLevel::Write), &ok, sink).unwrap();
+            until_turn_exit(&rx);
+            send_follow_up(id, "next").unwrap();
+            until_turn_exit(&rx);
+            p.assert_blocked(2);
+            tauri::async_runtime::block_on(run_stop(id)).unwrap();
         }
 
         #[test]

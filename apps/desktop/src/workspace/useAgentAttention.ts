@@ -10,6 +10,7 @@ import { firstLine, stripHidden } from "../utils/agentPermissions";
 import { tw } from "../utils/workspaceStrings";
 import { agentEntryFor, notificationFor } from "./agentAttention";
 import type { NewEntry } from "./activityFeed";
+import type { RunOrigin } from "./runRecords";
 
 /** An OSC 7501 entry (and its notification) for a tab within this long of the previous one for that tab is skipped. */
 export const OSC_NOTIFY_COOLDOWN_MS = 10_000;
@@ -37,6 +38,11 @@ export interface AgentNotificationDeps {
    * its sentence ("Done in 4 turns"). Optional: a shell without runs has none.
    */
   runExit?(scope: string, tab: TerminalTab, code: number | null): { outcome: string; sentence: string };
+  /**
+   * What started a run tab (its run record's origin). A Bot's run names the Bot
+   * when it waits on a card and when it ends (B5): nobody started it by hand.
+   */
+  runOrigin?(tab: TerminalTab): RunOrigin | null;
   /** What the tray lists (reactive: a change is sent, debounced). */
   trayTasks(): TrayTask[];
   trayLabels(): TrayLabels;
@@ -68,6 +74,13 @@ function blockedBody(c: StatusChange): string {
   else if (c.event?.event === "PermissionRequest" && c.event.message) message = firstLine(c.event.message);
   else message = c.event?.message;
   return message || tw("notify.blockedBody");
+}
+
+/** The Bot that started a run tab, if any. */
+function botNameOf(deps: AgentNotificationDeps, tab: TerminalTab): string | null {
+  if (tab.type !== "run" || !deps.runOrigin) return null;
+  const origin = deps.runOrigin(tab);
+  return origin?.kind === "bot" ? origin.botName : null;
 }
 
 /** The session id an entry keeps, when the tab has one. */
@@ -120,13 +133,17 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     if (c.source === "osc") lastOscNotify.set(c.tab, now);
     const name = deps.agentName(c.scope, c.tab);
     const isRun = c.tab.type === "run";
+    // A Bot's run waiting on a card waits for a person (B5): the entry names the Bot.
+    const bot = isRun && entry === "blocked" ? botNameOf(deps, c.tab) : null;
     deps.record({
       kind: entry,
       repoPath,
       taskPath: c.scope,
       title: isRun
         ? entry === "blocked"
-          ? tw("feed.runBlocked", name)
+          ? bot !== null
+            ? tw("feed.botRunBlocked", bot)
+            : tw("feed.runBlocked", name)
           : c.message
             ? tw("feed.runYourTurn", name, c.message)
             : tw("feed.runYourTurnBare", name)
@@ -148,7 +165,9 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     // A run's turn ends with its own sentence ("Done in 4 turns") when it has one.
     const yourTurnTitle = isRun ? tw("notify.runYourTurn", label) : tw("notify.yourTurn", label);
     const body = kind === "blocked" ? blockedBody(c) : isRun && c.message ? firstLine(c.message) : tw("notify.yourTurnBody");
-    deps.notify(kind === "blocked" ? tw("notify.blocked", label) : yourTurnTitle, body);
+    // A Bot's run on a card is named as its feed line names it (B5).
+    const blockedTitle = bot !== null ? tw("notify.botRunBlocked", label, bot) : tw("notify.blocked", label);
+    deps.notify(kind === "blocked" ? blockedTitle : yourTurnTitle, body);
   });
 
   // An agent tab whose process ended by itself (a tab the user closed is not
@@ -162,12 +181,20 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     if (tab.type === "run" && deps.runExit) {
       // A background run: how it ended says more than the exit code ("stopped" is not a failure to read about).
       const { outcome, sentence } = deps.runExit(scope, tab, code);
+      const bot = botNameOf(deps, tab);
       deps.record({
         kind: outcome === "stopped" || outcome === "crashed" || outcome === "error" ? "agent-failed" : "agent-finished",
         repoPath,
         taskPath: scope,
         title:
-          outcome === "stopped"
+          bot !== null
+            ? // Stopped or crashed after a turn: the last turn's sentence ("Done in 4 turns") is not how it ended.
+              tw(
+                "feed.botRunEnded",
+                bot,
+                outcome === "stopped" ? tw("run.exitStopped") : outcome === "crashed" ? tw("run.exitCrashed") : sentence,
+              )
+            : outcome === "stopped"
             ? tw("feed.runStopped", name)
             : outcome === "crashed"
               ? tw("feed.runCrashed", name)

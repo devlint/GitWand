@@ -198,7 +198,7 @@ describe("RunView", () => {
     const records = sharedRunRecords();
     const rec = records.add({
       taskPath: "/repo", agent: "claude", title: "x", level: "write", maxTurns: 30, maxBudgetUsd: null, startedAt: Date.now(),
-      agentSessionId: "abc-12345678", endedAt: Date.now(), outcome: "crashed", turns: null, costUsd: null, dismissed: false,
+      agentSessionId: "abc-12345678", endedAt: Date.now(), outcome: "crashed", turns: null, costUsd: null, dismissed: false, origin: null,
     });
     records.linkSession(tab.sessionId, rec.id);
     expect(st.lastEnd).toBeNull();
@@ -207,6 +207,27 @@ describe("RunView", () => {
     btn("Continue")!.click();
     expect(events.continued).toEqual([expect.objectContaining({ id: rec.id })]);
     expect(btn("Send")).toBeUndefined();
+  });
+
+  it("a run started by a Bot shows who started it and why; a plain run shows no such line", async () => {
+    const tab = makeTab({ alive: false, status: "exited", exitCode: 0 });
+    feed(tab, "bash-edit");
+    const records = sharedRunRecords();
+    const rec = records.add({
+      taskPath: "/repo", agent: "claude", title: "x", level: "write", maxTurns: 30, maxBudgetUsd: null, startedAt: Date.now(),
+      agentSessionId: "abc-12345678", endedAt: Date.now(), outcome: "done", turns: null, costUsd: null, dismissed: false,
+      origin: { kind: "bot", bot: "ci", botName: "Fix the CI", trigger: "ci-failed", actionKey: "fix-ci", prUrl: "u", prNumber: 7, eventId: "e" },
+    });
+    records.linkSession(tab.sessionId, rec.id);
+    await mount(tab);
+    expect(root().querySelector(".ws-runview__origin")!.textContent).toBe("Started by Bot Fix the CI: CI failed on PR #7");
+  });
+
+  it("a run with no origin shows no origin line", async () => {
+    const tab = makeTab({ alive: false, status: "exited", exitCode: 0 });
+    feed(tab, "bash-edit");
+    await mount(tab);
+    expect(root().querySelector(".ws-runview__origin")).toBeNull();
   });
 
   it("no Continue when the run has no agent session to resume", async () => {

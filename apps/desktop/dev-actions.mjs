@@ -12,8 +12,13 @@ export const ACTIONS_DIR = ".gitwand/actions";
 export const MAX_ACTION_FILES = 50;
 export const MAX_ACTION_BYTES = 32 * 1024;
 
-const FOLDER_LINK = "The .gitwand/actions folder is a link: GitWand does not follow it.";
-const NOT_A_FOLDER = "The .gitwand/actions path is not a folder.";
+export const BOTS_DIR = ".gitwand/bots";
+
+/** Per-folder sentences, as `GitwandDir` in run_actions.rs. */
+const dirSentences = (rel) => ({
+  link: `The ${rel} folder is a link: GitWand does not follow it.`,
+  notFolder: `The ${rel} path is not a folder.`,
+});
 
 /** `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.md$` */
 export function validActionFileName(name) {
@@ -26,15 +31,15 @@ const failed = (name, size, error) => ({ name, size, hash: null, text: null, err
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** Reads one entry the caller checked with `lstatSync(.., { bigint: true })` (`meta`). */
-function readAction(cwd, name, meta, safeRepoPath) {
+function readAction(cwd, rel, name, meta, safeRepoPath) {
   const len = Number(meta.size);
   // Validation only (containment); the open below uses the path as written.
   try {
-    safeRepoPath(cwd, `${ACTIONS_DIR}/${name}`);
+    safeRepoPath(cwd, `${rel}/${name}`);
   } catch {
     return failed(name, len, "unreadable");
   }
-  const path = join(cwd, ACTIONS_DIR, name);
+  const path = join(cwd, rel, name);
   // The open must not follow a link swapped in since the lstat (O_NOFOLLOW, on the
   // un-canonicalised path), nor block on a FIFO (O_NONBLOCK); the handle must then be
   // the very file that was checked (same device and inode, where the platform has them).
@@ -77,7 +82,7 @@ function readAction(cwd, name, meta, safeRepoPath) {
 }
 
 /** A link is checked on the path as written. `false`: the path does not exist. */
-function folderState(path, label) {
+function folderState(path, label, rel, isLeaf) {
   let m;
   try {
     m = lstatSync(path);
@@ -85,8 +90,9 @@ function folderState(path, label) {
     if (e.code === "ENOENT") return false;
     throw new Error(`Cannot read the ${label} folder: ${e.message}`);
   }
-  if (m.isSymbolicLink()) throw new Error(FOLDER_LINK);
-  if (!m.isDirectory()) throw new Error(label === ACTIONS_DIR ? NOT_A_FOLDER : `The ${label} path is not a folder.`);
+  const sentences = dirSentences(rel);
+  if (m.isSymbolicLink()) throw new Error(sentences.link);
+  if (!m.isDirectory()) throw new Error(isLeaf ? sentences.notFolder : `The ${label} path is not a folder.`);
   return true;
 }
 
@@ -94,20 +100,20 @@ function folderState(path, label) {
 const byBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 
 /**
- * The listing of a task worktree's actions. `cwd` is the checked worktree root;
- * `deps` carries `safeRepoPath` and `mainWorktreeRoot`.
+ * The listing of one `.gitwand/<dir>` folder (`rel`) of a task worktree. `cwd` is
+ * the checked worktree root; `deps` carries `safeRepoPath` and `mainWorktreeRoot`.
  */
-export function devListRunActions(cwd, { safeRepoPath, mainWorktreeRoot }) {
+export function devListGitwandDir(cwd, rel, { safeRepoPath, mainWorktreeRoot }) {
   const repoRoot = mainWorktreeRoot(cwd);
-  if (!folderState(join(cwd, ".gitwand"), ".gitwand") || !folderState(join(cwd, ACTIONS_DIR), ACTIONS_DIR)) {
+  if (!folderState(join(cwd, ".gitwand"), ".gitwand", rel, false) || !folderState(join(cwd, rel), rel, rel, true)) {
     return { repoRoot, files: [], truncated: false };
   }
-  const dir = safeRepoPath(cwd, ACTIONS_DIR);
+  const dir = safeRepoPath(cwd, rel);
   let entries;
   try {
     entries = readdirSync(dir);
   } catch (e) {
-    throw new Error(`Cannot read ${ACTIONS_DIR}: ${e.message}`);
+    throw new Error(`Cannot read ${rel}: ${e.message}`);
   }
   const names = entries.filter((n) => n.endsWith(".md")).sort(byBytes);
   const files = [];
@@ -115,7 +121,7 @@ export function devListRunActions(cwd, { safeRepoPath, mainWorktreeRoot }) {
   for (const name of names) {
     let meta;
     try {
-      meta = lstatSync(join(cwd, ACTIONS_DIR, name), { bigint: true });
+      meta = lstatSync(join(cwd, rel, name), { bigint: true });
     } catch {
       continue;
     }
@@ -128,9 +134,19 @@ export function devListRunActions(cwd, { safeRepoPath, mainWorktreeRoot }) {
     if (meta.isSymbolicLink()) files.push(failed(name, 0, "symlink"));
     else if (!validActionFileName(name)) files.push(failed(name, size, "badName"));
     else if (size > MAX_ACTION_BYTES) files.push(failed(name, size, "tooLarge"));
-    else files.push(readAction(cwd, name, meta, safeRepoPath));
+    else files.push(readAction(cwd, rel, name, meta, safeRepoPath));
   }
   return { repoRoot, files, truncated };
+}
+
+/** The listing of a task worktree's `.gitwand/actions`. */
+export function devListRunActions(cwd, deps) {
+  return devListGitwandDir(cwd, ACTIONS_DIR, deps);
+}
+
+/** The listing of a task worktree's `.gitwand/bots`. */
+export function devListRunBots(cwd, deps) {
+  return devListGitwandDir(cwd, BOTS_DIR, deps);
 }
 
 /** What `gh_job_log_tail` returns (the last 64 KiB). */

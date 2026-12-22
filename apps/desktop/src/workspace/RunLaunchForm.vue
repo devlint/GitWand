@@ -28,6 +28,7 @@ import {
   formRefusal,
   formRequest,
   needsWriteConfirm,
+  runRefusalText,
   type ActionPreset,
   type RunRefusal,
   type RunStartRequest,
@@ -93,29 +94,8 @@ onMounted(() => {
 
 const subscription = computed(() => caps.value.dollar && info.value?.login === "subscription");
 const refusal = computed<RunRefusal | null>(() => formRefusal(form, info.value));
-const REFUSAL_KEY = {
-  checking: "run.checking",
-  notInstalled: "run.notInstalled",
-  notSupported: "run.notSupported",
-  emptyPrompt: "run.emptyPrompt",
-  tooLong: "action.promptTooLong",
-  badTurns: "run.badTurns",
-  badSteps: "run.badSteps",
-  badBudget: "run.badBudget",
-  platformRefused: "run.platformRefusedCodex",
-} as const;
-/** The refusal sentence; the agent's name fills the shared ones, Codex has its own "update" sentence. */
-function refusalText(r: RunRefusal): string {
-  if (r === "notSupported") return tw(NOT_SUPPORTED_KEY[form.agent]);
-  if (r === "checking" || r === "notInstalled") return tw(REFUSAL_KEY[r], agentName.value);
-  return tw(REFUSAL_KEY[r]);
-}
-const NOT_SUPPORTED_KEY: Record<RunAgentId, WorkspaceKey> = {
-  claude: "run.notSupported",
-  codex: "run.notSupportedCodex",
-  vibe: "run.notSupportedVibe",
-  opencode: "run.notSupportedOpencode",
-};
+/** The refusal sentence (`runRefusalText`). */
+const refusalText = (r: RunRefusal): string => runRefusalText(r, form.agent, agentName.value, tw);
 /** Why the form has no dollar limit (null: it has one). */
 const NO_DOLLAR_KEY: Record<RunAgentId, WorkspaceKey | null> = { claude: null, codex: "run.codexNoDollar", vibe: null, opencode: "run.opencodeNoDollar" };
 const noDollarKey = computed(() => NO_DOLLAR_KEY[form.agent]);

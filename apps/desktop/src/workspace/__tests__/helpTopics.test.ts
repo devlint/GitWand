@@ -6,6 +6,7 @@ import ptBR from "../../locales/workspace/pt-BR";
 import zhCN from "../../locales/workspace/zh-CN";
 import { HELP_TOPICS, helpSections, helpTopic, helpTopicKeys, isHelpTopicId, type HelpTopic } from "../helpTopics";
 import { parseActionFile } from "../actionFile";
+import { parseBotFile } from "../botFile";
 import { ACTION_VARIABLES } from "../actionVariables";
 
 const DICTS = { en, fr, es, "pt-BR": ptBR, "zh-CN": zhCN } as Record<string, Record<string, string>>;
@@ -40,11 +41,16 @@ const QUOTES: Array<[WorkspaceKey, WorkspaceKey[]]> = [
   ["help.actions.note3", ["action.reviewTrust"]],
   ["help.actions.note4", ["run.levelWrite", "action.confirmWriteStart"]],
   ["help.actions.note5", ["action.startWithoutAsking"]],
+  ["help.bots.step2", ["action.menuItem", "bot.section"]],
+  ["help.bots.step3", ["bot.enable", "run.levelWrite"]],
+  ["help.bots.step4", ["modeSession"]],
+  ["help.bots.step5", ["modeFiles", "modeIntegration"]],
+  ["help.bots.note7", ["integration.giveToAgent"]],
 ];
 
 describe("help topics", () => {
-  it("three topics, welcome first, ids unique", () => {
-    expect(HELP_TOPICS.map((t) => t.id)).toEqual(["welcome", "background-runs", "actions"]);
+  it("four topics, welcome first, ids unique", () => {
+    expect(HELP_TOPICS.map((t) => t.id)).toEqual(["welcome", "background-runs", "actions", "bots"]);
   });
 
   it("helpTopic finds each topic by its id", () => {
@@ -78,8 +84,9 @@ describe("help topics", () => {
     }));
     expect(shape).toEqual([
       { id: "welcome", intro: 2, example: 1, code: null, steps: 5, notes: 5, seeAlso: ["background-runs", "actions"] },
-      { id: "background-runs", intro: 2, example: 1, code: null, steps: 7, notes: 6, seeAlso: ["actions", "welcome"] },
-      { id: "actions", intro: 2, example: 1, code: "help.actions.exampleFile", steps: 5, notes: 5, seeAlso: ["background-runs", "welcome"] },
+      { id: "background-runs", intro: 2, example: 1, code: null, steps: 7, notes: 7, seeAlso: ["actions", "welcome"] },
+      { id: "actions", intro: 2, example: 1, code: "help.actions.exampleFile", steps: 5, notes: 5, seeAlso: ["background-runs", "welcome", "bots"] },
+      { id: "bots", intro: 2, example: 1, code: "help.bots.exampleFile", steps: 5, notes: 7, seeAlso: ["actions", "background-runs"] },
     ]);
   });
 
@@ -165,6 +172,33 @@ describe("help topics", () => {
     }
   });
 
+  it("the Bot example file parses in every language and the example names it", () => {
+    for (const [code, d] of Object.entries(DICTS)) {
+      const r = parseBotFile("fix-ci.md", d["help.bots.exampleFile"]);
+      expect(r.ok, code).toBe(true);
+      if (r.ok) expect(r.bot, code).toMatchObject({ on: "ci-failed", action: "fix-ci", perDay: 3 });
+      expect(d["help.bots.example1"], code).toContain(".gitwand/bots/");
+    }
+  });
+
+  it("the push-block limits are all named, in every language", () => {
+    const limits: Record<string, string[]> = {
+      en: ["git push, git send-pack, git http-push", "any git alias", "added to the PATH later", "through gh or a forge's API", "GIT_CONFIG_PARAMETERS", "git lfs push", "by its full path", "changes its PATH", "git rebase --exec", "On macOS and Linux", "On Windows", "git send-pack with a URL", "an emptied environment", "PowerShell", "2.18", "2.46.0"],
+      fr: ["git push, git send-pack, git http-push", "tout alias git", "ajouté au PATH ensuite", "avec gh ou l'API d'une forge", "GIT_CONFIG_PARAMETERS", "git lfs push", "par son chemin complet", "modifie son PATH", "git rebase --exec", "Sous macOS et Linux", "Sous Windows", "git send-pack avec une URL", "un environnement vidé", "PowerShell", "2.18", "2.46.0"],
+      es: ["git push, git send-pack, git http-push", "cualquier alias de git", "añadido al PATH después", "con gh o con la API de una forja", "GIT_CONFIG_PARAMETERS", "git lfs push", "por su ruta completa", "cambia su PATH", "git rebase --exec", "En macOS y Linux", "En Windows", "git send-pack con una URL", "un entorno vaciado", "PowerShell", "2.18", "2.46.0"],
+      "pt-BR": ["git push, git send-pack, git http-push", "qualquer alias do git", "adicionado ao PATH depois", "com gh ou com a API de uma forja", "GIT_CONFIG_PARAMETERS", "git lfs push", "pelo caminho completo", "altera o próprio PATH", "git rebase --exec", "No macOS e no Linux", "No Windows", "git send-pack com uma URL", "um ambiente limpo", "PowerShell", "2.18", "2.46.0"],
+      "zh-CN": ["git push、git send-pack、git http-push", "任何 git 别名", "之后才作为 git 命令加入 PATH", "gh 或代码托管平台 API", "GIT_CONFIG_PARAMETERS", "git lfs push", "用完整路径运行 git", "修改自身 PATH", "git rebase --exec", "在 macOS 和 Linux 上", "在 Windows 上", "带 URL 的 git send-pack", "清空的环境变量", "PowerShell", "2.18", "2.46.0"],
+    };
+    for (const [code, d] of Object.entries(DICTS)) {
+      for (const l of limits[code]) expect(d["help.runs.note7"], `${code} ${l}`).toContain(l);
+      expect(d["help.runs.note7"], code).not.toContain("2.31");
+    }
+  });
+
+  it("no help string names the dropped 2.31 floor", () => {
+    for (const [code, d] of Object.entries(DICTS)) for (const [k, v] of Object.entries(d)) if (k.startsWith("help.")) expect(v, `${code} ${k}`).not.toContain("2.31");
+  });
+
   it("the variables bullet names every variable, in every language", () => {
     for (const [code, d] of Object.entries(DICTS)) {
       for (const v of ACTION_VARIABLES) expect(d["help.actions.note1"], `${code} ${v}`).toContain(`{${v}}`);
@@ -182,8 +216,8 @@ describe("help topics", () => {
     }
   });
 
-  it("isHelpTopicId accepts the three ids only", () => {
-    for (const id of ["welcome", "background-runs", "actions"]) expect(isHelpTopicId(id)).toBe(true);
+  it("isHelpTopicId accepts the four ids only", () => {
+    for (const id of ["welcome", "background-runs", "actions", "bots"]) expect(isHelpTopicId(id)).toBe(true);
     for (const x of ["", "help", "Welcome", "runs", "tree", null, undefined, 1, {}]) expect(isHelpTopicId(x)).toBe(false);
   });
 });

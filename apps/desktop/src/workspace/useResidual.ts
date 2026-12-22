@@ -7,7 +7,7 @@
 // `merge --continue`, Abort asks first then runs `merge --abort`. Never continues or
 // aborts by itself (the v3.11 apply rules).
 
-import { ref, type Ref } from "vue";
+import { computed, ref, type Ref } from "vue";
 import { NO_CONFLICTED_FILES, type ApplyPredicate, type useGitWand } from "../composables/useGitWand";
 import type { ResolutionMemoryEntry } from "../composables/useResolutionMemory";
 import { gitOperationAction, gitStage } from "../utils/backend";
@@ -45,6 +45,22 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
   const error = ref<string | null>(null);
   /** Conflicted files git reports that the session cannot list; set and cleared by `sync` only. */
   const unreadable = ref<string | null>(null);
+  /**
+   * Files with a decision held in the session only: decided hunks with other conflicts
+   * left (not saved yet), or every hunk decided but the save failed.
+   */
+  const decided = ref<string[]>([]);
+  const forget = (keep: (p: string) => boolean = () => false) => {
+    if (decided.value.some((p) => !keep(p))) decided.value = decided.value.filter(keep);
+  };
+  /**
+   * The files whose decisions exist in memory only (conflicts left, or a failed save):
+   * an agent given the conflicts never sees them, and the reload after its run drops them.
+   */
+  const unsaved = computed(() => decided.value.filter((p) => session.files.value.some((f) => f.path === p)));
+  const remember = (p: string) => {
+    if (!decided.value.includes(p)) decided.value = [...decided.value, p];
+  };
 
   let running = 0;
   async function track<T>(job: () => Promise<T>): Promise<T> {
@@ -83,12 +99,21 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
   async function saveIfDecided(p: string): Promise<void> {
     const file = session.files.value.find((f) => f.path === p);
     if (!file || file.markerless || file.tree || file.loadError) return;
-    if (file.result.stats.totalConflicts > 0) return;
+    if (file.result.stats.totalConflicts > 0) {
+      remember(p);
+      return;
+    }
     // saveFile never throws: a failed write only lands in the session's `error`. Staging
     // after it would stage what is on disk, git's markers.
     session.error.value = null;
     await session.saveFile(p);
-    if (session.error.value !== null) throw new Error(session.error.value);
+    if (session.error.value !== null) {
+      // The decisions are still in memory only.
+      remember(p);
+      throw new Error(session.error.value);
+    }
+    // Written: what is on disk is the decision, whatever staging does next.
+    forget((q) => q !== p);
     await deps.stage(path(), [p]);
     await deps.refreshSnapshot();
   }
@@ -126,6 +151,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
       openedFor = null;
       openFailedAt = null;
       unreadable.value = null;
+      forget();
       if (files.value.length > 0) session.reset();
       return;
     }
@@ -138,6 +164,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
       await track(() => reopen(conflicted));
     }
     const want = new Set(conflicted);
+    forget((p) => want.has(p));
     if (files.value.some((f) => !want.has(f.path))) {
       files.value = files.value.filter((f) => want.has(f.path));
     }
@@ -189,6 +216,21 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
     );
   }
 
+  /**
+   * Forget what the session holds (its files, in-memory edits included, and the set it
+   * was opened for), in the queue: the next `sync` opens every conflicted file again
+   * from disk. For when someone else (an agent's run) worked on the files meanwhile.
+   */
+  function reload(): Promise<void> {
+    return serial(async () => {
+      session.reset();
+      forget();
+      openedFor = null;
+      openFailedAt = null;
+      unreadable.value = null;
+    });
+  }
+
   // ─── Finish / Abort ────────────────────────────────────
   /** Finish or Abort running (Abort from its question on): a second click does nothing. */
   let operating = false;
@@ -235,6 +277,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
           settleOperation(async () => {
             await deps.operation(path(), "abort");
             session.reset();
+            forget();
           }, "integration.abortFailed"),
         ),
       );
@@ -245,6 +288,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
 
   return {
     sync,
+    reload,
     resolveHunk: (p: string, i: number, c: HunkChoice) => decide(p, () => session.resolveHunkManual(p, i, c)),
     resolveHunkCustom: (p: string, i: number, content: string) =>
       decide(p, () => session.resolveHunkCustom(p, i, content)),
@@ -261,6 +305,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
     busy: busy as Ref<boolean>,
     error,
     unreadable,
+    unsaved: unsaved as Readonly<Ref<readonly string[]>>,
   };
 }
 

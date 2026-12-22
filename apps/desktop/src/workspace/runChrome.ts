@@ -10,6 +10,7 @@ import type { RunAgentId } from "../utils/backend-runs";
 import type { RunOutcome } from "./runReaders/types";
 import type { RunState, RunStep } from "./runState";
 import { agentCaps } from "./runAgents";
+import type { RunOrigin } from "./runRecords";
 
 type Words = Readonly<Record<string, WorkspaceKey>>;
 
@@ -198,4 +199,11 @@ export function exitText(outcome: RunOutcome | "stopped" | "crashed" | "ended" |
     default:
       return tw("run.exitEnded");
   }
+}
+
+/** The line under a run's header saying what started it; null for a run a person started by hand. */
+export function originLine(origin: RunOrigin | null): string | null {
+  if (!origin) return null;
+  if (origin.kind === "bot") return tw("run.originBot", origin.botName, tw("bot.reason.ciFailed", String(origin.prNumber)));
+  return tw("run.originAction", origin.name);
 }

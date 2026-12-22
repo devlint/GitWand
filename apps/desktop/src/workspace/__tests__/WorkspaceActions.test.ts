@@ -5,15 +5,29 @@
  * write Action asks before it starts; the keymap is held while the picker is open.
  * Harness: `workspaceShellHarness.ts`, as `WorkspaceRuns.test.ts` mounts the shell.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { createHash } from "node:crypto";
 
 vi.mock("../../utils/backend-runs", async () => (await import("./workspaceActionsMocks")).runsBackendMock());
 vi.mock("../../utils/backend-actions", async (importOriginal) =>
   (await import("./workspaceActionsMocks")).actionsBackendMock(await importOriginal<typeof import("../../utils/backend-actions")>()),
 );
-vi.mock("../../utils/backend", async (importOriginal) =>
-  (await import("./workspaceActionsMocks")).shellBackendMock(await importOriginal<typeof import("../../utils/backend")>()),
-);
+vi.mock("../../utils/backend", async (importOriginal) => ({
+  ...(await (await import("./workspaceActionsMocks")).shellBackendMock(await importOriginal<typeof import("../../utils/backend")>())),
+  gitRemoteInfo: vi.fn(async () => ({ provider: "github" })),
+}));
+// A pull request with one failing check, for the built-in Fix the CI.
+vi.mock("../../utils/backend-pr", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/backend-pr")>()),
+  ghBranchPr: vi.fn(async () => ({ number: 7, url: "https://github.com/o/r/pull/7", base: "main", head_ref_oid: "abc", merged_at: null, merge_commit_oid: null, is_draft: false })),
+  ghPrChecks: vi.fn(async () => [{ name: "build", state: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://github.com/o/r/actions/runs/1/job/9", commitSha: "abc" }]),
+  ghJobLogTail: vi.fn(async () => "boom"),
+}));
+vi.mock("../../utils/backend-task-changes", () => ({
+  taskChanges: vi.fn(async () => ({
+    target: { ref: "main", source: "default-branch" }, mergeBase: "dead", diffBase: "dead", files: [], truncated: false, uncommittedOnly: false, reason: null,
+  })),
+}));
 vi.mock("../../utils/backend-tasks", async () => (await import("./workspaceShellMocks")).backendTasksMock());
 vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).filesModeStub());
 vi.mock("../workspaceMenu", async (importOriginal) =>
@@ -33,17 +47,25 @@ import { loadSettings, saveSettings } from "../../composables/useSettings";
 import { useTasks } from "../useTasks";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { __resetRunsForTests } from "../useRuns";
+import { sharedRunRecords } from "../runRecords";
+import { personalKey } from "../personalActions";
 import { escape, palette, paletteKey, picker, warmPalette } from "./workspaceActionsHarness";
 import { actionsFake as fake, resetActionsFake } from "./workspaceActionsMocks";
 import { sharedActionTrust } from "../actionTrust";
 import { CONFIRM_GUARD_MS } from "../runLaunch";
 import { tw } from "../../utils/workspaceStrings";
+import { resetSharedBotStore, sharedBotStore } from "../botStore";
+import { runBotsList } from "../../utils/backend-actions";
 
 useShellHarness();
 beforeEach(() => {
   resetActionsFake();
   __resetRunsForTests();
+  resetSharedBotStore();
   sessionStorage.clear();
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 const modal = () => document.querySelector<HTMLElement>(".base-modal");
@@ -141,6 +163,35 @@ describe("WorkspaceShell: Actions", () => {
     expect(fake.started[0]).toMatchObject({ taskPath: X, agent: "codex", level: "read", maxTurns: 12 });
     expect(modal()).toBeNull();
     expect(useTerminalSessions().tabsFor(X).filter((t) => t.type === "run")).toHaveLength(1);
+  });
+
+  it("starting from an Action's form records that Action as the run's origin", async () => {
+    seedPersonal();
+    await mountShell();
+    await openFromLauncher();
+    rowByName("Tidy").querySelector<HTMLButtonElement>("button[data-run]")!.click();
+    await vi.waitFor(() => expect(picker()).toBeNull(), { timeout: 5000 });
+    await vi.waitFor(() => expect(modal() && modal()!.querySelector("textarea")).toBeTruthy(), { timeout: 5000 });
+    await settle();
+    modal()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!.click();
+    await vi.waitFor(() => expect(fake.started).toHaveLength(1), { timeout: 5000 });
+    await settle();
+    const rec = sharedRunRecords().all().find((r) => r.taskPath === X)!;
+    expect(rec.origin).toEqual({ kind: "action", key: personalKey({ id: "p1", name: "Tidy" }), source: "personal", name: "Tidy" });
+  });
+
+  it("starting from the built-in Fix the CI's form records it as the run's origin", async () => {
+    await mountShell();
+    await openFromLauncher();
+    rowByName("Fix the CI").querySelector<HTMLButtonElement>("button[data-run]")!.click();
+    await vi.waitFor(() => expect(picker()).toBeNull(), { timeout: 5000 });
+    await vi.waitFor(() => expect(modal() && modal()!.querySelector("textarea")).toBeTruthy(), { timeout: 5000 });
+    await settle();
+    modal()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!.click();
+    await vi.waitFor(() => expect(fake.started).toHaveLength(1), { timeout: 5000 });
+    await settle();
+    const rec = sharedRunRecords().all().find((r) => r.taskPath === X)!;
+    expect(rec.origin).toEqual({ kind: "action", key: "fix-ci", source: "builtin", name: "Fix the CI" });
   });
 
   it("Run without an Action opens the empty form", async () => {
@@ -260,5 +311,65 @@ describe("WorkspaceShell: Actions", () => {
     await settle();
     expect(palette()).toBeNull();
     expect(picker()).not.toBeNull();
+  });
+  it("opening the picker lists the Bots; Turn on in the dialog stores the Bot and kicks the engine", async () => {
+    const text = "---\nname: CI fixer\non: ci-failed\naction: fix-ci\n---\n";
+    const hash = createHash("sha256").update(text, "utf8").digest("hex");
+    fake.bots = [{ name: "fix-ci-bot.md", size: text.length, hash, text, error: null }];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    await mountShell();
+    await openFromLauncher();
+    const row = () => document.querySelector<HTMLElement>('[data-bot="fix-ci-bot.md"]');
+    await vi.waitFor(() => expect(row()).not.toBeNull(), { timeout: 5000 });
+    expect(row()!.textContent).toContain(tw("bot.state.off"));
+    row()!.querySelector<HTMLButtonElement>("[data-bot-enable]")!.click();
+    const dialog = () => [...document.querySelectorAll<HTMLElement>(".base-modal")].find((m) => m.textContent!.includes(tw("bot.enableTitle")));
+    await vi.waitFor(() => expect(dialog()).toBeDefined(), { timeout: 5000 });
+    // Escape reaches the picker too: it stays open under the dialog.
+    expect(picker()).not.toBeNull();
+    await wait(CONFIRM_GUARD_MS + 30);
+    const turnOn = [...dialog()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent!.trim() === tw("bot.enableButton"))!;
+    turnOn.click();
+    await vi.waitFor(() => expect(sharedBotStore().enabled("/main-root", "fix-ci-bot.md")).not.toBeNull(), { timeout: 5000 });
+    expect(sharedBotStore().enabled("/main-root", "fix-ci-bot.md")).toMatchObject({ level: "write", botHash: hash, actionId: "builtin:fix-ci", name: "CI fixer" });
+    await vi.waitFor(() => expect(dialog()).toBeUndefined(), { timeout: 5000 });
+    expect(row()!.textContent).toContain(tw("bot.state.onWrite"));
+    // The engine's kick: a pass 5 s later lists the task's Bots.
+    const before = vi.mocked(runBotsList).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    await vi.waitFor(() => expect(vi.mocked(runBotsList).mock.calls.length).toBeGreaterThan(before), { timeout: 5000 });
+  });
+
+  it("a refresh of the task list leaves the open Bot dialog alone", async () => {
+    const text = "---\non: ci-failed\naction: fix-ci\n---\n";
+    fake.bots = [{ name: "b.md", size: text.length, hash: createHash("sha256").update(text, "utf8").digest("hex"), text, error: null }];
+    await mountShell();
+    await openFromLauncher();
+    await vi.waitFor(() => expect(document.querySelector("[data-bot-enable]")).not.toBeNull(), { timeout: 5000 });
+    document.querySelector<HTMLButtonElement>("[data-bot-enable]")!.click();
+    const dialog = () => [...document.querySelectorAll<HTMLElement>(".base-modal")].find((m) => m.textContent!.includes(tw("bot.enableTitle")));
+    await vi.waitFor(() => expect(dialog()).toBeDefined(), { timeout: 5000 });
+    const calls = vi.mocked(runBotsList).mock.calls.length;
+    await useTasks().refreshAll();
+    await settle();
+    expect(dialog()).toBeDefined();
+    expect(vi.mocked(runBotsList).mock.calls.length).toBe(calls);
+  });
+
+  it("Escape on the Bot dialog closes it and leaves the picker open", async () => {
+    const text = "---\non: ci-failed\naction: fix-ci\n---\n";
+    fake.bots = [{ name: "b.md", size: text.length, hash: createHash("sha256").update(text, "utf8").digest("hex"), text, error: null }];
+    await mountShell();
+    await openFromLauncher();
+    await vi.waitFor(() => expect(document.querySelector("[data-bot-enable]")).not.toBeNull(), { timeout: 5000 });
+    document.querySelector<HTMLButtonElement>("[data-bot-enable]")!.click();
+    const dialog = () => [...document.querySelectorAll<HTMLElement>(".base-modal")].find((m) => m.textContent!.includes(tw("bot.enableTitle")));
+    await vi.waitFor(() => expect(dialog()).toBeDefined(), { timeout: 5000 });
+    escape();
+    await settle();
+    expect(dialog()).toBeUndefined();
+    expect(picker()).not.toBeNull();
+    expect(sharedBotStore().enabled("/main-root", "b.md")).toBeNull();
   });
 });

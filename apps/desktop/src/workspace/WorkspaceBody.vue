@@ -49,6 +49,7 @@ import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
 import {
   clipboardWriteText,
   getGitBranches,
+  getGitLog,
   gitRemoteInfo,
   gitSubmoduleCheckUpdates,
   isTauri,
@@ -105,14 +106,21 @@ import { useTasks, setTasksReport, taskGroup, type Task, type TaskGroup } from "
 import { useRuns } from "./useRuns";
 import { endSentence, exitText } from "./runChrome";
 import { exitOutcome } from "./runState";
-import type { RunRecord } from "./runRecords";
+import type { RunOrigin, RunRecord } from "./runRecords";
 import type { ActionPreset, RunStartRequest } from "./runLaunch";
 import { ACTION_RUN_KEY } from "./actionRun";
+import { RUN_ACTIVITY_KEY, activeRunOrigin } from "./runActivity";
 import { defaultResolveDeps } from "./actionResolve";
 import { sharedActionTrust } from "./actionTrust";
 import { readPersonalActions } from "./personalActions";
 import { createActionLaunch } from "./useActionLaunch";
-import { runActionsList } from "../utils/backend-actions";
+import { runActionsList, runBotsList } from "../utils/backend-actions";
+import { sharedBotStore } from "./botStore";
+import { defaultTaskCiSource } from "./botCiSource";
+import { isOpenRun, isPersonSession, taskBusy } from "./botDecide";
+import { launchBot } from "./botLaunch";
+import { createBotEngine, hostBotEngine } from "./useBotEngine";
+import { createBotControls } from "./useBotControls";
 import { runAgentInfo } from "../utils/backend-runs";
 import { waitFor } from "../utils/waitFor";
 import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
@@ -181,6 +189,10 @@ const ActionTrustDialog = defineAsyncComponent({
     const ask = trustAsk.value;
     if (ask) void actionLaunch.answerTrust(false, ask.id);
   }),
+});
+const BotEnableDialog = defineAsyncComponent({
+  loader: () => import("./BotEnableDialog.vue"),
+  onError: releaseOnError(() => void botControls.answerEnable(null)),
 });
 const ActionEditDialog = defineAsyncComponent({
   loader: () => import("./ActionEditDialog.vue"),
@@ -315,7 +327,8 @@ function shellDialogOpen(): boolean {
     // The Actions picker, its trust question and its editor (set before their lazy chunks render).
     actionPicker.value !== null ||
     trustAsk.value !== null ||
-    actionEditor.value !== null
+    actionEditor.value !== null ||
+    botControls.enableAsk.value !== null
   );
 }
 /**
@@ -761,7 +774,7 @@ function openRunForm(resumeOf?: RunRecord | null) {
 }
 /** Starts a run on `task`. Throws when it cannot start: the form reports it, an Action's direct start falls back to the form. */
 async function startRunOn(task: Task, req: RunStartRequest) {
-  await runs.startRun({ scope: task.path, taskPath: task.path, ...req, resumeOf: req.resumeOf ?? undefined });
+  await runs.startRun({ scope: task.path, taskPath: task.path, ...req, resumeOf: req.resumeOf ?? undefined, origin: req.origin ?? null });
   // The run shows in Session mode.
   setMode(task.path, "session");
 }
@@ -769,8 +782,15 @@ async function startRunFromForm(req: RunStartRequest) {
   const form = runForm.value;
   runForm.value = null;
   if (!form) return;
+  // A resumed run keeps the origin of the run it resumes; a new one records the Action its form came from.
+  const p = form.preset;
+  const origin: RunOrigin | null = req.resumeOf
+    ? req.resumeOf.origin
+    : p
+      ? { kind: "action", key: p.key, source: p.source, name: p.name }
+      : null;
   try {
-    await startRunOn(form.task, req);
+    await startRunOn(form.task, { ...req, origin });
   } catch (err) {
     console.error("Run failed to start:", err);
     reportError(errorText(err));
@@ -791,7 +811,32 @@ const actionLaunch = createActionLaunch({
   confirm,
 });
 provide(ACTION_RUN_KEY, actionLaunch.run);
+// The residual lock (D15): reactive through the task's tabs (their status and life).
+provide(RUN_ACTIVITY_KEY, {
+  activeOrigin: (p) => activeRunOrigin(sessions.tabsFor(p), (id) => runs.records.recordForSession(id)?.origin ?? null),
+});
 const { picker: actionPicker, trustAsk, editor: actionEditor } = actionLaunch;
+// The picker's Bots section and the dialog that turns a Bot on (D3, D4). Turning one on kicks the
+// engine: its first pass comes BOT_FIRST_TICK_MS later, not at the next 60 s poll.
+const botControls = createBotControls({
+  list: runBotsList,
+  listActions: runActionsList,
+  trust: sharedActionTrust(),
+  store: sharedBotStore(),
+  builtinText: (k) => tw(k),
+  onEnabled: () => botEngine.kick(),
+});
+const botEnableAsk = botControls.enableAsk;
+// The picker's task: its Bots are read when it opens (or opens on another task), dropped when it closes.
+// Watched by path: a new object for the same task never reloads the list under an open enable dialog.
+watch(
+  () => actionPicker.value?.task.path ?? null,
+  (path) => {
+    const task = actionPicker.value?.task;
+    if (path !== null && task) void botControls.load(task);
+    else botControls.close();
+  },
+);
 function openActionPicker(task: Task | null | undefined) {
   // The main task never runs an Action (its buttons are hidden too).
   if (!task || actionLaunch.run.disabledReason(task.path) !== null) return;
@@ -805,7 +850,7 @@ function closeActionEditor() {
  * (trust, editor, delete confirmation), its own Escape must not also close the picker.
  */
 function cancelPicker() {
-  if (trustAsk.value !== null || actionEditor.value !== null || pendingConfirm.value !== null) return;
+  if (trustAsk.value !== null || actionEditor.value !== null || pendingConfirm.value !== null || botEnableAsk.value !== null) return;
   actionLaunch.close();
 }
 function runActionFromRow(task: Task) {
@@ -2046,6 +2091,72 @@ usePrActivityNotifications({
 });
 const { entries: logEntries } = useLogs();
 
+// ─── Bots: started by a failing CI on a task's PR, beside the runs they start (D13) ──
+// A Bot's run waiting on a permission card waits for a person: nothing answers it (B5).
+const botEngine = createBotEngine({
+  groups: () => groups.value,
+  store: sharedBotStore(),
+  trust: sharedActionTrust(),
+  listBots: runBotsList,
+  listActions: runActionsList,
+  ci: defaultTaskCiSource(),
+  activeRun: (path) => sessions.tabsFor(path).some(isOpenRun),
+  liveSession: (path) => sessions.tabsFor(path).some(isPersonSession),
+  // HEAD's own commit: the log of HEAD alone, its first entry.
+  worktreeHead: async (path) => (await getGitLog(path, 1, false, undefined, undefined, "HEAD"))[0]?.hashFull ?? null,
+  // runs.startRun directly: nobody is looking at the task, its mode stays as it is.
+  launch: (task, bot, level, ev) =>
+    launchBot(task, bot, level, ev, {
+      resolve: defaultResolveDeps(),
+      agentInfo: runAgentInfo,
+      settings: () => settings.value,
+      busy: (t) => taskBusy(sessions.tabsFor(t.path)),
+      start: (t, req) => runs.startRun({ scope: t.path, taskPath: t.path, ...req, resumeOf: undefined }),
+    }),
+  record: (e) => void feed.record(e),
+  label: taskTitle,
+  builtinText: (k) => tw(k),
+  offline: () => isOffline.value,
+  setTimer: (fn, ms) => {
+    const id = setTimeout(fn, ms);
+    return () => clearTimeout(id);
+  },
+});
+// One running engine for the app: two over the same store could both start a run on one head.
+let releaseBotEngine: (() => void) | null = null;
+onMounted(() => (releaseBotEngine = hostBotEngine(botEngine)));
+onBeforeUnmount(() => releaseBotEngine?.());
+
+/** The feed's "Run <Action>…" on a Bot's skip line: the form, with the Action the Bot would start (R14, R24). */
+const feedLaunchBusy = ref(false);
+async function launchFromFeed(e: FeedEntry): Promise<void> {
+  const l = e.launch;
+  if (!l || feedLaunchBusy.value) return;
+  // Another Action launch in flight would make runByKey ignore this one: say so, never a silent click.
+  if (actionLaunch.isLaunching()) {
+    reportError(tw("action.launchBusy"));
+    return;
+  }
+  feedLaunchBusy.value = true;
+  const formsBefore = runFormSeq;
+  try {
+    const refusal = await actionLaunch.run.runByKey(
+      e.taskPath,
+      l.key,
+      // No head: the line may be days old, the checks are read for the PR's current head (M5).
+      { prNumber: l.prNumber, prUrl: l.prUrl },
+      { withoutPersonal: true },
+    );
+    if (refusal) reportError(refusal);
+    // The form opened: the panel's work is done. On a refusal (or a cancelled trust) it stays.
+    else if (runFormSeq !== formsBefore) showActivity.value = false;
+  } catch (err) {
+    reportError(errorText(err));
+  } finally {
+    feedLaunchBusy.value = false;
+  }
+}
+
 /** The task at `scope` and its group (the first one, for a worktree listed under two repositories). */
 function taskGroupOf(scope: string): { group: TaskGroup; task: Task } | null {
   for (const group of groups.value) {
@@ -2124,6 +2235,8 @@ const stopAgentNotifications = startAgentNotifications({
     return { outcome, sentence: st.lastEnd ? endSentence(st.lastEnd, st) : exitText(outcome) };
   },
   repoOf: (scope) => taskGroupOf(scope)?.group.repoPath ?? null,
+  // A Bot's run names the Bot when it waits on a card and when it ends (B5).
+  runOrigin: (tab) => runs.records.recordForSession(tab.sessionId)?.origin ?? null,
   // The tray (macOS, Windows): what waits and what works, named by its deciding tab's agent.
   trayTasks: () =>
     trayTasks(groups.value, summaries.value, (tabId, path) => {
@@ -2468,7 +2581,9 @@ async function backToClassic() {
         :entries="feed.entries.value"
         :label-of="feedLabelOf"
         :now="activityNow"
+        :launch-busy="feedLaunchBusy"
         @go="goToEntry"
+        @launch="launchFromFeed"
         @mark-all-read="feed.markAllRead()"
         @clear="clearActivity"
         @close="showActivity = false"
@@ -2623,6 +2738,23 @@ async function backToClassic() {
       @delete="actionLaunch.deleteAction"
       @blank="actionLaunch.blank"
       @cancel="cancelPicker"
+      :bots="botControls.state.value"
+      @enable-bot="(file) => void botControls.askEnable(file)"
+      @disable-bot="botControls.disable"
+    />
+    <BotEnableDialog
+      v-if="botEnableAsk"
+      :key="botEnableAsk.entry.file"
+      :entry="botEnableAsk.entry"
+      :bot-text="botEnableAsk.botText"
+      :action-text="botEnableAsk.actionText"
+      :action-label="botEnableAsk.actionLabel"
+      :suggested="botEnableAsk.suggested"
+      :current="botEnableAsk.current"
+      :busy="botEnableAsk.busy"
+      :error="botEnableAsk.error"
+      @enable="(level) => void botControls.answerEnable(level)"
+      @cancel="() => void botControls.answerEnable(null)"
     />
     <ActionTrustDialog
       v-if="trustAsk"

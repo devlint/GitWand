@@ -1,7 +1,8 @@
 /** The launch form's rules, pure: what it starts with and why Start is refused. */
+import type { WorkspaceKey } from "../locales/workspace/en";
 import type { LoginKind, RunAgentId, RunAgentInfo, RunLevel } from "../utils/backend-runs";
 import { agentCaps } from "./runAgents";
-import type { RunRecord } from "./runRecords";
+import type { RunOrigin, RunRecord } from "./runRecords";
 
 /**
  * A click on a confirmation button within this long of it appearing is ignored: it is the second half of a
@@ -35,6 +36,8 @@ export type RunRefusal = "checking" | "notInstalled" | "notSupported" | "emptyPr
 
 /** What an Action fills the form with; everything stays editable. */
 export interface ActionPreset {
+  /** The Action's catalog key: a run it starts records it. */
+  key: string;
   /** The expanded instruction. */
   prompt: string;
   /** null: the form's default. */
@@ -96,6 +99,48 @@ export function formRefusal(form: RunFormState, info: RunAgentInfo | null): RunR
   return null;
 }
 
+const REFUSAL_KEY: Record<Exclude<RunRefusal, "notSupported">, WorkspaceKey> = {
+  checking: "run.checking",
+  notInstalled: "run.notInstalled",
+  emptyPrompt: "run.emptyPrompt",
+  tooLong: "action.promptTooLong",
+  badTurns: "run.badTurns",
+  badSteps: "run.badSteps",
+  badBudget: "run.badBudget",
+  platformRefused: "run.platformRefusedCodex",
+};
+const NOT_SUPPORTED_KEY: Record<RunAgentId, WorkspaceKey> = {
+  claude: "run.notSupported",
+  codex: "run.notSupportedCodex",
+  vibe: "run.notSupportedVibe",
+  opencode: "run.notSupportedOpencode",
+};
+
+/** A refusal's sentence: the agent's name fills the shared ones, each agent has its own "update" sentence. */
+export function runRefusalText(
+  r: RunRefusal,
+  agent: RunAgentId,
+  agentName: string,
+  t: (key: WorkspaceKey, ...args: Array<string | number>) => string,
+): string {
+  if (r === "notSupported") return t(NOT_SUPPORTED_KEY[agent]);
+  if (r === "checking" || r === "notInstalled") return t(REFUSAL_KEY[r], agentName);
+  return t(REFUSAL_KEY[r]);
+}
+
+/** The agent an Action's preset runs: its own, else Claude Code. */
+export const presetAgent = (preset: ActionPreset): RunAgentId => preset.agent ?? "claude";
+
+/** A start with no form shown (a personal Action, a Bot): the form's defaults for the preset and the agent's login, and why it cannot start. */
+export function directForm(
+  settings: { runMaxTurns: number; runMaxBudgetUsd: number },
+  info: RunAgentInfo,
+  preset: ActionPreset,
+): { form: RunFormState; refusal: RunRefusal | null } {
+  const form = formDefaults(settings, info, null, presetAgent(preset), preset);
+  return { form, refusal: formRefusal(form, info) };
+}
+
 export interface RunStartRequest {
   agent: RunAgentId;
   prompt: string;
@@ -103,6 +148,8 @@ export interface RunStartRequest {
   maxTurns: number;
   maxBudgetUsd: number | null;
   resumeOf: RunRecord | null;
+  /** Set by a direct start (an Action, a Bot); the run form leaves it to its caller. */
+  origin?: RunOrigin | null;
 }
 
 /** The request for a valid form (`formRefusal` null). */

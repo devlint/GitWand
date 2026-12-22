@@ -29,6 +29,7 @@ pub(crate) mod pr_edit;
 pub(crate) mod read;
 pub(crate) mod render_fallback;
 pub(crate) mod run_actions;
+pub(crate) mod run_push_block;
 pub(crate) mod scratch;
 pub(crate) mod secrets;
 pub(crate) mod snapshots;

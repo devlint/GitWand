@@ -18,10 +18,11 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
-import { devListRunActions, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
+import { devListRunActions, devListRunBots, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
+import { devApplyPushBlock } from "./dev-push-block.mjs";
 import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OPENCODE_SERVE_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, helpHasFlag, opencodePluginRefusal, parseOpencodeMajor, spawnServeRun, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
@@ -4476,6 +4477,24 @@ function snapshotBefore(cwd, enabled, kind, label) {
 function spawnFailureDetail(result, generic) {
   if (result.error) return String(result.error.message || result.error);
   return (result.stderr || result.stdout || "").trim() || generic;
+}
+
+/** Shared handler of the two `.gitwand/<dir>` listing routes: same checks, same responses. */
+function serveRunDirListing(req, res, url, lister) {
+  if (rejectCrossOrigin(req, res)) return;
+  try {
+    let cwd;
+    try {
+      cwd = safeRepoPath((url.searchParams.get("taskPath") ?? "").trim(), ".");
+    } catch (e) {
+      throw new Error(`invalid task path: ${e.message}`);
+    }
+    if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
+    if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
+    return jsonResponse(req, res, lister(cwd, { safeRepoPath, mainWorktreeRoot }));
+  } catch (e) {
+    return jsonResponse(req, res, { error: e.message }, 400);
+  }
 }
 
 function jsonResponse(req, res, data, status = 200) {
@@ -13288,29 +13307,20 @@ async function handleRequest(req, res) {
       const login = floor.installed ? await devClaudeLogin() : "unknown";
       return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login, platformRefused: false });
     }
-    // GET /api/run-actions-list?taskPath=<path> → { repoRoot, files, truncated }: the task's .gitwand/actions/*.md (mirror of run_actions_list).
+    // GET /api/run-actions-list?taskPath=<path> and /api/run-bots-list?taskPath=<path> → { repoRoot, files, truncated }:
+    // the task's .gitwand/actions/*.md or .gitwand/bots/*.md (mirrors of run_actions_list / run_bots_list).
     if (url.pathname === "/api/run-actions-list" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
-      try {
-        let cwd;
-        try {
-          cwd = safeRepoPath((url.searchParams.get("taskPath") ?? "").trim(), ".");
-        } catch (e) {
-          throw new Error(`invalid task path: ${e.message}`);
-        }
-        if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
-        if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
-        return jsonResponse(req, res, devListRunActions(cwd, { safeRepoPath, mainWorktreeRoot }));
-      } catch (e) {
-        return jsonResponse(req, res, { error: e.message }, 400);
-      }
+      return serveRunDirListing(req, res, url, devListRunActions);
+    }
+    if (url.pathname === "/api/run-bots-list" && req.method === "GET") {
+      return serveRunDirListing(req, res, url, devListRunBots);
     }
     // POST /api/run-start { taskPath, agent, prompt, level, maxTurns, maxBudgetUsd, resume } → { id }.
     // The prompt is in the body, never in a URL, and goes to the child's stdin.
     if (url.pathname === "/api/run-start" && req.method === "POST") {
       if (rejectCrossOrigin(req, res)) return;
       const body = await readBody(req);
-      let cwd, level, limits, prompt, agent, vibeBin, opencodeBin;
+      let cwd, level, limits, prompt, agent, vibeBin, opencodeBin, runEnv, runBaseEnv;
       try {
         agent = parseAgent(body.agent);
         if (agent === "codex") {
@@ -13350,12 +13360,18 @@ async function handleRequest(req, res) {
           if (floor.checked === false) throw new Error("GitWand could not check this Claude Code (`claude --help` failed).");
           if (!floor.supported) throw new Error("This Claude Code is too old for background runs. Update it (`claude update`) and try again.");
         }
+        // The push block (D1) for the first turn; a follow-up turn (Codex, Vibe) builds it
+        // again (`turnEnv`), as Rust's launch_turn does on every spawn.
+        // OpenCode keeps the Anthropic keys (a provider credential for it).
+        runBaseEnv = agent === "opencode" ? withoutHookEnv(process.env) : claudeSpawnEnv;
+        runEnv = devApplyPushBlock(runBaseEnv, cwd, { git: GIT });
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
       const id = devPtyNextId++;
       let proc;
       let vibeRunDir = null;
+      const turnEnv = () => devApplyPushBlock(runBaseEnv, cwd, { git: GIT });
       try {
         if (agent === "opencode") {
           // This server's environment without an outer GitWand's hook
@@ -13366,7 +13382,7 @@ async function handleRequest(req, res) {
             id,
             program: opencodeBin,
             cwd,
-            env: withoutHookEnv(process.env),
+            env: runEnv,
             prompt,
             level,
             maxTurns: limits.maxTurns,
@@ -13390,7 +13406,8 @@ async function handleRequest(req, res) {
             firstArgs: args(body.resume ? { resume: body.resume } : { new: uuid }),
             nextArgs: (thread) => args({ resume: thread }),
             cwd,
-            env: { ...claudeSpawnEnv },
+            env: { ...runEnv },
+            nextEnv: turnEnv,
             prompt,
             knownThread: body.resume || null,
             watchFor: () => vibeWatch(uuid, current),
@@ -13407,7 +13424,8 @@ async function handleRequest(req, res) {
             firstArgs: codexRunArgs({ level, resume: body.resume || null }),
             nextArgs: (thread) => codexRunArgs({ level, resume: thread }),
             cwd,
-            env: { ...claudeSpawnEnv },
+            env: { ...runEnv },
+            nextEnv: turnEnv,
             prompt,
             knownThread: body.resume || null,
             watchFor: (thread) => codexWatch(limits.maxTurns, thread),
@@ -13415,7 +13433,7 @@ async function handleRequest(req, res) {
           });
         } else {
           const args = claudeRunArgs({ level, maxTurns: limits.maxTurns, maxBudgetUsd: limits.maxBudgetUsd, resume: body.resume || null, settings: claudeLaunchArgs() });
-          proc = spawnRun({ program: "claude", args, cwd, env: { ...claudeSpawnEnv, ...agentHookEnv(id) }, firstStdin: userMessageLine(prompt) });
+          proc = spawnRun({ program: "claude", args, cwd, env: { ...runEnv, ...agentHookEnv(id) }, firstStdin: userMessageLine(prompt) });
         }
       } catch (e) {
         if (vibeRunDir) rmSync(vibeRunDir, { recursive: true, force: true });

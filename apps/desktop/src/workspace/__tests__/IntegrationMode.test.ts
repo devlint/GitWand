@@ -28,9 +28,11 @@ const fakes = vi.hoisted(() => ({
   },
   residual: null as null | Record<string, unknown> & {
     sync: ReturnType<typeof import("vitest").vi.fn>;
+    reload: ReturnType<typeof import("vitest").vi.fn>;
     busy: { value: boolean };
     error: { value: string | null };
     unreadable: { value: string | null };
+    unsaved: { value: string[] };
   },
   residualHost: null as null | { refresh(): Promise<void>; refreshSnapshot(): Promise<void> },
   editorEmit: null as null | ((event: string, ...args: unknown[]) => void),
@@ -73,6 +75,7 @@ vi.mock("../useResidual", async () => {
     createResidual: () => {
       fakes.residual = {
         sync: vi.fn(async () => {}),
+        reload: vi.fn(async () => {}),
         resolveHunk: vi.fn(),
         resolveHunkCustom: vi.fn(),
         acceptProposal: vi.fn(),
@@ -86,6 +89,7 @@ vi.mock("../useResidual", async () => {
         busy: ref(false),
         error: ref(null),
         unreadable: ref(null),
+        unsaved: ref([]),
       };
       return fakes.residual;
     },
@@ -171,6 +175,8 @@ import { ACTION_RUN_KEY, type ActionRun } from "../actionRun";
 import { AGENT_SEND_KEY, type AgentSend, type SendOutcome } from "../agentSend";
 import { ciFailureText, openPrText } from "../agentWorkText";
 import { ref, type Ref } from "vue";
+import { RUN_ACTIVITY_KEY, type RunActivity } from "../runActivity";
+import type { RunOrigin } from "../runRecords";
 
 const PLAN = { ref: "origin/main", fetchRemote: "origin" };
 const PR_URL = "https://github.com/o/r/pull/412";
@@ -205,6 +211,9 @@ let agentSendFake: null | { reason: Ref<string | null>; busy: Ref<boolean>; send
 
 /** The Action service WorkspaceBody provides; null: not provided. */
 let actionRunFake: null | { reason: string | null; runByKey: Mock<ActionRun["runByKey"]> } = null;
+
+/** The run activity WorkspaceBody provides; null: not provided. */
+let runActivityFake: null | { origin: Ref<RunOrigin | null>; asked: string[] } = null;
 
 let confirmAnswer: boolean | null = null;
 const confirmAsked: Array<{ title: string; message: string }> = [];
@@ -242,6 +251,10 @@ async function mount(over: Partial<typeof hostProps> = {}) {
     const f = actionRunFake;
     app.provide(ACTION_RUN_KEY, { disabledReason: () => f.reason, runByKey: (p, k, known) => f.runByKey(p, k, known) } satisfies ActionRun);
   }
+  if (runActivityFake) {
+    const f = runActivityFake;
+    app.provide(RUN_ACTIVITY_KEY, { activeOrigin: (p: string) => (f.asked.push(p), f.origin.value) } satisfies RunActivity);
+  }
   if (confirmAnswer !== null) {
     const answer = confirmAnswer;
     app.provide("askConfirm", async (o: { title: string; message: string }) => (confirmAsked.push(o), answer));
@@ -271,6 +284,7 @@ beforeEach(() => {
 afterEach(() => {
   agentSendFake = null;
   actionRunFake = null;
+  runActivityFake = null;
   confirmAnswer = null;
   confirmAsked.length = 0;
   fakes.aiOn = false;
@@ -1543,5 +1557,231 @@ describe("IntegrationMode — Fix the CI in the background", () => {
     fix()!.click();
     await settle();
     expect(a.runByKey).not.toHaveBeenCalled();
+  });
+});
+
+describe("IntegrationMode — give the rest to the agent, and the residual lock", () => {
+  const RESOLVE: RunOrigin = { kind: "action", key: "resolve-conflicts", source: "builtin", name: "Resolve the remaining conflicts" };
+  const FIX_CI: RunOrigin = { kind: "action", key: "fix-ci", source: "builtin", name: "Fix the CI" };
+  const merging = (conflicted: string[]) =>
+    snapshot({
+      repoState: { state: "merge", hasConflict: conflicted.length > 0, operationHead: "m" } as never,
+      status: { branch: "feat", staged: [], unstaged: [], untracked: [], conflicted } as never,
+    });
+  const give = () => button(tw("integration.giveToAgent"));
+  const locked = () => text().includes(tw("integration.residualLocked"));
+  function provide(result: string | null = null) {
+    actionRunFake = { reason: null, runByKey: vi.fn(async () => result) };
+    runActivityFake = { origin: ref(null), asked: [] };
+    return { run: actionRunFake, activity: runActivityFake };
+  }
+  async function mountMerging() {
+    await mount();
+    fakes.session!.files.value = [{ path: "a.txt", result: { stats: { totalConflicts: 1 } } }];
+    await setState(merging(["a.txt"]));
+  }
+
+  it("no Action service: no button", async () => {
+    await mountMerging();
+    expect(host.querySelector(".ir")).not.toBeNull();
+    expect(give()).toBeUndefined();
+  });
+
+  it("the click runs resolve-conflicts with git's conflicted files as known facts", async () => {
+    const { run } = provide();
+    await mountMerging();
+    give()!.click();
+    await settle();
+    expect(run.runByKey).toHaveBeenCalledTimes(1);
+    expect(run.runByKey).toHaveBeenCalledWith("/task", "resolve-conflicts", { conflicted: ["a.txt"] });
+  });
+
+  it("decisions held in memory only (conflicts left or a failed save): asked first; no is nothing launched, yes launches", async () => {
+    const { run } = provide();
+    confirmAnswer = false;
+    await mountMerging();
+    fakes.residual!.unsaved.value = ["a.txt", "b.txt"];
+    give()!.click();
+    await settle();
+    expect(confirmAsked).toEqual([expect.objectContaining({
+      title: tw("integration.giveUnsavedTitle"), message: tw("integration.giveUnsavedOther", 2),
+    })]);
+    expect(run.runByKey).not.toHaveBeenCalled();
+    expect(give()!.disabled).toBe(false);
+    app!.unmount();
+    host.remove();
+    confirmAnswer = true;
+    confirmAsked.length = 0;
+    await mountMerging();
+    fakes.residual!.unsaved.value = ["a.txt"];
+    give()!.click();
+    await settle();
+    expect(confirmAsked).toEqual([expect.objectContaining({ message: tw("integration.giveUnsavedOne") })]);
+    expect(run.runByKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("unsaved decisions but no way to ask: nothing launched, and the refusal line says why", async () => {
+    const { run } = provide();
+    // No askConfirm provided (confirmAnswer null): the question cannot be shown.
+    await mountMerging();
+    fakes.residual!.unsaved.value = ["a.txt"];
+    give()!.click();
+    await settle();
+    expect(run.runByKey).not.toHaveBeenCalled();
+    const alert = [...host.querySelectorAll("[role='alert']")].find((a) => a.textContent?.includes(tw("integration.giveCannotAsk")));
+    expect(alert).toBeDefined();
+  });
+
+  it("a declined question says nothing", async () => {
+    provide();
+    confirmAnswer = false;
+    await mountMerging();
+    fakes.residual!.unsaved.value = ["a.txt"];
+    give()!.click();
+    await settle();
+    expect(text()).not.toContain(tw("integration.giveCannotAsk"));
+  });
+
+  it("no unsaved decision: no question", async () => {
+    const { run } = provide();
+    confirmAnswer = false;
+    await mountMerging();
+    give()!.click();
+    await settle();
+    expect(confirmAsked).toEqual([]);
+    expect(run.runByKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("a refusal shows in an alert line; the next click clears it", async () => {
+    const { run } = provide("No can do.");
+    await mountMerging();
+    give()!.click();
+    await settle();
+    const alert = [...host.querySelectorAll("[role='alert']")].find((a) => a.textContent?.includes("No can do."));
+    expect(alert).toBeDefined();
+    run.runByKey.mockResolvedValue(null);
+    give()!.click();
+    await settle();
+    expect(text()).not.toContain("No can do.");
+  });
+
+  it("a double click makes one call; the button is disabled meanwhile", async () => {
+    const { run } = provide();
+    let finish!: (v: string | null) => void;
+    run.runByKey.mockImplementation(() => new Promise((r) => (finish = r)));
+    await mountMerging();
+    give()!.click();
+    give()!.click();
+    await settle();
+    expect(run.runByKey).toHaveBeenCalledTimes(1);
+    expect(give()!.disabled).toBe(true);
+    finish(null);
+    await settle();
+    expect(give()!.disabled).toBe(false);
+  });
+
+  it("the main task: disabled with the reason, and never calls", async () => {
+    const { run } = provide();
+    run.reason = "Main task";
+    await mountMerging();
+    expect(give()!.disabled).toBe(true);
+    expect(give()!.title).toBe("Main task");
+    give()!.click();
+    await settle();
+    expect(run.runByKey).not.toHaveBeenCalled();
+  });
+
+  it("an active resolve-conflicts run locks the residual; a fix-ci run does not", async () => {
+    const { activity } = provide();
+    await mountMerging();
+    expect(activity.asked).toContain("/task");
+    expect(locked()).toBe(false);
+    activity.origin.value = FIX_CI;
+    await settle();
+    expect(locked()).toBe(false);
+    expect(button(tw("integration.abort"))!.disabled).toBe(false);
+    activity.origin.value = RESOLVE;
+    await settle();
+    expect(locked()).toBe(true);
+    expect(button(tw("integration.abort"))!.disabled).toBe(true);
+    expect(give()!.disabled).toBe(true);
+    fakes.editorEmit!("resolve", "a.txt");
+    expect(fakes.residual!.acceptProposal).not.toHaveBeenCalled();
+  });
+
+  // Stopped, crashed, tab closed: each reaches Integration as "no active run any more" (the
+  // origin goes null); runActivity.test.ts covers how each one reads (dead, removed, yourTurn).
+  it("the lock lifts when the run ends: unlocked, reload once, then the state read again", async () => {
+    const { activity } = provide();
+    await mountMerging();
+    activity.origin.value = RESOLVE;
+    await settle();
+    expect(locked()).toBe(true);
+    const calls: string[] = [];
+    fakes.residual!.reload.mockImplementation(async () => void calls.push("reload"));
+    fakes.state!.refresh.mockImplementation(async () => void calls.push("refresh"));
+    activity.origin.value = null;
+    await settle();
+    expect(locked()).toBe(false);
+    expect(fakes.residual!.reload).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(["reload", "refresh"]);
+  });
+
+  it("hidden when the lock lifts: nothing read until the mode shows again, then reload once", async () => {
+    const { activity } = provide();
+    await mountMerging();
+    activity.origin.value = RESOLVE;
+    await settle();
+    hostProps.shown = false;
+    await settle();
+    fakes.state!.refresh.mockClear();
+    activity.origin.value = null;
+    await settle();
+    expect(fakes.residual!.reload).not.toHaveBeenCalled();
+    expect(fakes.state!.refresh).not.toHaveBeenCalled();
+    hostProps.shown = true;
+    await settle();
+    expect(fakes.residual!.reload).toHaveBeenCalledTimes(1);
+    expect(fakes.state!.refresh).toHaveBeenCalledTimes(1);
+    hostProps.shown = false;
+    await settle();
+    hostProps.shown = true;
+    await settle();
+    expect(fakes.residual!.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("hidden, lifted then locked again: the show reloads nothing while it is locked", async () => {
+    const { activity } = provide();
+    await mountMerging();
+    activity.origin.value = RESOLVE;
+    await settle();
+    hostProps.shown = false;
+    await settle();
+    activity.origin.value = null;
+    await settle();
+    activity.origin.value = RESOLVE;
+    await settle();
+    hostProps.shown = true;
+    await settle();
+    expect(fakes.residual!.reload).not.toHaveBeenCalled();
+    activity.origin.value = null;
+    await settle();
+    expect(fakes.residual!.reload).toHaveBeenCalledTimes(1);
+    // The hidden lift's flag was spent by this one: the next hide / show reloads nothing more.
+    hostProps.shown = false;
+    await settle();
+    hostProps.shown = true;
+    await settle();
+    expect(fakes.residual!.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("a lock that never held reloads nothing", async () => {
+    const { activity } = provide();
+    await mountMerging();
+    activity.origin.value = FIX_CI;
+    await settle();
+    activity.origin.value = null;
+    await settle();
+    expect(fakes.residual!.reload).not.toHaveBeenCalled();
   });
 });

@@ -6,7 +6,7 @@
 import type { FeedKind } from "./activityFeed";
 
 /** The marker's colour family. */
-export type ActivityTone = "waiting" | "you" | "pr" | "danger" | "idle";
+export type ActivityTone = "waiting" | "you" | "pr" | "danger" | "idle" | "working";
 
 // A Record: a FeedKind added without a tone fails vue-tsc.
 const TONE: Record<FeedKind, ActivityTone> = {
@@ -21,6 +21,8 @@ const TONE: Record<FeedKind, ActivityTone> = {
   "review-requested": "you",
   "review-decided": "idle",
   "pr-comment": "idle",
+  "bot-started": "working",
+  "bot-skipped": "idle",
 };
 
 export function activityTone(kind: FeedKind): ActivityTone {

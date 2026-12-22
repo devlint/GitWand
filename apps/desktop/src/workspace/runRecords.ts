@@ -16,6 +16,39 @@ const MAX_RECORDS = 100;
 const CONTINUE_WINDOW_MS = 24 * 3600 * 1000;
 const CONTINUE_MAX = 3;
 
+/** What started a run: an Action (the person chose it) or a Bot (an event did). */
+export type RunOrigin =
+  | { kind: "action"; key: string; source: "repository" | "personal" | "builtin"; name: string }
+  | { kind: "bot"; bot: string; botName: string; trigger: "ci-failed"; actionKey: string; prUrl: string; prNumber: number; eventId: string };
+
+const cut = (s: string): string => Array.from(s).slice(0, 200).join("");
+const str = (v: unknown): string | null => (typeof v === "string" ? cut(v) : null);
+
+/** null for anything else; every string is cut at 200 code points. */
+export function readOrigin(x: unknown): RunOrigin | null {
+  if (!x || typeof x !== "object") return null;
+  const o = x as Record<string, unknown>;
+  if (o.kind === "action") {
+    const key = str(o.key);
+    const name = str(o.name);
+    if (key === null || name === null) return null;
+    if (o.source !== "repository" && o.source !== "personal" && o.source !== "builtin") return null;
+    return { kind: "action", key, source: o.source, name };
+  }
+  if (o.kind === "bot") {
+    const bot = str(o.bot);
+    const botName = str(o.botName);
+    const actionKey = str(o.actionKey);
+    const prUrl = str(o.prUrl);
+    const eventId = str(o.eventId);
+    if (bot === null || botName === null || actionKey === null || prUrl === null || eventId === null) return null;
+    if (o.trigger !== "ci-failed") return null;
+    if (typeof o.prNumber !== "number" || !Number.isSafeInteger(o.prNumber)) return null;
+    return { kind: "bot", bot, botName, trigger: "ci-failed", actionKey, prUrl, prNumber: o.prNumber, eventId };
+  }
+  return null;
+}
+
 export interface RunRecord {
   id: string;
   taskPath: string;
@@ -33,6 +66,8 @@ export interface RunRecord {
   turns: number | null;
   costUsd: number | null;
   dismissed: boolean;
+  /** What started the run; null: a person, from the run form. */
+  origin: RunOrigin | null;
 }
 
 type Store = Pick<Storage, "getItem" | "setItem">;
@@ -77,7 +112,10 @@ export function createRunRecords(deps: { local: Store; session: Store; now(): nu
   let runs: RunRecord[] = [];
   try {
     const raw = JSON.parse(deps.local.getItem(RUNS_KEY) ?? "null");
-    if (raw?.v === 1 && Array.isArray(raw.runs)) runs = raw.runs.map(migrate).filter(isRecord);
+    if (raw?.v === 1 && Array.isArray(raw.runs)) {
+      const stored: unknown[] = raw.runs.map(migrate);
+      runs = stored.filter(isRecord).map((r) => ({ ...r, origin: readOrigin((r as { origin?: unknown }).origin) }));
+    }
   } catch {
     runs = [];
   }

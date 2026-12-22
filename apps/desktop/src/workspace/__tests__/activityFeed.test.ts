@@ -200,3 +200,53 @@ describe("activity feed", () => {
     expect(readFeed(JSON.stringify({ v: 1, entries: [bad] }), 1000)).toEqual([]);
   });
 });
+
+describe("Bot entries", () => {
+  const launch = { key: "fix-ci", prNumber: 7, prUrl: "https://github.com/o/r/pull/7", headSha: "abc123" };
+  const store = (e: unknown) => JSON.stringify({ v: 1, entries: [e] });
+
+  it("a stored entry of each Bot kind survives readFeed", () => {
+    const started = entry({ id: "s", at: 1000, kind: "bot-started", sessionId: 4, prNumber: 7 });
+    const skipped = entry({ id: "k", at: 999, kind: "bot-skipped", prNumber: 7, launch, actionName: "Fix the CI" });
+    expect(readFeed(JSON.stringify({ v: 1, entries: [started, skipped] }), 1000)).toEqual([started, skipped]);
+  });
+
+  it("an entry whose launch.prNumber is a string is dropped", () => {
+    const bad = { ...entry({ at: 1000, kind: "bot-skipped" }), launch: { ...launch, prNumber: "7" } };
+    expect(readFeed(store(bad), 1000)).toEqual([]);
+  });
+
+  it("an entry with a malformed launch is dropped", () => {
+    const base = entry({ at: 1000, kind: "bot-skipped" });
+    for (const bad of [
+      null,
+      "fix-ci",
+      [],
+      { ...launch, key: 3 },
+      { ...launch, key: "" },
+      { ...launch, prUrl: undefined },
+      { ...launch, headSha: null },
+      { ...launch, prNumber: 1.5 },
+      { ...launch, prNumber: 0 },
+      { key: "fix-ci" },
+    ]) {
+      expect(readFeed(store({ ...base, launch: bad }), 1000), JSON.stringify(bad)).toEqual([]);
+    }
+  });
+
+  it("an entry whose actionName is not a non-empty string of at most 200 characters is dropped", () => {
+    const base = entry({ at: 1000, kind: "bot-skipped", launch });
+    expect(readFeed(store({ ...base, actionName: 5 }), 1000)).toEqual([]);
+    expect(readFeed(store({ ...base, actionName: "" }), 1000)).toEqual([]);
+    expect(readFeed(store({ ...base, actionName: "x".repeat(201) }), 1000)).toEqual([]);
+    const ok = { ...base, actionName: "x".repeat(200) };
+    expect(readFeed(store(ok), 1000)).toEqual([ok]);
+  });
+
+  it("records an entry with launch and actionName as given", () => {
+    const feed = createActivityFeed(fakeEnv().deps);
+    const e = feed.record(n({ kind: "bot-skipped", launch, actionName: "Fix the CI" }));
+    expect(e.launch).toEqual(launch);
+    expect(e.actionName).toBe("Fix the CI");
+  });
+});

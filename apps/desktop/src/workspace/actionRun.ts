@@ -4,8 +4,17 @@
  * launch module in to read one symbol. `Symbol.for`: one key whatever chunk loads it.
  */
 import type { InjectionKey } from "vue";
-import type { BuiltinKey } from "./actionCatalog";
 import type { KnownFacts } from "./actionResolve";
+
+export interface RunByKeyOptions {
+  /**
+   * Resolve `key` as a Bot does: from the repository and the built-ins only, personal Actions
+   * left out (R14), so the feed's "Run <Action>…" opens the Action the Bot would have started.
+   * Off by default: a caller that wants the Bot's resolution MUST pass `withoutPersonal: true`;
+   * without it a personal Action with the same key wins, as for any contextual button.
+   */
+  withoutPersonal?: boolean;
+}
 
 export interface ActionRun {
   /** null when an Action can run on this task, else the sentence (the main task: action.mainTask). */
@@ -20,7 +29,9 @@ export interface ActionRun {
    *
    * A call ignored because another launch is running also returns null: the caller's button
    * should disable itself while its own call is pending.
+   *
+   * A key nothing resolves (a repository Action removed since) gives the `action.noSuchKey` sentence.
    */
-  runByKey(taskPath: string, key: BuiltinKey, known?: KnownFacts): Promise<string | null>;
+  runByKey(taskPath: string, key: string, known?: KnownFacts, options?: RunByKeyOptions): Promise<string | null>;
 }
 export const ACTION_RUN_KEY = Symbol.for("gitwand.actionRun") as InjectionKey<ActionRun>;
