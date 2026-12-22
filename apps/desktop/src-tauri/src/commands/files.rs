@@ -17,7 +17,6 @@
 use crate::git::*;
 use crate::repo_registry::RepoDir;
 use crate::types::*;
-use std::path::PathBuf;
 
 #[tauri::command]
 pub(crate) async fn read_file(cwd: RepoDir, path: String) -> Result<String, String> {
@@ -27,27 +26,8 @@ pub(crate) async fn read_file(cwd: RepoDir, path: String) -> Result<String, Stri
 
 #[tauri::command]
 pub(crate) async fn write_file(cwd: RepoDir, path: String, content: String) -> Result<(), String> {
-    let full = file_to_write(&cwd, &path)?;
+    let full = cwd.file_to_write(&path)?;
     std::fs::write(&full, &content).map_err(|e| format!("Failed to write {}: {}", path, e))
-}
-
-/// `RepoDir::file` for a write. It resolves a symlink that leads somewhere
-/// real, so the path is only still a symlink when it dangles (or loops).
-/// Writing through it would create its target, wherever that is, including
-/// outside the repo.
-fn file_to_write(cwd: &RepoDir, path: &str) -> Result<PathBuf, String> {
-    let full = cwd.file(path)?;
-    if full
-        .symlink_metadata()
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err(format!(
-            "refusing to write through a symlink that does not resolve: {}",
-            path
-        ));
-    }
-    Ok(full)
 }
 
 /// v2.5 — Write `.gitwandrc` (or `.gitwandrc.json` if it already exists).
@@ -79,7 +59,7 @@ pub(crate) async fn write_gitwandrc(cwd: RepoDir, content: String) -> Result<(),
     } else {
         ".gitwandrc"
     };
-    let target = file_to_write(&cwd, name)?;
+    let target = cwd.file_to_write(name)?;
 
     std::fs::write(&target, &content)
         .map_err(|e| format!("Failed to write {}: {}", target.display(), e))
@@ -116,9 +96,10 @@ pub(crate) async fn read_file_at_revision(
     } else {
         // Revision read — shell out to `git show <rev>:<path>`.
         // `current_dir(cwd)` keeps git confined to the repo.
+        check_revision(&rev)?;
         let spec = format!("{}:{}", rev, path);
         let output = git_cmd()
-            .args(["show", &spec])
+            .args(["show", "--end-of-options", &spec])
             .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to run git show: {}", e))?;
@@ -156,7 +137,7 @@ pub(crate) async fn folder_diff(
     ref_a: String,
     ref_b: String,
 ) -> Result<FolderDiffNode, String> {
-    let refs = folder_diff_args(&ref_a, &ref_b);
+    let refs = folder_diff_args(&ref_a, &ref_b)?;
 
     // --- name-status (to recover the status letter + rename old path) ---
     let mut ns_args: Vec<String> = vec![
@@ -427,6 +408,9 @@ pub(crate) async fn list_repo_dir(
     dir: String,
     include_ignored: bool,
 ) -> Result<RepoDirListing, String> {
+    if crate::repo_registry::in_git_folder(std::path::Path::new(cwd.as_str())) {
+        return Err(format!("inside the git folder: {}", cwd.as_str()));
+    }
     build_repo_dir_listing(cwd.as_str(), &dir, include_ignored)
 }
 
@@ -538,6 +522,7 @@ mod list_repo_tree_tests {
 mod write_file_tests {
     use super::list_repo_tree_tests::TempRepo;
     use super::*;
+    use std::path::PathBuf;
 
     fn write(repo: &TempRepo, path: &str) -> Result<(), String> {
         tauri::async_runtime::block_on(write_file(

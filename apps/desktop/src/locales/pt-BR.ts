@@ -1949,6 +1949,7 @@ const ptBR: Locale = {
     create: "Criar hook",
     creating: "Criando\u2026",
     errorList: "Falha ao listar hooks: {0}",
+    errorReadPreCommit: "Falha ao ler o hook pre-commit: {0}",
     errorToggle: "Falha ao alternar hook: {0}",
     errorCreate: "Falha ao criar hook: {0}",
     errorDelete: "Falha ao excluir hook: {0}",

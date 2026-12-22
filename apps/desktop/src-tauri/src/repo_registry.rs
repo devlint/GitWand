@@ -16,7 +16,7 @@ use crate::worktree::record::record_key;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::ipc::{CommandArg, CommandItem, InvokeError};
@@ -362,6 +362,11 @@ fn read_link_file(path: &Path) -> std::io::Result<String> {
 /// or in a git folder kept under another name. Whoever writes there decides
 /// what git runs, and which folders pass for linked worktrees.
 pub fn in_git_folder(path: &Path) -> bool {
+    in_git_folder_with(path, None)
+}
+
+/// `checkout`: `path` itself when a worktree is about to be made there.
+fn in_git_folder_with<'a>(path: &'a Path, mut checkout: Option<&'a Path>) -> bool {
     let is_dot_git = |name: &std::ffi::OsStr| {
         let mut name = name.to_string_lossy().to_lowercase();
         if cfg!(windows) {
@@ -396,7 +401,6 @@ pub fn in_git_folder(path: &Path) -> bool {
             from_dot_git(dir).is_some()
         }
     };
-    let mut checkout: Option<&Path> = None;
     for dir in path.ancestors() {
         if is_checkout(dir) {
             checkout = checkout.or(Some(dir));
@@ -748,6 +752,49 @@ impl Registry {
                 .is_some_and(|config| config == dir)
     }
 
+    /// Where a command may make the new folder `dest`, resolved: the check
+    /// every clone and every new worktree goes through, before anything is
+    /// created. A bare repository takes its worktrees inside its folder
+    /// (`worktree`), but no clone.
+    pub fn new_folder(&self, dest: &str, worktree: bool) -> Result<PathBuf, String> {
+        use crate::commands::ops;
+
+        let path = Path::new(dest);
+        if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
+            return Err(format!(
+                "the destination must be absolute, without `..`: {dest}"
+            ));
+        }
+        ops::check_clone_destination(dest)?;
+        // Only what does not exist at all is taken as written: a link that
+        // leads nowhere yet would have the folder made at its target.
+        let is_absent = |p: &Path| {
+            p.symlink_metadata()
+                .is_err_and(|e| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
+        };
+        let base = path.ancestors().find(|p| !is_absent(p)).unwrap_or(path);
+        let mut target = base
+            .canonicalize()
+            .map_err(|e| format!("the destination does not resolve: {dest} ({e})"))?;
+        // One name at a time: joining an empty rest would end it with a `/`.
+        target.extend(path.strip_prefix(base).unwrap_or(Path::new("")));
+        if in_git_folder_with(&target, worktree.then_some(&target)) {
+            return Err(format!("the destination is inside a git folder: {dest}"));
+        }
+        let is_settings = |dir: &Path| {
+            dir.parent().is_some_and(|p| self.is_home_config(p))
+                && dir
+                    .file_name()
+                    .is_some_and(|n| ops::is_git_settings_folder_name(&n.to_string_lossy()))
+        };
+        if self.is_home_config(&target) || target.ancestors().any(is_settings) {
+            return Err(format!(
+                "git reads its own settings from .config in the home folder: {dest}"
+            ));
+        }
+        Ok(target)
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -1077,10 +1124,21 @@ impl RepoDir {
         &self.canonical
     }
 
-    /// Whether this is a folder below an opened repository, rather than the
-    /// repository itself or a linked worktree of it outside its folder.
-    pub fn is_inside(&self) -> bool {
-        matches!(self.admission, Admission::Inside(_))
+    /// Whether git may rewrite the worktree links of the opened repository
+    /// from here. A folder inside it may hold tracked files that look like a
+    /// repository of their own, whose links git would write wherever they
+    /// say. A worktree of the opened one is told by the repository itself,
+    /// whose admin folder points back at it (`from_dot_git`).
+    pub fn is_checkout(&self) -> bool {
+        let Admission::Inside(entry) = &self.admission else {
+            return true;
+        };
+        let dir = Path::new(&self.canonical).canonicalize();
+        dir.ok()
+            .and_then(|dir| from_dot_git(&dir))
+            .is_some_and(|l| {
+                l.linked && key(&l.root).is_some_and(|root| Some(root) == entry_key(entry))
+            })
     }
 
     /// What the webview sent: only for a command that stores the path for the
@@ -1112,6 +1170,11 @@ impl RepoDir {
             ));
         }
         Ok(path)
+    }
+
+    /// `file` for a write: see `writable`.
+    pub fn file_to_write(&self, rel: &str) -> Result<PathBuf, String> {
+        crate::git::writable(self.file(rel)?, rel)
     }
 
     /// Whether `path`, already resolved, is a file of the git index.
@@ -1168,7 +1231,10 @@ impl<'de, R: Runtime> CommandArg<'de, R> for RepoDir {
 /// An admitted repository folder, or a folder opened for its workspace file
 /// (that folder itself, not what it contains).
 #[derive(Clone, Debug)]
-pub struct RepoOrWorkspaceDir(PathBuf);
+pub enum RepoOrWorkspaceDir {
+    Repo(RepoDir),
+    Workspace(String),
+}
 
 impl RepoOrWorkspaceDir {
     pub fn parse(given: &str) -> Result<Self, String> {
@@ -1176,16 +1242,31 @@ impl RepoOrWorkspaceDir {
     }
 
     fn parse_in(registry: &Registry, given: &str) -> Result<Self, String> {
-        let dir = match registry.resolve(absolute(given)?) {
-            Ok((dir, _)) => dir,
-            Err(AdmitError::NotOpened(dir)) if registry.has_workspace_dir(&dir) => dir,
-            Err(e) => return Err(e.to_string()),
-        };
-        Ok(RepoOrWorkspaceDir(existing_dir(&dir)?.into()))
+        match registry.resolve(absolute(given)?) {
+            Err(AdmitError::NotOpened(dir)) if registry.has_workspace_dir(&dir) => {
+                Ok(RepoOrWorkspaceDir::Workspace(existing_dir(&dir)?))
+            }
+            _ => RepoDir::parse_in(registry, given).map(RepoOrWorkspaceDir::Repo),
+        }
     }
 
-    pub fn as_path(&self) -> &Path {
-        &self.0
+    /// The file `name` of this folder: `RepoDir::file` in a repository.
+    pub fn file(&self, name: &str) -> Result<PathBuf, String> {
+        match self {
+            RepoOrWorkspaceDir::Repo(dir) => dir.file(name),
+            RepoOrWorkspaceDir::Workspace(dir) => {
+                let path = crate::git::safe_repo_path(dir, name)?;
+                if in_git_folder(&path) {
+                    return Err(format!("inside the git folder: {name}"));
+                }
+                Ok(path)
+            }
+        }
+    }
+
+    /// `file` for a write: see `writable`.
+    pub fn file_to_write(&self, name: &str) -> Result<PathBuf, String> {
+        crate::git::writable(self.file(name)?, name)
     }
 }
 
@@ -1953,6 +2034,48 @@ mod tests {
     }
 
     #[test]
+    fn a_new_folder_is_neither_in_a_git_folder_nor_over_gits_settings() {
+        let repo = TempRepo::new();
+        let home = repo.sandbox.canonicalize().unwrap();
+        let r = Registry::new(Some(home.clone()));
+        let new = |rel: &str, worktree| r.new_folder(home.join(rel).to_str().unwrap(), worktree);
+        for rel in ["wt", "a/b/c", ".config/other", "git"] {
+            assert_eq!(new(rel, true).unwrap(), home.join(rel), "{rel}");
+        }
+        for rel in [".config", ".config/git", ".config/git/x/y", ".CONFIG/Git"] {
+            let err = new(rel, true).unwrap_err();
+            assert!(
+                err.starts_with("git reads its own settings"),
+                "{rel}: {err}"
+            );
+        }
+        std::fs::create_dir_all(home.join("bare/objects")).unwrap();
+        std::fs::create_dir_all(home.join("bare/refs")).unwrap();
+        std::fs::write(home.join("bare/HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert!(new("bare/main", true).is_ok());
+        for (rel, worktree) in [("bare/main", false), ("bare/hooks/x", true), ("bare", true)] {
+            assert!(
+                new(rel, worktree).unwrap_err().contains("git folder"),
+                "{rel}"
+            );
+        }
+        assert!(new(".git/x", true).unwrap_err().contains("reserved by Git"));
+        assert!(new("../x", true).unwrap_err().contains("absolute"));
+        assert!(r.new_folder("x", true).unwrap_err().contains("absolute"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(home.join("bare/hooks"), home.join("way")).unwrap();
+            assert!(new("way/x", true).unwrap_err().contains("does not resolve"));
+            std::fs::create_dir(home.join("bare/hooks")).unwrap();
+            assert!(new("way/x", true).unwrap_err().contains("git folder"));
+            // The settings folder under another name.
+            std::fs::create_dir(home.join("dotfiles")).unwrap();
+            std::os::unix::fs::symlink(home.join("dotfiles"), home.join(".config")).unwrap();
+            assert!(new("dotfiles/git", true).unwrap_err().contains("settings"));
+        }
+    }
+
+    #[test]
     fn workspace_dir_argument_accepts_a_repository_or_an_entry() {
         let repo = TempRepo::new();
         let ws = repo.sandbox.join("ws");
@@ -1961,7 +2084,10 @@ mod tests {
         r.register(&ws, Kind::WorkspaceDir, Via::Dialog).unwrap();
         let parse = |p: &Path| RepoOrWorkspaceDir::parse_in(&r, p.to_str().unwrap());
         for dir in [&repo.path, &ws] {
-            assert_eq!(parse(dir).unwrap().as_path(), Path::new(&plain_path(dir)));
+            assert_eq!(
+                parse(dir).unwrap().file("x").unwrap(),
+                dir.canonicalize().unwrap().join("x")
+            );
         }
         // The entry is the folder itself, not what it contains.
         for dir in [&ws.join("below"), &repo.sandbox] {

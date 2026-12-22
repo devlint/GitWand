@@ -171,6 +171,9 @@ fn scratch_worktree_create_impl(
     // An explicit source is "Resolve in scratch": the scratch starts from the
     // branch being merged, which merge-back is meant to bring along.
     let (base_ref, from_head) = match source_branch {
+        Some(b) if b.trim().starts_with('-') => {
+            return Err(format!("source ref does not resolve: {b}"));
+        }
         Some(b) if !b.trim().is_empty() => (b, false),
         _ => match git_in(&repo_root, &["symbolic-ref", "--short", "-q", "HEAD"]) {
             Ok(b) if !b.is_empty() => (b, true),
@@ -230,6 +233,7 @@ fn scratch_worktree_create_impl(
         }
     };
     let scratch_path = scratch_dir.to_string_lossy().to_string();
+    crate::repo_registry::global().new_folder(&scratch_path, true)?;
 
     // Reuse the exact git-worktree add invocation pattern from
     // commands::ops::git_worktree_add: `worktree add -b <new> <path> <base>`.

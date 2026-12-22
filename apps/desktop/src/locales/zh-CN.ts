@@ -1960,6 +1960,7 @@ const zhCN: Locale = {
     create: "创建钩子",
     creating: "创建中\u2026",
     errorList: "列出钩子失败：{0}",
+    errorReadPreCommit: "读取 pre-commit 钩子失败：{0}",
     errorToggle: "切换钩子失败：{0}",
     errorCreate: "创建钩子失败：{0}",
     errorDelete: "删除钩子失败：{0}",

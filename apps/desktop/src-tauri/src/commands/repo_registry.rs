@@ -10,12 +10,10 @@
 //! `open_endpoint_prompt` (`ai_http.rs`): the webview passes a locale code,
 //! never a text.
 
-use crate::commands::ops::{
-    check_clone_destination, is_config_folder_name, is_git_settings_folder_name,
-};
+use crate::commands::ops::check_clone_destination;
 use crate::repo_registry::{
-    self as registry, in_git_folder, is_outside_any_repository, repo_root_of, root_to_open,
-    AdmitError, Kind, OpenedRepo, Registry, Saved, Shown, Via,
+    self as registry, is_outside_any_repository, repo_root_of, root_to_open, AdmitError, Kind,
+    OpenedRepo, Registry, Saved, Shown, Via,
 };
 use crate::worktree::hooks::display_path;
 use serde::Serialize;
@@ -450,9 +448,6 @@ fn clone_destination_in(reg: &Registry, dest: &str) -> Result<PathBuf, String> {
     if !path.is_absolute() {
         return Err(format!("destination must be absolute (got: {dest})"));
     }
-    // Git takes a folder named `.git` for the repository of every folder
-    // beside it, and runs what its config says: the clone's files would be
-    // that config.
     check_clone_destination(dest)?;
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(format!("invalid destination: {dest}"));
@@ -467,17 +462,7 @@ fn clone_destination_in(reg: &Registry, dest: &str) -> Result<PathBuf, String> {
         ));
     }
     let target = parent.join(name);
-    if in_git_folder(&target) {
-        return Err(format!("the destination is inside a git folder: {dest}"));
-    }
-    let plain = name.to_string_lossy();
-    if (reg.is_broad(&parent) && is_config_folder_name(&plain))
-        || (reg.is_home_config(&parent) && is_git_settings_folder_name(&plain))
-    {
-        return Err(format!(
-            "git reads its own settings from .config in the home folder: {dest}"
-        ));
-    }
+    reg.new_folder(&target.to_string_lossy(), false)?;
     let free = match target.symlink_metadata() {
         // A symlink is not a folder here: it could lead anywhere.
         Ok(m) => m.is_dir() && std::fs::read_dir(&target).is_ok_and(|mut d| d.next().is_none()),

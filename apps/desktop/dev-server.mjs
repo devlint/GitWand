@@ -35,7 +35,7 @@ import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestac
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
-import { createRepoRegistry, openedFile } from "./devRepoRegistry.mjs";
+import { createRepoRegistry, inGitFolder, isCheckoutOfEntry, newFolder, openedFile } from "./devRepoRegistry.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
@@ -90,18 +90,46 @@ function openedDirOfStream(req, res, cwd) {
   }
 }
 
-/** `openedFileOf` for a write. Mirrors `file_to_write` in `commands/files.rs`. */
-function openedFileToWrite(req, res, cwd, path) {
-  const full = openedFileOf(req, res, cwd, path);
-  if (full === null) return null;
-  // The guard resolves a symlink that leads somewhere real, so `full` is only
-  // still a symlink when it dangles (or loops). Writing through it would
-  // create its target, wherever that is.
+/**
+ * `full`, resolved by `safeRepoPath`, for a write. That resolves a symlink
+ * that leads somewhere real, so `full` is only still a symlink when it dangles
+ * (or loops). Writing through it would create its target, wherever that is.
+ * Mirrors `writable` in `git/cmd.rs`.
+ */
+function writable(full, path) {
   let isLink = false;
   try { isLink = lstatSync(full).isSymbolicLink(); } catch { /* absent */ }
-  if (!isLink) return full;
-  jsonResponse(req, res, { error: `refusing to write through a symlink that does not resolve: ${path}` }, 400);
-  return null;
+  if (isLink) throw new Error(`refusing to write through a symlink that does not resolve: ${path}`);
+  return full;
+}
+
+/** `openedFileOf` for a write. Mirrors `RepoDir::file_to_write`. */
+function openedFileToWrite(req, res, cwd, path) {
+  const full = openedFileOf(req, res, cwd, path);
+  return full === null ? null : orRefuse(req, res, () => writable(full, path));
+}
+
+const WORKSPACE_FILE = ".gitwand-workspace.json";
+
+/** The workspace file of an opened folder. Mirrors `RepoOrWorkspaceDir::file`. */
+function workspaceFileOf(path) {
+  const dir = repoRegistry.requireOpenedOrWorkspace(path);
+  if (dir.entry) return openedFile(dir, WORKSPACE_FILE, { safeRepoPath, git: GIT });
+  const full = safeRepoPath(dir.path, WORKSPACE_FILE);
+  if (inGitFolder(full)) throw new Error(`inside the git folder: ${WORKSPACE_FILE}`);
+  return full;
+}
+
+/**
+ * Mirrors `check_revision` in `git/parse.rs`: a revision git cannot read as an
+ * option, nor as a path outside the repository (`git diff` then compares any
+ * two files, as with `--no-index`).
+ */
+function checkRevision(rev) {
+  if (rev.startsWith("-") || isAbsolute(rev) || rev.split(/[\\/]/).includes("..")) {
+    throw new Error(`not a revision: ${rev}`);
+  }
+  return rev;
 }
 
 /**
@@ -5570,9 +5598,10 @@ async function handleRequest(req, res) {
       }
 
       // git show <rev>:<path> — bytes
+      if (orRefuse(req, res, () => checkRevision(rev)) === null) return;
       const spec = `${rev}:${path}`;
       try {
-        const bytes = execFileSync(GIT, ["show", spec], { cwd: dir.path, stdio: ["ignore", "pipe", "pipe"] });
+        const bytes = execFileSync(GIT, ["show", "--end-of-options", spec], { cwd: dir.path, stdio: ["ignore", "pipe", "pipe"] });
         return jsonResponse(req, res, {
           bytesBase64: bytes.toString("base64"),
           byteLength: bytes.length,
@@ -5618,9 +5647,10 @@ async function handleRequest(req, res) {
       if (!a && !b) refs.push("HEAD");
       else if (!b) refs.push(a);
       else { refs.push(a); refs.push(b); }
+      if (orRefuse(req, res, () => refs.map(checkRevision)) === null) return;
 
       const runDiff = (kind) => {
-        const args = ["diff", "-z", kind, "--find-renames", ...refs];
+        const args = ["diff", "-z", kind, "--find-renames", "--end-of-options", ...refs, "--"];
         try {
           return execFileSync(GIT, args, { cwd: dir.path, stdio: ["ignore", "pipe", "pipe"] }).toString("utf8");
         } catch (e) {
@@ -5819,7 +5849,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/list-repo-dir" && req.method === "POST") {
       const { cwd, dir = "", includeIgnored = false } = await readBody(req);
       try {
-        return jsonResponse(req, res, await devListRepoDir(repoRegistry.requireOpened(cwd).path, dir, includeIgnored === true));
+        const opened = repoRegistry.requireOpened(cwd).path;
+        if (inGitFolder(opened)) throw new Error(`inside the git folder: ${opened}`);
+        return jsonResponse(req, res, await devListRepoDir(opened, dir, includeIgnored === true));
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -11615,9 +11647,8 @@ async function handleRequest(req, res) {
     // GET /api/workspace-read?path=<dir>
     if (url.pathname === "/api/workspace-read" && req.method === "GET") {
       try {
-        const dir = orRefuse(req, res, () => repoRegistry.requireOpenedOrWorkspace(url.searchParams.get("path")));
-        if (dir === null) return;
-        const file = join(dir, ".gitwand-workspace.json");
+        const file = orRefuse(req, res, () => workspaceFileOf(url.searchParams.get("path")));
+        if (file === null) return;
         if (!existsSync(file)) return jsonResponse(req, res, { error: "No workspace file found" }, 404);
         return jsonResponse(req, res, JSON.parse(readFileSync(file, "utf-8")));
       } catch (err) {
@@ -11629,9 +11660,8 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/workspace-write" && req.method === "POST") {
       try {
         const { path, workspace } = await readBody(req);
-        const dir = orRefuse(req, res, () => repoRegistry.requireOpenedOrWorkspace(path));
-        if (dir === null) return;
-        const file = join(dir, ".gitwand-workspace.json");
+        const file = orRefuse(req, res, () => writable(workspaceFileOf(path), WORKSPACE_FILE));
+        if (file === null) return;
         writeFileSync(file, JSON.stringify(workspace, null, 2));
         return jsonResponse(req, res, {});
       } catch (err) {
@@ -12050,17 +12080,17 @@ async function handleRequest(req, res) {
         const dir = openedDir(req, res, cwd);
         if (!dir) return;
         const resolvedCwd = dir.path;
-
-        // Ensure parent directories exist
-        const parentDir = dirname(wtPath);
-        if (!existsSync(parentDir)) {
-          mkdirSync(parentDir, { recursive: true });
-        }
+        const target = orRefuse(req, res, () => {
+          for (const rev of [branch, new_branch]) if (rev) checkRevision(rev);
+          return newFolder(wtPath, { worktree: true });
+        });
+        if (target === null) return;
+        mkdirSync(dirname(target), { recursive: true });
 
         // Argument array, like the Rust command: no shell, no interpolation.
-        const args = ["worktree", "add", wtPath];
-        if (new_branch) args.push("-b", new_branch, branch);
-        else args.push(branch);
+        const args = ["worktree", "add"];
+        if (new_branch) args.push("-b", new_branch);
+        args.push("--", target, branch);
         execFileSync("git", args, { cwd: resolvedCwd, encoding: "utf-8" });
         const resolvedBranch = new_branch || branch;
         let head = "";
@@ -12079,6 +12109,9 @@ async function handleRequest(req, res) {
         if (!dir) return;
         const resolvedCwd = dir.path;
         // Mirrors git_worktree_remove_impl: an untouchable worktree is refused.
+        if (!isAbsolute(String(wtPath))) {
+          return jsonResponse(req, res, { error: `the worktree path must be absolute: ${wtPath}` }, 400);
+        }
         try {
           const report = devWorktreeGuard(resolvedCwd, resolve(String(wtPath)));
           if (report.untouchable) {
@@ -12087,7 +12120,7 @@ async function handleRequest(req, res) {
         } catch { /* not a linked worktree: git answers below */ }
         const args = ["worktree", "remove"];
         if (force) args.push("--force");
-        args.push(wtPath);
+        args.push("--", wtPath);
         execFileSync("git", args, { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
@@ -12116,10 +12149,14 @@ async function handleRequest(req, res) {
         if (!dir) return;
         // Mirrors git_worktree_repair: a folder inside may hold files that look
         // like a repository, whose links git would write.
-        if (dir.how === "inside") {
+        if (!isCheckoutOfEntry(dir)) {
           return jsonResponse(req, res, { error: `worktrees are repaired from the repository or one of its worktrees, not from a folder in it: ${dir.path}` }, 400);
         }
-        execFileSync("git", ["worktree", "repair", ...paths.map(String)], { cwd: dir.path, encoding: "utf-8" });
+        const relativePath = paths.find((p) => !isAbsolute(String(p)));
+        if (relativePath !== undefined) {
+          return jsonResponse(req, res, { error: `the worktree path must be absolute: ${relativePath}` }, 400);
+        }
+        execFileSync("git", ["worktree", "repair", "--", ...paths.map(String)], { cwd: dir.path, encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -13863,9 +13900,14 @@ async function handleRequest(req, res) {
       const scratchPath = join(resolve(resolvedCwd, ".."), branchName);
       // Same rule as Rust: a blank source means HEAD, i.e. an AI task.
       const fromHead = !sourceBranch?.trim();
-      const ref = fromHead ? "HEAD" : sourceBranch;
+      const ref = fromHead ? "HEAD" : sourceBranch.trim();
+      const refused = orRefuse(req, res, () => {
+        if (ref.startsWith("-")) throw new Error(`source ref does not resolve: ${ref}`);
+        return newFolder(scratchPath, { worktree: true });
+      });
+      if (refused === null) return;
       try {
-        execFileSync("git", ["worktree", "add", "-b", branchName, scratchPath, ref], { cwd: resolvedCwd, encoding: "utf-8" });
+        execFileSync("git", ["worktree", "add", "-b", branchName, scratchPath, "--", ref], { cwd: resolvedCwd, encoding: "utf-8" });
         // Mirror Rust: an AI task (no explicit source) records the commit it
         // starts from, for merge-back's base guard; `branch -D` drops it.
         if (fromHead) {

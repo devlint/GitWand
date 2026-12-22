@@ -1980,6 +1980,7 @@ const en = {
     create: "Create hook",
     creating: "Creating\u2026",
     errorList: "Failed to list hooks: {0}",
+    errorReadPreCommit: "Failed to read the pre-commit hook: {0}",
     errorToggle: "Failed to toggle hook: {0}",
     errorCreate: "Failed to create hook: {0}",
     errorDelete: "Failed to delete hook: {0}",

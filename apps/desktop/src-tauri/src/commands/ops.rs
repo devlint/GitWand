@@ -3180,23 +3180,25 @@ pub(crate) async fn git_worktree_add(
     branch: String,
     new_branch: Option<String>,
 ) -> Result<WorktreeEntry, String> {
+    let new_branch = new_branch.filter(|b| !b.is_empty());
+    for rev in new_branch.iter().chain([&branch]) {
+        check_revision(rev)?;
+    }
+    let target = crate::repo_registry::global().new_folder(&path, true)?;
     // Note, create folders if they dont exist.
-    let target_path = std::path::Path::new(&path);
-    if let Some(parent) = target_path.parent() {
-        if !parent.exists() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create worktree base directory: {}", e))?;
-        }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create worktree base directory: {}", e))?;
     }
 
     let mut cmd = git_cmd();
-    cmd.arg("worktree").arg("add").arg(&path);
-
-    if let Some(ref nb) = new_branch {
-        cmd.arg("-b").arg(nb).arg(&branch);
-    } else {
-        cmd.arg(&branch);
+    cmd.args(["worktree", "add"]);
+    if let Some(nb) = &new_branch {
+        cmd.arg("-b").arg(nb);
     }
+    cmd.arg("--")
+        .arg(crate::worktree::hooks::display_path(&target))
+        .arg(&branch);
 
     let output = cmd
         .current_dir(cwd.as_str())
@@ -3252,6 +3254,10 @@ pub(crate) fn git_worktree_remove_impl(
     path: &str,
     force: Option<bool>,
 ) -> Result<(), String> {
+    // Git would look for a relative one among the names of the worktrees.
+    if !std::path::Path::new(path).is_absolute() {
+        return Err(format!("the worktree path must be absolute: {path}"));
+    }
     if let (Ok(root), Ok(wt)) = (
         crate::git::safe_repo_path(cwd, "."),
         crate::git::safe_repo_path(path.trim(), "."),
@@ -3265,7 +3271,7 @@ pub(crate) fn git_worktree_remove_impl(
     if force.unwrap_or(false) {
         cmd.arg("--force");
     }
-    cmd.arg(path);
+    cmd.arg("--").arg(path);
 
     let output = cmd
         .current_dir(cwd)
@@ -3386,7 +3392,7 @@ pub(crate) async fn git_worktree_status_all(
 /// whose links git would write wherever they say.
 #[tauri::command]
 pub(crate) async fn git_worktree_repair(cwd: RepoDir, paths: Vec<String>) -> Result<(), String> {
-    if cwd.is_inside() {
+    if !cwd.is_checkout() {
         return Err(format!(
             "worktrees are repaired from the repository or one of its worktrees, \
              not from a folder in it: {}",
@@ -3394,8 +3400,11 @@ pub(crate) async fn git_worktree_repair(cwd: RepoDir, paths: Vec<String>) -> Res
         ));
     }
     let mut cmd = git_cmd();
-    cmd.args(["worktree", "repair"]);
+    cmd.args(["worktree", "repair", "--"]);
     for p in &paths {
+        if !std::path::Path::new(p).is_absolute() {
+            return Err(format!("the worktree path must be absolute: {p}"));
+        }
         cmd.arg(p);
     }
     let output = cmd

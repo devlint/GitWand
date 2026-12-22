@@ -18,6 +18,7 @@
 import { spawnSync } from "node:child_process";
 import { isUtf8 } from "node:buffer";
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 const MAX_LISTED = 25;
@@ -208,8 +209,11 @@ function rootToOpen(path) {
   return found.root.split(sep).includes(".git") ? found.top : found.root;
 }
 
-/** Mirrors `in_git_folder`: whether a resolved path is git's own. */
-function inGitFolder(path) {
+/**
+ * Mirrors `in_git_folder`: whether a resolved path is git's own. `checkout`:
+ * the path itself when a worktree is about to be made there.
+ */
+export function inGitFolder(path, checkout = null) {
   const isDotGit = (name) => {
     const n = name.toLowerCase();
     // `.git::$INDEX_ALLOCATION`, `.git.` and `.git ` are `.git` on Windows.
@@ -223,7 +227,6 @@ function inGitFolder(path) {
     const dotGit = join(dir, ".git");
     return isDir(dotGit) ? isGitDir(dotGit) : fromDotGit(dir) !== null;
   };
-  let checkout = null;
   for (const dir of ancestors(path)) {
     if (isCheckout(dir)) checkout ??= dir;
     else if (isGitDir(dir)) {
@@ -289,7 +292,11 @@ export function isGitFolderName(name) {
   return base === ".git" || base === "git~1";
 }
 
-/** Mirror of Rust `check_clone_destination`: the refusal, or null. */
+/**
+ * Mirror of Rust `check_clone_destination`: the refusal, or null. Git takes a
+ * folder named `.git` for the repository of every folder beside it, and runs
+ * what its files say: those of the clone or of the worktree.
+ */
 function cloneDestinationError(dest) {
   return dest.split(WINDOWS ? /[\\/]/ : "/").some(isGitFolderName)
     ? `This folder name is reserved by Git: ${dest}`
@@ -304,6 +311,60 @@ function isConfigFolderName(name) {
 
 /** Mirror of Rust `is_git_settings_folder_name`: a spelling of `git`. */
 const isGitSettingsFolderName = (name) => plainFolderName(name) === "git";
+
+/**
+ * Whether the canonical `dir` is the `.config` of the home directory, where
+ * git reads `git/config`. Mirrors `is_home_config`.
+ */
+const isHomeConfig = (dir, home) =>
+  (isBroad(dirname(dir), home) && isConfigFolderName(basename(dir))) ||
+  (home !== null && tryCanonicalize(join(home, ".config")) === dir);
+
+/**
+ * Where a command may make the new folder `dest`, resolved: the check every
+ * clone and every new worktree goes through, before anything is created.
+ * Mirrors `Registry::new_folder`. `worktree`: a bare repository takes its
+ * worktrees inside its folder, but no clone.
+ */
+export function newFolder(dest, { worktree, home = homedir() }) {
+  if (!isAbsolute(dest) || dest.split(WINDOWS ? /[\\/]/ : "/").includes("..")) {
+    throw new Error(`the destination must be absolute, without \`..\`: ${dest}`);
+  }
+  const reserved = cloneDestinationError(dest);
+  if (reserved) throw new Error(reserved);
+  // Only what does not exist at all is taken as written: a link that leads
+  // nowhere yet would have the folder made at its target.
+  const missing = [];
+  let base = dest;
+  while (present(base) === false && dirname(base) !== base) {
+    missing.unshift(basename(base));
+    base = dirname(base);
+  }
+  let target;
+  try { target = join(canonicalize(base), ...missing); }
+  catch (e) { throw new Error(`the destination does not resolve: ${dest} (${e.message})`); }
+  if (inGitFolder(target, worktree ? target : null)) {
+    throw new Error(`the destination is inside a git folder: ${dest}`);
+  }
+  const isSettings = (dir) =>
+    isHomeConfig(dirname(dir), home) && isGitSettingsFolderName(basename(dir));
+  if (isHomeConfig(target, home) || [...ancestors(target)].some(isSettings)) {
+    throw new Error(`git reads its own settings from .config in the home folder: ${dest}`);
+  }
+  return target;
+}
+
+/**
+ * Whether git may rewrite the worktree links of the repository from this
+ * opened folder. Mirrors `RepoDir::is_checkout`: a folder inside may hold
+ * tracked files that look like a repository; a worktree of the opened one is
+ * told by the repository itself.
+ */
+export function isCheckoutOfEntry(dir) {
+  if (dir.how !== "inside") return true;
+  const found = locate(dir.path);
+  return Boolean(found?.linked && found.top === dir.path && key(found.root) === key(dir.entry.path));
+}
 
 /** Mirrors `disguises`: a path that would fake, reorder or blank a line of a list. */
 const disguises = (path) =>
@@ -338,14 +399,6 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
 
   /** An entry as it holds for the checkout at `top`, which may be home-level. */
   const entryAt = (e, top) => ({ ...e, broad: e.broad || isBroad(top, home) });
-
-  /**
-   * Whether the canonical `dir` is the `.config` of the home directory, where
-   * git reads `git/config`. Mirrors `is_home_config`.
-   */
-  const isHomeConfig = (dir) =>
-    (isBroad(dirname(dir), home) && isConfigFolderName(basename(dir))) ||
-    (home !== null && tryCanonicalize(join(home, ".config")) === dir);
 
   /** Mirrors `broad_folder`: the repository, or the worktree `path` is in. */
   function opensHome(root, path) {
@@ -418,15 +471,16 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   }
 
   /**
-   * The canonical folder of a workspace file: an opened repository's folder,
-   * or a folder opened for that file. Mirrors `RepoOrWorkspaceDir::parse`.
+   * The folder of a workspace file: an opened repository's (`requireOpened`),
+   * or one opened for that file, without `entry`. Mirrors
+   * `RepoOrWorkspaceDir::parse`.
    */
   function requireOpenedOrWorkspace(cwd) {
     try {
-      return requireOpened(cwd).path;
+      return requireOpened(cwd);
     } catch (e) {
       const isOne = (o) => o.kind === "workspace-dir" && key(o.path) === key(e.path);
-      if (e instanceof RepoNotOpened && entries.some(isOne) && isDir(e.path)) return e.path;
+      if (e instanceof RepoNotOpened && entries.some(isOne) && isDir(e.path)) return { path: e.path };
       throw e;
     }
   }
@@ -574,8 +628,6 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   /** Where a clone to `dest` may be written. Mirrors `clone_destination`. */
   function cloneDestination(dest) {
     if (!isAbsolute(dest)) throw new Error(`destination must be absolute (got: ${dest})`);
-    // Git would take the clone for the repository of every folder beside it,
-    // and run what its files say.
     const reserved = cloneDestinationError(dest);
     if (reserved) throw new Error(reserved);
     const name = basename(dest);
@@ -587,13 +639,7 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
       throw new Error(`choose the destination folder again: ${parent} was not picked in this session`);
     }
     const target = join(parent, name);
-    if (inGitFolder(target)) throw new Error(`the destination is inside a git folder: ${dest}`);
-    if (
-      (isBroad(parent, home) && isConfigFolderName(name)) ||
-      (isHomeConfig(parent) && isGitSettingsFolderName(name))
-    ) {
-      throw new Error(`git reads its own settings from .config in the home folder: ${dest}`);
-    }
+    newFolder(target, { worktree: false, home });
     let free = true;
     if (present(target)) {
       try { free = lstatSync(target).isDirectory() && readdirSync(target).length === 0; }

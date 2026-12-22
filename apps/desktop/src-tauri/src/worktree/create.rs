@@ -311,11 +311,14 @@ pub(crate) fn create_worktree(
         }
     }
 
+    // Here rather than on `req.path`: the default one comes from the
+    // repository's own `.gitwandrc`.
+    let path = crate::repo_registry::global().new_folder(&path.to_string_lossy(), true)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
-    let path_str = path.to_string_lossy().to_string();
+    let path_str = super::hooks::display_path(&path);
     let add = if checkout {
         git(&main, &["worktree", "add", &path_str, "--", &branch])
     } else if let Some(remote_ref) = &track {

@@ -852,9 +852,9 @@ pub fn command_parity(
         "worktree_create" => tauri::async_runtime::block_on(commands::worktree::worktree_create(
             dir("cwd")?,
             s("name")?,
-            None,
-            None,
-            None,
+            parity_opt(&args, "base"),
+            parity_opt(&args, "branch"),
+            parity_opt(&args, "path"),
             s("kind")?,
             None,
         ))
@@ -909,10 +909,14 @@ pub fn command_parity(
             commands::worktree::snapshot_restore_as_worktree(dir("cwd")?, s("id")?, None),
         )
         .and_then(parity_json),
-        "scratch_worktree_create" => tauri::async_runtime::block_on(
-            commands::scratch::scratch_worktree_create(dir("cwd")?, None, None),
-        )
-        .and_then(parity_json),
+        "scratch_worktree_create" => {
+            tauri::async_runtime::block_on(commands::scratch::scratch_worktree_create(
+                dir("cwd")?,
+                parity_opt(&args, "sourceBranch"),
+                parity_opt(&args, "name"),
+            ))
+            .and_then(parity_json)
+        }
         "scratch_worktree_merge_back" => {
             tauri::async_runtime::block_on(commands::scratch::scratch_worktree_merge_back(
                 dir("cwd")?,

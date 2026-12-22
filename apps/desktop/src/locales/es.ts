@@ -1949,6 +1949,7 @@ const es: Locale = {
     create: "Crear hook",
     creating: "Creando\u2026",
     errorList: "No se pudieron listar los hooks: {0}",
+    errorReadPreCommit: "No se pudo leer el hook pre-commit: {0}",
     errorToggle: "No se pudo cambiar el estado del hook: {0}",
     errorCreate: "No se pudo crear el hook: {0}",
     errorDelete: "No se pudo eliminar el hook: {0}",

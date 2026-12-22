@@ -11,7 +11,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
@@ -713,14 +713,24 @@ describe("parity: processes, worktrees and snapshots", () => {
     const repo = initRepo(at("repair/repo"));
     const wt = at("repair/wt");
     git(repo, "worktree", "add", "-q", wt);
+    const within = join(repo, ".worktrees/x");
+    git(repo, "worktree", "add", "-q", within);
+    // Files anyone can commit: a repository in the repository, and a folder
+    // that names a worktree of the real one.
+    const planted = join(repo, "planted.git");
+    git(repo, "clone", "-q", "--bare", repo, planted);
+    const plantedWt = join(repo, "planted-wt");
+    git(planted, "worktree", "add", "-q", plantedWt, "main");
+    const liar = forge(join(repo, "liar"), join(repo, ".git/worktrees/x"));
     await withOpened([repo], async (dev, probe) => {
-      for (const cwd of [repo, wt]) {
+      for (const cwd of [repo, wt, within]) {
         expect((await post(dev, "/api/git-worktree-repair", { cwd })).status).toBe(200);
         probe("git_worktree_repair", { cwd, paths: [] });
       }
-      const inside = join(repo, "src");
-      await expectRefused(dev, probe, [["git_worktree_repair", { cwd: inside, paths: [] }]],
-        `worktrees are repaired from the repository or one of its worktrees, not from a folder in it: ${inside}`);
+      for (const inside of [join(repo, "src"), join(within, "src"), planted, plantedWt, liar]) {
+        await expectRefused(dev, probe, [["git_worktree_repair", { cwd: inside, paths: [] }]],
+          `worktrees are repaired from the repository or one of its worktrees, not from a folder in it: ${inside}`);
+      }
     });
   });
 
@@ -738,6 +748,137 @@ describe("parity: processes, worktrees and snapshots", () => {
       expect(rust.error).toBeUndefined();
       expect(rust.value.listed.cwd).toBe(cwd);
     });
+  });
+});
+
+/** Each `[command, args, get?]` fails on both sides with an error `why` matches. */
+async function expectFails(dev, probe, calls, why) {
+  for (const [command, args, get] of calls) {
+    const route = `/api/${command.replaceAll("_", "-")}`;
+    const what = `${command} ${JSON.stringify(args)}`;
+    const node = get
+      ? await dev.fetch(`${route}?${new URLSearchParams(args)}`).then(async (r) => ({ status: r.status, body: await r.json() }))
+      : await post(dev, route, args);
+    expect(node.status, what).toBeGreaterThanOrEqual(400);
+    expect(node.body.error, what).toMatch(why);
+    expect(refusal(probe, command, args), what).toMatch(why);
+  }
+}
+
+describe("parity: a hostile argument on an opened repository", () => {
+  it("a revision or a branch is never read as an option", async () => {
+    const repo = initRepo(at("arg/repo"));
+    const victim = at("arg/victim");
+    writeFileSync(victim, "precious\n");
+    writeFileSync(join(repo, "src/a.txt"), "changed\n");
+    const before = tree(at("arg"));
+    const out = `--output=${victim}`;
+    const wt = at("arg/wt");
+    await withOpened([repo], async (dev, probe) => {
+      await expectFails(dev, probe, [
+        ["folder_diff", { cwd: repo, refA: out, refB: "" }],
+        ["folder_diff", { cwd: repo, refA: ` ${out}`, refB: "" }],
+        ["folder_diff", { cwd: repo, refA: "HEAD", refB: out }],
+        ["folder_diff", { cwd: repo, refA: "--no-index", refB: victim }],
+        // Outside the repository, two paths make git compare any file.
+        ["folder_diff", { cwd: repo, refA: "/dev/null", refB: victim }],
+        ["read_file_at_revision", { cwd: repo, rev: `--output=${repo}/a`, path: "/../../victim" }],
+        ["git_worktree_add", { cwd: repo, path: wt, branch: "--detach" }],
+        ["git_worktree_add", { cwd: repo, path: wt, branch: "main", newBranch: "--detach", new_branch: "--detach" }],
+      ], /^not a revision: |unknown revision|bad revision/);
+      await expectFails(dev, probe, [
+        ["scratch_worktree_create", { cwd: repo, sourceBranch: "--detach", name: "x" }],
+        ["worktree_create", { cwd: repo, name: "x", kind: "task", base: "--detach" }],
+        ["worktree_create", { cwd: repo, name: "x", kind: "task", branch: "--detach" }],
+      ], /source ref does not resolve|Not a valid/);
+      for (const [refA, refB] of [["", ""], ["HEAD", ""], ["HEAD", "HEAD"]]) {
+        const args = { cwd: repo, refA, refB };
+        expect((await post(dev, "/api/folder-diff", args)).body.filesChanged).toBe(refB ? 0 : 1);
+        expect(probe("folder_diff", args).filesChanged).toBe(refB ? 0 : 1);
+      }
+    });
+    expect(readFileSync(victim, "utf-8")).toBe("precious\n");
+    expect(tree(at("arg"))).toEqual(before);
+  });
+
+  it.skipIf(process.platform === "win32")("a workspace file is not reached through a link out of the folder", async () => {
+    const repo = initRepo(at("ws-link/repo"));
+    const file = join(repo, ".gitwand-workspace.json");
+    const outside = at("ws-link/outside.json");
+    const workspace = { name: "w", repos: [] };
+    await withOpened([repo], async (dev, probe) => {
+      const write = ["workspace_write", { path: repo, workspace }];
+      const read = ["workspace_read", { path: repo }, true];
+      symlinkSync(outside, file);
+      await expectFails(dev, probe, [write], /through a symlink that does not resolve/);
+      expect(existsSync(outside)).toBe(false);
+      const text = JSON.stringify({ name: "secret", repos: [] });
+      writeFileSync(outside, text);
+      await expectFails(dev, probe, [write, read], /outside/);
+      expect(readFileSync(outside, "utf-8")).toBe(text);
+    });
+  });
+
+  it("a worktree is not made in a git folder nor over git's settings", async () => {
+    const home = at("dest/home");
+    const repo = initRepo(join(home, "repo"));
+    const gitDir = join(repo, ".git");
+    const before = tree(home);
+    await withOpened([repo], async (dev, probe) => {
+      const at_ = (path) => [
+        ["git_worktree_add", { cwd: repo, path, branch: "main", newBranch: "b", new_branch: "b" }],
+        ["worktree_create", { cwd: repo, name: "x", kind: "manual", branch: "b", path }],
+      ];
+      for (const path of [join(gitDir, "hooks/x"), join(gitDir, "new/deep"), join(repo, ".GIT/x")]) {
+        await expectFails(dev, probe, at_(path), /git folder|reserved by Git/);
+      }
+      for (const path of [".config", ".config/git", ".config/git/x", ".CONFIG/GIT"]) {
+        await expectFails(dev, probe, at_(join(home, path)), /^git reads its own settings from \.config/);
+      }
+      await expectFails(dev, probe, at_("wt"), /must be absolute/);
+      await expectFails(dev, probe, at_(`${repo}/../wt`), /`\.\.`/);
+      if (process.platform !== "win32") {
+        symlinkSync(gitDir, join(home, "way"));
+        await expectFails(dev, probe, at_(join(home, "way/hooks/x")), /git folder/);
+        unlinkSync(join(home, "way"));
+        symlinkSync(join(home, "nowhere"), join(home, "way"));
+        await expectFails(dev, probe, at_(join(home, "way/x")), /does not resolve/);
+        unlinkSync(join(home, "way"));
+      }
+      // A scratch is made beside the folder it is asked from.
+      await expectFails(dev, probe, [["scratch_worktree_create", { cwd: join(gitDir, "refs") }]], /git folder|reserved by Git/);
+      await expectFails(dev, probe, [
+        ["git_worktree_remove", { cwd: repo, path: "wt" }],
+        ["git_worktree_remove", { cwd: repo, path: "--force" }],
+        ["git_worktree_repair", { cwd: repo, paths: ["wt"] }],
+      ], /must be absolute/);
+      expect(tree(home)).toEqual(before);
+
+      const good = { cwd: repo, path: join(home, "tasks/wt"), branch: "main", newBranch: "ok", new_branch: "ok" };
+      expect((await post(dev, "/api/git-worktree-add", good)).status).toBe(200);
+      expect(probe("git_worktree_add", { ...good, path: join(home, "tasks/wt2"), newBranch: "ok2" }).branch).toBe("ok2");
+      expect((await post(dev, "/api/git-worktree-remove", { cwd: repo, path: good.path })).status).toBe(200);
+    }, { HOME: home, USERPROFILE: home });
+  });
+
+  it("a bare repository still takes its worktrees inside its folder", async () => {
+    const bare = at("bare-in.git");
+    git(box, "clone", "-q", "--bare", initRepo(at("bare-in-src")), bare);
+    await withOpened([bare], async (dev, probe) => {
+      const add = (name) => ({ cwd: bare, path: join(bare, name), branch: "main", newBranch: name, new_branch: name });
+      expect((await post(dev, "/api/git-worktree-add", add("one"))).status).toBe(200);
+      expect(probe("git_worktree_add", add("two")).branch).toBe("two");
+      await expectFails(dev, probe, [["git_worktree_add", add("hooks/x")]], /git folder/);
+    });
+  });
+
+  it("the folder of a listing is not a git folder", async () => {
+    const repo = initRepo(at("list-git"));
+    await withOpened([repo], (dev, probe) =>
+      expectFails(dev, probe, [
+        ["list_repo_dir", { cwd: join(repo, ".git"), dir: "", includeIgnored: true }],
+        ["list_repo_dir", { cwd: join(repo, ".git/hooks"), dir: "", includeIgnored: true }],
+      ], /inside the git folder/));
   });
 });
 

@@ -189,6 +189,19 @@ pub(crate) fn safe_repo_path(cwd: &str, rel_path: &str) -> Result<PathBuf, Strin
     Ok(resolved)
 }
 
+/// `full`, resolved by `safe_repo_path`, for a write. That resolves a symlink
+/// that leads somewhere real, so the path is only still a symlink when it
+/// dangles (or loops). Writing through it would create its target, wherever
+/// that is, including outside the repo.
+pub(crate) fn writable(full: PathBuf, path: &str) -> Result<PathBuf, String> {
+    if full.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+        return Err(format!(
+            "refusing to write through a symlink that does not resolve: {path}"
+        ));
+    }
+    Ok(full)
+}
+
 /// `true` when `path` failed to canonicalize because a component on the way is
 /// not a directory (ENOTDIR), as seen without following a final symlink.
 fn is_not_dir(path: &Path, canonicalize_err: &std::io::Error) -> bool {

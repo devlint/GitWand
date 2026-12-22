@@ -19,6 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import { newFolder } from "./devRepoRegistry.mjs";
 import { devAssertTrusted, devHooksFromRcText, mainWorktreeRoot, readRcText } from "./dev-worktree-trust.mjs";
 import {
   devLiftIfStale,
@@ -463,6 +464,7 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
     if (defaultPath) path = join(dir, name);
     if (defaultBranch) branch = `task/${name}`;
   }
+  path = newFolder(path, { worktree: true });
   mkdirSync(dirname(path), { recursive: true });
   try {
     if (checkout) git(main, ["worktree", "add", path, "--", branch]);
