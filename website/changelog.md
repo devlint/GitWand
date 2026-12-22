@@ -21,7 +21,7 @@ An address containing backslashes could name a destination outside the chosen di
 
 ### Are you affected?
 
-Both problems exist in versions 2.0.0 to 3.15.3. To check a directory where you keep your clones, look for a `.git` folder that itself contains another `.git` folder: it came from such a clone. Rename it without running Git there. A `.git` folder with no `.git` inside is an ordinary repository: do not delete it.
+Both problems exist in versions 2.0.0 to 3.15.3. To check for the first one, look in the directories where you keep your clones: a `.git` folder (in any case) that itself contains another `.git` folder most likely came from such a clone. Rename it without running Git there, and rename it back if it turns out to be yours. A `.git` folder with no `.git` inside is an ordinary repository: do not delete it.
 
 ### Up-to-date development tools
 
