@@ -40,3 +40,8 @@ export function wordRefusal(err: unknown): unknown {
   refused?.();
   return new RepoNotOpenedError(path);
 }
+
+/** The same for the rows of a view over several repositories, whose call never fails for one. */
+export function wordRows<T extends { error?: string | null }>(rows: T[]): T[] {
+  return rows.map((row) => (repoNotOpenedPath(row.error) === null ? row : { ...row, error: String(wordRefusal(row.error)) }));
+}

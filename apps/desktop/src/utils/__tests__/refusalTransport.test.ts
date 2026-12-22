@@ -7,7 +7,10 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { devFetch, devPtyStream, devWatchRepoOpen, tauriInvoke, _cb } from "../backend-core";
-import { repoAdmissionCheck } from "../backend";
+import {
+  repoAdmissionCheck, workspaceFetchAll, workspaceIssuesAll, workspacePrsAll, workspacePullAll, workspaceStatusAll, workspaceWipAll,
+} from "../backend";
+import { ghMyPrs } from "../backend-my-prs";
 import { onRepoRefused, repoNotOpenedPath, RepoNotOpenedError } from "../repoRefusal";
 import { t } from "../../composables/useI18n";
 import { useRepoTabs } from "../../composables/useRepoTabs";
@@ -43,6 +46,30 @@ describe("in the app", () => {
     win.__TAURI_INTERNALS__ = { invoke: vi.fn().mockRejectedValue("cwd does not resolve") };
     expect(await caught(tauriInvoke("git_status"))).toBe("cwd does not resolve");
     expect(refused).not.toHaveBeenCalled();
+  });
+});
+
+describe("a view over several repositories", () => {
+  const repos = [{ path: "/r", name: "r" }, { path: "/s", name: "s" }];
+  const row = { prs: [], issues: [], authored: [], reviewRequested: [], assigned: [], changed_files: [] };
+  const rows = [{ ...row, error: "repo-not-opened: /r" }, { ...row, error: null }];
+  const views: [string, () => Promise<{ error?: string | null }[]>][] = [
+    ["status", () => workspaceStatusAll(repos)],
+    ["fetch", () => workspaceFetchAll(repos)],
+    ["pull", () => workspacePullAll(repos)],
+    ["wip", () => workspaceWipAll(repos)],
+    ["prs", () => workspacePrsAll(repos)],
+    ["issues", () => workspaceIssuesAll(repos, "")],
+    ["my prs", () => ghMyPrs(["/r", "/s"], [])],
+  ];
+  it.each(views)("words and reports the refused row, and keeps the others (%s)", async (_name, view) => {
+    win.__TAURI_INTERNALS__ = { invoke: vi.fn().mockResolvedValue(rows) };
+    expect((await view()).map((r) => r.error)).toEqual([WORDED("/r"), null]);
+    expect(refused).toHaveBeenCalledTimes(1);
+    delete win.__TAURI_INTERNALS__;
+    vi.stubGlobal("fetch", async () => Response.json(rows));
+    expect((await view()).map((r) => r.error)).toEqual([WORDED("/r"), null]);
+    expect(refused).toHaveBeenCalledTimes(2);
   });
 });
 

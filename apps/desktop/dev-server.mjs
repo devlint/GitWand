@@ -89,6 +89,42 @@ function checkWorktreePlace(cwd, path) {
   repoRegistry.checkNewWorktree(cwd, given || join(devWorktreesDir(main, devReadSettings(main)), "task"));
 }
 
+/**
+ * The status rows of `workspace_status_all`, after `git <first>` in each
+ * repository when given. One that is not opened says so in its row; nothing
+ * runs in it.
+ */
+async function workspaceStatuses(req, res, first = null) {
+  try {
+    const { repos } = await readBody(req);
+    const rows = repos.map((repo) => ({ path: repo.path, name: repo.name, branch: "", ahead: 0, behind: 0, modified: 0, error: null }));
+    const inOpened = (row, run) => {
+      try {
+        const cwd = repoRegistry.requireOpened(row.path).path;
+        run((...args) => execFileSync(GIT, args, { cwd, encoding: "utf-8" }).trim());
+      } catch (e) {
+        row.error = e.message;
+      }
+    };
+    if (first) for (const row of rows) inOpened(row, (git) => { try { git(...first); } catch { /* best effort */ } });
+    for (const row of rows) {
+      row.error = null;
+      inOpened(row, (git) => {
+        row.branch = git("rev-parse", "--abbrev-ref", "HEAD");
+        row.modified = git("status", "--porcelain", "--untracked-files=no").split("\n").filter(Boolean).length;
+        try {
+          const ab = git("rev-list", "--left-right", "--count", "HEAD...@{upstream}").split(/\s+/);
+          row.ahead = parseInt(ab[0]) || 0;
+          row.behind = parseInt(ab[1]) || 0;
+        } catch { /* no upstream */ }
+      });
+    }
+    return jsonResponse(req, res, rows);
+  } catch (err) {
+    return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+  }
+}
+
 /** The opened folder of a route's `cwd` (`RepoDir`), or null once refused. */
 const openedDir = (req, res, cwd) => orRefuse(req, res, () => repoRegistry.requireOpened(cwd));
 
@@ -3562,7 +3598,7 @@ async function devMyPrsDetail(row, cwd, nwo) {
 async function devGhMyPrs(repos, taskRepos) {
   const bases = await Promise.all(repos.map(async (repo) => {
     try {
-      const nwo = await devGhBaseNwo(resolve(repo));
+      const nwo = await devGhBaseNwo(repoRegistry.requireOpened(repo).path);
       return nwo ? { nwo } : { error: "No GitHub origin" };
     } catch (e) {
       return { error: e.message };
@@ -11723,81 +11759,17 @@ async function handleRequest(req, res) {
 
     // POST /api/workspace-status-all  { repos: [{ path, name }] }
     if (url.pathname === "/api/workspace-status-all" && req.method === "POST") {
-      try {
-        const { repos } = await readBody(req);
-        const statuses = repos.map(repo => {
-          try {
-            const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: repo.path, encoding: "utf-8" }).trim();
-            let ahead = 0, behind = 0;
-            try {
-              const ab = execSync("git rev-list --left-right --count HEAD...@{upstream}", { cwd: repo.path, encoding: "utf-8" }).trim().split(/\s+/);
-              ahead = parseInt(ab[0]) || 0; behind = parseInt(ab[1]) || 0;
-            } catch {}
-            const modified = execSync("git status --porcelain --untracked-files=no", { cwd: repo.path, encoding: "utf-8" }).trim().split("\n").filter(Boolean).length;
-            return { path: repo.path, name: repo.name, branch, ahead, behind, modified, error: null };
-          } catch (e) {
-            return { path: repo.path, name: repo.name, branch: "", ahead: 0, behind: 0, modified: 0, error: e.message };
-          }
-        });
-        return jsonResponse(req, res, statuses);
-      } catch (err) {
-        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
-      }
+      return workspaceStatuses(req, res);
     }
 
     // POST /api/workspace-fetch-all  { repos }
     if (url.pathname === "/api/workspace-fetch-all" && req.method === "POST") {
-      try {
-        const { repos } = await readBody(req);
-        for (const repo of repos) {
-          try { execSync("git fetch --all --prune", { cwd: repo.path, encoding: "utf-8" }); } catch {}
-        }
-        // Return updated statuses
-        const statuses = repos.map(repo => {
-          try {
-            const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: repo.path, encoding: "utf-8" }).trim();
-            let ahead = 0, behind = 0;
-            try {
-              const ab = execSync("git rev-list --left-right --count HEAD...@{upstream}", { cwd: repo.path, encoding: "utf-8" }).trim().split(/\s+/);
-              ahead = parseInt(ab[0]) || 0; behind = parseInt(ab[1]) || 0;
-            } catch {}
-            const modified = execSync("git status --porcelain --untracked-files=no", { cwd: repo.path, encoding: "utf-8" }).trim().split("\n").filter(Boolean).length;
-            return { path: repo.path, name: repo.name, branch, ahead, behind, modified, error: null };
-          } catch (e) {
-            return { path: repo.path, name: repo.name, branch: "", ahead: 0, behind: 0, modified: 0, error: e.message };
-          }
-        });
-        return jsonResponse(req, res, statuses);
-      } catch (err) {
-        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
-      }
+      return workspaceStatuses(req, res, ["fetch", "--all", "--prune"]);
     }
 
     // POST /api/workspace-pull-all  { repos }
     if (url.pathname === "/api/workspace-pull-all" && req.method === "POST") {
-      try {
-        const { repos } = await readBody(req);
-        for (const repo of repos) {
-          try { execSync("git pull --ff-only", { cwd: repo.path, encoding: "utf-8" }); } catch {}
-        }
-        const statuses = repos.map(repo => {
-          try {
-            const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: repo.path, encoding: "utf-8" }).trim();
-            let ahead = 0, behind = 0;
-            try {
-              const ab = execSync("git rev-list --left-right --count HEAD...@{upstream}", { cwd: repo.path, encoding: "utf-8" }).trim().split(/\s+/);
-              ahead = parseInt(ab[0]) || 0; behind = parseInt(ab[1]) || 0;
-            } catch {}
-            const modified = execSync("git status --porcelain --untracked-files=no", { cwd: repo.path, encoding: "utf-8" }).trim().split("\n").filter(Boolean).length;
-            return { path: repo.path, name: repo.name, branch, ahead, behind, modified, error: null };
-          } catch (e) {
-            return { path: repo.path, name: repo.name, branch: "", ahead: 0, behind: 0, modified: 0, error: e.message };
-          }
-        });
-        return jsonResponse(req, res, statuses);
-      } catch (err) {
-        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
-      }
+      return workspaceStatuses(req, res, ["pull", "--ff-only"]);
     }
 
     // POST /api/workspace-wip-all  { repos: [{ path, name }] }
@@ -11806,18 +11778,19 @@ async function handleRequest(req, res) {
         const { repos } = await readBody(req);
         const items = repos.map(repo => {
           try {
-            const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: repo.path, encoding: "utf-8" }).trim();
+            const cwd = repoRegistry.requireOpened(repo.path).path;
+            const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd, encoding: "utf-8" }).trim();
 
             let ahead = 0, behind = 0, has_no_upstream = false;
             try {
-              const ab = execSync("git rev-list --left-right --count HEAD...@{upstream}", { cwd: repo.path, encoding: "utf-8" }).trim().split(/\s+/);
+              const ab = execSync("git rev-list --left-right --count HEAD...@{upstream}", { cwd, encoding: "utf-8" }).trim().split(/\s+/);
               ahead = parseInt(ab[0]) || 0;
               behind = parseInt(ab[1]) || 0;
             } catch {
               has_no_upstream = true;
             }
 
-            const statusOut = execSync("git status --porcelain", { cwd: repo.path, encoding: "utf-8" });
+            const statusOut = execSync("git status --porcelain", { cwd, encoding: "utf-8" });
             let staged_count = 0, unstaged_count = 0, untracked_count = 0;
             for (const line of statusOut.split("\n").filter(l => l.length >= 2)) {
               const x = line[0], y = line[1];
@@ -11831,7 +11804,7 @@ async function handleRequest(req, res) {
 
             let last_commit_at = "";
             try {
-              last_commit_at = execSync("git log -1 --format=%cI", { cwd: repo.path, encoding: "utf-8" }).trim();
+              last_commit_at = execSync("git log -1 --format=%cI", { cwd, encoding: "utf-8" }).trim();
             } catch {}
 
             const changed_files = [];
@@ -11883,6 +11856,7 @@ async function handleRequest(req, res) {
         const { repos } = await readBody(req);
         const results = await Promise.all(repos.map(async (repo) => {
           try {
+            const cwd = repoRegistry.requireOpened(repo.path).path;
             // v2.16: re-enriched with CI / review / comment fields so the
             // Launchpad notification diff (useLaunchpadNotifications) can detect
             // CI flips, review requests and new comments. Mirror of the Rust
@@ -11897,7 +11871,7 @@ async function handleRequest(req, res) {
                 "--json", "number,title,state,author,headRefName,baseRefName,isDraft,createdAt,updatedAt,url,labels,assignees,reviewRequests,reviewDecision,mergeStateStatus,statusCheckRollup,comments",
                 "--limit", "10",
               ],
-              { cwd: repo.path, encoding: "utf-8", env: ghRepoEnv(await devGhBaseNwo(repo.path)) },
+              { cwd, encoding: "utf-8", env: ghRepoEnv(await devGhBaseNwo(cwd)) },
             );
             if (r.error) throw r.error;
             if (r.status !== 0) throw new Error((r.stderr || "gh pr list failed").trim());
@@ -11949,13 +11923,14 @@ async function handleRequest(req, res) {
         const { repos, filter = "" } = await readBody(req);
         const results = repos.map(repo => {
           try {
+            const cwd = repoRegistry.requireOpened(repo.path).path;
             // Build gh args dynamically based on filter (mirrors Rust workspace_issues_all)
             let cmd = "gh issue list --state open --json number,title,state,author,assignees,labels,url,createdAt,updatedAt,milestone --limit 100";
             if (filter === "assigned") cmd += " --assignee @me";
             else if (filter === "created") cmd += " --author @me";
             else if (filter === "mentioned") cmd += " --search mentions:@me";
 
-            const raw = execSync(cmd, { cwd: repo.path, encoding: "utf-8" });
+            const raw = execSync(cmd, { cwd, encoding: "utf-8" });
             const ghIssues = JSON.parse(raw || "[]");
             // Emit camelCase directly to match Tauri's Issue#[serde(rename_all = "camelCase")] output
             const issues = ghIssues.map(issue => ({

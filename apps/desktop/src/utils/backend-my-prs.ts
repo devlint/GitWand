@@ -2,6 +2,7 @@
 // Imported only by the lazy home code, never re-exported from backend.ts (main-chunk budget).
 
 import { devFetch, DEV_SERVER, IPC_TIMEOUT, isTauri, tauriInvoke } from "./backend-core";
+import { wordRows } from "./repoRefusal";
 import { prFromIpc, type IpcPullRequest, type PullRequest } from "./backend-pr";
 
 export interface MyPrsRepo {
@@ -36,7 +37,7 @@ export async function ghMyPrs(repos: string[], taskRepos: string[]): Promise<MyP
     if (!res.ok) throw new Error(`gh my PRs failed: ${res.status}`);
     raw = (await res.json()) as IpcMyPrsRepo[];
   }
-  return raw.map((r) => ({
+  return wordRows(raw).map((r) => ({
     ...r,
     authored: r.authored.map(prFromIpc),
     reviewRequested: r.reviewRequested.map(prFromIpc),

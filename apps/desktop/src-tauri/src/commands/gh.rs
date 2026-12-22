@@ -511,7 +511,10 @@ pub(crate) fn gh_my_prs_inner(
 ) -> Result<Vec<MyPrsRepo>, String> {
     let bases: Vec<Result<GhRepo, String>> = repos
         .par_iter()
-        .map(|cwd| gh_base_repo(cwd)?.ok_or_else(|| "No GitHub origin".to_string()))
+        .map(|cwd| {
+            let dir = crate::repo_registry::RepoDir::parse(cwd)?;
+            gh_base_repo(dir.as_str())?.ok_or_else(|| "No GitHub origin".to_string())
+        })
         .collect();
 
     let mut by_host: HashMap<&str, Vec<(String, GhRepo)>> = HashMap::new();

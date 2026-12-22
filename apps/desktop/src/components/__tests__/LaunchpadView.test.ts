@@ -250,6 +250,25 @@ afterEach(() => {
 
 // ─── Tests ────────────────────────────────────────────────
 
+describe("LaunchpadView: a repository that was not read", () => {
+  it("is named, instead of nothing to do", async () => {
+    wipRef.value = [
+      { path: "/r", name: "closed", error: "not opened /r" },
+      { path: "/s", name: "clean", error: null },
+    ];
+    const mounted = mountLaunchpad();
+    await nextTick();
+    expect(mounted.container.textContent).not.toContain("launchpad.inboxEmpty");
+    expect(mounted.container.querySelector(".launchpad-view__error")?.textContent).toContain("closed: not opened /r");
+    expect(mounted.container.querySelector(".launchpad-view__loading-block")).toBeNull();
+
+    wipRef.value = [{ path: "/s", name: "clean", error: null }];
+    await nextTick();
+    expect(mounted.container.textContent).toContain("launchpad.inboxEmpty");
+    unmount(mounted);
+  });
+});
+
 describe("LaunchpadView — tab bar", () => {
   it("renders 2 tabs when teamTabEnabled is true (inbox + team)", async () => {
     const mounted = mountLaunchpad();

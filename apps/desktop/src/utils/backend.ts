@@ -28,6 +28,7 @@ export { isTauri };
 // PullRequest is defined in backend-pr.ts but used by workspacePrsAll here.
 import type { PullRequest, AutoMergeState } from './backend-pr';
 import { CLOSED_AUTO_MERGE } from './backend-pr';
+import { wordRows } from './repoRefusal';
 // v3.5.0 — Secrets scanner IPC shapes, imported from @gitwand/core to avoid drift
 // between the frontend, the Rust command, and the dev-server route.
 import type { SecretFinding, SecretsScanConfig } from '@gitwand/core';
@@ -3984,7 +3985,7 @@ export async function pathExists(cwd: string, rel: string): Promise<boolean> {
 /** Get the status of all repos in a workspace. */
 export async function workspaceStatusAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
   if (isTauri()) {
-    return tauriInvoke<WorkspaceRepoStatus[]>("workspace_status_all", { repos });
+    return wordRows(await tauriInvoke<WorkspaceRepoStatus[]>("workspace_status_all", { repos }));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-status-all`, {
     method: "POST",
@@ -3992,13 +3993,13 @@ export async function workspaceStatusAll(repos: WorkspaceRepo[]): Promise<Worksp
     body: JSON.stringify({ repos }),
   });
   if (!res.ok) throw new Error(`Failed to get workspace status: ${res.status}`);
-  return res.json();
+  return wordRows(await res.json());
 }
 
 /** Fetch all repos in a workspace and return updated statuses. */
 export async function workspaceFetchAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
   if (isTauri()) {
-    return tauriInvoke<WorkspaceRepoStatus[]>("workspace_fetch_all", { repos }, IPC_TIMEOUT.NETWORK);
+    return wordRows(await tauriInvoke<WorkspaceRepoStatus[]>("workspace_fetch_all", { repos }, IPC_TIMEOUT.NETWORK));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-fetch-all`, {
     method: "POST",
@@ -4006,13 +4007,13 @@ export async function workspaceFetchAll(repos: WorkspaceRepo[]): Promise<Workspa
     body: JSON.stringify({ repos }),
   });
   if (!res.ok) throw new Error(`Failed to fetch workspace: ${res.status}`);
-  return res.json();
+  return wordRows(await res.json());
 }
 
 /** Pull all repos in a workspace and return updated statuses. */
 export async function workspacePullAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
   if (isTauri()) {
-    return tauriInvoke<WorkspaceRepoStatus[]>("workspace_pull_all", { repos }, IPC_TIMEOUT.NETWORK);
+    return wordRows(await tauriInvoke<WorkspaceRepoStatus[]>("workspace_pull_all", { repos }, IPC_TIMEOUT.NETWORK));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-pull-all`, {
     method: "POST",
@@ -4020,13 +4021,13 @@ export async function workspacePullAll(repos: WorkspaceRepo[]): Promise<Workspac
     body: JSON.stringify({ repos }),
   });
   if (!res.ok) throw new Error(`Failed to pull workspace: ${res.status}`);
-  return res.json();
+  return wordRows(await res.json());
 }
 
 /** Get detailed WIP status (staged/unstaged/untracked/last-commit/upstream) for all repos. */
 export async function workspaceWipAll(repos: WorkspaceRepo[]): Promise<WorkspaceWipItem[]> {
   if (isTauri()) {
-    return tauriInvoke<WorkspaceWipItem[]>("workspace_wip_all", { repos });
+    return wordRows(await tauriInvoke<WorkspaceWipItem[]>("workspace_wip_all", { repos }));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-wip-all`, {
     method: "POST",
@@ -4035,7 +4036,7 @@ export async function workspaceWipAll(repos: WorkspaceRepo[]): Promise<Workspace
   });
   if (!res.ok) throw new Error(`Failed to get workspace WIP: ${res.status}`);
   const raw = (await res.json()) as Array<Record<string, unknown>>;
-  return raw.map((item) => ({
+  return wordRows(raw.map((item) => ({
     path: (item.path as string) ?? "",
     name: (item.name as string) ?? "",
     branch: (item.branch as string) ?? "",
@@ -4048,7 +4049,7 @@ export async function workspaceWipAll(repos: WorkspaceRepo[]): Promise<Workspace
     hasNoUpstream: (item.has_no_upstream as boolean) ?? false,
     error: (item.error as string | null) ?? null,
     changedFiles: (item.changed_files as string[]) ?? [],
-  }));
+  })));
 }
 
 /** Map a raw snake_case PR object (from Tauri or dev-server) to the typed PullRequest interface. */
@@ -4092,12 +4093,12 @@ export async function workspacePrsAll(repos: WorkspaceRepo[]): Promise<Workspace
         error: string | null;
       }>
     >("workspace_prs_all", { repos });
-    return raw.map((item) => ({
+    return wordRows(raw.map((item) => ({
       repoPath: item.repoPath,
       repoName: item.repoName,
       prs: item.prs.map(mapRawPr),
       error: item.error,
-    }));
+    })));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-prs-all`, {
     method: "POST",
@@ -4106,12 +4107,12 @@ export async function workspacePrsAll(repos: WorkspaceRepo[]): Promise<Workspace
   });
   if (!res.ok) throw new Error(`Failed to get workspace PRs: ${res.status}`);
   const raw = (await res.json()) as Array<Record<string, unknown>>;
-  return raw.map((item) => ({
+  return wordRows(raw.map((item) => ({
     repoPath: (item.repo_path as string) ?? "",
     repoName: (item.repo_name as string) ?? "",
     prs: ((item.prs as Array<Record<string, unknown>>) ?? []).map(mapRawPr),
     error: (item.error as string | null) ?? null,
-  }));
+  })));
 }
 
 /**
@@ -4125,7 +4126,7 @@ export async function workspaceIssuesAll(
   if (isTauri()) {
     // Both outer fields (repoPath, repoName) and inner Issue fields are camelCase —
     // Issue struct has rename_all = "camelCase". Direct cast, no mapping needed.
-    return tauriInvoke<WorkspaceRepoIssues[]>("workspace_issues_all", { repos, filter });
+    return wordRows(await tauriInvoke<WorkspaceRepoIssues[]>("workspace_issues_all", { repos, filter }));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-issues-all`, {
     method: "POST",
@@ -4135,13 +4136,13 @@ export async function workspaceIssuesAll(
   if (!res.ok) throw new Error(`Failed to get workspace issues: ${res.status}`);
   const raw = (await res.json()) as Array<Record<string, unknown>>;
   // Dev-server uses snake_case for outer fields; issues array is already camelCase.
-  return raw.map((item) => ({
+  return wordRows(raw.map((item) => ({
     repoPath: (item.repo_path as string) ?? "",
     repoName: (item.repo_name as string) ?? "",
     issues: ((item.issues as Issue[]) ?? []),
     filter: (item.filter as string) ?? "",
     error: (item.error as string | null) ?? null,
-  }));
+  })));
 }
 
 // ─── Per-repo issue lists (multi-forge Today) ──────────────────────────────

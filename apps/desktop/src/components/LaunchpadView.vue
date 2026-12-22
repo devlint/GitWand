@@ -81,6 +81,8 @@ const { nowCount, totalCount: inboxTotal, loadUser: loadInboxUser, sections } = 
 // Local action cards (commit / push / publish / sync) derived from cross-repo
 // WIP — prepended as the "repos" section above the PR/issue sections.
 const { cards: localCards, totalCount: localTotal } = useRepoActionCards(wip);
+/** Repositories that could not be read: nothing found there is not nothing to do. */
+const unread = computed(() => wip.value.filter((w) => w.error));
 /** Total inbox items = local action cards + PR/issue sections (drives badge + empty state). */
 const inboxCount = computed(() => localTotal.value + inboxTotal.value);
 
@@ -463,6 +465,7 @@ watch(scopedRepos, () => {
           @click.stop="openSettingsAccounts()"
         >{{ t("forgeConnect.action") }}</button>
       </div>
+      <div v-for="w in unread" :key="w.path" class="launchpad-view__error">{{ w.name }}: {{ w.error }}</div>
       <div v-if="prsError" class="launchpad-view__error">
         {{ t("launchpad.errorFetch", prsError ?? "") }}
       </div>
@@ -474,9 +477,9 @@ watch(scopedRepos, () => {
         </span>
         <span class="launchpad-view__loading-label">{{ t("launchpad.loading") }}</span>
       </div>
-      <p v-else-if="inboxCount === 0" class="launchpad-view__empty">
-        {{ t("launchpad.inboxEmpty") }}
-      </p>
+      <template v-else-if="inboxCount === 0">
+        <p v-if="unread.length === 0" class="launchpad-view__empty">{{ t("launchpad.inboxEmpty") }}</p>
+      </template>
       <template v-else>
         <!-- Summary line: total items · items needing immediate action -->
         <p class="launchpad-view__inbox-summary">

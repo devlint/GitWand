@@ -192,10 +192,13 @@ describe("WorkspacePanel", () => {
     expect(button(t("workspace.openWorkspace"))).toBeTruthy();
   });
 
-  it("a repository refused in the list of states is worded too", async () => {
-    vi.mocked(backend.workspaceStatusAll).mockResolvedValueOnce([{ path: "/a", error: "repo-not-opened: /a" } as never]);
+  it("a repository refused in the list of states says why, and not that it is clean", async () => {
+    // Worded by utils/backend.ts (refusalTransport.test.ts).
+    const row = { path: "/a", branch: "", ahead: 0, behind: 0, modified: 0, error: `${t("repoAccess.notOpened")} /a` };
+    vi.mocked(backend.workspaceStatusAll).mockResolvedValueOnce([row as never]);
     await openPicked();
-    expect($(".wp-badge--error").title).toBe(`${t("repoAccess.notOpened")} /a`);
+    expect($(".wp-badge--error").title).toBe(row.error);
+    expect(document.body.querySelector(".wp-badge--clean")).toBeNull();
   });
 
   it("creates a workspace only in a picked folder", async () => {

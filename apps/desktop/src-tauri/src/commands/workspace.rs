@@ -13,7 +13,7 @@
 
 use crate::commands::{gh, github_api};
 use crate::git::*;
-use crate::repo_registry::RepoOrWorkspaceDir;
+use crate::repo_registry::{RepoDir, RepoOrWorkspaceDir};
 use crate::types::*;
 use rayon::prelude::*;
 
@@ -57,6 +57,46 @@ pub(crate) async fn path_exists(cwd: String, rel: String) -> Result<bool, String
     }
 }
 
+/// One row per repository, in order: `read` in the folder of an opened one,
+/// `refused` with the reason for any other, in which nothing runs.
+fn rows<T: Send>(
+    repos: Vec<WorkspaceRepo>,
+    refused: impl Fn(WorkspaceRepo, String) -> T + Sync,
+    read: impl Fn(WorkspaceRepo, &str) -> T + Sync,
+) -> Vec<T> {
+    repos
+        .into_par_iter()
+        .map(|repo| match RepoDir::parse(&repo.path) {
+            Ok(dir) => read(repo, dir.as_str()),
+            Err(e) => refused(repo, e),
+        })
+        .collect()
+}
+
+/// Runs `git <args>` in each opened repository, best-effort.
+fn git_in_opened(repos: &[WorkspaceRepo], args: &[&str]) {
+    repos.par_iter().for_each(|repo| {
+        let Ok(dir) = RepoDir::parse(&repo.path) else {
+            return;
+        };
+        // Per-repo write guard: fetch and pull mutate refs, the index or the
+        // worktree, and can collide on `.git/index.lock` with a single-repo view
+        // of the same repo. Distinct repos map to distinct locks, so the rayon
+        // parallelism is kept.
+        let _repo = repo_lock::write(dir.as_str());
+        let _ = git_cmd().args(args).current_dir(dir.as_str()).output();
+    });
+}
+
+/// The GitWand account's token, not read when no repository of the list is opened.
+fn rest_token_for(repos: &[WorkspaceRepo]) -> Option<String> {
+    repos
+        .iter()
+        .any(|repo| RepoDir::parse(&repo.path).is_ok())
+        .then(github_api::settings_github_token)
+        .flatten()
+}
+
 /// Get the status of all repos in a workspace (branch, ahead/behind, modified count).
 ///
 /// Each repo runs through libgit2 (P3.3a) with rayon parallelism (P3.2).
@@ -64,28 +104,35 @@ pub(crate) async fn path_exists(cwd: String, rel: String) -> Result<bool, String
 /// because `Vec<T>::into_par_iter()` is an `IndexedParallelIterator`.
 #[tauri::command]
 pub(crate) async fn workspace_status_all(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceRepoStatus> {
-    repos
-        .into_par_iter()
-        .map(|repo| {
-            let path = repo.path.clone();
-            let name = repo.name.clone();
-
-            let (branch, ahead, behind, no_upstream) = libgit2_branch_ab(&path);
-            let modified = libgit2_modified_count(&path);
-
+    let row = |repo: WorkspaceRepo| WorkspaceRepoStatus {
+        path: repo.path,
+        name: repo.name,
+        branch: String::new(),
+        ahead: 0,
+        behind: 0,
+        has_upstream: false,
+        modified: 0,
+        conflicted: 0, // non calculé dans la vue workspace (libgit2 ne distingue pas les conflits ici)
+        error: None,
+    };
+    rows(
+        repos,
+        |repo, e| WorkspaceRepoStatus {
+            error: Some(e),
+            ..row(repo)
+        },
+        |repo, cwd| {
+            let (branch, ahead, behind, no_upstream) = libgit2_branch_ab(cwd);
             WorkspaceRepoStatus {
-                path,
-                name,
                 branch,
                 ahead,
                 behind,
                 has_upstream: !no_upstream,
-                modified,
-                conflicted: 0, // non calculé dans la vue workspace (libgit2 ne distingue pas les conflits ici)
-                error: None,
+                modified: libgit2_modified_count(cwd),
+                ..row(repo)
             }
-        })
-        .collect()
+        },
+    )
 }
 
 /// Run `git fetch` on all repos in a workspace (best-effort; errors captured per-repo).
@@ -94,16 +141,7 @@ pub(crate) async fn workspace_status_all(repos: Vec<WorkspaceRepo>) -> Vec<Works
 /// N repos, total wall-clock is ~max(per-repo) instead of sum(per-repo).
 #[tauri::command]
 pub(crate) async fn workspace_fetch_all(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceRepoStatus> {
-    repos.par_iter().for_each(|repo| {
-        // Per-repo write guard: fetch mutates refs and can collide on
-        // `.git/index.lock` with a single-repo view of the same repo. Distinct
-        // repos map to distinct locks, so cross-repo rayon parallelism is kept.
-        let _repo = repo_lock::write(&repo.path);
-        let _ = git_cmd()
-            .args(["fetch", "--all", "--prune"])
-            .current_dir(&repo.path)
-            .output();
-    });
+    git_in_opened(&repos, &["fetch", "--all", "--prune"]);
     workspace_status_all(repos).await
 }
 
@@ -113,16 +151,7 @@ pub(crate) async fn workspace_fetch_all(repos: Vec<WorkspaceRepo>) -> Vec<Worksp
 /// remotes, different working dirs — so concurrent execution is safe.
 #[tauri::command]
 pub(crate) async fn workspace_pull_all(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceRepoStatus> {
-    repos.par_iter().for_each(|repo| {
-        // Per-repo write guard: pull updates the index/worktree and would race a
-        // single-repo view of the same repo on `.git/index.lock`. Different
-        // repos hold different locks, so the rayon parallelism is preserved.
-        let _repo = repo_lock::write(&repo.path);
-        let _ = git_cmd()
-            .args(["pull", "--ff-only"])
-            .current_dir(&repo.path)
-            .output();
-    });
+    git_in_opened(&repos, &["pull", "--ff-only"]);
     workspace_status_all(repos).await
 }
 
@@ -134,33 +163,44 @@ pub(crate) async fn workspace_pull_all(repos: Vec<WorkspaceRepo>) -> Vec<Workspa
 /// went from ~750 ms wall-clock to ~30 ms in the typical case.
 #[tauri::command]
 pub(crate) async fn workspace_wip_all(repos: Vec<WorkspaceRepo>) -> Vec<WorkspaceWipItem> {
-    repos
-        .into_par_iter()
-        .map(|repo| {
-            let path = repo.path.clone();
-            let name = repo.name.clone();
-
-            let (branch, ahead, behind, has_no_upstream) = libgit2_branch_ab(&path);
+    let row = |repo: WorkspaceRepo| WorkspaceWipItem {
+        path: repo.path,
+        name: repo.name,
+        branch: String::new(),
+        ahead: 0,
+        behind: 0,
+        staged_count: 0,
+        unstaged_count: 0,
+        untracked_count: 0,
+        last_commit_at: String::new(),
+        has_no_upstream: false,
+        error: None,
+        changed_files: Vec::new(),
+    };
+    rows(
+        repos,
+        |repo, e| WorkspaceWipItem {
+            error: Some(e),
+            ..row(repo)
+        },
+        |repo, cwd| {
+            let (branch, ahead, behind, has_no_upstream) = libgit2_branch_ab(cwd);
             let (staged_count, unstaged_count, untracked_count, changed_files) =
-                libgit2_wip_status(&path);
-            let last_commit_at = libgit2_last_commit_at(&path);
-
+                libgit2_wip_status(cwd);
             WorkspaceWipItem {
-                path,
-                name,
                 branch,
                 ahead,
                 behind,
                 staged_count,
                 unstaged_count,
                 untracked_count,
-                last_commit_at,
+                last_commit_at: libgit2_last_commit_at(cwd),
                 has_no_upstream,
-                error: None,
                 changed_files,
+                ..row(repo)
             }
-        })
-        .collect()
+        },
+    )
 }
 
 /// Aggregate open PRs from all repos in a workspace (via `gh pr list`).
@@ -176,11 +216,17 @@ pub(crate) async fn workspace_prs_all(repos: Vec<WorkspaceRepo>) -> Vec<Workspac
     // signed in via Settings > Accounts (and have no `gh` binary installed) get a
     // working dashboard instead of "gh not available" on every row. Mirrors the
     // routing rule used by the sidebar `gh_*` commands (see `github_api`).
-    let rest_token = github_api::settings_github_token();
+    let rest_token = rest_token_for(&repos);
 
-    repos.into_par_iter().map(|repo| {
-        let repo_path = repo.path.clone();
-        let repo_name = repo.name.clone();
+    let refused = |repo: WorkspaceRepo, e| WorkspaceRepoPrs {
+        repo_path: repo.path,
+        repo_name: repo.name,
+        prs: vec![],
+        error: Some(e),
+    };
+    rows(repos, refused, |repo, cwd| {
+        let repo_path = repo.path;
+        let repo_name = repo.name;
 
         // `rest_list_prs` returns the same enriched `Vec<PullRequest>` the
         // notification diff consumes (CI rollup + mergeable state). Per-repo
@@ -188,12 +234,22 @@ pub(crate) async fn workspace_prs_all(repos: Vec<WorkspaceRepo>) -> Vec<Workspac
         // whose organization refuses the GitWand token falls through to `gh`;
         // on a fork, the parent's refusal is remembered for the parent
         // (`with_rest_pr_using`), not for the fork's own calls.
-        if let Some(r) = github_api::with_rest_pr_using(&repo_path, rest_token.as_deref(), |tok| {
-            github_api::rest_list_prs(&repo_path, "open", 10, 0, tok)
+        if let Some(r) = github_api::with_rest_pr_using(cwd, rest_token.as_deref(), |tok| {
+            github_api::rest_list_prs(cwd, "open", 10, 0, tok)
         }) {
             return match r {
-                Ok(prs) => WorkspaceRepoPrs { repo_path, repo_name, prs, error: None },
-                Err(e) => WorkspaceRepoPrs { repo_path, repo_name, prs: vec![], error: Some(e) },
+                Ok(prs) => WorkspaceRepoPrs {
+                    repo_path,
+                    repo_name,
+                    prs,
+                    error: None,
+                },
+                Err(e) => WorkspaceRepoPrs {
+                    repo_path,
+                    repo_name,
+                    prs: vec![],
+                    error: Some(e),
+                },
             };
         }
 
@@ -206,9 +262,16 @@ pub(crate) async fn workspace_prs_all(repos: Vec<WorkspaceRepo>) -> Vec<Workspac
         // acceptable. `statusCheckRollup`/`reviewDecision`/`reviewRequests`/
         // `comments` are exactly the diff inputs.
         // The base repo, not `gh`'s remote-name guess (#298).
-        let mut cmd = match gh::gh_base_cmd(&repo_path) {
+        let mut cmd = match gh::gh_base_cmd(cwd) {
             Ok(cmd) => cmd,
-            Err(e) => return WorkspaceRepoPrs { repo_path, repo_name, prs: vec![], error: Some(e) },
+            Err(e) => {
+                return WorkspaceRepoPrs {
+                    repo_path,
+                    repo_name,
+                    prs: vec![],
+                    error: Some(e),
+                }
+            }
         };
         cmd.args([
             "pr", "list",
@@ -216,7 +279,7 @@ pub(crate) async fn workspace_prs_all(repos: Vec<WorkspaceRepo>) -> Vec<Workspac
             "--json", "number,title,state,author,headRefName,baseRefName,isDraft,createdAt,updatedAt,url,labels,assignees,reviewRequests,reviewDecision,mergeStateStatus,statusCheckRollup,comments",
             "--limit", "10",
         ]);
-        let output = cmd.current_dir(&repo_path).output();
+        let output = cmd.current_dir(cwd).output();
 
         match output {
             Err(e) => WorkspaceRepoPrs {
@@ -237,7 +300,12 @@ pub(crate) async fn workspace_prs_all(repos: Vec<WorkspaceRepo>) -> Vec<Workspac
             Ok(out) => {
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 match parse_gh_pr_json(&stdout) {
-                    Ok(prs) => WorkspaceRepoPrs { repo_path, repo_name, prs, error: None },
+                    Ok(prs) => WorkspaceRepoPrs {
+                        repo_path,
+                        repo_name,
+                        prs,
+                        error: None,
+                    },
                     Err(e) => WorkspaceRepoPrs {
                         repo_path,
                         repo_name,
@@ -248,7 +316,6 @@ pub(crate) async fn workspace_prs_all(repos: Vec<WorkspaceRepo>) -> Vec<Workspac
             }
         }
     })
-    .collect()
 }
 
 /// Aggregate open GitHub Issues from all repos in a workspace (via `gh issue list`).
@@ -271,7 +338,7 @@ pub(crate) async fn workspace_issues_all(
     // assigned/created/mentioned filters map `@me` to a concrete login, so we
     // resolve the authenticated user once (a single REST round-trip) and pass it
     // into every per-repo call rather than re-resolving N times.
-    let rest_token = github_api::settings_github_token();
+    let rest_token = rest_token_for(&repos);
     let me = match (rest_token.as_deref(), filter.as_str()) {
         (Some(tok), "assigned" | "created" | "mentioned") => {
             github_api::rest_current_user(tok).unwrap_or_default()
@@ -279,18 +346,105 @@ pub(crate) async fn workspace_issues_all(
         _ => String::new(),
     };
 
-    repos
-        .into_par_iter()
-        .map(|repo| {
-            let repo_path = repo.path.clone();
-            let repo_name = repo.name.clone();
+    let refused = |repo: WorkspaceRepo, e| WorkspaceRepoIssues {
+        repo_path: repo.path,
+        repo_name: repo.name,
+        issues: vec![],
+        filter: filter.clone(),
+        error: Some(e),
+    };
+    rows(repos, refused, |repo, cwd| {
+        let repo_path = repo.path;
+        let repo_name = repo.name;
 
-            // REST when signed in under Settings; a repo whose organization
-            // refuses the GitWand token falls through to `gh`.
-            if let Some(r) = github_api::with_rest_using(&repo_path, rest_token.as_deref(), |tok| {
-                github_api::rest_list_issues(&repo_path, &filter, &me, 100, tok)
-            }) {
-                return match r {
+        // REST when signed in under Settings; a repo whose organization
+        // refuses the GitWand token falls through to `gh`.
+        if let Some(r) = github_api::with_rest_using(cwd, rest_token.as_deref(), |tok| {
+            github_api::rest_list_issues(cwd, &filter, &me, 100, tok)
+        }) {
+            return match r {
+                Ok(issues) => WorkspaceRepoIssues {
+                    repo_path,
+                    repo_name,
+                    issues,
+                    filter: filter.clone(),
+                    error: None,
+                },
+                Err(e) => WorkspaceRepoIssues {
+                    repo_path,
+                    repo_name,
+                    issues: vec![],
+                    filter: filter.clone(),
+                    error: Some(e),
+                },
+            };
+        }
+
+        let mut args: Vec<String> = vec![
+            "issue".to_string(),
+            "list".to_string(),
+            "--state".to_string(),
+            "open".to_string(),
+            "--json".to_string(),
+            "number,title,state,author,assignees,labels,url,createdAt,updatedAt,milestone"
+                .to_string(),
+            "--limit".to_string(),
+            "100".to_string(),
+        ];
+        match filter.as_str() {
+            "assigned" => {
+                args.push("--assignee".to_string());
+                args.push("@me".to_string());
+            }
+            "created" => {
+                args.push("--author".to_string());
+                args.push("@me".to_string());
+            }
+            "mentioned" => {
+                args.push("--search".to_string());
+                args.push("mentions:@me".to_string());
+            }
+            _ => {} // "" or unknown = no extra filter
+        }
+
+        // The base repo, not `gh`'s remote-name guess (#298): a fork's
+        // issues are its parent's.
+        let mut cmd = match gh::gh_base_cmd(cwd) {
+            Ok(cmd) => cmd,
+            Err(e) => {
+                return WorkspaceRepoIssues {
+                    repo_path,
+                    repo_name,
+                    issues: vec![],
+                    filter: filter.clone(),
+                    error: Some(e),
+                }
+            }
+        };
+        cmd.args(&args);
+        let output = cmd.current_dir(cwd).output();
+
+        match output {
+            Err(e) => WorkspaceRepoIssues {
+                repo_path,
+                repo_name,
+                issues: vec![],
+                filter: filter.clone(),
+                error: Some(format!("gh not available: {}", e)),
+            },
+            Ok(out) if !out.status.success() => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                WorkspaceRepoIssues {
+                    repo_path,
+                    repo_name,
+                    issues: vec![],
+                    filter: filter.clone(),
+                    error: Some(format!("gh issue list failed: {}", stderr.trim())),
+                }
+            }
+            Ok(out) => {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                match parse_gh_issue_json(&stdout) {
                     Ok(issues) => WorkspaceRepoIssues {
                         repo_path,
                         repo_name,
@@ -305,91 +459,8 @@ pub(crate) async fn workspace_issues_all(
                         filter: filter.clone(),
                         error: Some(e),
                     },
-                };
-            }
-
-            let mut args: Vec<String> = vec![
-                "issue".to_string(),
-                "list".to_string(),
-                "--state".to_string(),
-                "open".to_string(),
-                "--json".to_string(),
-                "number,title,state,author,assignees,labels,url,createdAt,updatedAt,milestone"
-                    .to_string(),
-                "--limit".to_string(),
-                "100".to_string(),
-            ];
-            match filter.as_str() {
-                "assigned" => {
-                    args.push("--assignee".to_string());
-                    args.push("@me".to_string());
-                }
-                "created" => {
-                    args.push("--author".to_string());
-                    args.push("@me".to_string());
-                }
-                "mentioned" => {
-                    args.push("--search".to_string());
-                    args.push("mentions:@me".to_string());
-                }
-                _ => {} // "" or unknown = no extra filter
-            }
-
-            // The base repo, not `gh`'s remote-name guess (#298): a fork's
-            // issues are its parent's.
-            let mut cmd = match gh::gh_base_cmd(&repo_path) {
-                Ok(cmd) => cmd,
-                Err(e) => {
-                    return WorkspaceRepoIssues {
-                        repo_path,
-                        repo_name,
-                        issues: vec![],
-                        filter: filter.clone(),
-                        error: Some(e),
-                    }
-                }
-            };
-            cmd.args(&args);
-            let output = cmd.current_dir(&repo_path).output();
-
-            match output {
-                Err(e) => WorkspaceRepoIssues {
-                    repo_path,
-                    repo_name,
-                    issues: vec![],
-                    filter: filter.clone(),
-                    error: Some(format!("gh not available: {}", e)),
-                },
-                Ok(out) if !out.status.success() => {
-                    let stderr = String::from_utf8_lossy(&out.stderr);
-                    WorkspaceRepoIssues {
-                        repo_path,
-                        repo_name,
-                        issues: vec![],
-                        filter: filter.clone(),
-                        error: Some(format!("gh issue list failed: {}", stderr.trim())),
-                    }
-                }
-                Ok(out) => {
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    match parse_gh_issue_json(&stdout) {
-                        Ok(issues) => WorkspaceRepoIssues {
-                            repo_path,
-                            repo_name,
-                            issues,
-                            filter: filter.clone(),
-                            error: None,
-                        },
-                        Err(e) => WorkspaceRepoIssues {
-                            repo_path,
-                            repo_name,
-                            issues: vec![],
-                            filter: filter.clone(),
-                            error: Some(e),
-                        },
-                    }
                 }
             }
-        })
-        .collect()
+        }
+    })
 }

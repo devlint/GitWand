@@ -115,6 +115,60 @@ describe("parity: registry of opened repositories", () => {
     });
   });
 
+  it("the views over several repositories read only the opened ones", async () => {
+    const src = initRepo(at("views/src"));
+    const [open, closed] = ["open", "closed"].map((name) => {
+      const dir = at(`views/${name}`);
+      git(box, "clone", "-q", src, dir);
+      git(dir, "config", "pull.rebase", "false");
+      writeFileSync(join(dir, "src/a.txt"), "changed\n");
+      return dir;
+    });
+    git(src, "commit", "-q", "--allow-empty", "-m", "two");
+    const rev = (dir, name) => git(dir, "rev-parse", name).trim();
+    const old = rev(closed, "HEAD");
+    const fetched = rev(src, "HEAD");
+    const refused = `repo-not-opened: ${closed}`;
+    const repos = [closed, open].map((path) => ({ path, name: path.slice(-4) }));
+    const modified = (r) => r.modified ?? r.unstaged_count ?? r.unstagedCount;
+    const views = [
+      ["workspace_status_all", old, old],
+      ["workspace_wip_all", old, old],
+      ["workspace_fetch_all", fetched, old],
+      ["workspace_pull_all", fetched, fetched],
+    ];
+    const run = {
+      node: (dev, _probe, command) => post(dev, `/api/${command.replaceAll("_", "-")}`, { repos }).then((r) => r.body),
+      rust: async (_dev, probe, command) => probe(command, { repos }),
+    };
+    await withOpened([open], async (dev, probe) => {
+      for (const side of ["node", "rust"]) {
+        git(open, "reset", "-q", "--soft", old);
+        git(open, "update-ref", "refs/remotes/origin/main", old);
+        for (const [command, remote, head] of views) {
+          const rows = await run[side](dev, probe, command);
+          const label = `${side} ${command}`;
+          expect(rows.map((r) => [r.path, r.error, modified(r)]), label).toEqual([[closed, refused, 0], [open, null, 1]]);
+          expect(rows[0].branch, label).toBe("");
+          expect([rev(open, "origin/main"), rev(open, "HEAD")], label).toEqual([remote, head]);
+          expect([rev(closed, "origin/main"), rev(closed, "HEAD")], label).toEqual([old, old]);
+        }
+      }
+      // The forge's: refused ones only, so that no account is read.
+      const only = { repos: [repos[0]] };
+      for (const [command, body, list] of [
+        ["workspace_prs_all", only, "prs"],
+        ["workspace_issues_all", { ...only, filter: "assigned" }, "issues"],
+        ["gh_my_prs", { repos: [closed], taskRepos: [closed] }, "authored"],
+      ]) {
+        const node = (await post(dev, `/api/${command.replaceAll("_", "-")}`, body)).body;
+        for (const rows of [node, probe(command, body)]) {
+          expect(rows.map((r) => [r.repo_path ?? r.repoPath, r.error, r[list]]), command).toEqual([[closed, refused, []]]);
+        }
+      }
+    });
+  });
+
   it("forgets the same way", async () => {
     const a = initRepo(at("forget-a"));
     const b = initRepo(at("forget-b"));

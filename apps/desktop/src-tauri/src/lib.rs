@@ -824,6 +824,29 @@ pub fn command_parity(
             commands::ops::reveal_in_file_manager(dir("cwd")?, s("path")?),
         )
         .map(parity_ok_marker),
+        "workspace_status_all" => parity_json(tauri::async_runtime::block_on(
+            commands::workspace::workspace_status_all(parity_arg(&args, "repos")?),
+        )),
+        "workspace_fetch_all" => parity_json(tauri::async_runtime::block_on(
+            commands::workspace::workspace_fetch_all(parity_arg(&args, "repos")?),
+        )),
+        "workspace_pull_all" => parity_json(tauri::async_runtime::block_on(
+            commands::workspace::workspace_pull_all(parity_arg(&args, "repos")?),
+        )),
+        "workspace_wip_all" => parity_json(tauri::async_runtime::block_on(
+            commands::workspace::workspace_wip_all(parity_arg(&args, "repos")?),
+        )),
+        "workspace_prs_all" => parity_json(tauri::async_runtime::block_on(
+            commands::workspace::workspace_prs_all(parity_arg(&args, "repos")?),
+        )),
+        "workspace_issues_all" => parity_json(tauri::async_runtime::block_on(
+            commands::workspace::workspace_issues_all(parity_arg(&args, "repos")?, s("filter")?),
+        )),
+        "gh_my_prs" => commands::gh::gh_my_prs_inner(
+            parity_arg(&args, "repos")?,
+            parity_arg(&args, "taskRepos")?,
+        )
+        .and_then(parity_json),
         "workspace_read" => tauri::async_runtime::block_on(commands::workspace::workspace_read(
             RepoOrWorkspaceDir::parse(&s("path")?)?,
         ))
