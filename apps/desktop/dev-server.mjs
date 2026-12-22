@@ -11524,7 +11524,7 @@ async function handleRequest(req, res) {
       if (!u) return jsonResponse(req, res, { error: "Empty URL" }, 400);
       if (!parent) return jsonResponse(req, res, { error: "Empty destination" }, 400);
       // Mirror of Rust `repo_name_from_url`: strip trailing slash + .git, then
-      // take the last segment after `/` or `:`. Lets us return the final path
+      // take the last segment after `/`, `\` or `:`. Lets us return the final path
       // without parsing gh's stdout (which varies by version + locale).
       const repoName = repoNameFromUrl(u);
       if (!repoName) {
