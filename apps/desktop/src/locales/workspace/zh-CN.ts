@@ -93,7 +93,6 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskPrOther: "拉取请求仅适用于 GitHub 仓库。",
   newTaskPrNone: "此仓库没有远程，因此没有可作为起点的拉取请求。",
   newTaskPickHint: "请选择一个分支或拉取请求作为起点。",
-  tooManyRepos: "已打开 {0} 个仓库。请先关闭一个，再打开另一个。",
   "status.working": "进行中",
   "status.blocked": "需要回答",
   "status.yourTurn": "轮到你了",

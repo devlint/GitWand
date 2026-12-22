@@ -511,18 +511,20 @@ const {
 
 // Opening the scratch as a repo tab is what makes the sandbox usable: the user
 // resolves the conflicts IN that tab, then comes back here to bring them across.
-const { openTab, closeTab, tabs } = useRepoTabs();
+const { openTab, closeTab, tabs, makeRoom } = useRepoTabs();
 // Id of the tab we opened for the active scratch, so we can close it on cleanup.
 let scratchTabId: number | null = null;
 
 async function handleResolveInScratch() {
+  // No scratch worktree that no tab could show.
+  if (!makeRoom()) return;
   // Base the scratch on the branch we're previewing (the source we'd merge in),
   // falling back to the current HEAD when unknown.
   const wt = await createScratch(previewingBranch.value ?? undefined);
   if (wt) {
     // Open + switch to the isolated worktree so the user can resolve there.
     const tab = openTab(wt.path);
-    scratchTabId = tab.id;
+    scratchTabId = tab?.id ?? null;
   }
 }
 
@@ -537,7 +539,7 @@ function closeScratchTab() {
 async function handleScratchMergeBack() {
   // Switch back to the origin checkout BEFORE merge-back removes the scratch dir,
   // so the UI stops watching a directory that is about to disappear.
-  if (scratchOriginCwd.value) openTab(scratchOriginCwd.value);
+  if (scratchOriginCwd.value && !openTab(scratchOriginCwd.value)) return;
   const ok = await scratchMergeBack();
   if (ok) closeScratchTab();
   // Shown app-wide (sticky toast): this panel is usually off screen by now.
@@ -545,7 +547,7 @@ async function handleScratchMergeBack() {
 }
 
 async function handleScratchDiscard() {
-  if (scratchOriginCwd.value) openTab(scratchOriginCwd.value);
+  if (scratchOriginCwd.value && !openTab(scratchOriginCwd.value)) return;
   const ok = await scratchDiscard();
   if (ok) closeScratchTab();
 }

@@ -2591,6 +2591,7 @@ const ptBR: Locale = {
     closeBody: "Fechar “{0}”? Os worktrees permanecem no disco.",
     closeUnsaved: "As alterações não salvas destes arquivos serão perdidas: {0}.",
     closeSessions: "Os terminais e agentes em execução ali serão interrompidos.",
+    tooMany: "{0} repositórios estão abertos, e cada um está na tela ou tem algo em execução ou não salvo. Feche um antes de abrir outro.",
     close: "Fechar",
     cancel: "Cancelar",
   },

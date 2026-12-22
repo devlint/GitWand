@@ -246,6 +246,28 @@ describe("terminalOutput — restore after a reload", () => {
     expect(s.restored.value).toBe(true);
   });
 
+  it("the repository of each folder comes back with its terminals; a damaged one, or none (an older record), gives the folder itself", async () => {
+    const tab = (sessionId: number, cwd: string) => ({ sessionId, type: "shell", title: "s", titleManual: false, readOnly: false, cwd });
+    const folders: [string, unknown][] = [["/a-wt", "/a"], ["/a", "/a"], ["/old", undefined], ["/bad", { path: "/a" }]];
+    store.set(TERMINAL_TABS_KEY, JSON.stringify({
+      v: 1,
+      scopes: folders.map(([scope, repo], i) => ({ scope, repo, tabs: [tab(i + 1, scope)], activeSessionId: null })),
+    }));
+    vi.mocked(terminalList).mockResolvedValueOnce(folders.map(([cwd], i) => info(i + 1, "shell", cwd)));
+    await restoreTerminalSessions();
+    const sessions = useTerminalSessions();
+    expect(sessions.scopesOf("/a")).toEqual(["/a-wt", "/a"]);
+    expect(sessions.scopesOf("/old")).toEqual(["/old"]);
+    expect(sessions.scopesOf("/bad")).toEqual(["/bad"]);
+    // And is saved again.
+    await Promise.resolve();
+    const saved = JSON.parse(store.get(TERMINAL_TABS_KEY)!) as TabRecord;
+    expect(saved.scopes.map((s) => [s.scope, s.repo])).toEqual([["/a-wt", "/a"], ["/a", undefined], ["/old", undefined], ["/bad", undefined]]);
+    // Once its last terminal is closed, the folder is no longer held.
+    await sessions.disposeScope("/a-wt");
+    expect(sessions.scopesOf("/a")).toEqual(["/a"]);
+  });
+
   it("a shell tab keeps the agent seen in it; a damaged or missing one is none", async () => {
     vi.mocked(terminalList).mockResolvedValue([info(1, "shell", "/t1"), info(2, "shell", "/t1"), info(3, "shell", "/t1")]);
     const tab = (sessionId: number, extra: object) =>

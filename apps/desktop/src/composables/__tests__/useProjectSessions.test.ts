@@ -57,7 +57,7 @@ describe("the terminals of a blocked tab", () => {
 
   it("those of the project's other worktrees too, each by its own button", async () => {
     const p = project();
-    const { id } = p.tabs.openTab("/a");
+    const { id } = p.tabs.openTab("/a")!;
     p.tabs.selectWorktree(id, "/a-wt");
     await p.run("/a-wt");
     await p.run("/a");
@@ -78,7 +78,7 @@ describe("the terminals of a blocked tab", () => {
 describe("closing a project", () => {
   it("names the unsaved files and says that what runs is stopped, its worktrees included", async () => {
     const p = project();
-    const { id } = p.tabs.openTab("/a");
+    const { id } = p.tabs.openTab("/a")!;
     p.tabs.selectWorktree(id, "/a-wt");
     p.edit("/a", "x.ts");
     p.edit("/a-wt", "long.ts");
@@ -96,15 +96,32 @@ describe("closing a project", () => {
     expect(p.closing.value).toBeNull();
   });
 
+  it("after the window came back, what runs in a worktree the tab showed before is still its own", async () => {
+    const p = project();
+    const { id } = p.tabs.openTab("/a")!;
+    p.tabs.selectWorktree(id, "/a-wt");
+    p.tabs.selectWorktree(id, "/a");
+    p.run("/a-wt");
+    const reopened = p.tabs.tabs.value;
+    // What a reload forgets: the tab's id, and which worktrees it showed.
+    p.tabs.closeTab(id);
+    const again = p.tabs.openTab("/a")!.id;
+    expect(reopened).toHaveLength(1);
+    p.askClose(again);
+    expect(p.closing.value!.lines).toContain(m.t("project.closeSessions"));
+    p.confirmClose();
+    await vi.waitFor(() => expect(backend.terminalClose).toHaveBeenCalledTimes(1));
+  });
+
   it("nothing at stake: the question alone", () => {
     const p = project();
-    p.askClose(p.tabs.openTab("/a").id);
+    p.askClose(p.tabs.openTab("/a")!.id);
     expect(p.closing.value!.lines).toEqual([m.t("project.closeBody", "a")]);
   });
 
   it("a worktree that has a tab of its own keeps what is in it", async () => {
     const p = project();
-    const a = p.tabs.openTab("/a").id;
+    const a = p.tabs.openTab("/a")!.id;
     p.tabs.selectWorktree(a, "/a-wt");
     p.tabs.openTab("/a-wt");
     p.edit("/a-wt", "y.ts");

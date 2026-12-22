@@ -114,7 +114,7 @@ import { spliceHunk } from "./composables/useDiffEdit";
 import { useApplyFromPreview, assertOperationSucceeded, type ApplyOutcome } from "./composables/useApplyFromPreview";
 import { useResolutionMemory, type ResolutionMemoryEntry, type ResolutionStrategy } from "./composables/useResolutionMemory";
 import { useProjectSessions } from "./composables/useProjectSessions";
-import { useRepoTabs } from "./composables/useRepoTabs";
+import { MAX_TABS, setTabRules, useRepoTabs } from "./composables/useRepoTabs";
 import { useRepoAdmission } from "./composables/useRepoAdmission";
 import { useRepoScreen } from "./composables/useRepoScreen";
 import { useConfirmDialog } from "./workspace/useConfirmDialog";
@@ -1445,8 +1445,7 @@ async function handleOpenFolder() {
 }
 
 async function handleOpenPath(path: string) {
-  openTab(path);
-  await openRepo(path);
+  if (openTab(path)) await openRepo(path);
 }
 
 // When switching tabs, load data as needed
@@ -2234,11 +2233,10 @@ async function onWorktreeCreated(payload: { cwd: string; created: CreatedWorktre
   reportIncludeWarnings(payload.created);
   let repoPath = repoFolderPath.value ?? payload.cwd;
   if (payload.open) {
-    openTab(payload.created.path);
+    if (openTab(payload.created.path)) repoPath = payload.created.path;
     showWorktrees.value = false;
     pendingWorktreeBranch.value = undefined;
     pendingQuickCreate.value = false;
-    repoPath = payload.created.path;
   }
   await worktreeCreation.runSetup(repoPath, payload.cwd, payload.created, payload.decision);
 }
@@ -2528,6 +2526,11 @@ async function onCommitReviewFixWithAgent(payload: { tool: TerminalTabType }) {
     reportAgentLaunchError(payload.tool, err);
   }
 }
+
+setTabRules({
+  onScreen: () => [activeRepoPath.value, repoFolderPath.value],
+  full: () => { repoError.value = t("project.tooMany", MAX_TABS); },
+});
 
 // ─── Per-project worktree submenu actions ────────────────
 

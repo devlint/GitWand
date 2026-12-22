@@ -93,7 +93,6 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskPrOther: "Las pull requests solo están disponibles en repositorios de GitHub.",
   newTaskPrNone: "Este repositorio no tiene remoto, así que no hay pull request desde la que partir.",
   newTaskPickHint: "Elige una rama o una pull request desde la que partir.",
-  tooManyRepos: "Hay {0} repositorios abiertos. Cierra uno antes de abrir otro.",
   "status.working": "En curso",
   "status.blocked": "Necesita una respuesta",
   "status.yourTurn": "Tu turno",

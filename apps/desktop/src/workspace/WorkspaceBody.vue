@@ -25,7 +25,7 @@ import {
 import BaseModal from "../components/BaseModal.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
-import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
+import { MAX_TABS, setTabRules, useRepoTabs } from "../composables/useRepoTabs";
 import { useBrowserFolderPicker } from "../composables/useBrowserFolderPicker";
 import { useRepoAdmission } from "../composables/useRepoAdmission";
 import { blockedLine } from "../utils/repoBlock";
@@ -1560,19 +1560,18 @@ onMounted(() =>
  * selects its main task. On the home nothing is selected: the user asked for
  * the repository, not for a task, and the home stays.
  */
+setTabRules({
+  onScreen: () => [tasks.selected.value?.repoPath ?? null],
+  full: () => reportError(t("project.tooMany", MAX_TABS)),
+});
 function openRepoAt(path: string) {
   // Already open under another spelling (a trailing separator, `\` for `/`,
   // a drive letter's case): reuse that tab rather than open a second one.
   const existing = repoTabs.tabs.value.find((t) => samePath(t.path, path));
   const wasOpen = existing !== undefined;
-  // At the cap, `openTab` would close another repository (and its sessions)
-  // without asking: the workspace never evicts, it says so instead.
-  if (!wasOpen && repoTabs.tabs.value.length >= MAX_TABS) {
-    reportError(tw("tooManyRepos", MAX_TABS));
-    return;
-  }
   // A new repository is listed by `useTasks` as it opens: no second listing here.
   const tab = repoTabs.openTab(existing?.path ?? path);
+  if (!tab) return;
   const group = groups.value.find((g) => g.repoPath === tab.path);
   if (wasOpen && group) {
     // Already there: keep the selection when it is one of its tasks.
@@ -1591,10 +1590,7 @@ async function closeRepo(repoPath: string) {
     groups.value.filter((g) => g.repoPath !== repoPath).flatMap((g) => g.tasks.map((t) => t.path)),
   );
   const leaving = (group?.tasks ?? []).filter((t) => !elsewhere.has(t.path));
-  // A repository blocked since the window came back lists no task: what runs in its folder has no row.
-  const unlisted = !group?.tasks.length && !elsewhere.has(repoPath) && sessions.hasTabs(repoPath);
-  const live = [...leaving.map((t) => t.path), ...(unlisted ? [repoPath] : [])]
-    .reduce((n, path) => n + summarizeSessions(sessions.tabsFor(path)).live, 0);
+  const live = leaving.reduce((n, t) => n + summarizeSessions(sessions.tabsFor(t.path)).live, 0);
   const unsaved = leaving.reduce((n, t) => n + fileExplorer.unsavedPaths(t.path).length, 0);
   if (live > 0 || unsaved > 0) {
     const ok = await confirm({
@@ -1612,7 +1608,6 @@ async function closeRepo(repoPath: string) {
     const marked = leaving.filter((t) => fileExplorer.unsavedPaths(t.path).length > 0).map((t) => t.path);
     for (const p of marked) discarding.add(p);
     repoTabs.closeTab(tab.id);
-    if (unlisted) sessions.disposeScope(repoPath).catch((err) => console.error("[terminal] close failed:", err));
     // The list has changed (the watcher consumed the marks) or nothing left.
     await nextTick();
     for (const p of marked) discarding.delete(p);

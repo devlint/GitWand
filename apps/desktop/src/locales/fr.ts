@@ -2601,6 +2601,7 @@ const fr: Locale = {
     closeBody: "Fermer « {0} » ? Ses worktrees restent sur le disque.",
     closeUnsaved: "Les modifications non enregistrées de ces fichiers seront perdues : {0}.",
     closeSessions: "Les terminaux et les agents qui y tournent seront arrêtés.",
+    tooMany: "{0} dépôts sont ouverts, et chacun est à l'écran ou contient quelque chose en cours ou non enregistré. Fermez-en un avant d'en ouvrir un autre.",
     close: "Fermer",
     cancel: "Annuler",
   },

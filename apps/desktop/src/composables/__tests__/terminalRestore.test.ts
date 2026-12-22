@@ -10,10 +10,10 @@ vi.mock("../../utils/backend", () => ({
   worktreeRunHook: vi.fn(async () => 7),
 }));
 
-import { planRestore, readRecord, typeForKind, deepestContaining, adoptUnclaimed, attachUnclaimed, __resetRestoreForTests } from "../terminalRestore";
+import { planRestore, typeForKind, deepestContaining, adoptUnclaimed, attachUnclaimed, __resetRestoreForTests } from "../terminalRestore";
 import { terminalAttach } from "../../utils/backend";
 import { useTerminalSessions, __resetForTests } from "../useTerminalSessions";
-import { TERMINAL_TABS_KEY, buildRecord, writeRecord, type TabRecord, type SavedTab } from "../../utils/terminalTabRecord";
+import { TERMINAL_TABS_KEY, buildRecord, readRecord, writeRecord, type TabRecord, type SavedTab } from "../../utils/terminalTabRecord";
 import type { TerminalSessionInfo } from "../../utils/backend";
 
 function info(id: number, cwd = "/t", kind = "shell", alive = true): TerminalSessionInfo {

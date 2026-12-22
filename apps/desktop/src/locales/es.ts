@@ -2591,6 +2591,7 @@ const es: Locale = {
     closeBody: "¿Cerrar «{0}»? Sus worktrees permanecen en el disco.",
     closeUnsaved: "Se perderán los cambios sin guardar de estos archivos: {0}.",
     closeSessions: "Se detendrán las terminales y los agentes que se ejecutan ahí.",
+    tooMany: "Hay {0} repositorios abiertos y cada uno está en pantalla o tiene algo en ejecución o sin guardar. Cierra uno antes de abrir otro.",
     close: "Cerrar",
     cancel: "Cancelar",
   },

@@ -1249,17 +1249,23 @@ describe("WorkspaceShell — review follow-ups", () => {
       await vi.waitFor(() => expect(container.querySelector(".tp__new")).not.toBeNull());
     });
 
-    it("a shell of a repository blocked since the window came back has no row: closing the repository asks, then stops it", async () => {
+    it("blocked since the window came back: its terminals have rows, linked worktrees included; closing it asks, then stops them all", async () => {
       refused.set("/r1", "not-opened");
       await mountShell();
-      await useTerminalSessions().openTab("/r1", "/r1", () => {});
-      const closeButton = () => container.querySelector<HTMLElement>(`[aria-label="${tw("closeRepoNamed", "r1")}"]`)!;
-      closeButton().click();
+      const sessions = useTerminalSessions();
+      sessions.rememberRepo(FEAT, "/r1");
+      for (const p of ["/r1", FEAT]) await sessions.openTab(p, p, () => {});
+      await vi.waitFor(() => expect(rows(group("/r1"))).toHaveLength(2));
+      expect(rows(group("/r1")).map(rowLabel)).toEqual(["r1", FEAT.split("/").pop()]);
+      await select(FEAT);
+      expect(centre().querySelector(".tp__tab")).not.toBeNull();
+      expect(centre().querySelector(".tp__new")).toBeNull();
+      container.querySelector<HTMLElement>(`[aria-label="${tw("closeRepoNamed", "r1")}"]`)!.click();
       const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
       await vi.waitFor(() => expect(dialog()).not.toBeNull());
-      expect(useTerminalSessions().hasTabs("/r1")).toBe(true);
+      expect(sessions.hasTabs(FEAT)).toBe(true);
       dialog()!.querySelector<HTMLElement>(".bm-btn--danger")!.click();
-      await vi.waitFor(() => expect(useTerminalSessions().hasTabs("/r1")).toBe(false));
+      await vi.waitFor(() => expect(["/r1", FEAT].some(sessions.hasTabs)).toBe(false));
       expect(useRepoTabs().tabs.value.map((t) => t.path)).not.toContain("/r1");
     });
 
@@ -1345,10 +1351,23 @@ describe("WorkspaceShell — review follow-ups", () => {
     const TEN = ["/r1", "/r2", ...Array.from({ length: 8 }, (_, i) => `/c${i}`)];
     const errorTexts = () => [...container.querySelectorAll(".ws-error__text")].map((e) => e.textContent!.trim());
 
-    it("picking an eleventh repository opens nothing, closes nothing, and says why", async () => {
+    it("the eleventh takes the place of the oldest one that holds nothing", async () => {
       openRepos(TEN);
       await mountShell();
-      await launchShell(); // a live session in /r1, the first (evictable) tab
+      await launchShell(); // a live session in /r1, the oldest; no work in /r2
+      vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3", registered: true, sessionOnly: null });
+      container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
+      await vi.waitFor(() => expect(group("/r3")).not.toBeNull());
+      expect(useRepoTabs().tabs.value.map((t) => t.path)).toEqual([...TEN.filter((p) => p !== "/r2"), "/r3"]);
+      expect(useTerminalSessions().tabsFor("/r1")).toHaveLength(1);
+      expect(errorTexts()).toEqual([]);
+    });
+
+    it("each of the ten holds something: the eleventh opens nothing, closes nothing, and says why", async () => {
+      openRepos(TEN);
+      await mountShell();
+      await launchShell();
+      for (const p of TEN.slice(1)) await useTerminalSessions().openTab(p, p, () => {});
       const before = useRepoTabs().tabs.value.map((t) => t.path);
       expect(before).toHaveLength(MAX_TABS);
       vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3", registered: true, sessionOnly: null });
@@ -1358,7 +1377,7 @@ describe("WorkspaceShell — review follow-ups", () => {
       expect(group("/r3")).toBeNull();
       expect(useTerminalSessions().tabsFor("/r1")).toHaveLength(1);
       expect(terminalClose).not.toHaveBeenCalled();
-      expect(errorTexts()).toEqual([tw("tooManyRepos", MAX_TABS)]);
+      expect(errorTexts()).toEqual([t("project.tooMany", MAX_TABS)]);
     });
 
     it("picking a repository already open among the ten still selects it", async () => {

@@ -100,7 +100,6 @@ const en = {
   newTaskPrOther: "Pull requests are only available for GitHub repositories.",
   newTaskPrNone: "This repository has no remote, so there is no pull request to start from.",
   newTaskPickHint: "Choose a branch or a pull request to start from.",
-  tooManyRepos: "{0} repositories are open. Close one before opening another.",
   "status.working": "Working",
   "status.blocked": "Needs an answer",
   "status.yourTurn": "Your turn",

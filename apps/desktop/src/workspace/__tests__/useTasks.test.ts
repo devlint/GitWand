@@ -65,6 +65,9 @@ function setup(
   const disposeScope = vi.fn(async (_p: string) => {});
   const sessions = new Set(withSessions);
   const hasSessions = (p: string) => sessions.has(p);
+  /** The folders with terminals, by the repository they were opened in. */
+  const held = shallowReactive(new Map<string, string>());
+  const remember = vi.fn();
   const report = vi.fn((_text: string) => {});
   const syncSpy = vi.fn(sync);
   const registry = {
@@ -78,7 +81,9 @@ function setup(
     repos: reposRef,
     list,
     disposeScope,
-    hasSessions,
+    hasSessions: (p) => hasSessions(p) || held.has(p),
+    held: (repo) => [...held].filter(([, r]) => r === repo).map(([p]) => p),
+    remember,
     storage,
     emptyMessage: () => "EMPTY",
     sync: syncSpy,
@@ -87,7 +92,7 @@ function setup(
     startOnHome,
     access,
   });
-  return { tasks, repos: reposRef, list, disposeScope, storage, listing, sessions, report, syncSpy, registry };
+  return { tasks, repos: reposRef, list, disposeScope, storage, listing, sessions, held, remember, report, syncSpy, registry };
 }
 
 const noRegistry = { rename: async () => {}, archive: async () => {}, restore: async () => {}, forget: async () => {}, dismissPr: async () => {} };
@@ -1153,6 +1158,59 @@ describe("a repository whose folder may not be used", () => {
     });
     await s.tasks.refreshAll();
     await vi.waitFor(() => expect(s.group()).toMatchObject({ blocked: "not-opened", tasks: [] }));
+  });
+
+  it("never listed since the window came back: its terminals have rows, by folder, until the last one is closed", async () => {
+    const { tasks, group, held, disposeScope } = gated("not-opened", listing());
+    held.set("/a-wt", "/a").set("/a", "/a").set("/b-wt", "/b");
+    await tasks.refreshAll();
+    expect(group().tasks).toMatchObject([
+      { path: "/a", repoPath: "/a", isMain: true, id: null },
+      { path: "/a-wt", repoPath: "/a", isMain: false, id: null, branch: "", head: "" },
+    ]);
+    expect(group().tasks.every((t) => t.error)).toBe(true);
+    held.delete("/a-wt");
+    await vi.waitFor(() => expect(paths(group())).toEqual(["/a"]));
+    expect(disposeScope).not.toHaveBeenCalled();
+  });
+
+  it("terminals put back after the check still get their row; opened again, the listing takes over", async () => {
+    const { tasks, group, held, states, disposeScope } = gated("not-opened", listing());
+    await tasks.refreshAll();
+    held.set("/a-wt", "/a").set("/a-gone", "/a");
+    await vi.waitFor(() => expect(paths(group())).toEqual(["/a-wt", "/a-gone"]));
+    states.set("/a", null);
+    // The worktree that is not there any more keeps its row: its terminal still runs.
+    await vi.waitFor(() => expect(paths(group())).toEqual(["/a", "/a-wt", "/a-gone"]));
+    expect(group().tasks[1].branch).toBe("x");
+    await tasks.refreshAll();
+    expect(paths(group())).toEqual(["/a", "/a-wt", "/a-gone"]);
+    expect(disposeScope).not.toHaveBeenCalled();
+  });
+
+  it("closed while it is blocked: the terminals of its worktrees go too", async () => {
+    const { tasks, held, repos, disposeScope } = gated("not-opened", listing());
+    held.set("/a-wt", "/a");
+    await tasks.refreshAll();
+    repos.value = [];
+    expect(disposeScope.mock.calls).toEqual([["/a-wt"]]);
+  });
+
+  it("a listing that fails shows them too", async () => {
+    const { tasks, group, held } = gated(null, { "/a": new Error("boom") });
+    held.set("/a-wt", "/a");
+    await tasks.refreshAll();
+    await vi.waitFor(() => expect(paths(group())).toEqual(["/a", "/a-wt"]));
+    await tasks.refreshAll();
+    expect(paths(group())).toEqual(["/a", "/a-wt"]);
+  });
+
+  it("each listed task is remembered with its repository, the first one when two list it", async () => {
+    const both = listing()["/a"];
+    const s = setup([{ path: "/a", name: "a" }, { path: "/a-wt", name: "wt" }], { "/a": both, "/a-wt": both });
+    await s.tasks.refreshAll();
+    const last = new Map(s.remember.mock.calls as [string, string][]);
+    expect([...last]).toEqual(expect.arrayContaining([["/a", "/a"], ["/a-wt", "/a"]]));
   });
 
   it("the stored task is kept while its repository is blocked", async () => {

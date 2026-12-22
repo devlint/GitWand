@@ -2634,6 +2634,7 @@ const en = {
     closeBody: "Close “{0}”? Its worktrees stay on disk.",
     closeUnsaved: "The unsaved changes in these files will be lost: {0}.",
     closeSessions: "The terminals and agents running there will be stopped.",
+    tooMany: "{0} repositories are open, and each one is on screen or has something running or unsaved. Close one before opening another.",
     close: "Close",
     cancel: "Cancel",
   },
