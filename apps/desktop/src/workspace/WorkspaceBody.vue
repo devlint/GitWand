@@ -54,7 +54,7 @@ import {
 import { useFileExplorer } from "../composables/useFileExplorer";
 import { openSession, runHookTab } from "../composables/terminalOutput";
 import { adoptUnclaimed, attachUnclaimed } from "../composables/terminalRestore";
-import { registerSetupRunner, useWorktreeCreation } from "../composables/useWorktreeCreation";
+import { registerCreationConfirm, registerSetupRunner, useWorktreeCreation } from "../composables/useWorktreeCreation";
 import { registerRemovalHost } from "../composables/useWorktreeRemoval";
 import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
 import {
@@ -1644,6 +1644,7 @@ const hookTrust = useWorktreeHookTrust();
 
 // A new task's setup runs in a read-only tab of its own surface. Only one
 // shell is mounted at a time: this replaces the classic interface's runner.
+registerCreationConfirm(confirm);
 registerSetupRunner(async (scope, cwd, path, name, hash) => {
   try {
     return await runHookTab("setup", scope, cwd, path, name, hash);
@@ -3293,6 +3294,7 @@ async function backToClassic() {
   border-radius: var(--ws-radius-frame);
 }
 .ws-confirm__message {
+  overflow-wrap: anywhere;
   margin: 0;
   overflow-wrap: anywhere;
   /* One path per line; the modal body scrolls a long list (the panel caps at 85vh). */

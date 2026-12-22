@@ -1078,11 +1078,10 @@ describe("parity: rebase, tags, log and the refs of other commands", () => {
         ["git_delete_tag", { cwd, name: x }],
         ["git_merge_base", { cwd, ref1: x, ref2: "HEAD" }, true],
         ["git_merge_base", { cwd, ref1: "HEAD", ref2: x }, true],
-        ["git_branch_top_authors", { cwd, branches: x }, true],
         ["preview_merge", { cwd, sourceBranch: x }],
         ["preview_rebase", { cwd, onto: x }],
         ["preview_cherry_pick", { cwd, commit: x }],
-      ], /not a revision: --output=/);
+      ], /(not a revision|invalid branch name): --output=/);
       // No route: nothing in the browser build asks for it.
       expect(refusal(probe, "git_conflict_check", { cwd, branch: x })).toBe(`not a revision: ${x}`);
       await expectFails(dev, probe, [
@@ -1388,6 +1387,59 @@ describe("parity: a hostile argument on an opened repository", () => {
       expect((await post(dev, "/api/git-worktree-add", good)).status).toBe(200);
       expect(probe("git_worktree_add", { ...good, path: join(home, "tasks/wt2"), newBranch: "ok2" }).branch).toBe("ok2");
       expect((await post(dev, "/api/git-worktree-remove", { cwd: repo, path: good.path })).status).toBe(200);
+    }, { HOME: home, USERPROFILE: home });
+  });
+
+  it("a folder the repository's settings choose is asked about, and a yes opens no git folder", async () => {
+    const home = at("asked/home");
+    const repo = initRepo(join(home, "repo"));
+    const other = initRepo(at("asked/other"));
+    const wt = at("asked/linked/wt");
+    git(repo, "worktree", "add", "-q", "-b", "wt", wt);
+    const remote = at("asked/remote.git");
+    git(box, "clone", "-q", "--bare", other, remote);
+    git(repo, "remote", "add", "origin", remote);
+    const settings = (dir) => writeFileSync(join(repo, ".gitwandrc"), JSON.stringify({ worktree: { dir } }));
+    const create = (args) => ["worktree_create", { cwd: repo, name: "x", kind: "task", ...args }];
+    const folder = join(home, "a/b");
+    settings("../a/b");
+    const before = tree(home);
+    await withOpened([repo], async (dev, probe) => {
+      const work = { source: { kind: "branch", ref: "origin/main", mode: "work" } };
+      const filled = { path: join(folder, "x"), pathFromSettings: true };
+      // From a task too, and with another folder confirmed.
+      for (const args of [{}, filled, work, { cwd: wt }, { confirmedDir: home }]) {
+        await expectFails(dev, probe, [create(args)], new RegExp(`^worktree-dir-unconfirmed: ${folder}$`));
+      }
+      expect(tree(home)).toEqual(before);
+
+      // The answer is about the usual place only: these stay closed.
+      const gitDir = join(repo, ".git");
+      for (const [dir, why] of [
+        [join(gitDir, "hooks"), /git folder|reserved by Git/],
+        [join(other, ".git"), /git folder|reserved by Git/],
+        [join(remote, "x"), /git folder/],
+        [join(home, ".config"), /^git reads its own settings from \.config/],
+        [join(home, ".config/git"), /^git reads its own settings from \.config/],
+      ]) {
+        settings(dir);
+        const state = tree(home);
+        await expectFails(dev, probe, [
+          create({ confirmedDir: dir, name: "git" }),
+          create({ confirmedDir: dir, path: join(dir, "git"), pathFromSettings: true }),
+        ], why);
+        expect(tree(home), dir).toEqual(state);
+      }
+
+      settings("../a/b");
+      const yes = { confirmedDir: folder };
+      const node = await post(dev, "/api/worktree-create", create({ ...yes, name: "one" })[1]);
+      expect([node.status, node.body.path]).toEqual([200, join(folder, "one")]);
+      expect(probe(...create({ ...yes, name: "two" })).path).toBe(join(folder, "two"));
+      // `..` and links in the setting are resolved first, so they are usable.
+      settings("missing/../../beside");
+      expect((await post(dev, "/api/worktree-create", create({ name: "three" })[1])).body.path).toBe(join(home, "beside/three"));
+      expect(probe(...create({ name: "four" })).path).toBe(join(home, "beside/four"));
     }, { HOME: home, USERPROFILE: home });
   });
 

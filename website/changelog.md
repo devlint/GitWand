@@ -5,6 +5,24 @@ description: Release history for GitWand — the native Git client with AI confl
 
 # Changelog
 
+## v3.15.5 — December 2026
+
+This is a second security release, the result of a wider check that followed v3.15.4. Please update.
+
+### Names that Git took for options
+
+A repository, or the server it comes from, chooses the names of its branches and tags. GitWand passed some of them to Git without checking that they were not options in disguise. This concerned the branch followed by a submodule, the default branch used as the base of a new worktree or task, release notes, AI suggestions and pull request texts, single tag pushes, remote branch deletion, and Azure DevOps and Bitbucket pull requests.
+
+Depending on the case, a crafted name could overwrite a file or a submodule's local branch, or drop uncommitted changes. It could also name a program to run, but on your machine only when the remote is a local folder or a mounted share. Over ssh the command goes to the server, and over https Git ignores it. All these names are now checked first.
+
+### Worktrees go where you expect them
+
+A project can choose the folder of its worktrees in `.gitwandrc`. A repository could use it to have its files written anywhere you can write. Folders inside the repository or directly beside it work as before. For any other folder, GitWand now shows it and asks, once per repository and folder. Files copied into a new worktree can no longer follow a link out of it either.
+
+### Are you affected?
+
+Versions 3.13.0 to 3.15.4 are affected by all of these, and some of them go back much further. The [technical changelog](https://github.com/devlint/GitWand/blob/main/CHANGELOG.md) gives the first version for each.
+
 ## v3.15.4 — December 2026
 
 This is a security release. Please update.

@@ -4521,6 +4521,10 @@ export async function worktreeCreate(
     kind: WorktreeKind;
     /** Where the task starts from; absent, the default base. */
     source?: TaskSourceRequest;
+    /** `path` was filled in from the repository's settings, not by the user. */
+    pathFromSettings?: boolean;
+    /** The folder the user accepted after a `worktree-dir-unconfirmed` refusal. */
+    confirmedDir?: string;
   },
 ): Promise<CreatedWorktree> {
   const args = {
@@ -4531,6 +4535,8 @@ export async function worktreeCreate(
     path: req.path ?? null,
     kind: req.kind,
     source: req.source ?? null,
+    confirmedDir: req.confirmedDir ?? null,
+    pathFromSettings: req.pathFromSettings ?? false,
   };
   if (isTauri()) {
     return tauriInvoke<CreatedWorktree>("worktree_create", args, IPC_TIMEOUT.NETWORK);
@@ -4749,9 +4755,15 @@ export async function worktreeMergeBackFastForward(cwd: string, path: string, ta
 }
 
 /** v3.13 — a `removal` or `merge-back-task` snapshot as a new worktree (spec §9). */
-export async function snapshotRestoreAsWorktree(cwd: string, id: string, name?: string): Promise<CreatedWorktree> {
-  if (isTauri()) return tauriInvoke<CreatedWorktree>("snapshot_restore_as_worktree", { cwd, id, name: name ?? null });
-  return devPost<CreatedWorktree>("/api/snapshot-restore-as-worktree", { cwd, id, name: name ?? null }, "Failed to restore the snapshot as a worktree");
+export async function snapshotRestoreAsWorktree(
+  cwd: string,
+  id: string,
+  name?: string,
+  confirmedDir?: string,
+): Promise<CreatedWorktree> {
+  const args = { cwd, id, name: name ?? null, confirmedDir: confirmedDir ?? null };
+  if (isTauri()) return tauriInvoke<CreatedWorktree>("snapshot_restore_as_worktree", args);
+  return devPost<CreatedWorktree>("/api/snapshot-restore-as-worktree", args, "Failed to restore the snapshot as a worktree");
 }
 
 /** Prune stale worktree administrative files. */
@@ -5025,8 +5037,8 @@ export interface SubmoduleUpdate {
 
 /**
  * Fetch each initialized submodule and report those whose tracked branch has
- * new commits ahead of the checked-out one. Network-bound — call on demand
- * (panel open), never on a poll.
+ * new commits ahead of the checked-out one. Network-bound: called each time a
+ * repository is opened and on an explicit refresh, never on a poll.
  */
 export async function gitSubmoduleCheckUpdates(cwd: string): Promise<SubmoduleUpdate[]> {
   if (isTauri()) {

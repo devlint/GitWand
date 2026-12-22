@@ -92,6 +92,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The file explorer no longer marks keystrokes typed during a save as saved.** A save recorded the buffer as it was after the write, so text typed while the write was in flight looked saved and could be lost; it now stays unsaved.
 - **A failed save is reported.** It was an unhandled rejection with no message. Files mode logs it in the workspace log; the classic file explorer only writes it to the console.
 
+## [3.15.5] - 2026-12-22
+
+### Security
+
+Names chosen by a repository or its remote could reach git as options. Where git then runs a program, it runs on your machine only if the remote is a local path, `file://` or a mounted share: over ssh the command goes to the server, and over https git ignores it.
+
+- **Submodules.** The `branch` of a `.gitmodules` file is checked before the fetch that looks for new commits when a repository is opened. A crafted one could overwrite a local branch of an initialised submodule, or name a program to run; git refuses by default to clone the local submodule this last case needs (3.2.0 to 3.15.4).
+- **New worktrees and tasks.** The name of the remote's default branch is checked before it is fetched as their base; it could name a program to run (3.13.0 to 3.15.4).
+- **Branches and tags named like an option.** One called `--output=<file>` could create or overwrite a file when it was used for release notes or an AI pull request description (1.4.0 to 3.15.4), an AI tag suggestion (1.9.0) or an AI pull request summary (3.5.0). Pushing a single tag (1.9.0), deleting a remote branch (2.15.0), and Azure DevOps (2.19.0) and Bitbucket (2.10.0) pull requests now check these names too.
+- **A remote branch named `-f`.** Choosing it in the branch list ran `git checkout -f` and dropped uncommitted changes to tracked files (1.0.1 to 3.15.4). Since 3.8.0 a snapshot is taken first, unless snapshots are turned off, so they can be restored from the Time Machine.
+- **Where new worktrees go.** The `worktree.dir` of a repository's `.gitwandrc` could place them in any folder you can write to. GitWand now asks before using a folder that is neither inside the repository nor directly beside it, remembers your answer for that repository and that folder, and never uses a git folder (3.13.0 to 3.15.4).
+- **Files copied into a new worktree** (`worktree.include`) no longer follow a link of the repository out of it: a copy of an ignored file such as `.env` could land elsewhere (3.13.0 to 3.15.4).
+
 ## [3.15.4] - 2026-12-22
 
 ### Security
@@ -1999,7 +2012,8 @@ Design-system foundations — the app header and every overlay now ride on a sha
 - CI pipeline via GitHub Actions (Node 18, 20, 22)
 - 28 tests covering all patterns + real-world scenarios (package.json, Laravel routes, Vue SFC, CSS, .env files)
 
-[Unreleased]: https://github.com/devlint/GitWand/compare/v3.15.4...HEAD
+[Unreleased]: https://github.com/devlint/GitWand/compare/v3.15.5...HEAD
+[3.15.5]: https://github.com/devlint/GitWand/compare/v3.15.4...v3.15.5
 [3.15.4]: https://github.com/devlint/GitWand/compare/v3.15.3...v3.15.4
 [3.15.3]: https://github.com/devlint/GitWand/compare/v3.15.2...v3.15.3
 [3.15.2]: https://github.com/devlint/GitWand/compare/v3.15.1...v3.15.2

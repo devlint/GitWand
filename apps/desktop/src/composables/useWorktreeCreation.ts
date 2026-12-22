@@ -4,7 +4,9 @@
  * then run `setup` in a read-only terminal tab and fetch `url`.
  *
  * Trust is asked **before** anything is created, so Cancel leaves nothing
- * behind. The setup state of each worktree is module-level, keyed by its
+ * behind. A folder the repository's settings choose outside the usual places
+ * is refused by the backend, then asked about (`utils/worktreeDirConsent.ts`),
+ * for every creation and restore. The setup state of each worktree is module-level, keyed by its
  * path, so the AI-task flow (App.vue) and the worktree manager share it.
  * How the setup tab is opened belongs to the interface that is mounted:
  * App.vue (the classic terminal panel) or the workspace body (the new task's
@@ -21,6 +23,7 @@ import {
   type TaskSourceRequest,
   type WorktreeKind,
 } from "../utils/backend";
+import type { ConfirmOptions } from "../workspace/useConfirmDialog";
 import { useWorktreeHookTrust, type HookTrustDecision } from "./useWorktreeHookTrust";
 
 export type SetupStatus = "running" | "ok" | "failed" | "skipped";
@@ -41,10 +44,15 @@ export interface CreateRequest {
   base?: string;
   branch?: string;
   path?: string;
+  /** `path` was filled in from the repository's settings, not by the user. */
+  pathFromSettings?: boolean;
   kind: WorktreeKind;
   /** Where a task starts from; absent, the default base. */
   source?: TaskSourceRequest;
 }
+
+/** The interface's confirmation dialog. */
+export type AskConfirm = (options: ConfirmOptions) => Promise<boolean>;
 
 /** Opens the setup tab for `path` and resolves with its exit code once it ends. */
 export type SetupRunner = (
@@ -57,16 +65,18 @@ export type SetupRunner = (
 
 export interface WorktreeCreationDeps {
   ensureTrusted: (cwd: string) => Promise<HookTrustDecision>;
-  create: (cwd: string, req: CreateRequest) => Promise<CreatedWorktree>;
+  create: (cwd: string, req: CreateRequest & { confirmedDir?: string }) => Promise<CreatedWorktree>;
   runSetup: SetupRunner;
   url: (cwd: string, path: string, hash: string) => Promise<string | null>;
   /** v3.13 — a removal or merge-back snapshot as a new worktree (spec §9). */
-  restore: (cwd: string, id: string, name?: string) => Promise<CreatedWorktree>;
+  restore: (cwd: string, id: string, name?: string, confirmedDir?: string) => Promise<CreatedWorktree>;
+  /** Null while no interface is mounted. */
+  confirm: () => AskConfirm | null;
 }
 
 export interface WorktreeCreation {
   states: Readonly<Ref<Record<string, WorktreeSetupState>>>;
-  /** `null` when the user cancelled at the trust prompt. */
+  /** `null` when the user cancelled at the trust prompt, or refused the folder. */
   create(cwd: string, req: CreateRequest): Promise<{ created: CreatedWorktree; decision: HookTrustDecision } | null>;
   /** Like `create`, from a snapshot: trust first, then the restore; `null` on Cancel. */
   restore(cwd: string, id: string, name?: string): Promise<{ created: CreatedWorktree; decision: HookTrustDecision } | null>;
@@ -87,18 +97,26 @@ export function createWorktreeCreation(deps: WorktreeCreationDeps): WorktreeCrea
     states.value = { ...states.value, [path]: s };
   }
 
-  async function create(cwd: string, req: CreateRequest) {
+  /** Trust first, then `make`; again with the folder confirmed if the backend asks. */
+  async function trustedThen(cwd: string, make: (confirmedDir?: string) => Promise<CreatedWorktree>) {
     const decision = await deps.ensureTrusted(cwd);
     if (decision.choice === "cancel") return null;
-    const created = await deps.create(cwd, req);
-    return { created, decision };
+    let created: CreatedWorktree | null;
+    try {
+      created = await make();
+    } catch (err) {
+      const { retryWithConsent } = await import("../utils/worktreeDirConsent");
+      created = await retryWithConsent(err, decision.status?.repoRoot ?? cwd, make, deps.confirm());
+    }
+    return created && { created, decision };
   }
 
-  async function restore(cwd: string, id: string, name?: string) {
-    const decision = await deps.ensureTrusted(cwd);
-    if (decision.choice === "cancel") return null;
-    const created = await deps.restore(cwd, id, name);
-    return { created, decision };
+  function create(cwd: string, req: CreateRequest) {
+    return trustedThen(cwd, (confirmedDir) => deps.create(cwd, confirmedDir ? { ...req, confirmedDir } : req));
+  }
+
+  function restore(cwd: string, id: string, name?: string) {
+    return trustedThen(cwd, (confirmedDir) => deps.restore(cwd, id, name, confirmedDir));
   }
 
   async function runSetup(
@@ -157,6 +175,13 @@ export function registerSetupRunner(r: SetupRunner): void {
   runner = r;
 }
 
+let askConfirm: AskConfirm | null = null;
+
+/** The mounted interface registers its confirmation dialog, like its setup runner. */
+export function registerCreationConfirm(ask: AskConfirm): void {
+  askConfirm = ask;
+}
+
 let shared: WorktreeCreation | null = null;
 
 export function useWorktreeCreation(): WorktreeCreation {
@@ -169,6 +194,7 @@ export function useWorktreeCreation(): WorktreeCreation {
     },
     url: worktreeUrl,
     restore: snapshotRestoreAsWorktree,
+    confirm: () => askConfirm,
   });
   return shared;
 }

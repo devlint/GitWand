@@ -331,7 +331,7 @@ mod tests {
             Some(id.as_str())
         );
 
-        let c = restore_as_worktree(&repo.path, &id, None, T).unwrap();
+        let c = restore_as_worktree(&repo.path, &id, None, &Default::default(), T).unwrap();
         assert!(c.warnings.is_empty(), "{:?}", c.warnings);
         let all = tasks::load(&common(&repo)).unwrap();
         assert_eq!(all.len(), 1, "the archived entry is replaced: {all:?}");

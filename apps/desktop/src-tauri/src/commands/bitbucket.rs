@@ -20,7 +20,7 @@
 //! keeping the `Authorization: Basic` header off the process argv.
 
 use super::curl_util::{auth_header_config, curl_with_status};
-use crate::git::{check_revision, hidden_cmd};
+use crate::git::hidden_cmd;
 use crate::types::*;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use rayon::prelude::*;
@@ -784,17 +784,22 @@ pub(crate) async fn bb_checkout_pr(cwd: String, pr_id: i64) -> Result<(), String
         ));
     }
 
+    checkout_branch(&cwd, &branch)
+}
+
+/// The git half of `bb_checkout_pr`: fetch the PR's branch, switch to it.
+pub(super) fn checkout_branch(cwd: &str, branch: &str) -> Result<(), String> {
+    // The name comes from the server.
+    crate::stack::meta::validate_branch_name(branch)?;
     // Write guard: fetch + switch mutate refs and the worktree, colliding on
     // `.git/index.lock` with a single-repo view of the same repo. Held across
     // both git ops (the RwLock is non-reentrant — acquire exactly once).
-    // The name comes from the server.
-    check_revision(&branch)?;
-    let _repo = crate::git::repo_lock::write(&cwd);
+    let _repo = crate::git::repo_lock::write(cwd);
 
     // Fetch the branch.
     let fetch = hidden_cmd("git")
-        .args(["fetch", "origin", &branch])
-        .current_dir(&cwd)
+        .args(["fetch", "origin", &format!("refs/heads/{branch}")])
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("git fetch: {}", e))?;
     if !fetch.status.success() {
@@ -807,15 +812,15 @@ pub(crate) async fn bb_checkout_pr(cwd: String, pr_id: i64) -> Result<(), String
     // Switch to the branch (--track to set upstream).
     let switch = hidden_cmd("git")
         .args(["switch", "--track", &format!("origin/{}", branch)])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("git switch: {}", e))?;
 
     if !switch.status.success() {
         // Already on the branch or local branch exists — try a plain switch.
         let switch2 = hidden_cmd("git")
-            .args(["switch", &branch])
-            .current_dir(&cwd)
+            .args(["switch", branch])
+            .current_dir(cwd)
             .output()
             .map_err(|e| format!("git switch: {}", e))?;
         if !switch2.status.success() {

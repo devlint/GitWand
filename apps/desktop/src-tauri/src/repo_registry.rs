@@ -11,7 +11,7 @@
 //! own git configuration runs before the folder is known to be opened.
 //! Whatever cannot be read or parsed on the way is a refusal.
 
-use crate::worktree::hooks::display_path;
+use crate::worktree::hooks::{display_path, renamed_without_verbatim};
 use crate::worktree::record::record_key;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -140,14 +140,6 @@ pub fn init_store(path: PathBuf) {
 #[cfg(test)]
 pub fn plain_path(p: &Path) -> String {
     display_path(&p.canonicalize().unwrap_or_else(|_| p.to_path_buf()))
-}
-
-/// Whether Windows would name another folder once `\\?\` is gone: it drops
-/// the dots and spaces that end a name.
-fn renamed_without_verbatim(path: &str) -> bool {
-    crate::worktree::hooks::strip_verbatim(path)
-        .split(['\\', '/'])
-        .any(|name| name.ends_with(['.', ' ']))
 }
 
 /// Whether the plain spelling of `canonical` still names that folder.
@@ -2734,21 +2726,6 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("admit is stuck on the FIFO");
         assert_not_opened(got, &dir);
-    }
-
-    #[test]
-    fn windows_names_that_end_with_a_dot_or_a_space() {
-        for p in [
-            r"C:\r\app.",
-            r"C:\r\app \src",
-            r"\\?\C:\r\app.",
-            r"\\srv\share\a \b",
-        ] {
-            assert!(renamed_without_verbatim(p), "{p}");
-        }
-        for p in [r"C:\", r"\\?\C:\r\.app\a b", r"\\?\UNC\srv\share\x.y"] {
-            assert!(!renamed_without_verbatim(p), "{p}");
-        }
     }
 
     // ─── A repository's own files are not a git folder ────────

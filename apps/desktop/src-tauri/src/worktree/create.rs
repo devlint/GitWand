@@ -65,14 +65,48 @@ fn valid_branch(root: &Path, branch: &str) -> Result<(), String> {
 }
 
 /// Refuses a worktree at `path`, or in the default folder, that would not be
-/// opened with its repository: called before a command fetches or writes.
-pub(crate) fn check_place(cwd: &Path, path: Option<&str>) -> Result<(), String> {
+/// opened with its repository, or whose folder `create_worktree_in` would ask
+/// about: called before a command fetches or writes.
+pub(crate) fn check_place(
+    cwd: &Path,
+    path: Option<&str>,
+    consent: &settings::DirConsent,
+) -> Result<(), String> {
     let main = crate::commands::worktree_trust::main_worktree_root(&cwd.to_string_lossy())?;
+    let cfg = settings::read_settings(&main);
+    // No question about a folder that is refused whatever the answer.
     let place = match path.map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) => PathBuf::from(p),
-        None => settings::worktrees_dir(&main, &settings::read_settings(&main)).join("task"),
+        None => PathBuf::from(settings::shown_dir(&main, &cfg)).join("task"),
     };
-    crate::repo_registry::global().check_new_worktree(cwd, &place)
+    crate::repo_registry::global().check_new_worktree(cwd, &place)?;
+    requested_place(&main, &cfg, path, consent).map(|_| ())
+}
+
+/// Where a request puts its worktree: the folder of the default names, or the
+/// path itself. An error when the user has to be asked first.
+enum Place {
+    In(PathBuf),
+    At(PathBuf),
+}
+
+fn requested_place(
+    main: &Path,
+    cfg: &settings::WorktreeSettings,
+    path: Option<&str>,
+    consent: &settings::DirConsent,
+) -> Result<Place, String> {
+    let confirmed = consent.confirmed.as_deref();
+    match path.map(str::trim).filter(|p| !p.is_empty()) {
+        None => settings::checked_dir(main, cfg, None, confirmed).map(Place::In),
+        Some(p) => {
+            let p = usable_path(p)?;
+            if consent.path_from_settings {
+                return settings::checked_dir(main, cfg, Some(&p), confirmed).map(Place::At);
+            }
+            Ok(Place::At(p))
+        }
+    }
 }
 
 /// An explicit path: absolute, and either missing or an empty directory.
@@ -159,7 +193,7 @@ fn resolve_work_target(root: &Path, r: &str) -> Result<WorkTarget, String> {
         });
     }
     let tracking = format!("refs/remotes/{remote}/{branch}");
-    let fetched = git(root, &["fetch", &remote, &branch]);
+    let fetched = git(root, &["fetch", &remote, &format!("refs/heads/{branch}")]);
     let known = git(root, &["show-ref", "--verify", "--quiet", &tracking]).is_ok();
     if !known {
         return Err(match fetched {
@@ -222,9 +256,21 @@ pub(crate) fn refuse_if_open(main: &Path, branch: &str) -> Result<(), String> {
     Err(format!("{branch} is already open in the task {name}"))
 }
 
+/// `create_worktree_in` with nothing confirmed.
+#[cfg(test)]
 pub(crate) fn create_worktree(
     cwd: &Path,
     req: CreateRequest,
+    fetch_timeout: Duration,
+) -> Result<CreatedWorktree, String> {
+    create_worktree_in(cwd, req, &settings::DirConsent::default(), fetch_timeout)
+}
+
+/// `consent`: what the user said of the folder set by the repository.
+pub(crate) fn create_worktree_in(
+    cwd: &Path,
+    req: CreateRequest,
+    consent: &settings::DirConsent,
     fetch_timeout: Duration,
 ) -> Result<CreatedWorktree, String> {
     let main = crate::commands::worktree_trust::main_worktree_root(&cwd.to_string_lossy())?;
@@ -238,6 +284,8 @@ pub(crate) fn create_worktree(
         .map(str::trim)
         .filter(|b| !b.is_empty())
         .map(str::to_string);
+    // Before anything is fetched: the user may have to be asked.
+    let place = requested_place(&main, &cfg, req.path.as_deref(), consent)?;
     let mut explicit_base = req
         .base
         .as_deref()
@@ -294,27 +342,20 @@ pub(crate) fn create_worktree(
         }
     };
 
-    let default_path = req
-        .path
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .is_none();
-    let dir = settings::worktrees_dir(&main, &cfg);
-    let mut path = match req.path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
-        Some(p) => usable_path(p)?,
-        None => dir.join(&slug),
+    let (mut path, dir) = match place {
+        Place::At(path) => (path, None),
+        Place::In(dir) => (dir.join(&slug), Some(dir)),
     };
     // A default name that is taken gets the smallest free suffix.
     let mut n = 1;
-    while (default_path && path.exists()) || (default_branch && branch_exists(&main, &branch)) {
+    while (dir.is_some() && path.exists()) || (default_branch && branch_exists(&main, &branch)) {
         n += 1;
         // Room for the suffix within the 63-char cap, so `{name}` (the
         // directory's slug) stays unique: it keys the hooks' external state.
         let suffix = format!("-{n}");
         let stem: String = slug.chars().take(63 - suffix.len()).collect();
         let name = format!("{}{suffix}", stem.trim_end_matches('-'));
-        if default_path {
+        if let Some(dir) = &dir {
             path = dir.join(&name);
         }
         if default_branch {
@@ -704,6 +745,59 @@ mod tests {
         repo.write(".gitwandrc", r#"{"worktree":{"dir":"wt"}}"#);
         let c = create_worktree(&repo.path, req("x", Kind::Manual), T).unwrap();
         assert_eq!(PathBuf::from(&c.path), repo.path.join("wt").join("x"));
+    }
+
+    /// A clone must not choose where its files go without the user's word.
+    #[test]
+    fn a_folder_set_by_the_repository_elsewhere_is_confirmed_first() {
+        let repo = TempRepo::new();
+        repo.write(".gitwandrc", r#"{"worktree":{"dir":"../a/b"}}"#);
+        let folder = repo.sandbox.join("a").join("b");
+        let shown = super::super::hooks::display_path(&folder);
+        let refusal = format!("worktree-dir-unconfirmed: {shown}");
+        let err = create_worktree(&repo.path, req("x", Kind::Manual), T).unwrap_err();
+        assert_eq!(err, refusal);
+        assert!(!repo.sandbox.join("a").exists());
+        assert_eq!(repo.git(&["branch", "--list", "task/x"]), "");
+
+        let yes = |path_from_settings| settings::DirConsent {
+            confirmed: Some(shown.clone()),
+            path_from_settings,
+        };
+        let c = create_worktree_in(&repo.path, req("x", Kind::Manual), &yes(false), T).unwrap();
+        assert_eq!(PathBuf::from(&c.path), folder.join("x"));
+
+        // Asked before the branch to work on is fetched.
+        repo.add_bare_origin();
+        repo.git(&["push", "-q", "origin", "main:refs/heads/topic"]);
+        repo.git(&["update-ref", "-d", "refs/remotes/origin/topic"]);
+        let mut work = req("w", Kind::Task);
+        work.source = Some(record::TaskSource {
+            kind: "branch".into(),
+            branch_ref: "origin/topic".into(),
+            mode: Some("work".into()),
+            number: None,
+            fork: false,
+        });
+        let err = create_worktree(&repo.path, work, T).unwrap_err();
+        assert_eq!(err, refusal);
+        assert_eq!(repo.git(&["branch", "-r", "--list", "origin/topic"]), "");
+
+        // The manager's form fills the path in from the setting.
+        let filled = |name: &str| {
+            let mut r = req(name, Kind::Manual);
+            r.path = Some(folder.join("feature").join(name).to_string_lossy().into());
+            r
+        };
+        let unsaid = settings::DirConsent {
+            confirmed: None,
+            path_from_settings: true,
+        };
+        let err = create_worktree_in(&repo.path, filled("y"), &unsaid, T).unwrap_err();
+        assert_eq!(err, refusal);
+        create_worktree_in(&repo.path, filled("y"), &yes(true), T).unwrap();
+        // A path the user typed needs no question.
+        create_worktree(&repo.path, filled("z"), T).unwrap();
     }
 
     #[test]

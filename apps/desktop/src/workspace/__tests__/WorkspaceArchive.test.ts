@@ -293,7 +293,7 @@ describe("WorkspaceShell — archive and restore", () => {
     container.querySelector<HTMLButtonElement>('[data-archived="t1"] button')!.click();
     await vi.waitFor(() => expect(selectedPath()).toBe(RESTORED), { timeout: 5000 });
     await settle();
-    expect(snapshotRestoreAsWorktree).toHaveBeenCalledWith("/r1", "s1", "Fix");
+    expect(snapshotRestoreAsWorktree).toHaveBeenCalledWith("/r1", "s1", "Fix", undefined);
     // Shown under its name, with its new branch under it.
     expect(row(RESTORED)!.querySelector(".ws-row__label")!.textContent).toBe("Fix");
     expect(row(RESTORED)!.querySelector(".ws-row__branch")!.textContent).toBe("restore/fix");

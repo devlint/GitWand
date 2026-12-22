@@ -334,6 +334,7 @@ export const DOMAINS = {
       // are picked.
       "utils/patchBuilder.ts",
       "utils/revealLabel.ts",
+      "utils/revision.ts",
       "utils/unifiedDiff.ts",
       "utils/wordDiff.ts",
     ],
@@ -596,6 +597,8 @@ export const DOMAINS = {
       // The base line of a creation form, shared by the worktree manager and the
       // workspace's new-task dialog.
       "utils/worktreeBaseLine.ts",
+      // The question about a folder the repository's settings chose (lazy).
+      "utils/worktreeDirConsent.ts",
       "utils/worktreeParser.ts",
     ],
     rustModules: [

@@ -1079,6 +1079,8 @@ pub fn command_parity(
             parity_opt(&args, "path"),
             s("kind")?,
             None,
+            parity_opt(&args, "confirmedDir"),
+            args.get("pathFromSettings").and_then(|v| v.as_bool()),
         ))
         .and_then(parity_json),
         "worktree_url" => tauri::async_runtime::block_on(commands::worktree::worktree_url(
@@ -1127,10 +1129,15 @@ pub fn command_parity(
             ))
             .and_then(parity_json)
         }
-        "snapshot_restore_as_worktree" => tauri::async_runtime::block_on(
-            commands::worktree::snapshot_restore_as_worktree(dir("cwd")?, s("id")?, None),
-        )
-        .and_then(parity_json),
+        "snapshot_restore_as_worktree" => {
+            tauri::async_runtime::block_on(commands::worktree::snapshot_restore_as_worktree(
+                dir("cwd")?,
+                s("id")?,
+                None,
+                parity_opt(&args, "confirmedDir"),
+            ))
+            .and_then(parity_json)
+        }
         "scratch_worktree_create" => {
             tauri::async_runtime::block_on(commands::scratch::scratch_worktree_create(
                 dir("cwd")?,

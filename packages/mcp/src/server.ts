@@ -39,7 +39,7 @@ for (let i = 0; i < args.length; i++) {
 const server = new Server(
   {
     name: "gitwand",
-    version: "3.15.4",
+    version: "3.15.5",
   },
   {
     capabilities: {

@@ -31,9 +31,9 @@ import { spawnCapture } from "./dev-spawn.mjs";
 import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
 import { devHitsByRepo, devMyPrsRow, devParseGhPrList, devParseGhSearchPrs } from "./dev-gh-my-prs.mjs";
 import { devPrNumber, devPrTaskSource } from "./dev-pr-repo.mjs";
-import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devValidateBranchName } from "./dev-stack-service.mjs";
+import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devIsBranchName, devValidateBranchName } from "./dev-stack-service.mjs";
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
-import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
+import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devRequestedPlace, devResolveBase, devSetupSpawn, devShownDir, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
 import { createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, newFolder, newFolderNameError, openedFile } from "./devRepoRegistry.mjs";
 import { checkGitExec, checkRebaseStep, checkRemote, checkRevision } from "./dev-git-exec.mjs";
@@ -87,10 +87,12 @@ const refusedRemote = (req, res, remote) => orRefuse(req, res, () => checkRemote
  * Refuses a worktree at `path`, or in the default folder, that would not be
  * opened with its repository. Mirrors `create::check_place`.
  */
-function checkWorktreePlace(cwd, path) {
+function checkWorktreePlace(cwd, req) {
   const main = mainWorktreeRoot(cwd);
-  const given = String(path ?? "").trim();
-  repoRegistry.checkNewWorktree(cwd, given || join(devWorktreesDir(main, devReadSettings(main)), "task"));
+  const settings = devReadSettings(main);
+  const given = String(req.path ?? "").trim();
+  repoRegistry.checkNewWorktree(cwd, given || join(devShownDir(main, settings), "task"));
+  devRequestedPlace(main, settings, req);
 }
 
 /**
@@ -8134,6 +8136,7 @@ async function handleRequest(req, res) {
       if (refusedRef(req, res, name)) return;
       try {
         const resolvedCwd = resolve(cwd);
+        // `origin/-f` is listed as `-f`, which drops uncommitted changes.
         const snapshot = snapshotBefore(resolvedCwd, snapshotsEnabled, "checkout", `Switch to ${name}`);
         execFileSync(GIT, ["checkout", name], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true, snapshot });
@@ -8165,7 +8168,9 @@ async function handleRequest(req, res) {
       if (!dir || refusedRemote(req, res, remote) || refusedRef(req, res, name)) return;
       try {
         const resolvedCwd = dir.path;
-        execFileSync("git", ["push", remote, "--delete", name], { cwd: resolvedCwd, encoding: "utf-8" });
+        // The remote chose this name.
+        devValidateBranchName(name);
+        execFileSync("git", ["push", remote, "--delete", `refs/heads/${name}`], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -9789,8 +9794,10 @@ async function handleRequest(req, res) {
         const prResp = await githubFetch(`/repos/${nwo}/pulls/${prNumber}`, token);
         if (!prResp.ok) return jsonResponse(req, res, { error: `GitHub API ${prResp.status}` }, 500);
         const pr = await prResp.json();
+        // Names from GitHub's answer.
         const baseBranch = pr.base.ref;
-        const headSha = pr.head.sha;
+        devValidateBranchName(baseBranch);
+        const headSha = checkRevision(pr.head.sha);
         const absPath = resolve(cwd);
 
         // The PR's head and base come from the repo it lives in: for a fork,
@@ -9819,7 +9826,7 @@ async function handleRequest(req, res) {
         // Fetch base branch too (may already be current)
         let baseRef = `origin/${baseBranch}`;
         if (remote === "origin") {
-          spawnSync(GIT, ["fetch", "--quiet", "origin", baseBranch], { cwd: absPath, encoding: "utf-8" });
+          spawnSync(GIT, ["fetch", "--quiet", "origin", `refs/heads/${baseBranch}`], { cwd: absPath, encoding: "utf-8" });
         } else {
           // The parent's base branch, never origin's same-named one (another
           // history); its fetch failing is the answer.
@@ -11325,23 +11332,23 @@ async function handleRequest(req, res) {
         const main = mainWorktreeRoot(dir.path);
         return jsonResponse(req, res, {
           base: devResolveBase(main),
-          dir: devWorktreesDir(main, devReadSettings(main)),
+          dir: devShownDir(main, devReadSettings(main)),
         });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
     }
 
-    // POST /api/worktree-create  { cwd, name, base?, branch?, path?, kind } — mirrors worktree_create
+    // POST /api/worktree-create  { cwd, name, base?, branch?, path?, kind, confirmedDir?, pathFromSettings? } — mirrors worktree_create
     if (url.pathname === "/api/worktree-create" && req.method === "POST") {
       try {
-        const { cwd, name, base, branch, path, kind, source } = await readBody(req);
+        const { cwd, name, base, branch, path, kind, source, confirmedDir, pathFromSettings } = await readBody(req);
         const dir = openedDir(req, res, cwd);
         if (!dir) return;
-        checkWorktreePlace(dir.path, path);
+        checkWorktreePlace(dir.path, { path, confirmedDir, pathFromSettings });
         // A PR is resolved here, where the forge is (as `worktree_create` does).
         const resolved = source?.kind === "pr" ? await devResolvePrSource(dir.path, source.number) : source ?? null;
-        return jsonResponse(req, res, devCreateWorktree(dir.path, { name, base, branch, path, kind, source: resolved }));
+        return jsonResponse(req, res, devCreateWorktree(dir.path, { name, base, branch, path, kind, source: resolved, confirmedDir, pathFromSettings }));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11454,14 +11461,14 @@ async function handleRequest(req, res) {
       }
     }
 
-    // POST /api/snapshot-restore-as-worktree  { cwd, id, name? } — mirrors snapshot_restore_as_worktree
+    // POST /api/snapshot-restore-as-worktree  { cwd, id, name?, confirmedDir? } — mirrors snapshot_restore_as_worktree
     if (url.pathname === "/api/snapshot-restore-as-worktree" && req.method === "POST") {
       try {
-        const { cwd, id, name } = await readBody(req);
+        const { cwd, id, name, confirmedDir } = await readBody(req);
         const dir = openedDir(req, res, cwd);
         if (!dir) return;
-        checkWorktreePlace(dir.path);
-        return jsonResponse(req, res, devRestoreAsWorktree(dir.path, String(id ?? ""), name ?? null, { listSnapshots, applySnapshotState }));
+        checkWorktreePlace(dir.path, { confirmedDir });
+        return jsonResponse(req, res, devRestoreAsWorktree(dir.path, String(id ?? ""), name ?? null, { listSnapshots, applySnapshotState }, confirmedDir));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -12355,8 +12362,7 @@ async function handleRequest(req, res) {
             let upstream;
             if (branch) {
               // `.gitmodules` comes with the clone.
-              checkRevision(branch);
-              if (branch.includes(":")) continue;
+              if (!devIsBranchName(branch)) continue;
               spawnSync(GIT, ["fetch", "--quiet", "origin", `refs/heads/${branch}`], { cwd: subDir, encoding: "utf-8" });
               upstream = `origin/${branch}`;
             } else {
@@ -12911,7 +12917,7 @@ async function handleRequest(req, res) {
       if (!dir || refusedRemote(req, res, remote) || refusedRef(req, res, tagName ?? "")) return;
       try {
         const args = ["push", remote];
-        if (mode === "single" && tagName) { args.push(tagName); }
+        if (mode === "single" && tagName) { args.push(`refs/tags/${tagName}`); }
         else if (mode === "follow") { args.push("--follow-tags"); }
         else { args.push("--tags"); }
         execFileSync(GIT, args, { cwd: dir.path });
@@ -13013,12 +13019,12 @@ async function handleRequest(req, res) {
         .split(",")
         .map((b) => b.trim())
         .filter(Boolean);
-      if (refusedRef(req, res, ...branches)) return;
       // Settings > Git > Default Branch is tried first (#136); mirrors
       // resolve_default_branch in Rust.
       const base = resolveDefaultBranchName(resolvedCwd, url.searchParams.get("defaultBranch"));
       // Top author for a revspec, or null.
       const shortlogTop = (branch, revspec) => {
+        try { checkRevision(branch); } catch { return null; }
         const r = spawnSync(GIT, ["shortlog", "-sne", revspec], {
           cwd: resolvedCwd,
           encoding: "utf-8",

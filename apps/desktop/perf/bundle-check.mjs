@@ -220,7 +220,11 @@ const BUDGETS = {
   // Its review: 1,036 KB (2026-12-22, same authorisation), measured at 1,060,955
   // bytes (+2,167 B): a repository kept on screen while its folder is missing,
   // the question before unsaved edits are dropped, checks asked in one batch.
-  main_max_kb: 1036,
+  // 3.15.5 brought into v4: 1,037 KB (2026-12-22, same authorisation), measured
+  // at 1,061,907 bytes (+952 B): the confirmed folder of a creation, its 3
+  // strings, the names checked before git reads them, and the refused rows of
+  // the views over several repositories. The question itself is lazy.
+  main_max_kb: 1037,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -391,7 +395,10 @@ const BUDGETS = {
   //   2026-12-22 (its review) 5819 KB — the same 2 KB of main, the notice, the
   //   recheck of missing folders, 1 string in the 5 languages; measured, same
   //   authorisation.
-  total_max_kb: 5_819,
+  // 3.15.5 brought into v4: 5,822 KB (2026-12-22), same causes, plus the lazy
+  // worktreeDirConsent, 3 strings in the 5 languages and Today's unread rows;
+  // measured, same authorisation.
+  total_max_kb: 5_822,
 };
 
 if (!safeStatDir(DIST)) {

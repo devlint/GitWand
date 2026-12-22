@@ -6,6 +6,7 @@ import { normaliseCwd } from "./useSettings";
 import { getReleaseNotesDraft, releaseNotesGeneratingCwds as generatingCwds } from "./releaseNotesState";
 import { getActiveTemplate } from "./useAiTemplates";
 import { applyLang, applyLangStrict, DEFAULT_TEMPLATE_PROMPTS, withExtraContext } from "./aiTemplateDefaults";
+import { checkRevision } from "../utils/revision";
 
 
 /**
@@ -168,7 +169,7 @@ export function useReleaseNotes() {
     // "From the project creation" → every commit reachable from the target
     // ref (no lower bound). Otherwise the usual `from..to` range.
     const fromProjectStart = fromRef === FROM_PROJECT_START;
-    const range = fromProjectStart ? toRef : `${fromRef}..${toRef}`;
+    const range = checkRevision(fromProjectStart ? toRef : `${fromRef}..${toRef}`);
     const logRes = await gitExec(cwd, [
       "log",
       range,

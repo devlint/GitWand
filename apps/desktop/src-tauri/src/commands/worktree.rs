@@ -32,9 +32,7 @@ pub(crate) fn resolve_base_info(cwd: &RepoDir) -> Result<WorktreeBaseInfo, Strin
     let s = settings::read_settings(&main);
     Ok(WorktreeBaseInfo {
         base: base::resolve_default_base(&main, FETCH_TIMEOUT)?,
-        dir: settings::worktrees_dir(&main, &s)
-            .to_string_lossy()
-            .to_string(),
+        dir: settings::shown_dir(&main, &s),
     })
 }
 
@@ -115,6 +113,10 @@ fn resolve_source(
 /// not run `setup`: the frontend opens the setup tab with
 /// `worktree_run_hook` once it knows the user's trust answer. `source` is
 /// where the task starts from (a branch, or a PR); absent, the default base.
+///
+/// `confirmed_dir`: the folder the user accepted after a
+/// `worktree-dir-unconfirmed` refusal. `path_from_settings`: `path` was filled
+/// in from the repository's settings, not by the user.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn worktree_create(
@@ -125,6 +127,8 @@ pub(crate) async fn worktree_create(
     path: Option<String>,
     kind: String,
     source: Option<SourceArg>,
+    confirmed_dir: Option<String>,
+    path_from_settings: Option<bool>,
 ) -> Result<crate::worktree::create::CreatedWorktree, String> {
     let root = canonical_cwd(&cwd)?;
     let kind = match kind.as_str() {
@@ -132,8 +136,12 @@ pub(crate) async fn worktree_create(
         "manual" => crate::worktree::record::Kind::Manual,
         other => return Err(format!("Unknown worktree kind: {other}")),
     };
+    let consent = settings::DirConsent {
+        confirmed: confirmed_dir,
+        path_from_settings: path_from_settings.unwrap_or(false),
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        crate::worktree::create::check_place(&root, path.as_deref())?;
+        crate::worktree::create::check_place(&root, path.as_deref(), &consent)?;
         let source = match source {
             None => None,
             Some(arg) => {
@@ -149,7 +157,7 @@ pub(crate) async fn worktree_create(
             kind,
             source,
         };
-        crate::worktree::create::create_worktree(&root, req, FETCH_TIMEOUT)
+        crate::worktree::create::create_worktree_in(&root, req, &consent, FETCH_TIMEOUT)
     })
     .await
     .map_err(|e| format!("worktree creation failed: {e}"))?
@@ -399,12 +407,23 @@ pub(crate) async fn snapshot_restore_as_worktree(
     cwd: RepoDir,
     id: String,
     name: Option<String>,
+    confirmed_dir: Option<String>,
 ) -> Result<crate::worktree::create::CreatedWorktree, String> {
     let root = canonical_cwd(&cwd)?;
+    let consent = settings::DirConsent {
+        confirmed: confirmed_dir,
+        path_from_settings: false,
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let _repo = crate::git::repo_lock::write(&root.to_string_lossy());
-        crate::worktree::create::check_place(&root, None)?;
-        crate::worktree::restore::restore_as_worktree(&root, &id, name.as_deref(), FETCH_TIMEOUT)
+        crate::worktree::create::check_place(&root, None, &consent)?;
+        crate::worktree::restore::restore_as_worktree(
+            &root,
+            &id,
+            name.as_deref(),
+            &consent,
+            FETCH_TIMEOUT,
+        )
     })
     .await
     .map_err(|e| format!("restore as worktree failed: {e}"))?

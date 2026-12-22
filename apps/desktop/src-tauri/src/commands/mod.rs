@@ -33,8 +33,12 @@ pub(crate) mod run_actions;
 pub(crate) mod run_push_block;
 pub(crate) mod scratch;
 pub(crate) mod secrets;
+#[cfg(test)]
+mod server_ref_tests;
 pub(crate) mod snapshots;
 pub(crate) mod stack;
+#[cfg(test)]
+mod submodule_branch_tests;
 pub(crate) mod task_changes;
 pub(crate) mod telemetry;
 pub(crate) mod terminal;

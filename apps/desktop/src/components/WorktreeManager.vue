@@ -145,6 +145,11 @@ function derivePath(name: string): string {
   return `${worktreeBaseDir.value}/${slug}`;
 }
 
+/** Whether `path` is in the folder the repository's settings gave, as pre-filled. */
+function isFromSettings(path: string): boolean {
+  return baseInfo.value !== null && path.startsWith(`${worktreeBaseDir.value}/`);
+}
+
 // ── Quick-create form ────────────────────────────────────
 const showQuickCreate = ref(false);
 const quickName = ref("");
@@ -256,6 +261,7 @@ async function createWorktree() {
     const result = await flow.create(props.cwd, {
       name: path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? path,
       path,
+      pathFromSettings: isFromSettings(path),
       kind: "manual",
       ...req,
     });
@@ -294,11 +300,15 @@ function shortPath(path: string): string {
 }
 
 // Watch for branch changes to pre-fill the path
-watch([formBranch, formNewBranch], ([branch, newBranch]) => {
-  const target = newBranch.trim() || branch.trim();
-  if (target) {
-    formPath.value = derivePath(target);
-  }
+let prefilled = "";
+function prefillPath() {
+  const target = formNewBranch.value.trim() || formBranch.value.trim();
+  if (target) formPath.value = prefilled = derivePath(target);
+}
+watch([formBranch, formNewBranch], prefillPath);
+// The settings' folder arrived after the pre-fill: follow it, unless edited.
+watch(worktreeBaseDir, () => {
+  if (prefilled && formPath.value === prefilled) prefillPath();
 });
 
 // Fetch the base (and the default dir) once a creation form opens.
