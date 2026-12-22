@@ -137,7 +137,6 @@ export interface RegistryRow {
   via: "dialog" | "clone" | "migration" | "workspace-file";
   /** Seconds since the Unix epoch. */
   addedAt: number;
-  missing: boolean;
 }
 
 /** POST to a registry route; an error answer throws with its message. */
@@ -209,27 +208,31 @@ export async function repoAdmitListed(
  * Whether the backend may work in each of `paths`. Asks and changes nothing.
  * Without a limit of its own, as a dead disk never answers: `useRepoAdmission`
  * gives up in time, and hears of a disk that comes back.
+ * `without`: the answers had that folder been forgotten (`repoRegistryForget`).
  */
-export async function repoAdmissionCheck(paths: string[]): Promise<AdmissionReport[]> {
+export async function repoAdmissionCheck(paths: string[], without?: string): Promise<AdmissionReport[]> {
   if (isTauri()) {
-    return tauriInvoke<AdmissionReport[]>("repo_admission_check", { paths }, IPC_TIMEOUT.NONE);
+    return tauriInvoke<AdmissionReport[]>("repo_admission_check", { paths, without }, IPC_TIMEOUT.NONE);
   }
-  const ask = () => devRegistryPost<AdmissionReport[]>("/api/repo-admission-check", { paths });
+  const ask = () => devRegistryPost<AdmissionReport[]>("/api/repo-admission-check", { paths, without });
   const reports = await ask();
-  if (import.meta.env.DEV && reports.some((r) => r.state === "not-opened")) {
+  if (import.meta.env.DEV && without === undefined && reports.some((r) => r.state === "not-opened")) {
     // Maybe the dev-server restarted, and forgot them.
     if (await (await import("./devReadmit")).readmitKnownFolders()) return ask();
   }
   return reports;
 }
 
-/** The folders the user opened, those that are gone included. */
+/**
+ * The folders the user opened, as they are stored: one that is gone, or whose
+ * disk does not answer, is there too. Throws when the list cannot be read.
+ */
 export async function repoRegistryList(): Promise<RegistryRow[]> {
   if (isTauri()) {
     return tauriInvoke<RegistryRow[]>("repo_registry_list");
   }
   const res = await devFetch(`${DEV_SERVER}/api/repo-registry`);
-  if (!res.ok) throw new Error(`Failed to list opened repositories: ${res.status}`);
+  if (!res.ok) throw new Error(`Dev server error: ${res.status}`);
   return res.json();
 }
 

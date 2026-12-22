@@ -2844,6 +2844,27 @@ const en = {
     open: "Open…",
   },
 
+  // The opened folders, in Settings.
+  openedRepos: {
+    title: "Opened repositories",
+    hint: "The folders GitWand may use on this machine: the ones you opened or cloned. Forget one, and GitWand asks you to open it again before it uses it.",
+    forgetHint: "Forget deletes nothing on disk. Terminals and agents already running there go on until you stop them.",
+    empty: "No folder is opened yet. The ones you open or clone will be listed here.",
+    failed: "The list of opened folders could not be read. {0}",
+    forget: "Forget",
+    forgetNamed: "Forget {0}",
+    forgetting: "Forgetting…",
+    forgotten: "“{0}” is off the list.",
+    forgetFailed: "“{0}” could not be forgotten for good. {1}",
+    workspaceDir: "Workspace folder",
+    homeHint: "Home folder: it covers your personal files. GitWand reads and writes only the files Git tracks in it.",
+    viaDialog: "Opened from the folder window",
+    viaClone: "Cloned with GitWand",
+    viaMigration: "Already open before this list existed",
+    viaWorkspaceFile: "Opened from a workspace file",
+    loseEdits: "Forgetting “{0}” closes the repository on screen. The conflict resolutions and edits you have not saved are discarded.",
+  },
+
   // ─── Clone & Fork modals (v2.0) ─────────────────────────
   clone: {
     title: "Clone repository",

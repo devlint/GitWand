@@ -982,6 +982,17 @@ impl Registry {
         if repos.iter().any(|e| e.kind == Kind::Repo && covers(e)) {
             return Ok(());
         }
+        // A worktree of a submodule can be opened alone (`root_to_open`): the
+        // repository that would open the new one is not.
+        let main = core_worktree(&found.git_dir)
+            .filter(|main| repo.linked && dot_git_target(main).as_ref() == Some(&found.git_dir));
+        if let Some(main) = main {
+            return Err(format!(
+                "the worktree could not be opened with its repository: only the linked worktree {} is opened. Open the repository itself: {}",
+                display_path(&repo.top),
+                display_path(&main)
+            ));
+        }
         Err(format!(
             "the worktree could not be opened with its repository: its git folder {} does not name {} (core.worktree). Create it inside the repository's folder instead",
             display_path(&found.git_dir),
@@ -1176,6 +1187,32 @@ impl Registry {
         let mut s = self.state();
         s.refresh(Lock::Try);
         s.repos.clone()
+    }
+
+    /// `list` for the user to read: an error when the file cannot be read,
+    /// where what is in memory would pass for the whole list.
+    pub fn list_saved(&self) -> Result<Vec<OpenedRepo>, String> {
+        let mut s = self.state();
+        s.refresh(Lock::Try);
+        match &s.blocked {
+            Some(why) => Err(why.clone()),
+            None => Ok(s.repos.clone()),
+        }
+    }
+
+    /// What this registry would admit had `path` been forgotten: a copy with
+    /// no file, which changes nothing here.
+    pub fn without(&self, path: &str) -> Self {
+        let mut repos = self.list();
+        let target = key(Path::new(path));
+        repos.retain(|e| entry_key(e) != target);
+        Registry {
+            home: self.home.clone(),
+            state: Mutex::new(State {
+                repos,
+                ..State::default()
+            }),
+        }
     }
 
     pub fn has_workspace_dir(&self, canonical: &Path) -> bool {

@@ -2811,6 +2811,27 @@ const ptBR: Locale = {
     open: "Abrir…",
   },
 
+  // The opened folders, in Settings.
+  openedRepos: {
+    title: "Repositórios abertos",
+    hint: "As pastas a que o GitWand tem acesso neste computador: as que você abriu ou clonou. Esqueça uma, e o GitWand pedirá que você a abra de novo antes de usá-la.",
+    forgetHint: "Esquecer não apaga nada do disco. Os terminais e agentes que já estão em execução ali continuam até você interrompê-los.",
+    empty: "Nenhuma pasta aberta ainda. As que você abrir ou clonar aparecerão aqui.",
+    failed: "Não foi possível ler a lista de pastas abertas. {0}",
+    forget: "Esquecer",
+    forgetNamed: "Esquecer {0}",
+    forgetting: "Esquecendo…",
+    forgotten: "“{0}” não está mais na lista.",
+    forgetFailed: "Não foi possível esquecer “{0}” de forma definitiva. {1}",
+    workspaceDir: "Pasta de espaço de trabalho",
+    homeHint: "Pasta pessoal: ela abrange seus arquivos pessoais. O GitWand só lê e grava nela os arquivos que o Git rastreia.",
+    viaDialog: "Aberta pela janela de escolha de pasta",
+    viaClone: "Clonada com o GitWand",
+    viaMigration: "Já aberta antes de esta lista existir",
+    viaWorkspaceFile: "Aberta por um arquivo de espaço de trabalho",
+    loseEdits: "Esquecer “{0}” fecha o repositório na tela. As resoluções de conflitos e as edições não salvas são descartadas.",
+  },
+
   // ─── Modais Clone & Fork (v2.0)
   clone: {
     title: "Clonar repositório",

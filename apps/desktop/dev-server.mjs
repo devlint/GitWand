@@ -11755,9 +11755,9 @@ async function handleRequest(req, res) {
       return serveRegistry(req, res, (b) => repoRegistry.admitListed(b.reason, b));
     }
 
-    // POST /api/repo-admission-check  { paths }
+    // POST /api/repo-admission-check  { paths, without? }
     if (url.pathname === "/api/repo-admission-check" && req.method === "POST") {
-      return serveRegistry(req, res, (b) => repoRegistry.check(b.paths));
+      return serveRegistry(req, res, (b) => repoRegistry.check(b.paths, b.without));
     }
 
     // GET /api/repo-registry

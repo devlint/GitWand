@@ -2811,6 +2811,27 @@ const es: Locale = {
     open: "Abrir…",
   },
 
+  // The opened folders, in Settings.
+  openedRepos: {
+    title: "Repositorios abiertos",
+    hint: "Las carpetas a las que GitWand tiene acceso en este equipo: las que abriste o clonaste. Olvida una y GitWand te pedirá que la abras de nuevo antes de usarla.",
+    forgetHint: "Olvidar no borra nada del disco. Las terminales y los agentes que ya se ejecutan ahí continúan hasta que los detengas.",
+    empty: "Todavía no hay ninguna carpeta abierta. Las que abras o clones aparecerán aquí.",
+    failed: "No se pudo leer la lista de carpetas abiertas. {0}",
+    forget: "Olvidar",
+    forgetNamed: "Olvidar {0}",
+    forgetting: "Olvidando…",
+    forgotten: "«{0}» ya no está en la lista.",
+    forgetFailed: "No se pudo olvidar «{0}» de forma definitiva. {1}",
+    workspaceDir: "Carpeta de espacio de trabajo",
+    homeHint: "Carpeta personal: abarca tus archivos personales. GitWand solo lee y escribe en ella los archivos que Git sigue.",
+    viaDialog: "Abierta desde la ventana de selección de carpeta",
+    viaClone: "Clonada con GitWand",
+    viaMigration: "Ya abierta antes de que existiera esta lista",
+    viaWorkspaceFile: "Abierta desde un archivo de espacio de trabajo",
+    loseEdits: "Al olvidar «{0}» se cierra el repositorio en pantalla. Se descartan las resoluciones de conflictos y los cambios sin guardar.",
+  },
+
   // ─── Modales Clone & Fork (v2.0)
   clone: {
     title: "Clonar repositorio",

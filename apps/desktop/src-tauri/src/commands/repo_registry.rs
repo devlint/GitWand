@@ -75,14 +75,6 @@ pub struct AdmissionReport {
     pub session_only: Option<String>,
 }
 
-#[derive(Serialize, Debug)]
-pub struct RegistryRow {
-    #[serde(flatten)]
-    pub repo: OpenedRepo,
-    /// The folder is not there (deleted, or on an unplugged volume).
-    pub missing: bool,
-}
-
 /// A native question.
 #[derive(Debug, Clone, PartialEq)]
 struct Prompt {
@@ -401,14 +393,14 @@ fn admission_check(reg: &Registry, paths: Vec<String>) -> Vec<AdmissionReport> {
         .collect()
 }
 
-fn registry_rows(reg: &Registry) -> Vec<RegistryRow> {
-    reg.list()
-        .into_iter()
-        .map(|repo| RegistryRow {
-            missing: !Path::new(&repo.path).is_dir(),
-            repo,
-        })
-        .collect()
+/// `admission_check` had `gone` been forgotten. Nothing is granted, so nothing
+/// is said of what is saved.
+fn admission_check_without(reg: &Registry, paths: Vec<String>, gone: &str) -> Vec<AdmissionReport> {
+    let mut reports = admission_check(&reg.without(gone), paths);
+    for report in &mut reports {
+        report.session_only = None;
+    }
+    reports
 }
 
 fn forget_repo(reg: &Registry, path: &str) -> Result<bool, String> {
@@ -900,17 +892,29 @@ pub(crate) async fn repo_admit_listed(
     .await
 }
 
-/// Whether the backend may work in each of `paths`. Changes nothing.
+/// Whether the backend may work in each of `paths`; with `without`, whether it
+/// still could had that folder been forgotten. Changes nothing.
 #[tauri::command]
 pub(crate) async fn repo_admission_check(
     paths: Vec<String>,
+    without: Option<String>,
 ) -> Result<Vec<AdmissionReport>, String> {
-    blocking(move || Ok(admission_check(registry::global(), paths))).await
+    blocking(move || {
+        let reg = registry::global();
+        Ok(match without {
+            Some(gone) => admission_check_without(reg, paths, &gone),
+            None => admission_check(reg, paths),
+        })
+    })
+    .await
 }
 
+/// The opened folders, as they are stored. None is looked at: a disk that does
+/// not answer would hold up the whole list. `repo_admission_check` says of each
+/// whether it is there.
 #[tauri::command]
-pub(crate) async fn repo_registry_list() -> Result<Vec<RegistryRow>, String> {
-    blocking(|| Ok(registry_rows(registry::global()))).await
+pub(crate) async fn repo_registry_list() -> Result<Vec<OpenedRepo>, String> {
+    blocking(|| registry::global().list_saved()).await
 }
 
 /// Removes access to `path`, spelled as `repo_registry_list` gives it.
@@ -1638,15 +1642,41 @@ mod tests {
             .collect();
         assert_eq!(states, ["admitted", "not-opened", "missing"]);
 
-        let rows = serde_json::to_value(registry_rows(&r)).unwrap();
+        let rows = serde_json::to_value(r.list_saved().unwrap()).unwrap();
         assert_eq!(rows[0]["path"], main);
-        assert_eq!(rows[0]["missing"], false);
         assert_eq!(rows[0]["via"], "dialog");
         assert!(rows[0]["addedAt"].is_u64());
-        assert_eq!(rows[1]["missing"], true);
+        assert_eq!(rows[1]["path"], gone);
 
         assert_eq!(forget_repo(&r, &gone), Ok(true));
         assert_eq!(forget_repo(&r, &gone), Ok(false));
+        assert_eq!(paths_of(&r), [main]);
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_is_an_error_until_it_can() {
+        let repo = TempRepo::new();
+        let store = repo.sandbox.join("data/opened-repos.json");
+        // A folder in its place: there, and not readable as a file.
+        std::fs::create_dir_all(&store).unwrap();
+        let r = reg();
+        r.init_store(store.clone());
+        assert!(r.list().is_empty());
+        let why = r.list_saved().unwrap_err();
+        assert!(why.contains("opened-repos.json"), "{why}");
+        std::fs::remove_dir(&store).unwrap();
+        assert_eq!(r.list_saved(), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_check_without_a_folder_forgets_nothing() {
+        let repo = TempRepo::new();
+        let main = plain_path(&repo.path);
+        let r = reg();
+        open(&r, &repo.path, &never);
+        let gone = admission_check_without(&r, vec![main.clone()], &main).remove(0);
+        assert_eq!((gone.state, gone.session_only), ("not-opened", None));
+        assert_eq!(checked(&r, &repo.path)["state"], "admitted");
         assert_eq!(paths_of(&r), [main]);
     }
 

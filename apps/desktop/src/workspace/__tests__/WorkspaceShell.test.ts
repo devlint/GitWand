@@ -163,6 +163,8 @@ import {
   type WorktreeEntry,
 } from "../../utils/backend";
 import { t } from "../../composables/useI18n";
+import { useFileExplorer, type FileTab } from "../../composables/useFileExplorer";
+import { unsavedWork } from "../../utils/unsavedWork";
 import { reportSessionOnly } from "../../utils/sessionOnly";
 import { switchInterface } from "../../utils/interfaceSwitchAction";
 import { IS_MAC } from "../../utils/platform";
@@ -1204,6 +1206,32 @@ describe("WorkspaceShell — review follow-ups", () => {
         // The mode of a task outlives the mount.
         container.querySelector<HTMLElement>('[data-mode="session"]')!.click();
         vi.useRealTimers();
+      }
+    });
+
+    it("forgotten from Settings with edits in a task: asked first, over Settings; a no changes nothing, a yes loses none", async () => {
+      await mountShell();
+      const explorer = useFileExplorer();
+      explorer.tabsFor(FEAT).push({ id: 9001, path: "a.txt", content: "mine", originalContent: "a" } as FileTab);
+      try {
+        const work = unsavedWork()!;
+        expect(work.folders()).toEqual([FEAT]);
+        const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+        for (const [button, agreed] of [["ghost", false], ["danger", true]] as const) {
+          const answer = work.mayForget([FEAT], "/r1");
+          await vi.waitFor(() => expect(dialog()).not.toBeNull());
+          expect(dialog()!.textContent).toContain(tw("unsaved.one"));
+          expect(dialog()!.textContent).toContain(tw("access.forgetUnsaved", "/r1"));
+          dialog()!.querySelector<HTMLElement>(`.bm-btn--${button}`)!.click();
+          expect((await answer) !== null).toBe(agreed);
+          await settle();
+        }
+        refused.set("/r1", "not-opened");
+        await useRepoAdmission().refresh(["/r1"]);
+        await vi.waitFor(() => expect(notice("/r1")).not.toBeNull());
+        expect(explorer.unsavedPaths(FEAT)).toEqual(["a.txt"]);
+      } finally {
+        explorer.disposeRepo(FEAT);
       }
     });
 

@@ -2820,6 +2820,27 @@ const fr: Locale = {
     open: "Ouvrir…",
   },
 
+  // The opened folders, in Settings.
+  openedRepos: {
+    title: "Dépôts ouverts",
+    hint: "Les dossiers auxquels GitWand a accès sur cette machine : ceux que vous avez ouverts ou clonés. Oubliez-en un, et GitWand vous demandera de le rouvrir avant de l'utiliser.",
+    forgetHint: "Oublier ne supprime rien sur le disque. Les terminaux et les agents qui y tournent déjà continuent jusqu'à ce que vous les arrêtiez.",
+    empty: "Aucun dossier ouvert pour l'instant. Ceux que vous ouvrirez ou clonerez apparaîtront ici.",
+    failed: "La liste des dossiers ouverts n'a pas pu être lue. {0}",
+    forget: "Oublier",
+    forgetNamed: "Oublier {0}",
+    forgetting: "Oubli en cours…",
+    forgotten: "« {0} » n'est plus dans la liste.",
+    forgetFailed: "« {0} » n'a pas pu être oublié définitivement. {1}",
+    workspaceDir: "Dossier d'espace de travail",
+    homeHint: "Dossier personnel : il couvre vos fichiers personnels. GitWand n'y lit et n'y écrit que les fichiers suivis par Git.",
+    viaDialog: "Ouvert depuis la fenêtre de choix de dossier",
+    viaClone: "Cloné avec GitWand",
+    viaMigration: "Déjà ouvert avant l'arrivée de cette liste",
+    viaWorkspaceFile: "Ouvert depuis un fichier d'espace de travail",
+    loseEdits: "Oublier « {0} » ferme le dépôt affiché. Les résolutions de conflits et les modifications non enregistrées sont abandonnées.",
+  },
+
   // ─── Modales Clone & Fork (v2.0)
   clone: {
     title: "Cloner un référentiel",

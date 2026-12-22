@@ -100,18 +100,39 @@ const withoutDate = (rows) =>
   });
 
 describe("parity: registry of opened repositories", () => {
-  it("lists the same rows, a missing folder included", async () => {
+  it("lists what is stored: a folder that is gone stays, and is not looked at", async () => {
     const a = initRepo(at("list-a"));
     const b = initRepo(at("list-b"));
     await withOpened([a, b], async (dev, probe) => {
-      const node = withoutDate(await (await dev.fetch("/api/repo-registry")).json());
-      expect(node).toEqual(withoutDate(probe("repo_registry_list")));
-      expect(node).toEqual(
-        [a, b].map((path) => ({ path, kind: "repo", broad: false, via: "dialog", missing: false })),
-      );
+      const read = async () => withoutDate(await (await dev.fetch("/api/repo-registry")).json());
+      const stored = [a, b].map((path) => ({ path, kind: "repo", broad: false, via: "dialog" }));
+      expect(await read()).toEqual(stored);
+      expect(withoutDate(probe("repo_registry_list"))).toEqual(stored);
+      // Whether it is there is asked folder by folder: a dead disk must not hold up the list.
       rmSync(b, { recursive: true });
-      const after = await (await dev.fetch("/api/repo-registry")).json();
-      expect(after.map((r) => r.missing)).toEqual([false, true]);
+      expect(await read()).toEqual(stored);
+      const states = (await post(dev, "/api/repo-admission-check", { paths: [a, b] })).body;
+      expect(states.map((r) => r.state)).toEqual(["admitted", "missing"]);
+    });
+  });
+
+  it("says what would still be opened without one of the folders, and changes nothing", async () => {
+    const one = initRepo(at("without/one"));
+    const two = initRepo(at("without/two"));
+    const wt = at("without/one-wt");
+    git(one, "worktree", "add", "-q", wt);
+    const nested = initRepo(join(one, "nested"));
+    const paths = [one, join(one, "src"), wt, nested, two, at("without/absent")];
+    await withOpened([one, nested, two], async (dev, probe) => {
+      const ask = async (without) => {
+        const node = (await post(dev, "/api/repo-admission-check", { paths, without })).body;
+        expect(probe("repo_admission_check", { paths, without })).toEqual(node);
+        return node.map((r) => r.state);
+      };
+      expect(await ask(one)).toEqual(["not-opened", "not-opened", "not-opened", "admitted", "admitted", "missing"]);
+      expect(await ask(nested)).toEqual([...Array(5).fill("admitted"), "missing"]);
+      expect(await ask(at("without/never"))).toEqual([...Array(5).fill("admitted"), "missing"]);
+      expect(await (await dev.fetch("/api/repo-registry")).json()).toHaveLength(3);
     });
   });
 
@@ -979,6 +1000,21 @@ describe("parity: worktrees of submodules and of separate git folders", () => {
       expect(probe("git_worktree_add", add("ok2")).branch).toBe("ok2");
       await expectAdmitted(dev, probe, { [at("lost-wt/new/ok")]: true, [at("lost-wt/new/ok2")]: true });
     });
+  });
+
+  it("with only a linked worktree opened, a refused creation says to open the repository itself", async () => {
+    const { sub } = withSubmodules("only-wt");
+    const subWt = linked(sub, at("only-wt/sub-wt"));
+    const add = (cwd) => [["git_worktree_add", { cwd, path: at("only-wt/new"), branch: "HEAD", newBranch: "n", new_branch: "n" }]];
+    const literal = (path) => path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    await withOpened([subWt], async (dev, probe) => {
+      const why = `only the linked worktree ${literal(subWt)} is opened.* Open the repository itself: ${literal(sub)}`;
+      await expectFails(dev, probe, add(subWt), new RegExp(why));
+      expect(existsSync(at("only-wt/new"))).toBe(false);
+    });
+    // What it says to do works.
+    await withOpened([subWt, sub], async (dev) =>
+      expect((await post(dev, "/api/git-worktree-add", add(subWt)[0][1])).status).toBe(200));
   });
 
   it("a forged .git file opens nobody else's", async () => {

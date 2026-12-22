@@ -99,8 +99,15 @@ function onBackdropClick() {
   if (!embedded) requestClose();
 }
 
+const overlayRef = ref<HTMLElement | null>(null);
+/** Another modal opened over this one: Escape is its own. */
+function isCovered(): boolean {
+  const all = document.querySelectorAll(".base-modal-overlay");
+  return all.length > 1 && all[all.length - 1] !== overlayRef.value;
+}
+
 function onKeyDown(e: KeyboardEvent) {
-  if (e.key === "Escape") {
+  if (e.key === "Escape" && !isCovered()) {
     e.stopPropagation();
     requestClose();
   }
@@ -173,6 +180,7 @@ onUnmounted(() => {
 <template>
   <Teleport to="body" :disabled="embedded">
     <div
+      ref="overlayRef"
       :class="embedded ? 'base-modal-inline' : ['base-modal-overlay', positionClass, { 'ws-modal': scope === 'modal' }]"
       @click.self="onBackdropClick"
     >

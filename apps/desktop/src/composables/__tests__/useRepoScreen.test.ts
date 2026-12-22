@@ -104,6 +104,51 @@ describe("a repository refused while it is on screen", () => {
   });
 });
 
+describe("forgetting the repository on screen from Settings", () => {
+  const offered = async () => (await import("../../utils/unsavedWork")).unsavedWork()!;
+
+  it("only unsaved work is named, and only of a repository on screen", async () => {
+    const s = await screen();
+    const work = await offered();
+    expect(work.folders()).toEqual([]);
+    s.work.editors = [null, { editing: true }];
+    expect(work.folders()).toEqual(["/a"]);
+    s.loaded.value = null;
+    expect(work.folders()).toEqual([]);
+  });
+
+  it("no: nothing changes; the question waits behind the one being read", async () => {
+    const s = await screen();
+    s.work.editors = [null, { editing: true }];
+    expect(await (await offered()).mayForget(["/a"], "/code")).toBeNull();
+    expect(s.ask).toHaveBeenCalledTimes(1);
+    expect(s.ask.mock.calls[0][0]).toMatchObject({ message: t("openedRepos.loseEdits", "/code"), danger: true });
+    expect(s.ask.mock.calls[0][1]!()).toBe(true);
+    expect(s.loaded.value).toBe("/a");
+  });
+
+  it("yes: the refusal that follows closes it without asking twice", async () => {
+    const s = await screen();
+    s.work.editors = [null, { editing: true }];
+    s.ask.mockResolvedValueOnce(true);
+    const release = await (await offered()).mayForget(["/a"], "/a");
+    await s.becomes("not-opened");
+    release!();
+    expect(s.ask).toHaveBeenCalledTimes(1);
+    expect([s.loaded.value, s.blocked.value]).toEqual([null, "not-opened"]);
+  });
+
+  it("a yes whose removal did not happen answers no later question", async () => {
+    const s = await screen();
+    s.work.editors = [null, { editing: true }];
+    s.ask.mockResolvedValueOnce(true);
+    (await (await offered()).mayForget(["/a"], "/a"))!();
+    await s.becomes("not-opened");
+    expect(s.ask).toHaveBeenCalledTimes(2);
+    expect(s.loaded.value).toBe("/a");
+  });
+});
+
 describe("an error", () => {
   it("has the folder on screen looked at: gone, the notice replaces the error, and background reads stop", async () => {
     const s = await screen();

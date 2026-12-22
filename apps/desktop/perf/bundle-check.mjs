@@ -228,7 +228,11 @@ const BUDGETS = {
   // measured at 1,063,780 bytes (+1,873 B): one check per folder and its retry,
   // useRepoScreen (App.vue's wiring of the gate, moved there to be tested), the
   // confirmation dialog shared with the workspace and its queue, 4 strings.
-  main_max_kb: 1039,
+  // The list of opened repositories: 1,041 KB (2026-12-22, same authorisation),
+  // measured at 1,065,851 bytes (+2,071 B): its English strings, the question
+  // before a repository with unsaved edits is forgotten, Escape for the topmost
+  // window only. The list itself and its logic are lazy.
+  main_max_kb: 1041,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -407,7 +411,10 @@ const BUDGETS = {
   // same authorisation.
   // Last points of the repository states: 5,827 KB (2026-12-22), under 1 KB of
   // code in the chunks that were there; measured, same authorisation.
-  total_max_kb: 5_827,
+  // The list of opened repositories: 5,840 KB (2026-12-22), the 2 KB of main
+  // above, the lazy list (5 KB of code and its style), 17 strings in the 5
+  // languages and 1 of the workspace; measured, same authorisation.
+  total_max_kb: 5_840,
 };
 
 if (!safeStatDir(DIST)) {

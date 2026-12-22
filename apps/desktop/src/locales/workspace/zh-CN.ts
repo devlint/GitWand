@@ -50,6 +50,7 @@ const dict: Record<WorkspaceKey, string> = {
   "access.openNamed": "打开 {0}…",
   "access.tryAgainNamed": "重试 {0}",
   "access.noNewTask": "无法在 {0} 中新建任务：其文件夹不可用",
+  "access.forgetUnsaved": "GitWand 将无法再访问“{0}”。这些更改会保留在屏幕上，但在你重新打开该仓库之前无法保存。",
   "sidebar.newTask": "新建任务",
   "sidebar.collapseRepo": "折叠 {0}",
   "sidebar.expandRepo": "展开 {0}",

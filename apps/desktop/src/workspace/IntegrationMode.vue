@@ -558,6 +558,8 @@ defineExpose({
   catchUp(): void {
     state.catchUp();
   },
+  /** Conflicted files whose decisions exist on screen only. */
+  unsavedCount: () => residual.unsaved.value.length,
 });
 </script>
 

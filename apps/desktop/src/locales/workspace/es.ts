@@ -50,6 +50,7 @@ const dict: Record<WorkspaceKey, string> = {
   "access.openNamed": "Abrir {0}…",
   "access.tryAgainNamed": "Reintentar {0}",
   "access.noNewTask": "No se pueden crear tareas en {0}: su carpeta no está disponible",
+  "access.forgetUnsaved": "GitWand dejará de tener acceso a «{0}». Los cambios seguirán en pantalla, pero no se podrán guardar hasta que abras de nuevo el repositorio.",
   "sidebar.newTask": "Nueva tarea",
   "sidebar.collapseRepo": "Contraer {0}",
   "sidebar.expandRepo": "Expandir {0}",

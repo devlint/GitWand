@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, onUnmounted, watch } from "vue";
+import { ref, computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, watch } from "vue";
 import { clampHistoryBudget, DEFAULT_ENTROPY_THRESHOLD } from "@gitwand/core";
 import { mergeLlmFallbackForSave } from "../utils/llmFallbackRc";
 import { useI18n } from "../composables/useI18n";
@@ -130,6 +130,8 @@ import { openExternalUrl, telemetryGetState, telemetrySetEnabled, softwareRender
 import { useAiApiKey, useAiApiKeyDraft, stripAiApiKey, toPersistedSettings, normalizeEndpointSetting } from "../composables/useAiApiKey";
 import { useAllowedAiEndpoints } from "../composables/useAllowedAiEndpoints";
 export type { AIProvider };
+
+const OpenedReposList = defineAsyncComponent(() => import("./OpenedReposList.vue"));
 
 // Re-export for back-compat — earlier callers imported this shape from
 // SettingsPanel. The canonical definition lives in `useLogs.ts`.
@@ -3627,6 +3629,10 @@ function openAiTemplateKind(kind: AiTemplateKind) {
               <p>{{ t('settings.aiPrivacyNote') }}</p>
             </div>
           </template>
+
+          <!-- The other access the user grants and takes back; there with AI off too -->
+          <h3 class="sp-section-label">{{ t('openedRepos.title') }}</h3>
+          <OpenedReposList />
 
           <!-- ─── AI fallback (v2.5 — .gitwandrc per-repo) ─────── -->
           <h3 class="sp-section-label">{{ t('settings.ai.fallback.title') }}</h3>

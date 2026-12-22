@@ -212,12 +212,15 @@ async function pickRepo(startDir?: string): Promise<string | null> {
   }
 }
 
-/** Removes the access to a folder. Throws when the removal could not be saved. */
-async function forget(path: string): Promise<boolean> {
+/**
+ * Removes the access to a folder, then has the known ones looked at again;
+ * waits for `awaited` only. Throws when the removal could not be saved.
+ */
+async function forget(path: string, awaited: string[] = []): Promise<boolean> {
   try {
     return await repoRegistryForget(path);
   } finally {
-    await refreshKnown([path]);
+    await refreshKnown(awaited);
   }
 }
 

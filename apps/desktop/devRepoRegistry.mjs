@@ -595,6 +595,17 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     const found = { root, top: target, linked: true, gitDir };
     const covers = (e) => (!e.broad && isUnder(key(target), key(e.path))) || owns(e, found);
     if (entries.some((e) => e.kind === "repo" && covers(e))) return;
+    // A worktree of a submodule can be opened alone: the repository that would
+    // open the new one is not.
+    const main = repo.linked ? coreWorktree(gitDir) : null;
+    let isMain = false;
+    try { isMain = main !== null && dotGitTarget(main) === gitDir; } catch { /* no checkout there */ }
+    if (isMain) {
+      throw new Error(
+        `the worktree could not be opened with its repository: only the linked worktree ${repo.top} is opened. ` +
+          `Open the repository itself: ${main}`,
+      );
+    }
     throw new Error(
       `the worktree could not be opened with its repository: its git folder ${gitDir} does not name ${repo.top} ` +
         "(core.worktree). Create it inside the repository's folder instead",
@@ -653,7 +664,8 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     return entries.length < before;
   }
 
-  const list = () => entries.map((e) => ({ ...e, missing: !isDir(e.path) }));
+  /** As stored: no folder is looked at, as in the app. */
+  const list = () => entries.map((e) => ({ ...e }));
 
   function stateOf(path) {
     try {
@@ -665,9 +677,19 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     }
   }
 
-  /** `sessionOnly` stays null: a browser session has nothing to save. */
-  const check = (paths) =>
-    paths.map((path) => ({ path, state: stateOf(path), sessionOnly: null }));
+  /**
+   * `sessionOnly` stays null: a browser session has nothing to save.
+   * `without`: as if that folder had been forgotten, which changes nothing.
+   */
+  function check(paths, without) {
+    const all = entries;
+    if (without != null) entries = entries.filter((e) => key(e.path) !== key(without));
+    try {
+      return paths.map((path) => ({ path, state: stateOf(path), sessionOnly: null }));
+    } finally {
+      entries = all;
+    }
+  }
 
   /** Opens what the page's picker returned. Mirrors `open_picked`. */
   function open(purpose, path) {

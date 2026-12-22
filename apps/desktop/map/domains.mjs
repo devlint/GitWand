@@ -82,6 +82,10 @@ export const DOMAINS = {
       // The registry of opened repositories, as the interface sees it.
       "composables/useBlockedRecheck.ts",
       "composables/useRepoAdmission.ts",
+      // Its list in Settings, and what is asked before a folder leaves it.
+      "components/OpenedReposList.vue",
+      "composables/useOpenedRepos.ts",
+      "utils/unsavedWork.ts",
       // The classic tab: loads a repository once its folder may be used.
       "composables/useRepoGate.ts",
       "composables/useRepoScreen.ts",
@@ -1170,6 +1174,7 @@ export const FATES = {
   "components/MergeSuccessModal.vue": { fate: "replace", by: "the merge surface (v4.1)", reviewed: false },
   "components/ModalCloseButton.vue": { fate: "keep", reviewed: false },
   "components/MonorepoPanel.vue": { fate: "remove", note: "Nothing imports it (ScopePicker took over).", reviewed: false },
+  "components/OpenedReposList.vue": { fate: "keep", note: "Settings: the folders GitWand may use, and Forget; both interfaces.", reviewed: false },
   "components/PrCommentThread.vue": { fate: "keep", note: "Follows the PR view.", reviewed: false },
   "components/PrCreateView.vue": { fate: "rehome", to: "instrument", note: "PR & CI instrument, opened from the task.", reviewed: false },
   "components/PrDetailView.vue": { fate: "rehome", to: "instrument", note: "PR & CI instrument.", reviewed: false },

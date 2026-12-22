@@ -2,6 +2,7 @@ import { computed, nextTick, watch, type Ref } from "vue";
 import { focusIsNowhere } from "../utils/focusVisible";
 import { blockedLine } from "../utils/repoBlock";
 import type { ConfirmOptions } from "../workspace/useConfirmDialog";
+import { offerUnsavedWork } from "../utils/unsavedWork";
 import { t } from "./useI18n";
 import { useRepoAdmission } from "./useRepoAdmission";
 import { useRepoGate } from "./useRepoGate";
@@ -28,19 +29,29 @@ export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "may
     return (canUndo && conflicted > 0) || editors.some((e) => e?.editing);
   }
 
+  const askToLose = (message: string, still: () => boolean) =>
+    deps.ask(
+      { title: t("files.unsavedTitle"), message, confirmLabel: t("files.discardChanges"), danger: true },
+      still,
+    );
+
+  /** The repository whose loss was agreed to in Settings: not asked again when its refusal comes. */
+  let agreed: string | null = null;
+  offerUnsavedWork({
+    folders: () => (deps.loaded.value && hasUnsaved() ? [deps.loaded.value] : []),
+    async mayForget([path], entry) {
+      if (!(await askToLose(t("openedRepos.loseEdits", entry), () => deps.loaded.value === path))) return null;
+      agreed = path;
+      return () => { agreed = null; };
+    },
+  });
+
   const gate = useRepoGate({
     ...deps,
     mayClose: (path) =>
       !hasUnsaved() ||
-      deps.ask(
-        {
-          title: t("files.unsavedTitle"),
-          message: t("repoAccess.loseEdits", path),
-          confirmLabel: t("files.discardChanges"),
-          danger: true,
-        },
-        () => deps.loaded.value === path && !!blockOf(path),
-      ),
+      path === agreed ||
+      askToLose(t("repoAccess.loseEdits", path), () => deps.loaded.value === path && !!blockOf(path)),
   });
   const { blocked, notice } = gate;
 

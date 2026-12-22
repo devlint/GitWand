@@ -1347,8 +1347,12 @@ pub fn command_parity(
                 .ok_or_else(|| format!("missing required arg 'paths' for {}", command))?;
             let paths =
                 serde_json::from_value(paths).map_err(|e| format!("invalid arg 'paths': {e}"))?;
-            tauri::async_runtime::block_on(commands::repo_registry::repo_admission_check(paths))
-                .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+            let without = args.get("without").and_then(|v| v.as_str());
+            let without = without.map(str::to_string);
+            tauri::async_runtime::block_on(commands::repo_registry::repo_admission_check(
+                paths, without,
+            ))
+            .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
         }
         other => Err(format!("command-parity does not know '{}'", other)),
     }

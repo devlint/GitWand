@@ -2820,6 +2820,27 @@ const zhCN: Locale = {
     open: "打开…",
   },
 
+  // The opened folders, in Settings.
+  openedRepos: {
+    title: "已打开的仓库",
+    hint: "GitWand 在这台电脑上有权访问的文件夹：由你打开或克隆的文件夹。忘记其中一个后，GitWand 再次使用它之前会请你重新打开。",
+    forgetHint: "忘记不会删除磁盘上的任何内容。已在其中运行的终端和代理会继续运行，直到你停止它们。",
+    empty: "还没有打开任何文件夹。你打开或克隆的文件夹会列在这里。",
+    failed: "无法读取已打开文件夹的列表。{0}",
+    forget: "忘记",
+    forgetNamed: "忘记 {0}",
+    forgetting: "正在忘记…",
+    forgotten: "“{0}”已从列表中移除。",
+    forgetFailed: "无法彻底忘记“{0}”。{1}",
+    workspaceDir: "工作区文件夹",
+    homeHint: "主文件夹：其中包含你的个人文件。GitWand 只读写其中由 Git 跟踪的文件。",
+    viaDialog: "通过文件夹窗口打开",
+    viaClone: "通过 GitWand 克隆",
+    viaMigration: "在此列表出现之前已打开",
+    viaWorkspaceFile: "通过工作区文件打开",
+    loseEdits: "忘记“{0}”会关闭屏幕上的仓库，并放弃尚未保存的冲突解决结果和编辑内容。",
+  },
+
   // ─── 克隆与 Fork 弹窗 (v2.0)
   clone: {
     title: "克隆仓库",

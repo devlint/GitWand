@@ -57,6 +57,7 @@ const en = {
   "access.openNamed": "Open {0}…",
   "access.tryAgainNamed": "Try {0} again",
   "access.noNewTask": "No new task in {0}: its folder is not available",
+  "access.forgetUnsaved": "GitWand will no longer have access to “{0}”. The changes stay on screen, but cannot be saved until you open the repository again.",
   "sidebar.newTask": "New task",
   "sidebar.collapseRepo": "Fold {0}",
   "sidebar.expandRepo": "Unfold {0}",

@@ -107,6 +107,7 @@ import { confirmClear, createGoToEntry, feedLabel, openUnreadCount, type GoToEnt
 import { startPermissionRequests, type PendingRequest } from "./usePermissionRequests";
 import { usePermissionUi } from "./usePermissionUi";
 import { useClaudeHooksConsent } from "./useClaudeHooksConsent";
+import { offerUnsavedWork } from "../utils/unsavedWork";
 import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
 import { useNewTask } from "./useNewTask";
@@ -476,7 +477,7 @@ function setFilesRef(path: string, el: unknown) {
   if (el) filesModes.set(path, el as FilesModeHandle);
   else filesModes.delete(path);
 }
-type IntegrationModeHandle = { catchUp(): void };
+type IntegrationModeHandle = { catchUp(): void; unsavedCount(): number };
 const integrationModes = new Map<string, IntegrationModeHandle>();
 function setIntegrationRef(path: string, el: unknown) {
   if (el) integrationModes.set(path, el as IntegrationModeHandle);
@@ -1500,6 +1501,24 @@ watch(
     if (!tasks.home.value) selectMainTask(group, true);
   },
 );
+
+/** The task's files with edits, or conflict decisions, that are on screen only. */
+const unsavedIn = (path: string) => fileExplorer.unsavedPaths(path).length + (integrationModes.get(path)?.unsavedCount() ?? 0);
+// Asked before Settings forgets a repository: nothing is lost at once, as its
+// tasks keep their modes, but nothing can be saved there any more.
+offerUnsavedWork({
+  folders: () => taskPaths.value.filter((p) => unsavedIn(p) > 0),
+  async mayForget(folders, entry) {
+    const count = folders.reduce((n, p) => n + unsavedIn(p), 0);
+    const ok = await confirmLater({
+      title: t("files.unsavedTitle"),
+      message: `${unsavedLine(count)} ${tw("access.forgetUnsaved", entry)}`,
+      confirmLabel: t("openedRepos.forget"),
+      danger: true,
+    });
+    return ok ? () => {} : null;
+  },
+});
 
 async function openRepo() {
   try {

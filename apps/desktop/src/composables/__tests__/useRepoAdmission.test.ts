@@ -435,13 +435,25 @@ describe("what makes the states be read again", () => {
     backend.repoAdmissionCheck.mockResolvedValue([{ path: "/a", state: "admitted" }]);
     await a.refresh(["/a"]);
     backend.repoAdmissionCheck.mockResolvedValue([{ path: "/a", state: "not-opened" }]);
-    await a.forget("/a");
+    await a.forget("/a", ["/a"]);
     expect(backend.repoRegistryForget).toHaveBeenCalledWith("/a");
     expect(a.stateOf("/a")).toBe("not-opened");
     backend.repoRegistryForget.mockRejectedValueOnce(new Error("disk full"));
     backend.repoAdmissionCheck.mockResolvedValue([{ path: "/a", state: "missing" }]);
-    await expect(a.forget("/a")).rejects.toThrow("disk full");
+    await expect(a.forget("/a", ["/a"])).rejects.toThrow("disk full");
     expect(a.stateOf("/a")).toBe("missing");
+  });
+
+  it("forgetting waits for the folders it is asked to, and follows no other for it", async () => {
+    const a = useRepoAdmission();
+    says({ "/code/a/src": "admitted" });
+    await a.refresh(["/code/a/src"]);
+    backend.repoAdmissionCheck.mockClear();
+    says({ "/code/a/src": "not-opened" });
+    await a.forget("/code/a", ["/code/a/src"]);
+    expect(a.stateOf("/code/a/src")).toBe("not-opened");
+    expect(backend.repoAdmissionCheck.mock.calls).toEqual([[["/code/a/src"]]]);
+    expect(a.stateOf("/code/a")).toBe("unknown");
   });
 
   it("a command's refusal: every known folder, once for a burst", async () => {
