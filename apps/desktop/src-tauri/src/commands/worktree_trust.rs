@@ -92,6 +92,33 @@ pub(crate) fn write_store<T: Serialize>(
     })
 }
 
+/// Removes the temp files that writers of the store at `path` left behind (a
+/// crash before the rename), once older than `age`: a younger one may still
+/// be in use. Only names `write_store` gives.
+pub(crate) fn remove_stale_temps(path: &Path, age: std::time::Duration) {
+    let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) else {
+        return;
+    };
+    let prefix = format!("{}.json.", stem.to_string_lossy());
+    let is_temp = |name: &str| {
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        name.strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(".tmp"))
+            .and_then(|rest| rest.split_once('-'))
+            .is_some_and(|(pid, n)| digits(pid) && digits(n))
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        // Of the entry itself: a symlink is not followed, and not a file.
+        let old = entry.metadata().is_ok_and(|m| {
+            let elapsed = m.modified().ok().and_then(|t| t.elapsed().ok());
+            m.is_file() && elapsed.is_some_and(|e| e > age)
+        });
+        if old && entry.file_name().to_str().is_some_and(is_temp) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 pub(crate) fn store_path() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))

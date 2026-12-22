@@ -271,9 +271,8 @@ fn locate(canonical: &Path) -> Option<Located> {
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
             Err(_) => return None,
         }
-        // A `.git` folder looks like a bare repository but belongs to the
-        // folder above it.
-        if dir.file_name() != Some(".git".as_ref()) && is_git_dir(dir) {
+        // A `.git` folder belongs to the folder above it.
+        if !is_named_dot_git(dir) && is_git_root(dir) {
             return Some(Located {
                 root: dir.to_path_buf(),
                 top: dir.to_path_buf(),
@@ -284,6 +283,23 @@ fn locate(canonical: &Path) -> Option<Located> {
     None
 }
 
+fn is_named_dot_git(dir: &Path) -> bool {
+    dir.file_name() == Some(".git".as_ref())
+}
+
+/// Whether `dir` is a repository's git folder: a `.git`, or a bare root. A
+/// folder that has a `.git` of its own is an ordinary checkout, whose tracked
+/// files may well be called `HEAD`, `objects/` and `refs/`: they are content
+/// anyone can write, not git's data. A `.git` that cannot be ruled out counts.
+fn is_git_root(dir: &Path) -> bool {
+    let has_no_dot_git = || {
+        let found = dir.join(".git").symlink_metadata();
+        found.is_err_and(|e| e.kind() == ErrorKind::NotFound)
+    };
+    is_git_dir(dir) && (is_named_dot_git(dir) || has_no_dot_git())
+}
+
+/// Whether `dir` has the files of a git folder.
 fn is_git_dir(dir: &Path) -> bool {
     dir.join("HEAD").symlink_metadata().is_ok()
         && dir.join("objects").is_dir()
@@ -309,7 +325,7 @@ fn from_dot_git(top: &Path) -> Option<Located> {
         Ok(text) => resolve_link(&gitdir, &text)?,
         // A submodule, or a git folder kept elsewhere: its own repository.
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            return is_git_dir(&gitdir).then_some(itself);
+            return is_git_root(&gitdir).then_some(itself);
         }
         Err(_) => return None,
     };
@@ -317,7 +333,7 @@ fn from_dot_git(top: &Path) -> Option<Located> {
     // A linked worktree. `top` wrote the link so far, so it proves nothing:
     // the repository must hold the admin folder, and that folder must point
     // back at `top`.
-    if !is_git_dir(&common) || gitdir.parent() != Some(common.join("worktrees").as_path()) {
+    if !is_git_root(&common) || gitdir.parent() != Some(common.join("worktrees").as_path()) {
         return None;
     }
     let back = read_link_file(&gitdir.join("gitdir")).ok()?;
@@ -374,10 +390,21 @@ fn in_git_folder(path: &Path) -> bool {
         "info",
         "logs",
     ];
+    // A folder with a working `.git` is no git folder, whatever it contains.
+    // A stray `.git` does not count: git ignores an empty one, and still uses
+    // the folder around it as a bare repository.
+    let is_checkout = |dir: &Path| {
+        let dot_git = dir.join(".git");
+        if dot_git.is_dir() {
+            is_git_dir(&dot_git)
+        } else {
+            from_dot_git(dir).is_some()
+        }
+    };
     let mut checkout: Option<&Path> = None;
     for dir in path.ancestors() {
-        if checkout.is_none() && from_dot_git(dir).is_some() {
-            checkout = Some(dir);
+        if is_checkout(dir) {
+            checkout = checkout.or(Some(dir));
         } else if is_git_dir(dir) {
             let place = checkout
                 .and_then(|top| top.strip_prefix(dir).ok())
@@ -423,10 +450,27 @@ fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
     Some((meta.modified().ok()?, meta.len()))
 }
 
+/// Whether the file system has no locks at all (some network homes).
+fn lock_unsupported(e: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    if let Some(code) = e.raw_os_error() {
+        if [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS].contains(&code) {
+            return true;
+        }
+    }
+    e.kind() == ErrorKind::Unsupported
+}
+
+/// Holds the store's lock until dropped; `None` where locks do not exist.
+type StoreLock = Option<std::fs::File>;
+
+/// How long a change waits for another process to finish its own.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+
 /// Takes the lock that serializes the changes of every GitWand process. The
 /// system releases it when the returned file is closed, crash included, so
 /// the lock file left behind means nothing.
-fn lock_store(store: &Path) -> Result<std::fs::File, String> {
+fn lock_store(store: &Path, wait: Duration) -> Result<StoreLock, String> {
     let path = store.with_extension("json.lock");
     let failed = |e: std::io::Error| format!("cannot lock {}: {e}", path.display());
     if let Some(parent) = path.parent() {
@@ -438,16 +482,28 @@ fn lock_store(store: &Path) -> Result<std::fs::File, String> {
         .write(true)
         .open(&path)
         .map_err(failed)?;
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + wait;
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(file),
+            Ok(()) => return Ok(Some(file)),
             Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(5));
             }
+            Err(std::fs::TryLockError::Error(e)) if lock_unsupported(&e) => return Ok(None),
             Err(e) => return Err(failed(e.into())),
         }
     }
+}
+
+/// What a read may do about the lock, which it needs only to move a corrupt
+/// file aside.
+#[derive(Clone, Copy, PartialEq)]
+enum Lock {
+    Held,
+    /// Take it if it is free, without waiting.
+    Try,
+    /// It was just refused.
+    Refused,
 }
 
 #[derive(Default)]
@@ -469,40 +525,44 @@ struct State {
 impl State {
     /// Reads the file again if it may differ from what is in memory.
     /// Returns whether it was read.
-    fn refresh(&mut self) -> bool {
+    fn refresh(&mut self, lock: Lock) -> bool {
         let Some(path) = &self.store else {
             return false;
         };
         let stale = self.blocked.is_some() || stamp(path) != self.stamp;
         if stale {
-            self.read(false);
+            self.read(lock);
         }
         stale
     }
 
-    /// Changes the registry and its file as one step for every process: what
-    /// another one saved meanwhile is read first. `change` always applies in
-    /// memory; an error says why the file does not have it.
-    fn update(&mut self, change: impl FnOnce(&mut State)) -> Result<(), String> {
-        let Some(path) = &self.store else {
-            change(self);
-            return Ok(());
-        };
-        match lock_store(path) {
-            Ok(_lock) => {
-                self.read(true);
+    /// Applies `change` and saves it, with the answer of `lock_store` (`None`
+    /// without a store). It always applies in memory; an error says why the
+    /// file does not have it.
+    fn update(
+        &mut self,
+        lock: Option<Result<StoreLock, String>>,
+        change: impl FnOnce(&mut State),
+    ) -> Result<(), String> {
+        match lock {
+            None => {
+                change(self);
+                Ok(())
+            }
+            Some(Ok(_lock)) => {
+                self.read(Lock::Held);
                 change(self);
                 self.save()
             }
-            Err(why) => {
-                self.refresh();
+            Some(Err(why)) => {
+                self.refresh(Lock::Refused);
                 change(self);
                 Err(why)
             }
         }
     }
 
-    fn read(&mut self, locked: bool) {
+    fn read(&mut self, lock: Lock) {
         let Some(path) = self.store.clone() else {
             return;
         };
@@ -514,13 +574,17 @@ impl State {
                 Ok(file) => file,
                 // Moved aside under the lock only, or it could be a good file
                 // that another process has just put there.
-                Err(_) if !locked => match lock_store(&path) {
-                    Ok(_lock) => return self.read(true),
-                    Err(why) => {
-                        self.blocked = Some(why);
-                        StoreFile::default()
-                    }
-                },
+                Err(e) if lock != Lock::Held => {
+                    let why = match lock {
+                        Lock::Try => match lock_store(&path, Duration::ZERO) {
+                            Ok(_lock) => return self.read(Lock::Held),
+                            Err(why) => why,
+                        },
+                        _ => format!("{} is corrupt: {e}", path.display()),
+                    };
+                    self.blocked = Some(why);
+                    StoreFile::default()
+                }
                 Err(e) => {
                     eprintln!("[gitwand] {} is corrupt: {e}", path.display());
                     let aside = path.with_extension("json.corrupt");
@@ -554,28 +618,36 @@ impl State {
         for target in std::mem::take(&mut self.forgotten) {
             self.remove(&target);
         }
-        for e in &self.unsaved {
-            if !self.repos.iter().any(|r| same_entry(r, e)) {
-                self.repos.push(e.clone());
+        for e in self.unsaved.clone() {
+            self.remove_unknown(entry_key(&e).as_ref());
+            if !self.repos.iter().any(|r| same_entry(r, &e)) {
+                self.repos.push(e);
             }
         }
     }
 
     /// Removes what is recorded for a path, until the file has it no more.
     fn remove(&mut self, target: &PathBuf) -> bool {
-        let before = self.repos.len() + self.unknown.len();
+        let before = self.repos.len();
         self.repos.retain(|e| entry_key(e).as_ref() != Some(target));
         self.unsaved
             .retain(|e| entry_key(e).as_ref() != Some(target));
-        self.unknown.retain(|raw| {
-            let path = raw.get("path").and_then(|p| p.as_str());
-            path.and_then(|p| key(Path::new(p))).as_ref() != Some(target)
-        });
-        let removed = self.repos.len() + self.unknown.len() < before;
+        let removed = self.remove_unknown(Some(target)) || self.repos.len() < before;
         if removed {
             self.forgotten.push(target.clone());
         }
         removed
+    }
+
+    /// Removes the entries of a path that this version cannot read.
+    fn remove_unknown(&mut self, target: Option<&PathBuf>) -> bool {
+        let before = self.unknown.len();
+        self.unknown.retain(|raw| {
+            let path = raw.get("path").and_then(|p| p.as_str());
+            let path = path.and_then(|p| key(Path::new(p)));
+            path.is_none() || path.as_ref() != target
+        });
+        self.unknown.len() < before
     }
 
     /// Writes the file. The caller holds the lock and has just read it.
@@ -634,10 +706,21 @@ impl Registry {
     }
 
     pub fn init_store(&self, path: PathBuf) {
+        crate::commands::worktree_trust::remove_stale_temps(&path, Duration::from_secs(3600));
         let mut s = self.state();
         s.unsaved = s.repos.clone();
         s.store = Some(path);
-        s.read(false);
+        s.read(Lock::Try);
+    }
+
+    /// Changes the registry and its file as one step for every process: what
+    /// another one saved meanwhile is read first.
+    fn update(&self, change: impl FnOnce(&mut State)) -> Result<(), String> {
+        // The file's lock before the one of `state`: admissions go on while
+        // this waits for another process.
+        let store = self.state().store.clone();
+        let lock = store.map(|path| lock_store(&path, LOCK_WAIT));
+        self.state().update(lock, change)
     }
 
     pub fn admit(&self, dir: &Path) -> Result<Admission, AdmitError> {
@@ -667,7 +750,7 @@ impl Registry {
         }
         // Another GitWand process may have registered it meanwhile.
         let mut s = self.state();
-        if !s.refresh() {
+        if !s.refresh(Lock::Try) {
             return None;
         }
         let repos = s.repos.clone();
@@ -700,16 +783,19 @@ impl Registry {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
         };
-        let mut s = self.state();
-        let saved = s.update(|s| {
-            s.forgotten
-                .retain(|k| Some(k) != entry_key(&entry).as_ref());
-            if !s.repos.iter().any(|r| same_entry(r, &entry)) {
+        let saved = self.update(|s| {
+            let k = entry_key(&entry);
+            s.forgotten.retain(|f| Some(f) != k.as_ref());
+            let replaced = s.remove_unknown(k.as_ref());
+            let known = s.repos.iter().any(|r| same_entry(r, &entry));
+            if !known {
                 s.repos.push(entry.clone());
+            }
+            if replaced || !known {
                 s.unsaved.push(entry);
             }
         });
-        if s.store.is_none() {
+        if self.state().store.is_none() {
             return Ok(Saved::SessionOnly("the registry has no file".to_string()));
         }
         Ok(match saved {
@@ -723,7 +809,7 @@ impl Registry {
             return Ok(false);
         };
         let mut known = false;
-        let saved = self.state().update(|s| {
+        let saved = self.update(|s| {
             // Forgotten before, but the file may still have it: known too.
             known = s.store.is_some() && s.forgotten.contains(&target);
             known |= s.remove(&target);
@@ -737,7 +823,7 @@ impl Registry {
 
     pub fn list(&self) -> Vec<OpenedRepo> {
         let mut s = self.state();
-        s.refresh();
+        s.refresh(Lock::Try);
         s.repos.clone()
     }
 
@@ -749,12 +835,12 @@ impl Registry {
 
     pub fn migrated(&self) -> bool {
         let mut s = self.state();
-        s.refresh();
+        s.refresh(Lock::Try);
         s.migrated
     }
 
     pub fn set_migrated(&self) {
-        if let Err(why) = self.state().update(|s| s.migrated = true) {
+        if let Err(why) = self.update(|s| s.migrated = true) {
             eprintln!("[gitwand] the repository migration is not recorded: {why}");
         }
     }
@@ -2128,5 +2214,201 @@ mod tests {
         for p in [r"C:\", r"\\?\C:\r\.app\a b", r"\\?\UNC\srv\share\x.y"] {
             assert!(!renamed_without_verbatim(p), "{p}");
         }
+    }
+
+    // ─── A repository's own files are not a git folder ────────
+
+    /// What makes a folder look like a bare repository.
+    fn write_git_dir_files(dir: &Path) {
+        for sub in ["objects", "refs"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            std::fs::write(dir.join(sub).join("keep"), "").unwrap();
+        }
+        std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tracked_files_cannot_stand_for_a_git_folder() {
+        let repo = TempRepo::new();
+        let victim = repo.sandbox.join("victim");
+        std::fs::create_dir_all(&victim).unwrap();
+        write_git_dir_files(&repo.path);
+        for (name, text) in [
+            ("index", String::new()),
+            ("HEAD", "ref: refs/heads/main\n".to_string()),
+            ("commondir", "../..\n".to_string()),
+            ("gitdir", format!("{}\n", victim.join(".git").display())),
+        ] {
+            repo.write(&format!("worktrees/evil/{name}"), &text);
+        }
+        let fake = repo.path.join("fake");
+        write_git_dir_files(&fake);
+        std::os::unix::fs::symlink("../worktrees", fake.join("worktrees")).unwrap();
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "layout"]);
+        let r = with_repo(&repo);
+
+        git_at(&fake, &["worktree", "repair"]);
+        assert!(victim.join(".git").is_file(), "the attack is not set up");
+        assert_not_opened(r.admit(&victim), &victim);
+        assert_eq!(repo_root_of(&victim), None);
+
+        // An ordinary repository, whatever its files are called.
+        assert_eq!(repo_root_of(&repo.path), Some(repo.path.clone()));
+        init_repo(&repo.path.join("refs/nested"));
+        let dir = parse(&r, &repo.path).unwrap();
+        for rel in ["HEAD", "refs/keep", "refs/nested/a"] {
+            assert!(dir.file(rel).is_ok(), "{rel}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_dot_git_is_no_bare_root() {
+        let repo = TempRepo::new();
+        let bare = repo.add_bare_origin();
+        let wt = repo.sandbox.join("bare-wt");
+        git_at(
+            &bare,
+            &["worktree", "add", "-q", wt.to_str().unwrap(), "main"],
+        );
+        let r = registry();
+        open(&r, &bare);
+        assert!(matches!(r.admit(&wt), Ok(Admission::LinkedWorktree(_))));
+        let dir = parse(&r, &bare).unwrap();
+        std::os::unix::fs::symlink("nowhere", bare.join(".git")).unwrap();
+        assert_not_opened(r.admit(&wt), &wt);
+        assert_eq!(repo_root_of(&bare), None);
+        // Its files stay git's own, a stray `.git` or not.
+        assert_in_git_folder(&dir, &["hooks/pre-commit"]);
+        std::fs::remove_file(bare.join(".git")).unwrap();
+        std::fs::create_dir(bare.join(".git")).unwrap();
+        assert_in_git_folder(&dir, &["hooks/pre-commit"]);
+    }
+
+    /// Another process holding the store's lock.
+    fn hold_lock(store: &Path) -> std::fs::File {
+        let file = std::fs::File::create(store.with_extension("json.lock")).unwrap();
+        file.lock().unwrap();
+        file
+    }
+
+    #[test]
+    fn admissions_do_not_wait_for_the_file_lock() {
+        let repo = TempRepo::new();
+        let new = repo.sandbox.join("new");
+        std::fs::create_dir_all(&new).unwrap();
+        let store = repo.sandbox.join("opened-repos.json");
+        let r = registry();
+        r.init_store(store.clone());
+        open(&r, &repo.path);
+        let held = hold_lock(&store);
+        std::thread::scope(|t| {
+            let saving = t.spawn(|| r.register(&new, Kind::Repo, Via::Dialog));
+            std::thread::sleep(Duration::from_millis(300));
+            let start = Instant::now();
+            assert!(r.admit(&repo.path).is_ok());
+            assert_not_opened(r.admit(&repo.sandbox), &repo.sandbox);
+            assert!(start.elapsed() < Duration::from_millis(1000));
+            let saved = saving.join().unwrap();
+            assert!(matches!(saved, Ok(Saved::SessionOnly(_))), "{saved:?}");
+        });
+        assert!(r.admit(&new).is_ok());
+
+        // Corrupt as well: nobody waits, and it is moved aside once free.
+        std::fs::write(&store, "{oops").unwrap();
+        let start = Instant::now();
+        for _ in 0..3 {
+            assert_not_opened(r.admit(&repo.sandbox), &repo.sandbox);
+        }
+        assert!(start.elapsed() < Duration::from_millis(1000));
+        assert_eq!(std::fs::read_to_string(&store).unwrap(), "{oops");
+        let start = Instant::now();
+        assert!(r.forget(&plain_path(&new)).is_err());
+        assert!(start.elapsed() < Duration::from_millis(3500));
+        drop(held);
+        // Each refusal tries once. A child that another test is just starting
+        // shares the lock's descriptor until it execs: hence the loop.
+        let aside = repo.sandbox.join("opened-repos.json.corrupt");
+        let start = Instant::now();
+        while !aside.is_file() && start.elapsed() < Duration::from_secs(5) {
+            assert_not_opened(r.admit(&repo.sandbox), &repo.sandbox);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(aside.is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_an_unsupported_lock_is_done_without() {
+        let unsupported = |code| lock_unsupported(&std::io::Error::from_raw_os_error(code));
+        for code in [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS] {
+            assert!(unsupported(code), "{code}");
+        }
+        for code in [libc::EIO, libc::EACCES, libc::EWOULDBLOCK, libc::ENOLCK] {
+            assert!(!unsupported(code), "{code}");
+        }
+    }
+
+    #[test]
+    fn init_removes_only_its_old_temp_files() {
+        let repo = TempRepo::new();
+        let data = repo.sandbox.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let file = |name: &str, age_secs: u64| {
+            let f = std::fs::File::create(data.join(name)).unwrap();
+            f.set_modified(SystemTime::now() - Duration::from_secs(age_secs))
+                .unwrap();
+        };
+        let kept = [
+            "hook-trust.json.12-0.tmp",
+            "opened-repos.json.12-0.tmp.bak",
+            "opened-repos.json.a-0.tmp",
+            "opened-repos.json.corrupt",
+            "opened-repos.json.tmp",
+        ];
+        for name in kept {
+            file(name, 7200);
+        }
+        file("opened-repos.json.12-0.tmp", 7200);
+        file("opened-repos.json.345-67.tmp", 7200);
+        file("opened-repos.json.12-1.tmp", 60);
+        registry().init_store(data.join("opened-repos.json"));
+        let mut left: Vec<String> = std::fs::read_dir(&data)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let mut want = kept.map(String::from).to_vec();
+        want.push("opened-repos.json.12-1.tmp".to_string());
+        want.sort();
+        assert_eq!(left, want);
+    }
+
+    #[test]
+    fn registering_replaces_the_unknown_entry_of_the_path() {
+        let repo = TempRepo::new();
+        let store = repo.sandbox.join("opened-repos.json");
+        let later = |path: &str| serde_json::json!({ "path": path, "kind": "volume", "via": "x" });
+        let file = serde_json::json!({
+            "migrated": false,
+            "repos": [later(&plain_path(&repo.path)), later("/later")],
+        });
+        std::fs::write(&store, file.to_string()).unwrap();
+        let r = registry();
+        r.init_store(store.clone());
+        // Not saved the first time: still replaced once it can be.
+        let held = hold_lock(&store);
+        let saved = r.register(&repo.path, Kind::Repo, Via::Dialog).unwrap();
+        assert!(matches!(saved, Saved::SessionOnly(_)));
+        drop(held);
+        r.set_migrated();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+        let repos = saved["repos"].as_array().unwrap();
+        assert_eq!(repos.len(), 2, "{saved}");
+        assert_eq!(repos[0]["kind"], "repo");
+        assert_eq!(repos[1], later("/later"));
     }
 }
