@@ -53,6 +53,10 @@ process.on("unhandledRejection", (reason) => {
   console.error("[dev-server] unhandledRejection — server kept alive:", reason);
 });
 
+// The parity runner holds the other end: when it is killed, nothing else ends
+// this process.
+if (process.env.GITWAND_DEV_EXIT_WITH_STDIN) process.stdin.on("close", () => process.exit(0)).resume();
+
 /** The repositories opened in this run: see `devRepoRegistry.mjs`. */
 const repoRegistry = createRepoRegistry({
   seed: (process.env.GITWAND_DEV_OPEN_REPOS ?? "").split(delimiter).filter(Boolean),

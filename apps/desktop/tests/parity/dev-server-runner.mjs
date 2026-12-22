@@ -81,8 +81,10 @@ export async function startDevServer({ env, inherit = true } = {}) {
   });
 
   const child = spawn("node", [DEV_SERVER, "--port", String(port)], {
-    stdio: ["ignore", "pipe", "pipe"],
-    env: { ...(inherit ? process.env : {}), NO_COLOR: "1", ...OPENED_FOR_TESTS, ...env },
+    // Son stdin reste ouvert tant que ce process vit : un run interrompu, qui
+    // n'appelle jamais `stop()`, l'arrête aussi.
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...(inherit ? process.env : {}), NO_COLOR: "1", ...OPENED_FOR_TESTS, ...env, GITWAND_DEV_EXIT_WITH_STDIN: "1" },
   });
 
   // Collecte les logs pour diagnostic si le process meurt avant d'être prêt.
@@ -102,6 +104,7 @@ export async function startDevServer({ env, inherit = true } = {}) {
 
   return {
     port,
+    pid: child.pid,
     /**
      * `Connection: close` on every request, deliberately.
      *
