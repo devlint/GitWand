@@ -2767,6 +2767,23 @@ function rejectCrossOrigin(req, res) {
  *  - Scheme confusion: anything that is not a recognizable git URL has no
  *    business being spawned at all.
  */
+/** Mirror of Rust `is_git_folder_name` (commands/ops.rs). */
+function isGitFolderName(name) {
+  const base = name
+    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "")
+    .split(":")[0]
+    .replace(/[. ]+$/, "")
+    .toLowerCase();
+  return base === ".git" || base === "git~1";
+}
+
+/** Mirror of Rust `check_clone_destination`: the refusal, or null. */
+function cloneDestinationError(dest) {
+  return dest.split(process.platform === "win32" ? /[\\/]/ : "/").some(isGitFolderName)
+    ? `This folder name is reserved by Git: ${dest}`
+    : null;
+}
+
 function isValidCloneUrl(u) {
   if (u.startsWith("-")) return false; // never let git parse the URL as an option
   return (
@@ -11401,12 +11418,15 @@ async function handleRequest(req, res) {
 
     // POST /api/git-clone  { url, dest }
     if (url.pathname === "/api/git-clone" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
       const { url: gitUrl, dest } = await readBody(req);
       const u = (gitUrl || "").trim();
       const d = (dest || "").trim();
       if (!u) return jsonResponse(req, res, { error: "Empty URL" }, 400);
       if (!d) return jsonResponse(req, res, { error: "Empty destination" }, 400);
       if (!isValidCloneUrl(u)) return jsonResponse(req, res, { error: "Unsupported clone URL" }, 400);
+      const reserved = cloneDestinationError(d);
+      if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
       // `--`: see the git-clone-stream route below.
       const r = spawnSync(GIT, ["clone", "--", u, d], { encoding: "utf-8" });
       if (r.status !== 0) {
@@ -11431,6 +11451,8 @@ async function handleRequest(req, res) {
       if (!isValidCloneUrl(u)) {
         return jsonResponse(req, res, { error: "Unsupported clone URL" }, 400);
       }
+      const reserved = cloneDestinationError(d);
+      if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
       const sseOrigin = req.headers.origin;
       const sseAllowOrigin = sseOrigin && ALLOWED_ORIGINS.has(sseOrigin) ? sseOrigin : "";
       res.writeHead(200, {
@@ -11478,6 +11500,7 @@ async function handleRequest(req, res) {
 
     // POST /api/gh-fork  { url, parentDir }
     if (url.pathname === "/api/gh-fork" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
       const { url: ghUrl, parentDir } = await readBody(req);
       const u = (ghUrl || "").trim();
       const parent = (parentDir || "").trim();
@@ -11491,6 +11514,8 @@ async function handleRequest(req, res) {
       if (!repoName) {
         return jsonResponse(req, res, { error: "Could not derive repo name from URL" }, 400);
       }
+      const reserved = cloneDestinationError(`${parent.replace(/\/+$/, "")}/${repoName}`);
+      if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
       const r = spawnSync(
         GH,
         ["repo", "fork", u, "--clone", "--remote-name=upstream"],

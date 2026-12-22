@@ -102,6 +102,7 @@ export const DOMAINS = {
       "utils/conflictOperation.ts",
       "utils/discardPlan.ts",
       "utils/fetchRefresh.ts",
+      "utils/gitFolderName.ts",
       "utils/pullDirtyDecision.ts",
       "utils/refspec.ts",
       "utils/repoStats.ts",

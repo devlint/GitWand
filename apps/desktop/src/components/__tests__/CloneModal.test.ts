@@ -118,3 +118,35 @@ describe("CloneModal — progress bar percent", () => {
     expect(pctText()).toBe("2%"); // "init" stage floor
   });
 });
+
+describe("CloneModal: a name reserved by Git", () => {
+  it("refuses an address that would create a git folder", async () => {
+    const { gitClone } = await import("../../utils/backend");
+    vi.mocked(gitClone).mockClear();
+    mount();
+    fillFormAndSubmit();
+    await nextTick();
+    await nextTick();
+    expect(gitClone).toHaveBeenCalledTimes(1); // the ordinary address goes through
+
+    app!.unmount();
+    vi.mocked(gitClone).mockClear();
+    for (const url of ["https://example.com/x/.git.git", "https://example.com/x/.GIT", "git@example.com:.git.git"]) {
+      mount();
+      const input = document.body.querySelector<HTMLInputElement>("#cm-url")!;
+      const parent = document.body.querySelector<HTMLInputElement>("#cm-parent")!;
+      input.value = url;
+      input.dispatchEvent(new Event("input"));
+      parent.value = "/tmp/parent";
+      parent.dispatchEvent(new Event("input"));
+      await nextTick();
+      document.body.querySelector("form.cm-form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      await nextTick();
+      await nextTick();
+      expect(gitClone, url).not.toHaveBeenCalled();
+      expect(document.body.querySelector(".cm-error")?.textContent, url).toContain("clone.reservedName");
+      app!.unmount();
+      container!.remove();
+    }
+  });
+});

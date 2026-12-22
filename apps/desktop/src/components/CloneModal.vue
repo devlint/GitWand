@@ -18,6 +18,7 @@
 import { computed, onMounted, nextTick, ref } from "vue";
 import { useI18n } from "../composables/useI18n";
 import { gitClone, pickFolder, type CloneProgress } from "../utils/backend";
+import { isGitFolderName } from "../utils/gitFolderName";
 import { requireOnline } from "../utils/networkGuard";
 import BaseModal from "./BaseModal.vue";
 
@@ -87,8 +88,10 @@ const destination = computed(() => {
   return `${parentDir.value.replace(/\/+$/, "")}/${repoName.value}`;
 });
 
+const reservedName = computed(() => isGitFolderName(repoName.value));
+
 const canClone = computed(
-  () => !isCloning.value && url.value.trim().length > 0 && parentDir.value.length > 0 && repoName.value.length > 0,
+  () => !isCloning.value && url.value.trim().length > 0 && parentDir.value.length > 0 && repoName.value.length > 0 && !reservedName.value,
 );
 
 async function browseForParent() {
@@ -209,6 +212,8 @@ onMounted(() => {
         </div>
         <p v-if="cloneMessage" class="cm-progress-msg muted mono">{{ cloneMessage }}</p>
       </div>
+
+      <p v-if="reservedName" class="cm-error" role="alert">{{ t("clone.reservedName", repoName) }}</p>
 
       <p v-if="error" class="cm-error" role="alert">{{ error }}</p>
 
