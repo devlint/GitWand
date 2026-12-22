@@ -385,6 +385,7 @@ mod tests {
         spawn_session(
             SpawnSpec {
                 cwd: r.linked.clone(),
+                shown: None,
                 kind: SpawnKind::Command {
                     command: "set -m; sleep 300 </dev/null >/dev/null 2>&1 & echo BG:$!".into(),
                     shell: Some("/bin/sh".into()),
@@ -427,6 +428,7 @@ mod tests {
         let id = spawn_session(
             SpawnSpec {
                 cwd: r.linked.clone(),
+                shown: None,
                 kind: SpawnKind::Command {
                     command: "sleep 300 & sleep 300".into(),
                     shell: Some("/bin/sh".into()),

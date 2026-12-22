@@ -3085,9 +3085,9 @@ pub(crate) async fn git_commit_submodule_changes(
 // ─── Worktrees ────────────────────────────────────────────────
 
 #[tauri::command]
-pub(crate) async fn git_worktree_list(cwd: String) -> Result<Vec<WorktreeEntry>, String> {
-    let _repo = repo_lock::read(&cwd);
-    list_worktrees(&cwd)
+pub(crate) async fn git_worktree_list(cwd: RepoDir) -> Result<Vec<WorktreeEntry>, String> {
+    let _repo = repo_lock::read(cwd.as_str());
+    list_worktrees(cwd.as_str())
 }
 
 /// Plain (non-command) worktree enumeration shared by `git_worktree_list` and
@@ -3175,7 +3175,7 @@ pub(crate) fn list_worktrees(cwd: &str) -> Result<Vec<WorktreeEntry>, String> {
 
 #[tauri::command]
 pub(crate) async fn git_worktree_add(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     branch: String,
     new_branch: Option<String>,
@@ -3199,7 +3199,7 @@ pub(crate) async fn git_worktree_add(
     }
 
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to add worktree: {}", e))?;
 
@@ -3238,11 +3238,11 @@ pub(crate) async fn git_worktree_add(
 
 #[tauri::command]
 pub(crate) async fn git_worktree_remove(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     force: Option<bool>,
 ) -> Result<(), String> {
-    git_worktree_remove_impl(&cwd, &path, force)
+    git_worktree_remove_impl(cwd.as_str(), &path, force)
 }
 
 /// Kept for compatibility; the app removes through `worktree_remove`. Still
@@ -3253,7 +3253,7 @@ pub(crate) fn git_worktree_remove_impl(
     force: Option<bool>,
 ) -> Result<(), String> {
     if let (Ok(root), Ok(wt)) = (
-        crate::git::safe_repo_path(cwd.trim(), "."),
+        crate::git::safe_repo_path(cwd, "."),
         crate::git::safe_repo_path(path.trim(), "."),
     ) {
         if let Ok(report) = crate::worktree::guard::guard(&root, &wt) {
@@ -3282,10 +3282,10 @@ pub(crate) fn git_worktree_remove_impl(
 }
 
 #[tauri::command]
-pub(crate) async fn git_worktree_prune(cwd: String) -> Result<(), String> {
+pub(crate) async fn git_worktree_prune(cwd: RepoDir) -> Result<(), String> {
     let output = git_cmd()
         .args(["worktree", "prune"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to prune worktrees: {}", e))?;
 
@@ -3300,9 +3300,9 @@ pub(crate) async fn git_worktree_prune(cwd: String) -> Result<(), String> {
 
 #[tauri::command]
 pub(crate) async fn git_worktree_status_all(
-    cwd: String,
+    cwd: RepoDir,
 ) -> Result<Vec<WorkspaceRepoStatus>, String> {
-    let worktrees = list_worktrees(&cwd)?;
+    let worktrees = list_worktrees(cwd.as_str())?;
 
     let statuses = worktrees
         .into_par_iter()
@@ -3381,15 +3381,25 @@ pub(crate) async fn git_worktree_status_all(
     Ok(statuses)
 }
 
+/// Only from the repository's own folder or a linked worktree of it: a folder
+/// inside may hold a repository of its own (tracked files that look like one),
+/// whose links git would write wherever they say.
 #[tauri::command]
-pub(crate) async fn git_worktree_repair(cwd: String, paths: Vec<String>) -> Result<(), String> {
+pub(crate) async fn git_worktree_repair(cwd: RepoDir, paths: Vec<String>) -> Result<(), String> {
+    if cwd.is_inside() {
+        return Err(format!(
+            "worktrees are repaired from the repository or one of its worktrees, \
+             not from a folder in it: {}",
+            cwd.as_str()
+        ));
+    }
     let mut cmd = git_cmd();
     cmd.args(["worktree", "repair"]);
     for p in &paths {
         cmd.arg(p);
     }
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to repair worktrees: {}", e))?;
 
@@ -4098,6 +4108,11 @@ pub(crate) fn is_config_folder_name(name: &str) -> bool {
     // APFS reads the one letter `U+FB01` as `fi`.
     let base = plain_folder_name(name).replace('\u{fb01}', "fi");
     base == ".config" || base == "config~1"
+}
+
+/// True for a spelling of `git`, the folder of git's settings in `~/.config`.
+pub(crate) fn is_git_settings_folder_name(name: &str) -> bool {
+    plain_folder_name(name) == "git"
 }
 
 #[tauri::command]

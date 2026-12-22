@@ -732,6 +732,22 @@ impl Registry {
         is_broad(root, self.home.as_deref())
     }
 
+    /// Whether the canonical `dir` is the `.config` of the home directory,
+    /// where git reads `git/config`: by its place, or because the one of the
+    /// home directory is a link to it.
+    pub fn is_home_config(&self, dir: &Path) -> bool {
+        let by_place = dir.parent().is_some_and(|p| self.is_broad(p))
+            && dir
+                .file_name()
+                .is_some_and(|n| crate::commands::ops::is_config_folder_name(&n.to_string_lossy()));
+        by_place
+            || self
+                .home
+                .as_deref()
+                .and_then(|home| home.join(".config").canonicalize().ok())
+                .is_some_and(|config| config == dir)
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -1059,6 +1075,12 @@ impl RepoDir {
     /// The canonical folder, usable as a working directory on every platform.
     pub fn as_str(&self) -> &str {
         &self.canonical
+    }
+
+    /// Whether this is a folder below an opened repository, rather than the
+    /// repository itself or a linked worktree of it outside its folder.
+    pub fn is_inside(&self) -> bool {
+        matches!(self.admission, Admission::Inside(_))
     }
 
     /// What the webview sent: only for a command that stores the path for the

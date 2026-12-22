@@ -249,6 +249,35 @@ mod tests {
     }
 
     #[test]
+    fn the_sweep_removes_only_old_temps_of_the_hook_trust_file() {
+        let dir = scratch_dir("sweep");
+        let hour = std::time::Duration::from_secs(3600);
+        let file = |name: &str, age: u32| {
+            let f = std::fs::File::create(dir.join(name)).unwrap();
+            f.set_modified(std::time::SystemTime::now() - hour * age)
+                .unwrap();
+        };
+        let name = store_path();
+        let name = name.file_name().unwrap().to_str().unwrap();
+        let old = format!("{name}.12-0.tmp");
+        let kept = [
+            name.to_string(),
+            format!("{name}.12-1.tmp"),
+            "opened-repos.json.12-0.tmp".to_string(),
+        ];
+        file(&old, 2);
+        for (name, age) in kept.iter().zip([2, 0, 2]) {
+            file(name, age);
+        }
+        remove_stale_temps(&dir.join(name), hour);
+        assert!(!dir.join(&old).exists());
+        for name in &kept {
+            assert!(dir.join(name).exists(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn hooks_from_rc_reads_strings_and_drops_blanks() {
         let h =
             hooks_from_rc_text(r#"{"worktree":{"setup":"bin/up {name}","teardown":"  ","url":3}}"#);

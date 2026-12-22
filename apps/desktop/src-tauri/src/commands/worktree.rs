@@ -1,8 +1,10 @@
 //! v3.13.0 — Tauri commands of the worktree service (`crate::worktree`).
 //!
-//! Thin: validate paths with `safe_repo_path`, then run the service off the
-//! UI thread.
+//! Thin: the repository is a `RepoDir` (a folder the user opened), a worktree's
+//! path one the service finds in that repository's list; the service runs off
+//! the UI thread.
 
+use crate::repo_registry::RepoDir;
 use crate::worktree::{base, settings};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -11,8 +13,10 @@ use std::time::Duration;
 /// How long a base fetch may take before GitWand falls back (spec §5.2).
 pub(crate) const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 
-fn canonical_cwd(cwd: &str) -> Result<PathBuf, String> {
-    crate::git::safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))
+/// The opened folder as a canonical path (with `\\?\` on Windows, like the
+/// paths the service compares it with).
+fn canonical_cwd(cwd: &RepoDir) -> Result<PathBuf, String> {
+    crate::git::safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))
 }
 
 #[derive(Serialize, Debug)]
@@ -22,7 +26,7 @@ pub struct WorktreeBaseInfo {
     pub dir: String,
 }
 
-pub(crate) fn resolve_base_info(cwd: &str) -> Result<WorktreeBaseInfo, String> {
+pub(crate) fn resolve_base_info(cwd: &RepoDir) -> Result<WorktreeBaseInfo, String> {
     let root = canonical_cwd(cwd)?;
     let main = super::worktree_trust::main_worktree_root(&root.to_string_lossy())?;
     let s = settings::read_settings(&main);
@@ -37,7 +41,7 @@ pub(crate) fn resolve_base_info(cwd: &str) -> Result<WorktreeBaseInfo, String> {
 /// The base a new worktree would start from, fetched now, and the default
 /// directory (spec §10.1).
 #[tauri::command]
-pub(crate) async fn worktree_resolve_base(cwd: String) -> Result<WorktreeBaseInfo, String> {
+pub(crate) async fn worktree_resolve_base(cwd: RepoDir) -> Result<WorktreeBaseInfo, String> {
     tauri::async_runtime::spawn_blocking(move || resolve_base_info(&cwd))
         .await
         .map_err(|e| format!("worktree base resolution failed: {e}"))?
@@ -114,7 +118,7 @@ fn resolve_source(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn worktree_create(
-    cwd: String,
+    cwd: RepoDir,
     name: String,
     base: Option<String>,
     branch: Option<String>,
@@ -156,7 +160,7 @@ pub(crate) async fn worktree_create(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn worktree_run_hook(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     hook: String,
     hash: String,
@@ -179,6 +183,10 @@ pub(crate) fn worktree_run_hook(
         cols,
         rows,
     )?;
+    let spec = super::terminal::SpawnSpec {
+        shown: Some(path),
+        ..spec
+    };
     super::terminal::spawn_session(spec, Box::new(move |event| on_output.send(event).is_ok()))
 }
 
@@ -189,7 +197,7 @@ const URL_TIMEOUT: Duration = Duration::from_secs(10);
 /// non-empty line of its output; `None` when the repo defines no `url`.
 #[tauri::command]
 pub(crate) async fn worktree_url(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     hash: String,
 ) -> Result<Option<String>, String> {
@@ -232,7 +240,7 @@ fn worktree_arg(path: &str) -> Result<PathBuf, String> {
 /// What GitWand may do to a worktree (spec §7.1).
 #[tauri::command]
 pub(crate) async fn worktree_guard(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
 ) -> Result<crate::worktree::guard::GuardReport, String> {
     let root = canonical_cwd(&cwd)?;
@@ -247,7 +255,7 @@ pub(crate) async fn worktree_guard(
 /// Removal steps 1–3 (spec §7.2): guards, stop the processes, snapshot.
 #[tauri::command]
 pub(crate) async fn worktree_remove_prepare(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     kill_foreign: bool,
 ) -> Result<crate::worktree::remove::Prepared, String> {
@@ -267,7 +275,7 @@ pub(crate) async fn worktree_remove_prepare(
 /// or the user chose "Remove anyway".
 #[tauri::command]
 pub(crate) async fn worktree_remove(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     opts: crate::worktree::remove::RemoveOptions,
 ) -> Result<crate::worktree::remove::RemoveOutcome, String> {
@@ -287,7 +295,7 @@ pub(crate) async fn worktree_remove(
 
 /// `git worktree unlock`: the only action offered on a locked worktree.
 #[tauri::command]
-pub(crate) async fn worktree_unlock(cwd: String, path: String) -> Result<(), String> {
+pub(crate) async fn worktree_unlock(cwd: RepoDir, path: String) -> Result<(), String> {
     let root = canonical_cwd(&cwd)?;
     let worktree = worktree_arg(&path)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -311,7 +319,7 @@ pub(crate) async fn worktree_unlock(cwd: String, path: String) -> Result<(), Str
 /// whether the main checkout can take the work now.
 #[tauri::command]
 pub(crate) async fn worktree_merge_back_check(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     target: Option<String>,
 ) -> Result<crate::worktree::merge_back::MergeBackCheck, String> {
@@ -330,7 +338,7 @@ pub(crate) async fn worktree_merge_back_check(
 /// commands.
 #[tauri::command]
 pub(crate) async fn worktree_merge_back_prepare(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     target: String,
 ) -> Result<crate::worktree::merge_back::Prepared, String> {
@@ -352,7 +360,7 @@ pub(crate) async fn worktree_merge_back_prepare(
 /// Squash mode: `git merge --squash <task>` in the main checkout.
 #[tauri::command]
 pub(crate) async fn worktree_merge_back_squash(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     target: String,
 ) -> Result<crate::worktree::merge_back::StepResult, String> {
@@ -369,7 +377,7 @@ pub(crate) async fn worktree_merge_back_squash(
 /// Rebase mode, last step: `git merge --ff-only <task>` in the main checkout.
 #[tauri::command]
 pub(crate) async fn worktree_merge_back_fast_forward(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     target: String,
 ) -> Result<crate::worktree::merge_back::StepResult, String> {
@@ -387,7 +395,7 @@ pub(crate) async fn worktree_merge_back_fast_forward(
 /// (spec §9). Does not run `setup`: the frontend does, as after any creation.
 #[tauri::command]
 pub(crate) async fn snapshot_restore_as_worktree(
-    cwd: String,
+    cwd: RepoDir,
     id: String,
     name: Option<String>,
 ) -> Result<crate::worktree::create::CreatedWorktree, String> {

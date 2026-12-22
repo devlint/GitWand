@@ -598,6 +598,149 @@ describe("parity: the pre-commit hook", () => {
   });
 });
 
+/** The first message of an SSE route. */
+async function firstEvent(dev, route, params) {
+  const ac = new AbortController();
+  const res = await dev.fetch(`${route}?${new URLSearchParams(params)}`, { signal: ac.signal });
+  let text = "";
+  try {
+    for await (const chunk of res.body) {
+      text += Buffer.from(chunk).toString("utf-8");
+      if (text.includes("\n\n")) break;
+    }
+  } finally {
+    ac.abort();
+  }
+  return JSON.parse(text.slice(text.indexOf("data: ") + 6, text.indexOf("\n\n")));
+}
+
+describe("parity: processes, worktrees and snapshots", () => {
+  const session = { key: "k", ptySession: null, agent: "claude", startedAtMs: 1, turn: 0 };
+
+  it("refuse a repository that is not opened, and create nothing", async () => {
+    const opened = initRepo(at("wt-opened"));
+    const cwd = initRepo(at("wt-closed/repo"));
+    const path = at("wt-closed/task");
+    git(cwd, "worktree", "add", "-q", "-b", "task", path);
+    writeFileSync(join(path, "work.txt"), "work");
+    const before = tree(at("wt-closed"));
+    const added = join(at("wt-closed"), "new/wt");
+    await withOpened([opened], async (dev, probe) => {
+      const error = `repo-not-opened: ${cwd}`;
+      const wt = { cwd, path };
+      await expectRefused(dev, probe, [
+        ["git_worktree_list", { cwd }, true],
+        ["git_worktree_status_all", { cwd }, true],
+        ["git_worktree_add", { cwd, path: added, branch: "main", newBranch: "b", new_branch: "b" }],
+        ["git_worktree_remove", wt],
+        ["git_worktree_prune", { cwd }],
+        ["git_worktree_repair", { cwd, paths: [] }],
+        ["worktree_resolve_base", { cwd }],
+        ["worktree_create", { cwd, name: "x", kind: "task" }],
+        ["worktree_url", { ...wt, hash: "" }],
+        ["worktree_guard", wt],
+        ["worktree_remove_prepare", { ...wt, killForeign: false }],
+        ["worktree_remove", { ...wt, opts: { removeAnyway: true, confirmNotOwned: true } }],
+        ["worktree_unlock", wt],
+        ["worktree_merge_back_check", wt],
+        ["worktree_merge_back_prepare", { ...wt, target: "main" }],
+        ["worktree_merge_back_squash", { ...wt, target: "main" }],
+        ["worktree_merge_back_fast_forward", { ...wt, target: "main" }],
+        ["snapshot_restore_as_worktree", { cwd, id: "x" }],
+        ["scratch_worktree_create", { cwd }],
+        ["snapshot_create", { cwd, kind: "manual", label: "x" }],
+        ["snapshot_list", { cwd }, true],
+        ["snapshot_restore", { cwd, id: "x" }],
+        ["snapshot_prune", { cwd, maxAgeDays: 1, maxCount: 1 }],
+        ["snapshot_capture_turn", { cwd, worktree: { path, branch: "task", name: "task" }, session, label: "x" }],
+        ["snapshot_compare", { cwd, id: "x" }, true],
+        ["snapshot_compare_many", { cwd, ids: [] }],
+        ["run_actions_list", { taskPath: cwd }, true],
+        ["run_bots_list", { taskPath: cwd }, true],
+        ["run_start", { taskPath: cwd, agent: "vibe", prompt: "x", level: "read", maxTurns: 5 }],
+      ], error);
+      // Rust only: the dev-server has no such route.
+      for (const command of ["scratch_worktree_merge_back", "scratch_worktree_discard"]) {
+        expect(refusal(probe, command, { cwd, scratchPath: path })).toBe(error);
+      }
+      // The streams say it in their first message.
+      for (const [command, args] of [
+        ["terminal_open", { cwd, shell: "/bin/sh" }],
+        ["worktree_run_hook", { ...wt, hook: "setup", hash: "" }],
+      ]) {
+        expect(await firstEvent(dev, `/api/${command.replaceAll("_", "-")}`, args), command).toEqual({ error });
+        expect(refusal(probe, command, args), command).toBe(error);
+      }
+      expect(await firstEvent(dev, "/api/watch-repo", { cwd })).toEqual({ error });
+      expect(await (await dev.fetch("/api/terminal-list")).json()).toEqual([]);
+    });
+    expect(tree(at("wt-closed"))).toEqual(before);
+  });
+
+  it("accept a worktree an agent just made beside the repository, with no question", async () => {
+    const repo = initRepo(at("agent/repo"));
+    await withOpened([repo], async (dev, probe) => {
+      git(repo, "worktree", "add", "-q", "../x");
+      const wt = at("agent/x");
+      const read = { cwd: wt, path: "src/a.txt" };
+      expect((await post(dev, "/api/read-file", read)).body.content).toBe("a\n");
+      expect(probe("read_file", read)).toBe("a\n");
+      const rows = await (await dev.fetch(`/api/git-worktree-list?${new URLSearchParams({ cwd: wt })}`)).json();
+      expect(rows.map((r) => r.path)).toEqual([repo, wt]);
+      expect(probe("git_worktree_list", { cwd: wt }).map((r) => r.path)).toEqual([repo, wt]);
+      const rust = probe("snapshot_create", { cwd: wt, kind: "manual", label: "x" });
+      expect(rust).toBeTruthy();
+    });
+  });
+
+  it("never remove the worktree of another repository", async () => {
+    const repo = initRepo(at("rm/repo"));
+    const other = initRepo(at("rm/other"));
+    const path = at("rm/other-task");
+    git(other, "worktree", "add", "-q", path);
+    await withOpened([repo], async (dev, probe) => {
+      const args = { cwd: repo, path, opts: { removeAnyway: true, confirmNotOwned: true, teardownSkipped: true } };
+      const { body } = await post(dev, "/api/worktree-remove", args);
+      expect(body.error).toMatch(/^Not a linked worktree of this repository/);
+      expect(refusal(probe, "worktree_remove", args)).toMatch(/^Not a linked worktree of this repository/);
+      expect((await post(dev, "/api/git-worktree-remove", args)).status).toBe(500);
+      expect(refusal(probe, "git_worktree_remove", args)).toMatch(/^git worktree remove failed/);
+    });
+    expect(existsSync(join(path, "src/a.txt"))).toBe(true);
+  });
+
+  it("repair the links of a repository from its own folder or a worktree's", async () => {
+    const repo = initRepo(at("repair/repo"));
+    const wt = at("repair/wt");
+    git(repo, "worktree", "add", "-q", wt);
+    await withOpened([repo], async (dev, probe) => {
+      for (const cwd of [repo, wt]) {
+        expect((await post(dev, "/api/git-worktree-repair", { cwd })).status).toBe(200);
+        probe("git_worktree_repair", { cwd, paths: [] });
+      }
+      const inside = join(repo, "src");
+      await expectRefused(dev, probe, [["git_worktree_repair", { cwd: inside, paths: [] }]],
+        `worktrees are repaired from the repository or one of its worktrees, not from a folder in it: ${inside}`);
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("a session keeps the folder as the page spelled it", async () => {
+    const real = at("spelling-real");
+    const repo = initRepo(join(real, "repo"));
+    symlinkSync(real, at("spelling-link"));
+    const cwd = at("spelling-link/repo");
+    await withOpened([repo], async (dev) => {
+      const { id } = await firstEvent(dev, "/api/terminal-open", { cwd, shell: "/bin/sh" });
+      const rows = await (await dev.fetch("/api/terminal-list")).json();
+      expect(rows.map((r) => [r.id, r.cwd])).toEqual([[id, cwd]]);
+      await post(dev, "/api/terminal-close", { id });
+      const rust = runProbe("terminal", { action: "reattach", cwd, line: "gw-line" }, { GITWAND_DEV_OPEN_REPOS: repo });
+      expect(rust.error).toBeUndefined();
+      expect(rust.value.listed.cwd).toBe(cwd);
+    });
+  });
+});
+
 describe("parity: workspace files", () => {
   it("only in a folder opened for one, and no folder is created", async () => {
     const dir = at("ws-dir");
@@ -764,6 +907,18 @@ describe("devRepoRegistry", () => {
       const dest = join(home, name);
       expect(message(() => onHome.cloneDestination(dest)), name).toMatch(/\.config in the home folder/);
       expect(elsewhere.cloneDestination(dest)).toBe(dest);
+    }
+    // Git reads `~/.config/git/config` too.
+    mkdirSync(join(home, ".config"));
+    for (const r of [onHome, elsewhere]) r.pickParent(join(home, ".config"));
+    for (const name of ["git", "GIT", "Git.", "git ", "git:x", "g\u200cit"]) {
+      const dest = join(home, ".config", name);
+      expect(message(() => onHome.cloneDestination(dest)), name).toMatch(/^git reads its own settings from \.config/);
+      expect(elsewhere.cloneDestination(dest)).toBe(dest);
+    }
+    for (const name of ["nvim", "gitui", ".config"]) {
+      const dest = join(home, ".config", name);
+      expect(onHome.cloneDestination(dest)).toBe(dest);
     }
     for (const name of [".dotfiles", ".emacs.d", "config", ".config2"]) {
       expect(onHome.cloneDestination(join(home, name))).toBe(join(home, name));

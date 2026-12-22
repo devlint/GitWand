@@ -818,6 +818,184 @@ pub fn command_parity(
             parity_arg(&args, "workspace")?,
         ))
         .map(parity_ok_marker),
+        "git_worktree_list" => {
+            tauri::async_runtime::block_on(commands::ops::git_worktree_list(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "git_worktree_status_all" => {
+            tauri::async_runtime::block_on(commands::ops::git_worktree_status_all(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "git_worktree_add" => tauri::async_runtime::block_on(commands::ops::git_worktree_add(
+            dir("cwd")?,
+            s("path")?,
+            s("branch")?,
+            parity_opt(&args, "newBranch"),
+        ))
+        .and_then(parity_json),
+        "git_worktree_remove" => tauri::async_runtime::block_on(
+            commands::ops::git_worktree_remove(dir("cwd")?, s("path")?, None),
+        )
+        .map(parity_ok_marker),
+        "git_worktree_prune" => {
+            tauri::async_runtime::block_on(commands::ops::git_worktree_prune(dir("cwd")?))
+                .map(parity_ok_marker)
+        }
+        "git_worktree_repair" => tauri::async_runtime::block_on(
+            commands::ops::git_worktree_repair(dir("cwd")?, parity_arg(&args, "paths")?),
+        )
+        .map(parity_ok_marker),
+        "worktree_resolve_base" => {
+            tauri::async_runtime::block_on(commands::worktree::worktree_resolve_base(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "worktree_create" => tauri::async_runtime::block_on(commands::worktree::worktree_create(
+            dir("cwd")?,
+            s("name")?,
+            None,
+            None,
+            None,
+            s("kind")?,
+            None,
+        ))
+        .and_then(parity_json),
+        "worktree_url" => tauri::async_runtime::block_on(commands::worktree::worktree_url(
+            dir("cwd")?,
+            s("path")?,
+            s("hash")?,
+        ))
+        .and_then(parity_json),
+        "worktree_guard" => tauri::async_runtime::block_on(commands::worktree::worktree_guard(
+            dir("cwd")?,
+            s("path")?,
+        ))
+        .and_then(parity_json),
+        "worktree_remove_prepare" => tauri::async_runtime::block_on(
+            commands::worktree::worktree_remove_prepare(dir("cwd")?, s("path")?, false),
+        )
+        .and_then(parity_json),
+        "worktree_remove" => tauri::async_runtime::block_on(commands::worktree::worktree_remove(
+            dir("cwd")?,
+            s("path")?,
+            parity_arg(&args, "opts")?,
+        ))
+        .and_then(parity_json),
+        "worktree_unlock" => tauri::async_runtime::block_on(commands::worktree::worktree_unlock(
+            dir("cwd")?,
+            s("path")?,
+        ))
+        .map(parity_ok_marker),
+        "worktree_merge_back_check" => tauri::async_runtime::block_on(
+            commands::worktree::worktree_merge_back_check(dir("cwd")?, s("path")?, None),
+        )
+        .and_then(parity_json),
+        "worktree_merge_back_prepare" => tauri::async_runtime::block_on(
+            commands::worktree::worktree_merge_back_prepare(dir("cwd")?, s("path")?, s("target")?),
+        )
+        .and_then(parity_json),
+        "worktree_merge_back_squash" => tauri::async_runtime::block_on(
+            commands::worktree::worktree_merge_back_squash(dir("cwd")?, s("path")?, s("target")?),
+        )
+        .and_then(parity_json),
+        "worktree_merge_back_fast_forward" => {
+            tauri::async_runtime::block_on(commands::worktree::worktree_merge_back_fast_forward(
+                dir("cwd")?,
+                s("path")?,
+                s("target")?,
+            ))
+            .and_then(parity_json)
+        }
+        "snapshot_restore_as_worktree" => tauri::async_runtime::block_on(
+            commands::worktree::snapshot_restore_as_worktree(dir("cwd")?, s("id")?, None),
+        )
+        .and_then(parity_json),
+        "scratch_worktree_create" => tauri::async_runtime::block_on(
+            commands::scratch::scratch_worktree_create(dir("cwd")?, None, None),
+        )
+        .and_then(parity_json),
+        "scratch_worktree_merge_back" => {
+            tauri::async_runtime::block_on(commands::scratch::scratch_worktree_merge_back(
+                dir("cwd")?,
+                s("scratchPath")?,
+                None,
+                None,
+            ))
+            .and_then(parity_json)
+        }
+        "scratch_worktree_discard" => tauri::async_runtime::block_on(
+            commands::scratch::scratch_worktree_discard(dir("cwd")?, s("scratchPath")?),
+        )
+        .map(parity_ok_marker),
+        "snapshot_list" => {
+            tauri::async_runtime::block_on(commands::snapshots::snapshot_list(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "snapshot_restore" => tauri::async_runtime::block_on(
+            commands::snapshots::snapshot_restore(dir("cwd")?, s("id")?),
+        )
+        .and_then(parity_json),
+        "snapshot_prune" => tauri::async_runtime::block_on(commands::snapshots::snapshot_prune(
+            dir("cwd")?,
+            1,
+            1,
+            None,
+        ))
+        .and_then(parity_json),
+        "snapshot_capture_turn" => {
+            tauri::async_runtime::block_on(commands::snapshots::snapshot_capture_turn(
+                dir("cwd")?,
+                parity_arg(&args, "worktree")?,
+                parity_arg(&args, "session")?,
+                s("label")?,
+            ))
+            .and_then(parity_json)
+        }
+        "snapshot_compare" => tauri::async_runtime::block_on(
+            commands::snapshots::snapshot_compare(dir("cwd")?, s("id")?),
+        )
+        .and_then(parity_json),
+        "snapshot_compare_many" => tauri::async_runtime::block_on(
+            commands::snapshots::snapshot_compare_many(dir("cwd")?, parity_arg(&args, "ids")?),
+        )
+        .and_then(parity_json),
+        "run_actions_list" => tauri::async_runtime::block_on(
+            commands::run_actions::run_actions_list(dir("taskPath")?),
+        )
+        .and_then(parity_json),
+        "run_bots_list" => {
+            tauri::async_runtime::block_on(commands::run_actions::run_bots_list(dir("taskPath")?))
+                .and_then(parity_json)
+        }
+        "run_start" => tauri::async_runtime::block_on(commands::agent_runs::run_start(
+            dir("taskPath")?,
+            s("agent")?,
+            s("prompt")?,
+            s("level")?,
+            5,
+            None,
+            None,
+            tauri::ipc::Channel::new(|_| Ok(())),
+        ))
+        .and_then(parity_json),
+        "terminal_open" => commands::terminal::terminal_open(
+            dir("cwd")?,
+            parity_opt(&args, "shell"),
+            None,
+            80,
+            24,
+            tauri::ipc::Channel::new(|_| Ok(())),
+        )
+        .and_then(parity_json),
+        "worktree_run_hook" => commands::worktree::worktree_run_hook(
+            dir("cwd")?,
+            s("path")?,
+            s("hook")?,
+            s("hash")?,
+            80,
+            24,
+            tauri::ipc::Channel::new(|_| Ok(())),
+        )
+        .and_then(parity_json),
         "mcp_detect_configs" => {
             tauri::async_runtime::block_on(commands::mcp_catalog::mcp_detect_configs())
                 .and_then(parity_json)
@@ -842,7 +1020,7 @@ pub fn command_parity(
             .map(parity_ok_marker)
         }
         "snapshot_create" => tauri::async_runtime::block_on(commands::snapshots::snapshot_create(
-            s("cwd")?,
+            dir("cwd")?,
             s("kind")?,
             s("label")?,
         ))
@@ -964,14 +1142,19 @@ pub fn preview_cherry_pick_parity(
 pub fn worktree_resolve_base_parity(
     cwd: String,
 ) -> Result<commands::worktree::WorktreeBaseInfo, String> {
-    tauri::async_runtime::block_on(commands::worktree::worktree_resolve_base(cwd))
+    tauri::async_runtime::block_on(commands::worktree::worktree_resolve_base(RepoDir::parse(
+        &cwd,
+    )?))
 }
 
 pub fn worktree_guard_parity(
     cwd: String,
     path: String,
 ) -> Result<worktree::guard::GuardReport, String> {
-    tauri::async_runtime::block_on(commands::worktree::worktree_guard(cwd, path))
+    tauri::async_runtime::block_on(commands::worktree::worktree_guard(
+        RepoDir::parse(&cwd)?,
+        path,
+    ))
 }
 
 pub fn worktree_merge_back_check_parity(
@@ -980,7 +1163,9 @@ pub fn worktree_merge_back_check_parity(
     target: Option<String>,
 ) -> Result<worktree::merge_back::MergeBackCheck, String> {
     tauri::async_runtime::block_on(commands::worktree::worktree_merge_back_check(
-        cwd, path, target,
+        RepoDir::parse(&cwd)?,
+        path,
+        target,
     ))
 }
 
@@ -1028,7 +1213,7 @@ pub fn gl_disable_auto_merge_parity(cwd: String, iid: i64) -> Result<(), String>
 }
 
 pub fn snapshot_list_parity(cwd: String) -> Result<Vec<git::snapshot::SnapshotMeta>, String> {
-    tauri::async_runtime::block_on(commands::snapshots::snapshot_list(cwd))
+    tauri::async_runtime::block_on(commands::snapshots::snapshot_list(RepoDir::parse(&cwd)?))
 }
 
 pub fn snapshot_create_parity(
@@ -1036,14 +1221,21 @@ pub fn snapshot_create_parity(
     kind: String,
     label: String,
 ) -> Result<Option<git::snapshot::SnapshotMeta>, String> {
-    tauri::async_runtime::block_on(commands::snapshots::snapshot_create(cwd, kind, label))
+    tauri::async_runtime::block_on(commands::snapshots::snapshot_create(
+        RepoDir::parse(&cwd)?,
+        kind,
+        label,
+    ))
 }
 
 pub fn snapshot_restore_parity(
     cwd: String,
     id: String,
 ) -> Result<git::snapshot::SnapshotMeta, String> {
-    tauri::async_runtime::block_on(commands::snapshots::snapshot_restore(cwd, id))
+    tauri::async_runtime::block_on(commands::snapshots::snapshot_restore(
+        RepoDir::parse(&cwd)?,
+        id,
+    ))
 }
 
 pub fn snapshot_prune_parity(
@@ -1053,7 +1245,7 @@ pub fn snapshot_prune_parity(
     max_turns_per_worktree: Option<usize>,
 ) -> Result<usize, String> {
     tauri::async_runtime::block_on(commands::snapshots::snapshot_prune(
-        cwd,
+        RepoDir::parse(&cwd)?,
         max_age_days,
         max_count,
         max_turns_per_worktree,
@@ -1067,7 +1259,10 @@ pub fn snapshot_capture_turn_parity(
     label: String,
 ) -> Result<Option<git::snapshot::TurnCapture>, String> {
     tauri::async_runtime::block_on(commands::snapshots::snapshot_capture_turn(
-        cwd, worktree, session, label,
+        RepoDir::parse(&cwd)?,
+        worktree,
+        session,
+        label,
     ))
 }
 
@@ -1075,14 +1270,20 @@ pub fn snapshot_compare_parity(
     cwd: String,
     id: String,
 ) -> Result<git::snapshot::SnapshotCompare, String> {
-    tauri::async_runtime::block_on(commands::snapshots::snapshot_compare(cwd, id))
+    tauri::async_runtime::block_on(commands::snapshots::snapshot_compare(
+        RepoDir::parse(&cwd)?,
+        id,
+    ))
 }
 
 pub fn snapshot_compare_many_parity(
     cwd: String,
     ids: Vec<String>,
 ) -> Result<Vec<git::snapshot::SnapshotCompareEntry>, String> {
-    tauri::async_runtime::block_on(commands::snapshots::snapshot_compare_many(cwd, ids))
+    tauri::async_runtime::block_on(commands::snapshots::snapshot_compare_many(
+        RepoDir::parse(&cwd)?,
+        ids,
+    ))
 }
 
 pub fn git_submodule_branches_parity(
@@ -1216,6 +1417,11 @@ pub fn run() {
             if let Some(path) = repo_registry::store_path() {
                 repo_registry::init_store(path);
             }
+            // What a crash left of the hook trust file's writes.
+            commands::worktree_trust::remove_stale_temps(
+                &commands::worktree_trust::store_path(),
+                std::time::Duration::from_secs(3600),
+            );
 
             // Tag the window title in dev builds so a `tauri dev` window can be
             // told apart from an installed GitWand. Compiled out of release builds.
@@ -2386,14 +2592,17 @@ pub fn job_log_tail_cut_parity(text: String, cap: usize) -> serde_json::Value {
 
 /// Parity entry point for `run_actions_list`.
 pub fn run_actions_list_parity(task_path: String) -> Result<serde_json::Value, String> {
-    let listing =
-        tauri::async_runtime::block_on(commands::run_actions::run_actions_list(task_path))?;
+    let listing = tauri::async_runtime::block_on(commands::run_actions::run_actions_list(
+        RepoDir::parse(&task_path)?,
+    ))?;
     serde_json::to_value(listing).map_err(|e| format!("serialize failure: {e}"))
 }
 
 /// Parity entry point for `run_bots_list`.
 pub fn run_bots_list_parity(task_path: String) -> Result<serde_json::Value, String> {
-    let listing = tauri::async_runtime::block_on(commands::run_actions::run_bots_list(task_path))?;
+    let listing = tauri::async_runtime::block_on(commands::run_actions::run_bots_list(
+        RepoDir::parse(&task_path)?,
+    ))?;
     serde_json::to_value(listing).map_err(|e| format!("serialize failure: {e}"))
 }
 

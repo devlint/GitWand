@@ -41,7 +41,14 @@ async function both(repos, taskRepos, extra = {}) {
   chmodSync(gh, 0o755);
   // No token and no real HOME: a real `gh` reached by mistake is signed out.
   const env = (argvFile) =>
-    isolatedEnv({ HOME: root, PATH: `${root}${delimiter}${process.env.PATH}`, FAKE_GH_ARGV: argvFile, ...extra });
+    isolatedEnv({
+      HOME: root,
+      // The harness opens the temporary folder, home-level here: it contains HOME.
+      GITWAND_DEV_OPEN_REPOS: [...new Set([...repos, ...taskRepos])].join(delimiter),
+      PATH: `${root}${delimiter}${process.env.PATH}`,
+      FAKE_GH_ARGV: argvFile,
+      ...extra,
+    });
   const rustArgv = join(root, "rust.jsonl");
   const nodeArgv = join(root, "node.jsonl");
 

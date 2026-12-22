@@ -78,6 +78,18 @@ const openedDir = (req, res, cwd) => orRefuse(req, res, () => repoRegistry.requi
 const openedFileOf = (req, res, cwd, path) =>
   orRefuse(req, res, () => openedFile(repoRegistry.requireOpened(cwd), path, { safeRepoPath, git: GIT }));
 
+/** `openedDir` for an event stream: the refusal is its first message. */
+function openedDirOfStream(req, res, cwd) {
+  try {
+    return repoRegistry.requireOpened(cwd);
+  } catch (e) {
+    res.writeHead(200, devSseHeaders(req));
+    res.write(`data: ${JSON.stringify({ error: e.message })}\n\n`);
+    res.end();
+    return null;
+  }
+}
+
 /** `openedFileOf` for a write. Mirrors `file_to_write` in `commands/files.rs`. */
 function openedFileToWrite(req, res, cwd, path) {
   const full = openedFileOf(req, res, cwd, path);
@@ -2751,9 +2763,12 @@ function devPtyArmIdle(id, entry) {
  * buffer, then to the sink if any. An exit with a sink ends the session there;
  * without one it moves to `devEndedPtys` for a later attach. A session removed
  * by close or teardown before its exit is not kept.
+ *
+ * `cwd` is the real folder, `shown` the one the page sent: `/api/terminal-list`
+ * answers that one, for the page to compare with its own paths.
  */
-function devPtyTrack(id, proc, { cwd, kind, cols, rows }, req, res) {
-  const entry = { proc, cwd, kind, cols, rows, buffer: { text: "", bytes: 0 }, sink: null, idleTimer: null };
+function devPtyTrack(id, proc, { cwd, shown, kind, cols, rows }, req, res) {
+  const entry = { proc, cwd, shown, kind, cols, rows, buffer: { text: "", bytes: 0 }, sink: null, idleTimer: null };
   devPtys.set(id, entry);
   // A background run has no stream until its page attaches (`req`/`res` null).
   if (res) devPtyAttachSink(id, entry, req, res);
@@ -2771,8 +2786,8 @@ function devPtyTrack(id, proc, { cwd, kind, cols, rows }, req, res) {
     if (sink) {
       devPtySend(sink, { eof: true, code });
     } else if (tracked) {
-      const { cwd: c, kind: k, cols: w, rows: h, buffer } = entry;
-      devEndedPtys.set(id, { cwd: c, kind: k, cols: w, rows: h, buffer, code, endedAt: Date.now() });
+      const { shown: c, kind: k, cols: w, rows: h, buffer } = entry;
+      devEndedPtys.set(id, { shown: c, kind: k, cols: w, rows: h, buffer, code, endedAt: Date.now() });
       devPruneEndedPtys();
     }
     // Its permission requests can no longer be answered in its terminal.
@@ -4598,13 +4613,7 @@ function spawnFailureDetail(result, generic) {
 function serveRunDirListing(req, res, url, lister) {
   if (rejectCrossOrigin(req, res)) return;
   try {
-    let cwd;
-    try {
-      cwd = safeRepoPath((url.searchParams.get("taskPath") ?? "").trim(), ".");
-    } catch (e) {
-      throw new Error(`invalid task path: ${e.message}`);
-    }
-    if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
+    const cwd = repoRegistry.requireOpened(url.searchParams.get("taskPath")).path;
     if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
     return jsonResponse(req, res, lister(cwd, { safeRepoPath, mainWorktreeRoot }));
   } catch (e) {
@@ -11203,7 +11212,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-resolve-base" && req.method === "POST") {
       try {
         const { cwd } = await readBody(req);
-        const main = mainWorktreeRoot(resolve(cwd));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const main = mainWorktreeRoot(dir.path);
         return jsonResponse(req, res, {
           base: devResolveBase(main),
           dir: devWorktreesDir(main, devReadSettings(main)),
@@ -11217,9 +11228,11 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-create" && req.method === "POST") {
       try {
         const { cwd, name, base, branch, path, kind, source } = await readBody(req);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
         // A PR is resolved here, where the forge is (as `worktree_create` does).
-        const resolved = source?.kind === "pr" ? await devResolvePrSource(resolve(cwd), source.number) : source ?? null;
-        return jsonResponse(req, res, devCreateWorktree(resolve(cwd), { name, base, branch, path, kind, source: resolved }));
+        const resolved = source?.kind === "pr" ? await devResolvePrSource(dir.path, source.number) : source ?? null;
+        return jsonResponse(req, res, devCreateWorktree(dir.path, { name, base, branch, path, kind, source: resolved }));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11229,7 +11242,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-url" && req.method === "POST") {
       try {
         const { cwd, path, hash } = await readBody(req);
-        const value = devWorktreeUrl(resolve(cwd), resolve(String(path ?? "")), String(hash ?? ""), { baseEnv: claudeSpawnEnv });
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const value = devWorktreeUrl(dir.path, resolve(String(path ?? "")), String(hash ?? ""), { baseEnv: claudeSpawnEnv });
         return jsonResponse(req, res, value);
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11240,7 +11255,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-guard" && req.method === "POST") {
       try {
         const { cwd, path } = await readBody(req);
-        return jsonResponse(req, res, devWorktreeGuardWithIgnored(resolve(cwd), resolve(String(path ?? ""))));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        return jsonResponse(req, res, devWorktreeGuardWithIgnored(dir.path, resolve(String(path ?? ""))));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11250,7 +11267,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-remove-prepare" && req.method === "POST") {
       try {
         const { cwd, path, killForeign } = await readBody(req);
-        const repo = resolve(cwd);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const repo = dir.path;
         const value = await devRemovePrepare(repo, resolve(String(path ?? "")), {
           createSnapshot,
           stop: (wt) => devStopProcessesIn(repo, wt, killForeign === true, devPtys),
@@ -11265,7 +11284,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-remove" && req.method === "POST") {
       try {
         const { cwd, path, opts } = await readBody(req);
-        return jsonResponse(req, res, devRemoveWorktree(resolve(cwd), resolve(String(path ?? "")), opts ?? {}));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        return jsonResponse(req, res, devRemoveWorktree(dir.path, resolve(String(path ?? "")), opts ?? {}));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11275,7 +11296,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-merge-back-check" && req.method === "POST") {
       try {
         const { cwd, path, target } = await readBody(req);
-        return jsonResponse(req, res, devMergeBackCheck(resolve(cwd), resolve(String(path ?? "")), target ?? null));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        return jsonResponse(req, res, devMergeBackCheck(dir.path, resolve(String(path ?? "")), target ?? null));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11285,7 +11308,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-merge-back-prepare" && req.method === "POST") {
       try {
         const { cwd, path, target } = await readBody(req);
-        const repo = resolve(cwd);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const repo = dir.path;
         const value = await devMergeBackPrepare(repo, resolve(String(path ?? "")), String(target ?? ""), {
           createSnapshot,
           stop: (wt) => devStopProcessesIn(repo, wt, false, devPtys),
@@ -11300,7 +11325,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-merge-back-squash" && req.method === "POST") {
       try {
         const { cwd, path, target } = await readBody(req);
-        return jsonResponse(req, res, devMergeBackSquash(resolve(cwd), resolve(String(path ?? "")), String(target ?? "")));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        return jsonResponse(req, res, devMergeBackSquash(dir.path, resolve(String(path ?? "")), String(target ?? "")));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11310,7 +11337,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-merge-back-fast-forward" && req.method === "POST") {
       try {
         const { cwd, path, target } = await readBody(req);
-        return jsonResponse(req, res, devMergeBackFastForward(resolve(cwd), resolve(String(path ?? "")), String(target ?? "")));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        return jsonResponse(req, res, devMergeBackFastForward(dir.path, resolve(String(path ?? "")), String(target ?? "")));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11320,7 +11349,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/snapshot-restore-as-worktree" && req.method === "POST") {
       try {
         const { cwd, id, name } = await readBody(req);
-        return jsonResponse(req, res, devRestoreAsWorktree(resolve(cwd), String(id ?? ""), name ?? null, { listSnapshots, applySnapshotState }));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        return jsonResponse(req, res, devRestoreAsWorktree(dir.path, String(id ?? ""), name ?? null, { listSnapshots, applySnapshotState }));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11330,7 +11361,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-unlock" && req.method === "POST") {
       try {
         const { cwd, path } = await readBody(req);
-        devUnlockWorktree(resolve(cwd), resolve(String(path ?? "")));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        devUnlockWorktree(dir.path, resolve(String(path ?? "")));
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11922,7 +11955,9 @@ async function handleRequest(req, res) {
     // GET /api/git-worktree-status-all?cwd=<path>
     if (url.pathname === "/api/git-worktree-status-all" && req.method === "GET") {
       try {
-        const cwd = resolve(url.searchParams.get("cwd") || "");
+        const dir = openedDir(req, res, url.searchParams.get("cwd"));
+        if (!dir) return;
+        const cwd = dir.path;
         const raw = execSync("git worktree list --porcelain", { cwd, encoding: "utf-8" });
         const worktrees = [];
         let cur = null;
@@ -11967,7 +12002,9 @@ async function handleRequest(req, res) {
     // GET /api/git-worktree-list?cwd=<path>
     if (url.pathname === "/api/git-worktree-list" && req.method === "GET") {
       try {
-        const cwd = resolve(url.searchParams.get("cwd") || "");
+        const dir = openedDir(req, res, url.searchParams.get("cwd"));
+        if (!dir) return;
+        const cwd = dir.path;
         const listRun = await gitSpawnInput(["worktree", "list", "--porcelain"], cwd);
         if (listRun.code !== 0) {
           return jsonResponse(req, res, { error: listRun.stderr || `git worktree list exited with ${listRun.code}` }, 500);
@@ -12010,7 +12047,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-worktree-add" && req.method === "POST") {
       try {
         const { cwd, path: wtPath, branch, new_branch } = await readBody(req);
-        const resolvedCwd = resolve(cwd);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const resolvedCwd = dir.path;
 
         // Ensure parent directories exist
         const parentDir = dirname(wtPath);
@@ -12036,7 +12075,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-worktree-remove" && req.method === "POST") {
       try {
         const { cwd, path: wtPath, force } = await readBody(req);
-        const resolvedCwd = resolve(cwd);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const resolvedCwd = dir.path;
         // Mirrors git_worktree_remove_impl: an untouchable worktree is refused.
         try {
           const report = devWorktreeGuard(resolvedCwd, resolve(String(wtPath)));
@@ -12058,7 +12099,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-worktree-prune" && req.method === "POST") {
       try {
         const { cwd } = await readBody(req);
-        execSync("git worktree prune", { cwd: resolve(cwd), encoding: "utf-8" });
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        execSync("git worktree prune", { cwd: dir.path, encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -12069,7 +12112,14 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-worktree-repair" && req.method === "POST") {
       try {
         const { cwd, paths = [] } = await readBody(req);
-        execFileSync("git", ["worktree", "repair", ...paths.map(String)], { cwd: resolve(cwd), encoding: "utf-8" });
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        // Mirrors git_worktree_repair: a folder inside may hold files that look
+        // like a repository, whose links git would write.
+        if (dir.how === "inside") {
+          return jsonResponse(req, res, { error: `worktrees are repaired from the repository or one of its worktrees, not from a folder in it: ${dir.path}` }, 400);
+        }
+        execFileSync("git", ["worktree", "repair", ...paths.map(String)], { cwd: dir.path, encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -12539,10 +12589,10 @@ async function handleRequest(req, res) {
 
     // GET /api/snapshot-list?cwd=…
     if (url.pathname === "/api/snapshot-list" && req.method === "GET") {
-      const cwd = url.searchParams.get("cwd");
-      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const dir = openedDir(req, res, url.searchParams.get("cwd"));
+      if (!dir) return;
       try {
-        return jsonResponse(req, res, listSnapshots(resolve(cwd)));
+        return jsonResponse(req, res, listSnapshots(dir.path));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -12551,9 +12601,10 @@ async function handleRequest(req, res) {
     // POST /api/snapshot-create  { cwd, kind, label }
     if (url.pathname === "/api/snapshot-create" && req.method === "POST") {
       const { cwd, kind, label } = await readBody(req);
-      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
       try {
-        return jsonResponse(req, res, createSnapshot(resolve(cwd), kind ?? "manual", label ?? ""));
+        return jsonResponse(req, res, createSnapshot(dir.path, kind ?? "manual", label ?? ""));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -12562,9 +12613,11 @@ async function handleRequest(req, res) {
     // POST /api/snapshot-restore  { cwd, id }
     if (url.pathname === "/api/snapshot-restore" && req.method === "POST") {
       const { cwd, id } = await readBody(req);
-      if (!cwd || !id) return jsonResponse(req, res, { error: "Missing cwd or id" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
+      if (!id) return jsonResponse(req, res, { error: "Missing id" }, 400);
       try {
-        return jsonResponse(req, res, restoreSnapshot(resolve(cwd), id));
+        return jsonResponse(req, res, restoreSnapshot(dir.path, id));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -12573,11 +12626,12 @@ async function handleRequest(req, res) {
     // POST /api/snapshot-prune  { cwd, maxAgeDays, maxCount, maxTurnsPerWorktree? }
     if (url.pathname === "/api/snapshot-prune" && req.method === "POST") {
       const { cwd, maxAgeDays, maxCount, maxTurnsPerWorktree } = await readBody(req);
-      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
       try {
         return jsonResponse(req, res, {
           deleted: pruneSnapshots(
-            resolve(cwd),
+            dir.path,
             maxAgeDays ?? 14,
             maxCount ?? 200,
             maxTurnsPerWorktree ?? DEFAULT_TURNS_PER_WORKTREE,
@@ -12591,7 +12645,8 @@ async function handleRequest(req, res) {
     // POST /api/snapshot-capture-turn  { cwd, worktree, session, label } — mirrors snapshot_capture_turn
     if (url.pathname === "/api/snapshot-capture-turn" && req.method === "POST") {
       const { cwd, worktree, session, label } = await readBody(req);
-      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
       // The Tauri command refuses a payload it cannot deserialise into
       // `SnapshotWorktree` / `SnapshotSession`; so does this. Options may be
       // null or absent; `startedAtMs` is a u64, `turn` a u32, `ptySession` an i64.
@@ -12608,7 +12663,7 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, { error: "Missing or invalid worktree, session or label" }, 400);
       }
       try {
-        return jsonResponse(req, res, captureAgentTurn(resolve(cwd), worktree, session, label));
+        return jsonResponse(req, res, captureAgentTurn(dir.path, worktree, session, label));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -12618,9 +12673,11 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/snapshot-compare" && req.method === "GET") {
       const cwd = url.searchParams.get("cwd");
       const id = url.searchParams.get("id");
-      if (!cwd || !id) return jsonResponse(req, res, { error: "Missing cwd or id" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
+      if (!id) return jsonResponse(req, res, { error: "Missing id" }, 400);
       try {
-        return jsonResponse(req, res, compareSnapshot(resolve(cwd), id));
+        return jsonResponse(req, res, compareSnapshot(dir.path, id));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -12631,11 +12688,13 @@ async function handleRequest(req, res) {
       const { cwd, ids } = await readBody(req);
       // The Tauri command refuses a payload it cannot deserialise into a
       // `Vec<String>`; so does this.
-      if (!cwd || !Array.isArray(ids) || !ids.every((v) => typeof v === "string")) {
-        return jsonResponse(req, res, { error: "Missing cwd or invalid ids" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
+      if (!Array.isArray(ids) || !ids.every((v) => typeof v === "string")) {
+        return jsonResponse(req, res, { error: "Invalid ids" }, 400);
       }
       try {
-        return jsonResponse(req, res, compareSnapshots(resolve(cwd), ids));
+        return jsonResponse(req, res, compareSnapshots(dir.path, ids));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -13342,7 +13401,9 @@ async function handleRequest(req, res) {
       // Side-effecting GET (spawns a shell): refuse anything a foreign page
       // triggered. Predates the v3.10.0 stream routes but is the same hole.
       if (rejectCrossOrigin(req, res)) return;
-      const cwd = url.searchParams.get("cwd") || process.cwd();
+      const given = url.searchParams.get("cwd");
+      const dir = openedDirOfStream(req, res, given);
+      if (!dir) return;
       const shell = url.searchParams.get("shell") || process.env.SHELL || "/bin/zsh";
       // First-class agent: launch the named CLI directly rather than smuggling
       // it through `shell`. Mirrors the Rust backend's `agent` parameter.
@@ -13361,30 +13422,30 @@ async function handleRequest(req, res) {
         // dev server don't leak into the terminal and `claude` uses its OAuth
         // session — same hygiene as the Rust backend's terminal_open.
         const args = agent === "claude" ? claudeLaunchArgs() : [];
-        proc = nodePty.spawn(program, args, { name: "xterm-256color", cols, rows, cwd, env: { ...claudeSpawnEnv, ...agentHookEnv(id) } });
+        proc = nodePty.spawn(program, args, { name: "xterm-256color", cols, rows, cwd: dir.path, env: { ...claudeSpawnEnv, ...agentHookEnv(id) } });
       } catch (spawnErr) {
         res.write(`data: ${JSON.stringify({ error: String(spawnErr) })}\n\n`);
         res.end();
         return;
       }
-      let ptyCwd = null;
-      try { ptyCwd = realpathSync.native(cwd); } catch (_) {}
       // An agent dev:web does not run falls back to a shell, as an unknown agent does in Rust.
       const kind = program === agent ? agent : "shell";
-      devPtyTrack(id, proc, { cwd: ptyCwd, kind, cols, rows }, req, res);
+      devPtyTrack(id, proc, { cwd: dir.path, shown: given, kind, cols, rows }, req, res);
       return;
     }
     // GET /api/worktree-run-hook?cwd&path&hook&hash&cols&rows — mirrors
     // worktree_run_hook, same SSE protocol as /api/terminal-open.
     if (url.pathname === "/api/worktree-run-hook" && req.method === "GET") {
       if (rejectCrossOrigin(req, res)) return;
+      const dir = openedDirOfStream(req, res, url.searchParams.get("cwd"));
+      if (!dir) return;
       const cols = Math.max(1, parseInt(url.searchParams.get("cols") || "80", 10));
       const rows = Math.max(1, parseInt(url.searchParams.get("rows") || "24", 10));
       res.writeHead(200, devSseHeaders(req));
       let spec;
       try {
         spec = devSetupSpawn(
-          resolve(url.searchParams.get("cwd") || ""),
+          dir.path,
           resolve(url.searchParams.get("path") || ""),
           url.searchParams.get("hook") || "",
           url.searchParams.get("hash") || "",
@@ -13404,7 +13465,7 @@ async function handleRequest(req, res) {
         return;
       }
       res.write(`data: ${JSON.stringify({ id })}\n\n`);
-      devPtyTrack(id, proc, { cwd: spec.cwd, kind: "command", cols, rows }, req, res);
+      devPtyTrack(id, proc, { cwd: spec.cwd, shown: url.searchParams.get("path"), kind: "command", cols, rows }, req, res);
       return;
     }
     if (url.pathname === "/api/terminal-write" && req.method === "POST") {
@@ -13455,8 +13516,8 @@ async function handleRequest(req, res) {
       if (rejectCrossOrigin(req, res)) return;
       devPruneEndedPtys();
       const list = [
-        ...[...devPtys].map(([id, e]) => ({ id, cwd: e.cwd ?? "", kind: e.kind, alive: true, exitCode: null, cols: e.cols, rows: e.rows })),
-        ...[...devEndedPtys].map(([id, e]) => ({ id, cwd: e.cwd ?? "", kind: e.kind, alive: false, exitCode: e.code, cols: e.cols, rows: e.rows })),
+        ...[...devPtys].map(([id, e]) => ({ id, cwd: e.shown, kind: e.kind, alive: true, exitCode: null, cols: e.cols, rows: e.rows })),
+        ...[...devEndedPtys].map(([id, e]) => ({ id, cwd: e.shown, kind: e.kind, alive: false, exitCode: e.code, cols: e.cols, rows: e.rows })),
       ].sort((a, b) => a.id - b.id);
       return jsonResponse(req, res, list);
     }
@@ -13534,7 +13595,10 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/run-start" && req.method === "POST") {
       if (rejectCrossOrigin(req, res)) return;
       const body = await readBody(req);
-      let cwd, level, limits, prompt, agent, vibeBin, opencodeBin, runEnv, runBaseEnv;
+      const dir = openedDir(req, res, body.taskPath);
+      if (!dir) return;
+      const cwd = dir.path;
+      let level, limits, prompt, agent, vibeBin, opencodeBin, runEnv, runBaseEnv;
       try {
         agent = parseAgent(body.agent);
         if (agent === "codex") {
@@ -13545,8 +13609,6 @@ async function handleRequest(req, res) {
         limits = checkAgentLimits(agent, body.maxTurns, body.maxBudgetUsd ?? null);
         prompt = checkMessage(body.prompt);
         if (body.resume) checkAgentSessionId(agent, body.resume);
-        cwd = safeRepoPath(String(body.taskPath ?? "").trim(), ".");
-        if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
         if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
         if (agent === "codex") {
           const floor = await devCodexFloor();
@@ -13653,9 +13715,7 @@ async function handleRequest(req, res) {
         if (vibeRunDir) rmSync(vibeRunDir, { recursive: true, force: true });
         return jsonResponse(req, res, { error: String(e.message ?? e) }, 500);
       }
-      let runCwd = cwd;
-      try { runCwd = realpathSync.native(cwd); } catch (_) {}
-      devPtyTrack(id, proc, { cwd: runCwd, kind: `run:${agent}`, cols: 0, rows: 0 }, null, null);
+      devPtyTrack(id, proc, { cwd, shown: body.taskPath, kind: `run:${agent}`, cols: 0, rows: 0 }, null, null);
       return jsonResponse(req, res, { id });
     }
     // POST /api/run-send { id, text }: a follow-up. Claude: one stream-json user message; Codex and Vibe: the next turn; OpenCode: a prompt to its server.
@@ -13697,7 +13757,9 @@ async function handleRequest(req, res) {
       // Side-effecting GET (opens a recursive fs watch): refuse anything a
       // foreign page triggered.
       if (rejectCrossOrigin(req, res)) return;
-      const cwd = resolve(url.searchParams.get("cwd") || process.cwd());
+      const dir = openedDirOfStream(req, res, url.searchParams.get("cwd"));
+      if (!dir) return;
+      const cwd = dir.path;
       const id = devWatchNextId++;
       const sseOrigin = req.headers.origin;
       const sseAllowOrigin = sseOrigin && ALLOWED_ORIGINS.has(sseOrigin) ? sseOrigin : "";
@@ -13782,7 +13844,9 @@ async function handleRequest(req, res) {
     // POST /api/scratch-worktree-create  { cwd, sourceBranch?, name? }
     if (url.pathname === "/api/scratch-worktree-create" && req.method === "POST") {
       const { cwd, sourceBranch, name } = await readBody(req);
-      const resolvedCwd = resolve(cwd);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
+      const resolvedCwd = dir.path;
       const ts = Date.now();
       // Mirror the Rust slug rules: lowercase, non-alphanumeric runs → "-",
       // trimmed, capped at 48 chars. Falls back to a timestamp when empty.

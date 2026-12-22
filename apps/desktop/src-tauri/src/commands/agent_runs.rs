@@ -13,6 +13,7 @@ use super::ai::{
 use super::opencode_run::{self, OcOptions};
 use super::terminal::{self, EventSink, PipeSpec, TerminalEvent};
 use crate::git::{hidden_cmd, safe_repo_path};
+use crate::repo_registry::RepoDir;
 use crate::types::CLAUDE_AUTH_OVERRIDE_ENV;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -654,6 +655,8 @@ const OPENCODE_INSTALL_SENTENCE: &str =
 pub(crate) struct StartSpec {
     pub binary: String,
     pub task_path: String,
+    /// `task_path` as the page spelled it (`terminal::SpawnSpec::shown`).
+    pub shown: Option<String>,
     pub agent: RunAgent,
     pub prompt: String,
     pub level: RunLevel,
@@ -673,8 +676,7 @@ pub(crate) struct StartSpec {
 /// The task's repository is not needed: a task worktree may live outside the
 /// repository folder, where `safe_repo_path(repo, task)` would refuse it.
 pub(crate) fn run_cwd(task_path: &str) -> Result<PathBuf, String> {
-    let cwd =
-        safe_repo_path(task_path.trim(), ".").map_err(|e| format!("invalid task path: {e}"))?;
+    let cwd = safe_repo_path(task_path, ".").map_err(|e| format!("invalid task path: {e}"))?;
     if !cwd.is_dir() {
         return Err("The task path is not a directory.".to_string());
     }
@@ -804,6 +806,7 @@ pub(crate) fn start_run_opts(
                 PipeSpec {
                     id,
                     cwd,
+                    shown: spec.shown.clone(),
                     kind: RunAgent::Claude.kind().to_string(),
                     cmd,
                     // The prompt goes on stdin only, never in argv.
@@ -839,6 +842,7 @@ pub(crate) fn start_run_opts(
                 PipeSpec {
                     id,
                     cwd,
+                    shown: spec.shown.clone(),
                     kind: RunAgent::Codex.kind().to_string(),
                     cmd,
                     // The prompt is plain text on stdin, then EOF; never in argv.
@@ -862,6 +866,7 @@ pub(crate) fn start_run_opts(
                 PipeSpec {
                     id,
                     cwd,
+                    shown: spec.shown.clone(),
                     kind: RunAgent::Vibe.kind().to_string(),
                     cmd,
                     // The prompt goes on stdin, then EOF; never in argv.
@@ -1153,7 +1158,7 @@ type AgentLaunch = (String, Vec<String>, fn(&str) -> Option<bool>);
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_start(
-    task_path: String,
+    task_path: RepoDir,
     agent: String,
     prompt: String,
     level: String,
@@ -1205,7 +1210,8 @@ pub(crate) async fn run_start(
         start_run(
             StartSpec {
                 binary,
-                task_path,
+                task_path: task_path.as_str().to_string(),
+                shown: Some(task_path.given().to_string()),
                 agent,
                 prompt,
                 level,
@@ -2244,6 +2250,7 @@ pub(crate) mod tests {
             StartSpec {
                 binary: binary.to_string(),
                 task_path: task.to_string_lossy().into_owned(),
+                shown: None,
                 agent: RunAgent::Claude,
                 prompt: prompt.to_string(),
                 level: RunLevel::Write,
@@ -2319,6 +2326,33 @@ pub(crate) mod tests {
             let (sink, _rx) = collecting();
             let err = start_run(spec(&bin, &r.main, "hi"), &ok, sink).unwrap_err();
             assert!(err.contains("own worktree"), "{err}");
+        }
+
+        #[test]
+        fn a_run_is_listed_as_the_page_spelled_it_and_found_by_its_real_folder() {
+            let r = repo("start-shown");
+            for (start, body) in [
+                (spec as fn(&str, &Path, &str) -> StartSpec, "claude"),
+                (|b, t, p| codex_spec(b, t, p, RunLevel::Write), "codex"),
+                (|b, t, p| vibe_spec(b, t, p, RunLevel::Write), "vibe"),
+            ] {
+                let bin = fake(&r.root, body, "exec sleep 30");
+                let (sink, _rx) = collecting();
+                let id = start_run(
+                    StartSpec {
+                        shown: Some("/as/typed".to_string()),
+                        ..start(&bin, &r.task, "x")
+                    },
+                    &ok,
+                    sink,
+                )
+                .unwrap();
+                let listed = terminal::list_sessions().into_iter().find(|s| s.id == id);
+                let under = terminal::sessions_under(&r.task);
+                terminal::close_session_ids(&[id]);
+                assert_eq!(listed.unwrap().cwd, "/as/typed", "{body}");
+                assert!(under.contains(&id), "{body}");
+            }
         }
 
         #[test]
@@ -2419,6 +2453,7 @@ pub(crate) mod tests {
             let id = terminal::spawn_session(
                 terminal::SpawnSpec {
                     cwd: r.task.clone(),
+                    shown: None,
                     kind: terminal::SpawnKind::Command {
                         command: "sleep 30".into(),
                         shell: Some("/bin/sh".into()),

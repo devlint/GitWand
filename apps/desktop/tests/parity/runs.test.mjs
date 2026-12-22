@@ -265,6 +265,19 @@ describe.skipIf(!posix)("runs: dev-server routes", () => {
     expect((await start(task, { maxTurns: 0 })).status).toBe(400);
   });
 
+  it("lists a run under the path the page sent", async () => {
+    symlinkSync(root, `${root}-link`);
+    try {
+      const sent = join(`${root}-link`, "task");
+      const { id } = await (await start(sent)).json();
+      expect((await list()).find((s) => s.id === id)?.cwd).toBe(sent);
+      expect((await post("/api/run-stop", { id })).status).toBe(200);
+      await until(async () => !(await list()).some((s) => s.id === id && s.alive), "the end");
+    } finally {
+      unlinkSync(`${root}-link`);
+    }
+  });
+
   it("runs in a worktree: attach replays, follow-ups, write refused, stop, then ended once", async () => {
     const res = await start(task);
     expect(res.status).toBe(200);

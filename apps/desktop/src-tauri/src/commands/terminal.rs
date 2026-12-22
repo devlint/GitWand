@@ -13,6 +13,7 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 
 use crate::git::safe_repo_path;
+use crate::repo_registry::RepoDir;
 use crate::types::CLAUDE_AUTH_OVERRIDE_ENV;
 
 /// What a live session's leader runs on: a PTY (a terminal), or three pipes
@@ -367,6 +368,9 @@ pub(crate) enum SpawnKind {
 pub(crate) struct SpawnSpec {
     /// Already validated and canonical (`safe_repo_path`).
     pub cwd: PathBuf,
+    /// `cwd` as the page spelled it, which `terminal_list` answers: the page
+    /// compares it with its own paths. `None`: `cwd`.
+    pub shown: Option<String>,
     pub kind: SpawnKind,
     /// Checked against `WORKTREE_ENV_ALLOWLIST`.
     pub env: HashMap<String, String>,
@@ -734,7 +738,8 @@ struct SessionOutput {
 /// reaches a sink, it is attached after its exit, it is closed, or it is
 /// pruned — so it can outlive its PTY (`sessions()`), which goes at EOF.
 struct SessionRecord {
-    cwd: PathBuf,
+    /// For the pages only (`SpawnSpec::shown`); `SessionHandle` has the real one.
+    cwd: String,
     kind: String,
     /// The last (cols, rows) the PTY was given.
     size: Mutex<(u16, u16)>,
@@ -893,6 +898,10 @@ pub(crate) fn detach_all() {
     }
 }
 
+fn shown_cwd(shown: Option<String>, cwd: &std::path::Path) -> String {
+    shown.unwrap_or_else(|| cwd.to_string_lossy().into_owned())
+}
+
 /// Every session a page can attach to, live or ended, in id order.
 pub(crate) fn list_sessions() -> Vec<TerminalSessionInfo> {
     let mut records: Vec<(u64, Arc<SessionRecord>)> = {
@@ -912,7 +921,7 @@ pub(crate) fn list_sessions() -> Vec<TerminalSessionInfo> {
             let (cols, rows) = *r.size.lock().unwrap_or_else(|e| e.into_inner());
             TerminalSessionInfo {
                 id,
-                cwd: r.cwd.to_string_lossy().into_owned(),
+                cwd: r.cwd.clone(),
                 kind: r.kind.clone(),
                 alive: exit.is_none(),
                 exit_code: exit.flatten(),
@@ -1083,7 +1092,7 @@ pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, Str
     let writer_arc: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(writer));
 
     let record = Arc::new(SessionRecord {
-        cwd: spec.cwd.clone(),
+        cwd: shown_cwd(spec.shown, &spec.cwd),
         kind: kind_label,
         size: Mutex::new((spec.cols, spec.rows)),
         output: Mutex::new(SessionOutput {
@@ -1204,6 +1213,8 @@ pub(crate) struct PipeSpec {
     pub id: u64,
     /// Already validated and canonical.
     pub cwd: PathBuf,
+    /// As in `SpawnSpec`.
+    pub shown: Option<String>,
     pub kind: String,
     pub cmd: std::process::Command,
     /// Written on stdin at once, from its own thread.
@@ -1609,6 +1620,7 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
     let PipeSpec {
         id,
         cwd,
+        shown,
         kind,
         cmd,
         first_stdin,
@@ -1637,7 +1649,7 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
     };
     let kept_stdin = Arc::new(Mutex::new(kept));
     let record = Arc::new(SessionRecord {
-        cwd: cwd.clone(),
+        cwd: shown_cwd(shown, &cwd),
         kind,
         size: Mutex::new((0, 0)),
         output: Mutex::new(SessionOutput {
@@ -1935,12 +1947,13 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
                 .get("line")
                 .and_then(|v| v.as_str())
                 .ok_or("missing line")?;
-            let canon = safe_repo_path(cwd, ".").map_err(|e| format!("invalid cwd: {e}"))?;
+            let cwd = RepoDir::parse(cwd)?;
             let seen = Arc::new(Mutex::new((String::new(), Instant::now())));
             let sink_seen = Arc::clone(&seen);
             let id = spawn_session(
                 SpawnSpec {
-                    cwd: canon,
+                    cwd: session_cwd(&cwd)?,
+                    shown: Some(cwd.given().to_string()),
                     kind: SpawnKind::Shell(Some("/bin/sh".to_string())),
                     env: HashMap::new(),
                     cols: 80,
@@ -2010,6 +2023,7 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
                 let events = events.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 Ok(json!({
                     "listed": listed.map(|s| json!({
+                        "cwd": s.cwd,
                         "kind": s.kind,
                         "alive": s.alive,
                         "exitCode": s.exit_code,
@@ -2027,32 +2041,28 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
     }
 }
 
+/// The opened folder as `sessions_under` compares it (`\\?\` on Windows).
+fn session_cwd(cwd: &RepoDir) -> Result<PathBuf, String> {
+    safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))
+}
+
 #[tauri::command]
 pub(crate) fn terminal_open(
-    cwd: String,
+    cwd: RepoDir,
     shell: Option<String>,
     agent: Option<String>,
     cols: u16,
     rows: u16,
     on_output: Channel<TerminalEvent>,
 ) -> Result<u64, String> {
-    // Validate and canonicalize cwd through the single audited guard (AGENTS.md:
-    // "every file-system operation on user-supplied paths must go through
-    // safe_repo_path()"). Using "." as the relative component mirrors the
-    // pattern in scratch.rs:canonical_cwd — safe_repo_path(cwd, ".") resolves
-    // and traversal-guards the directory itself, keeping this in sync with any
-    // future improvements to the shared guard.
-    let canon = safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
-    if !canon.is_dir() {
-        return Err("cwd is not a directory".to_string());
-    }
     let kind = match agent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(a) => SpawnKind::Agent(a.to_string()),
         None => SpawnKind::Shell(shell),
     };
     spawn_session(
         SpawnSpec {
-            cwd: canon,
+            cwd: session_cwd(&cwd)?,
+            shown: Some(cwd.given().to_string()),
             kind,
             env: HashMap::new(),
             cols,
@@ -2551,6 +2561,7 @@ mod tests {
     fn spec(cwd: &std::path::Path, kind: SpawnKind, env: HashMap<String, String>) -> SpawnSpec {
         SpawnSpec {
             cwd: cwd.to_path_buf(),
+            shown: None,
             kind,
             env,
             cols: 80,
@@ -3235,7 +3246,7 @@ mod tests {
 
     fn ended_record() -> Arc<SessionRecord> {
         Arc::new(SessionRecord {
-            cwd: PathBuf::from("/x"),
+            cwd: "/x".into(),
             kind: "command".into(),
             size: Mutex::new((80, 24)),
             output: Mutex::new(SessionOutput {
@@ -3430,6 +3441,7 @@ mod tests {
             PipeSpec {
                 id,
                 cwd: dir.to_path_buf(),
+                shown: None,
                 kind: "run:test".into(),
                 cmd,
                 first_stdin: first.map(String::from),
@@ -3760,6 +3772,7 @@ mod pipe_windows_tests {
             PipeSpec {
                 id,
                 cwd: dir,
+                shown: None,
                 kind: "run:test".into(),
                 cmd,
                 first_stdin: None,
@@ -3857,6 +3870,7 @@ mod per_turn_tests {
             PipeSpec {
                 id,
                 cwd: dir.to_path_buf(),
+                shown: None,
                 kind: "run:test".into(),
                 cmd: sh(script),
                 first_stdin: first.map(String::from),
@@ -4302,6 +4316,7 @@ mod driver_seam_tests {
             PipeSpec {
                 id,
                 cwd: dir.to_path_buf(),
+                shown: None,
                 kind: "run:test".into(),
                 cmd: sh(script),
                 first_stdin: None,
@@ -4383,6 +4398,7 @@ mod driver_seam_tests {
             PipeSpec {
                 id,
                 cwd: dir.clone(),
+                shown: None,
                 kind: "run:test".into(),
                 cmd: sh("echo turn1-secret"),
                 first_stdin: None,
@@ -4458,6 +4474,7 @@ mod driver_seam_tests {
             PipeSpec {
                 id,
                 cwd: dir.clone(),
+                shown: None,
                 kind: "run:test".into(),
                 cmd: sh("cat"),
                 first_stdin: None,

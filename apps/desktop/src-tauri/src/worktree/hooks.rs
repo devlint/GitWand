@@ -251,6 +251,7 @@ pub(crate) fn hook_spec(
     let vars = vars_for(cwd, worktree)?;
     Ok(SpawnSpec {
         cwd: PathBuf::from(&vars.path),
+        shown: None,
         kind: SpawnKind::Command {
             command: expand(&command, &vars),
             shell,

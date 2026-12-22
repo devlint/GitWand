@@ -221,7 +221,8 @@ const _devWatchStreams = new Map<number, EventSource>();
 /**
  * Dev-mode (`pnpm dev:web`) equivalent of the Tauri `watch_repo_start` Channel:
  * an SSE stream. The server sends `{ id }` first, then one message per
- * coalesced batch. Resolves with the subscription id.
+ * coalesced batch. Resolves with the subscription id; an `{ error }` before
+ * the id (a folder nobody opened) rejects.
  *
  * `onClose`, if given, fires once if the stream dies *after* the subscription
  * started (dev server killed/restarted mid-session) — distinct from the
@@ -246,6 +247,10 @@ export async function devWatchRepoOpen(
         _devWatchStreams.delete(-1);
         _devWatchStreams.set(payload.id, es);
         resolve(payload.id);
+      } else if (!resolved && typeof payload?.error === "string") {
+        es.close();
+        _devWatchStreams.delete(-1);
+        reject(new Error(payload.error));
       } else if (payload && Array.isArray(payload.kinds)) {
         onChange(payload);
       }

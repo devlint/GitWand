@@ -10,7 +10,9 @@
 //! `open_endpoint_prompt` (`ai_http.rs`): the webview passes a locale code,
 //! never a text.
 
-use crate::commands::ops::{check_clone_destination, is_config_folder_name};
+use crate::commands::ops::{
+    check_clone_destination, is_config_folder_name, is_git_settings_folder_name,
+};
 use crate::repo_registry::{
     self as registry, in_git_folder, is_outside_any_repository, repo_root_of, root_to_open,
     AdmitError, Kind, OpenedRepo, Registry, Saved, Shown, Via,
@@ -468,7 +470,10 @@ fn clone_destination_in(reg: &Registry, dest: &str) -> Result<PathBuf, String> {
     if in_git_folder(&target) {
         return Err(format!("the destination is inside a git folder: {dest}"));
     }
-    if reg.is_broad(&parent) && is_config_folder_name(&name.to_string_lossy()) {
+    let plain = name.to_string_lossy();
+    if (reg.is_broad(&parent) && is_config_folder_name(&plain))
+        || (reg.is_home_config(&parent) && is_git_settings_folder_name(&plain))
+    {
         return Err(format!(
             "git reads its own settings from .config in the home folder: {dest}"
         ));
@@ -1842,6 +1847,33 @@ mod tests {
         }
         for name in [".dotfiles", ".emacs.d", "config", ".config2"] {
             assert!(dest(&on_home, name).is_ok(), "{name}");
+        }
+
+        // Git reads `~/.config/git/config` too, and through a link.
+        let config = home.join(".config");
+        let real = home.join("dotfiles");
+        std::fs::create_dir(&config).unwrap();
+        std::fs::create_dir(&real).unwrap();
+        for parent in [&config, &real] {
+            if parent == &real {
+                #[cfg(unix)]
+                {
+                    std::fs::remove_dir(&config).unwrap();
+                    std::os::unix::fs::symlink(&real, &config).unwrap();
+                }
+                #[cfg(not(unix))]
+                break;
+            }
+            remember_parent(parent).unwrap();
+            for name in ["git", "GIT", "Git.", "git ", "git:x", "g\u{200c}it"] {
+                let name = format!(".config/{name}");
+                let err = dest(&on_home, &name).unwrap_err();
+                assert!(err.contains(".config in the home folder"), "{name}: {err}");
+                assert!(dest(&reg(), &name).is_ok(), "{name}");
+            }
+            for name in [".config/nvim", ".config/gitui", ".config/.config"] {
+                assert!(dest(&on_home, name).is_ok(), "{name}");
+            }
         }
     }
 

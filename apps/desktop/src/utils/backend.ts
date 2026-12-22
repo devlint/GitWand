@@ -4848,7 +4848,7 @@ export async function terminalOpen(
 /** A session the backend still holds, live or ended (`TerminalSessionInfo` in Rust). */
 export interface TerminalSessionInfo {
   id: number;
-  /** The canonical (real) path the session runs in. */
+  /** The folder the session was opened with, as the page spelled it. */
   cwd: string;
   /** `"shell"`, the agent's name, or `"command"` (run-hook sessions). */
   kind: string;

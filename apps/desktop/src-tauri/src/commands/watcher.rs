@@ -10,6 +10,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::ipc::Channel;
 
 use crate::git::safe_repo_path;
+use crate::repo_registry::RepoDir;
 use crate::types::RepoChangeEvent;
 
 pub(crate) const EVENT_PATH_CAP: usize = 512;
@@ -471,13 +472,10 @@ fn ensure_watch(root: &std::path::Path) -> Result<(), String> {
 #[tauri::command]
 pub(crate) fn watch_repo_start(
     webview: tauri::Webview,
-    cwd: String,
+    cwd: RepoDir,
     on_change: Channel<RepoChangeEvent>,
 ) -> Result<u64, String> {
-    let root = safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
-    if !root.is_dir() {
-        return Err("cwd is not a directory".to_string());
-    }
+    let root = safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
 
     ensure_watch(&root)?;
 
@@ -546,6 +544,14 @@ pub(crate) fn stop_all_for_webview(label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No parity call reaches it (it needs a webview): its argument is what
+    /// refuses a folder nobody opened.
+    #[test]
+    fn watches_only_an_opened_folder() {
+        let _: fn(tauri::Webview, RepoDir, Channel<RepoChangeEvent>) -> Result<u64, String> =
+            watch_repo_start;
+    }
 
     #[test]
     fn classifies_git_metadata_paths() {

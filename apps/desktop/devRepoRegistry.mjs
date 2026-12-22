@@ -302,6 +302,9 @@ function isConfigFolderName(name) {
   return base === ".config" || base === "config~1";
 }
 
+/** Mirror of Rust `is_git_settings_folder_name`: a spelling of `git`. */
+const isGitSettingsFolderName = (name) => plainFolderName(name) === "git";
+
 /** Mirrors `disguises`: a path that would fake, reorder or blank a line of a list. */
 const disguises = (path) =>
   /[\p{Cc}\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/u.test(path);
@@ -335,6 +338,14 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
 
   /** An entry as it holds for the checkout at `top`, which may be home-level. */
   const entryAt = (e, top) => ({ ...e, broad: e.broad || isBroad(top, home) });
+
+  /**
+   * Whether the canonical `dir` is the `.config` of the home directory, where
+   * git reads `git/config`. Mirrors `is_home_config`.
+   */
+  const isHomeConfig = (dir) =>
+    (isBroad(dirname(dir), home) && isConfigFolderName(basename(dir))) ||
+    (home !== null && tryCanonicalize(join(home, ".config")) === dir);
 
   /** Mirrors `broad_folder`: the repository, or the worktree `path` is in. */
   function opensHome(root, path) {
@@ -577,7 +588,10 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     }
     const target = join(parent, name);
     if (inGitFolder(target)) throw new Error(`the destination is inside a git folder: ${dest}`);
-    if (isBroad(parent, home) && isConfigFolderName(name)) {
+    if (
+      (isBroad(parent, home) && isConfigFolderName(name)) ||
+      (isHomeConfig(parent) && isGitSettingsFolderName(name))
+    ) {
       throw new Error(`git reads its own settings from .config in the home folder: ${dest}`);
     }
     let free = true;
