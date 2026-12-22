@@ -212,7 +212,12 @@ const BUDGETS = {
   // in backend.ts had reached 1,032 (1,056,303 bytes); the interface side adds
   // useRepoAdmission, the start question (main.ts, before mount) and pickFolder
   // by purpose, and removes useGitWand's sample files, which nothing used.
-  main_max_kb: 1031,
+  // The not-opened state: 1,034 KB (2026-12-22, raised without asking by the
+  // same authorisation), measured at 1,058,788 bytes (+3,256 B): the states of
+  // each folder (useRepoAdmission), the gate before a repository loads
+  // (useRepoGate), the refusal worded at the transport, 3 more strings. The
+  // panel itself (RepoNotOpened) is lazy.
+  main_max_kb: 1034,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -376,7 +381,11 @@ const BUDGETS = {
   // v4 opened repositories: 5,804 KB (2026-12-22), same causes, plus the
   // picker-only folder fields (lazy) and their strings; 5,803 before them.
   // 3.15.4 merged with them: 5,806 KB (2026-12-22), measured; no other cause.
-  total_max_kb: 5_806,
+  //   2026-12-22 (v4 not-opened state) 5814 KB — the classic panel, the
+  //   sidebar row and the centre's panels, their strings in the 5 languages,
+  //   and the 3 KB of main above; raised to the measured figure by the same
+  //   authorisation.
+  total_max_kb: 5_814,
 };
 
 if (!safeStatDir(DIST)) {

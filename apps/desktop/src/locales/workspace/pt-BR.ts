@@ -47,6 +47,8 @@ const dict: Record<WorkspaceKey, string> = {
   crashed: "Não foi possível iniciar a prévia do espaço de trabalho.",
   closeRepoNamed: "Fechar {0}",
   newTaskIn: "Nova tarefa em {0}",
+  "access.openNamed": "Abrir {0}…",
+  "access.noNewTask": "Não dá para criar tarefas em {0}: a pasta dele não está disponível",
   "sidebar.newTask": "Nova tarefa",
   "sidebar.collapseRepo": "Recolher {0}",
   "sidebar.expandRepo": "Expandir {0}",

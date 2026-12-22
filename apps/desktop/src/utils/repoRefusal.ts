@@ -1,3 +1,5 @@
+import { t } from "../composables/useI18n";
+
 /**
  * The backend's refusal to work in a folder the user never opened:
  * `repo-not-opened: <canonical path>`, the same text from Rust and from the
@@ -6,7 +8,35 @@
  * Returns the path, or `null` when `err` is anything else.
  */
 export function repoNotOpenedPath(err: unknown): string | null {
+  if (err instanceof RepoNotOpenedError) return err.path;
   const text = typeof err === "string" ? err : (err as { message?: unknown } | null | undefined)?.message;
   if (typeof text !== "string") return null;
   return /(?:^|[^\w-])repo-not-opened: (.+)/.exec(text)?.[1] ?? null;
+}
+
+/** That refusal in the user's language, whichever way a caller prints it. */
+export class RepoNotOpenedError extends Error {
+  constructor(readonly path: string) {
+    super(`${t("repoAccess.notOpened")} ${path}`);
+  }
+  override toString() {
+    return this.message;
+  }
+}
+
+let refused: (() => void) | undefined;
+/** Who reads the folders' states again after a refusal (`useRepoAdmission`). */
+export function onRepoRefused(fn: () => void): void {
+  refused = fn;
+}
+
+/**
+ * Where every command's error passes: a refusal comes out worded and is
+ * reported, anything else comes out as it is.
+ */
+export function wordRefusal(err: unknown): unknown {
+  const path = repoNotOpenedPath(err);
+  if (path === null || err instanceof RepoNotOpenedError) return err;
+  refused?.();
+  return new RepoNotOpenedError(path);
 }

@@ -13,6 +13,7 @@ import {
 import { useI18n } from "../composables/useI18n";
 import { admitWorkspaceRepos } from "../composables/workspaceAdmission";
 import { pickFolder, type PickPurpose } from "../utils/backend";
+import { wordRefusal } from "../utils/repoRefusal";
 import BaseModal from "./BaseModal.vue";
 
 const emit = defineEmits<{
@@ -310,7 +311,7 @@ function statusFor(path: string): WorkspaceRepoStatus | undefined {
               <span v-else-if="!statusFor(repo.path)!.error" class="wp-badge wp-badge--clean">
                 {{ t("workspace.clean") }}
               </span>
-              <span v-if="statusFor(repo.path)!.error" class="wp-badge wp-badge--error" :title="statusFor(repo.path)!.error!">
+              <span v-if="statusFor(repo.path)!.error" class="wp-badge wp-badge--error" :title="String(wordRefusal(statusFor(repo.path)!.error))">
                 ⚠
               </span>
             </template>

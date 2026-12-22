@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-expect-error plain JavaScript, no types
@@ -9,11 +9,12 @@ import { createRepoRegistry } from "../../../devRepoRegistry.mjs";
 vi.mock("../../utils/backend", () => ({
   repoAdmitListed: vi.fn(),
   repoAdmissionCheck: vi.fn(),
-  pickFolder: vi.fn(),
+  repoOpenDialog: vi.fn(),
+  repoRegistryForget: vi.fn(),
 }));
 
 type Backend = typeof import("../../utils/backend");
-let backend: { [K in "repoAdmitListed" | "repoAdmissionCheck" | "pickFolder"]: ReturnType<typeof vi.mocked<Backend[K]>> };
+let backend: { [K in "repoAdmitListed" | "repoAdmissionCheck" | "repoOpenDialog" | "repoRegistryForget"]: ReturnType<typeof vi.mocked<Backend[K]>> };
 let useRepoAdmission: typeof import("../useRepoAdmission").useRepoAdmission;
 let sessionOnlyReason: typeof import("../../utils/sessionOnly").sessionOnlyReason;
 
@@ -27,7 +28,8 @@ beforeEach(async () => {
   backend = {
     repoAdmitListed: vi.mocked(b.repoAdmitListed).mockReset().mockResolvedValue(answer),
     repoAdmissionCheck: vi.mocked(b.repoAdmissionCheck).mockReset().mockResolvedValue([]),
-    pickFolder: vi.mocked(b.pickFolder).mockReset().mockResolvedValue(null),
+    repoOpenDialog: vi.mocked(b.repoOpenDialog).mockReset().mockResolvedValue(null),
+    repoRegistryForget: vi.mocked(b.repoRegistryForget).mockReset().mockResolvedValue(true),
   };
   ({ useRepoAdmission } = await import("../useRepoAdmission"));
   ({ sessionOnlyReason } = await import("../../utils/sessionOnly"));
@@ -76,24 +78,6 @@ describe("migrateOnce", () => {
 });
 
 describe("the end of the migration", () => {
-  it("is a promise: waiting for it never starts the question, and it ends with the answer", async () => {
-    const a = useRepoAdmission();
-    let ended = false;
-    void a.migrated.then(() => (ended = true));
-    await new Promise((r) => setTimeout(r, 5));
-    expect(ended).toBe(false);
-    expect(backend.repoAdmitListed).not.toHaveBeenCalled();
-    await a.migrateOnce(["/a"]);
-    await a.migrated;
-    expect(sentPaths()).toEqual(["/a"]);
-  });
-
-  it("ends too when the backend refuses", async () => {
-    backend.repoAdmitListed.mockRejectedValue("already asked");
-    void useRepoAdmission().migrateOnce([]);
-    await expect(useRepoAdmission().migrated).resolves.toBeUndefined();
-  });
-
   it("reports a migration that could not be saved, with no folder opened", async () => {
     backend.repoAdmitListed.mockResolvedValue({ ...answer, leftOut: ["/a"], sessionOnly: "disk full" });
     await useRepoAdmission().migrateOnce(["/a"]);
@@ -108,22 +92,19 @@ describe("the end of the migration", () => {
 });
 
 describe("a clone or a fork that just ended", () => {
-  it("is confirmed, and an access that could not be saved is reported", async () => {
+  it("reads its state, and reports an access that could not be saved", async () => {
     backend.repoAdmissionCheck.mockResolvedValue([{ path: "/c", state: "admitted", sessionOnly: "disk full" }]);
     const a = useRepoAdmission();
-    expect(await a.confirmClone("/c")).toBe(true);
+    await a.confirmClone("/c");
     expect(a.stateOf("/c")).toBe("admitted");
     expect(sessionOnlyReason.value).toBe("disk full");
   });
 
-  it.each(["not-opened", "not-a-repository", "missing"] as const)("is not when the backend answers %s", async (state) => {
-    backend.repoAdmissionCheck.mockResolvedValue([{ path: "/c", state }]);
-    expect(await useRepoAdmission().confirmClone("/c")).toBe(false);
-  });
-
-  it("a check that failed says nothing against it", async () => {
-    backend.repoAdmissionCheck.mockRejectedValue(new Error("away"));
-    expect(await useRepoAdmission().confirmClone("/c")).toBe(true);
+  it("one the backend did not open is blocked, as any folder", async () => {
+    backend.repoAdmissionCheck.mockResolvedValue([{ path: "/c", state: "not-opened" }]);
+    const a = useRepoAdmission();
+    await a.confirmClone("/c");
+    expect(a.blockOf("/c")).toBe("not-opened");
   });
 });
 
@@ -144,16 +125,35 @@ describe("a folder that is not a repository is not one never opened", () => {
   });
   afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-  it("reopen on a plain folder ends as not-a-repository", async () => {
+  const pickItself = () =>
+    backend.repoOpenDialog.mockImplementation(async (purpose, _locale, dir) => registry.open(purpose, dir!) as never);
+
+  it("picking a plain folder ends as not-a-repository", async () => {
     const plain = join(base, "plain");
     mkdirSync(plain);
-    backend.pickFolder.mockImplementation(async (purpose, dir) => {
-      registry.open(purpose, dir!);
-      return dir!;
-    });
+    pickItself();
     const a = useRepoAdmission();
-    expect(await a.reopen(plain)).toBe(plain);
+    expect(await a.pickRepo(plain)).toBe(plain);
     expect(a.stateOf(plain)).toBe("not-a-repository");
+  });
+
+  it("a broken .git is not-opened until it was picked in vain, then not-a-repository, until it is repaired", async () => {
+    // A worktree whose main repository is gone.
+    const broken = join(base, "broken");
+    mkdirSync(broken);
+    writeFileSync(join(broken, ".git"), `gitdir: ${join(base, "gone/.git/worktrees/x")}\n`);
+    pickItself();
+    const a = useRepoAdmission();
+    await a.refresh([broken]);
+    expect(a.stateOf(broken)).toBe("not-opened");
+    await a.pickRepo(broken);
+    expect(a.stateOf(broken)).toBe("not-a-repository");
+    await a.refresh([broken]);
+    expect(a.stateOf(broken)).toBe("not-a-repository");
+    rmSync(join(broken, ".git"));
+    execFileSync("git", ["init", "-q", broken]);
+    await a.pickRepo(broken);
+    expect(a.stateOf(broken)).toBe("admitted");
   });
 
   it("a tab whose .git was deleted goes from not-opened to not-a-repository", async () => {
@@ -213,30 +213,124 @@ describe("refresh and stateOf", () => {
   });
 });
 
-describe("reopen", () => {
+describe("pickRepo", () => {
+  const picks = (path: string, over = {}) =>
+    backend.repoOpenDialog.mockResolvedValue({ path, registered: true, sessionOnly: null, ...over });
+
   it("opens the picker at the folder, then reads the state again", async () => {
     const a = useRepoAdmission();
-    backend.pickFolder.mockResolvedValue("/a");
+    picks("/a", { sessionOnly: "disk full" });
     backend.repoAdmissionCheck.mockResolvedValue([{ path: "/a", state: "admitted" }]);
-    expect(await a.reopen("/a")).toBe("/a");
-    expect(backend.pickFolder).toHaveBeenCalledWith("repo", "/a");
+    expect(await a.pickRepo("/a")).toBe("/a");
+    expect(backend.repoOpenDialog.mock.calls).toEqual([["repo", "en", "/a"]]);
     expect(a.stateOf("/a")).toBe("admitted");
+    expect(sessionOnlyReason.value).toBe("disk full");
   });
 
-  it("another folder picked: both are read, the first stays not opened", async () => {
+  it("another folder picked: every known folder is read again, the first stays not opened", async () => {
     const a = useRepoAdmission();
-    backend.pickFolder.mockResolvedValue("/b");
     backend.repoAdmissionCheck.mockResolvedValue([
       { path: "/a", state: "not-opened" },
       { path: "/b", state: "admitted" },
     ]);
-    expect(await a.reopen("/a")).toBe("/b");
-    expect(backend.repoAdmissionCheck).toHaveBeenCalledWith(["/a", "/b"]);
+    await a.refresh(["/a"]);
+    picks("/b");
+    expect(await a.pickRepo("/a")).toBe("/b");
+    expect(backend.repoAdmissionCheck).toHaveBeenLastCalledWith(["/a", "/b"]);
     expect(a.stateOf("/a")).toBe("not-opened");
   });
 
   it("cancelled: null, and nothing is asked", async () => {
-    expect(await useRepoAdmission().reopen("/a")).toBeNull();
+    expect(await useRepoAdmission().pickRepo("/a")).toBeNull();
     expect(backend.repoAdmissionCheck).not.toHaveBeenCalled();
+  });
+
+  it("one picker at a time: a second request is as a cancel; a failed one does not hold the next", async () => {
+    let fail!: (e: Error) => void;
+    backend.repoOpenDialog.mockImplementationOnce(() => new Promise((_, r) => (fail = r)));
+    const a = useRepoAdmission();
+    const first = a.pickRepo();
+    expect(await a.pickRepo()).toBeNull();
+    expect(backend.repoOpenDialog).toHaveBeenCalledTimes(1);
+    fail(new Error("no window"));
+    await expect(first).rejects.toThrow("no window");
+    picks("/b");
+    expect(await a.pickRepo()).toBe("/b");
+  });
+});
+
+describe("entering a folder", () => {
+  it("waits for the answer to the start's question, then says why the folder is blocked", async () => {
+    let settle!: (v: typeof answer) => void;
+    backend.repoAdmitListed.mockImplementation(() => new Promise((r) => (settle = r)));
+    backend.repoAdmissionCheck.mockResolvedValue([{ path: "/a", state: "missing" }]);
+    const a = useRepoAdmission();
+    void a.migrateOnce(["/a"]);
+    const entered = a.enter("/a");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(backend.repoAdmissionCheck).not.toHaveBeenCalled();
+    expect(a.isUsable("/a")).toBe(false);
+    settle(answer);
+    expect(await entered).toBe("missing");
+    expect(a.isUsable("/a")).toBe(false);
+  });
+
+  it("does not wait when nobody asked (a component mounted alone); admitted and unknown block nothing", async () => {
+    const a = useRepoAdmission();
+    backend.repoAdmissionCheck.mockResolvedValueOnce([{ path: "/a", state: "admitted" }]);
+    expect(await a.enter("/a")).toBeNull();
+    backend.repoAdmissionCheck.mockRejectedValueOnce(new Error("away"));
+    expect(await a.enter("/b")).toBeNull();
+    expect([a.isUsable("/a"), a.isUsable("/b"), a.isUsable("/never-asked")]).toEqual([true, true, false]);
+  });
+});
+
+describe("a reload while the start's question is on screen", () => {
+  it("waits for that question instead of going on without its answer", async () => {
+    vi.useFakeTimers();
+    try {
+      backend.repoAdmitListed
+        .mockRejectedValueOnce("another window about folders is already on screen")
+        .mockRejectedValueOnce("another window about folders is already on screen")
+        .mockRejectedValueOnce("the folders opened before were already asked about");
+      const a = useRepoAdmission();
+      let ended = false;
+      void a.migrateOnce(["/a"]).then(() => (ended = true));
+      await vi.advanceTimersByTimeAsync(600);
+      expect(ended).toBe(false);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(ended).toBe(true);
+      expect(backend.repoAdmitListed).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("what makes the states be read again", () => {
+  it("forgetting a folder, a removal that could not be saved included", async () => {
+    const a = useRepoAdmission();
+    backend.repoAdmissionCheck.mockResolvedValue([{ path: "/a", state: "admitted" }]);
+    await a.refresh(["/a"]);
+    backend.repoAdmissionCheck.mockResolvedValue([{ path: "/a", state: "not-opened" }]);
+    await a.forget("/a");
+    expect(backend.repoRegistryForget).toHaveBeenCalledWith("/a");
+    expect(a.stateOf("/a")).toBe("not-opened");
+    backend.repoRegistryForget.mockRejectedValueOnce(new Error("disk full"));
+    backend.repoAdmissionCheck.mockResolvedValue([{ path: "/a", state: "missing" }]);
+    await expect(a.forget("/a")).rejects.toThrow("disk full");
+    expect(a.stateOf("/a")).toBe("missing");
+  });
+
+  it("a command's refusal: every known folder, once for a burst", async () => {
+    const { wordRefusal } = await import("../../utils/repoRefusal");
+    const a = useRepoAdmission();
+    backend.repoAdmissionCheck.mockResolvedValue([{ path: "/tmp/a", state: "admitted" }]);
+    await a.refresh(["/tmp/a", "/b"]);
+    backend.repoAdmissionCheck.mockClear().mockResolvedValue([{ path: "/tmp/a", state: "not-opened" }]);
+    // Refused under its canonical spelling, which no tab has.
+    for (let i = 0; i < 5; i++) wordRefusal("repo-not-opened: /private/tmp/a");
+    await vi.waitFor(() => expect(a.stateOf("/tmp/a")).toBe("not-opened"));
+    expect(backend.repoAdmissionCheck.mock.calls).toEqual([[["/tmp/a", "/b"]]]);
   });
 });

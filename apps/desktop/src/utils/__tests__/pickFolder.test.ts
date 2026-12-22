@@ -76,6 +76,15 @@ describe("pickFolder in dev:web", () => {
   });
 });
 
+describe("pickFolder in dev:web, from a folder", () => {
+  it("hands the start folder to the page's picker", async () => {
+    const picker = vi.fn(async (_from?: string) => null);
+    registerBrowserFolderPicker(picker);
+    await pickFolder("repo", "/start");
+    expect(picker).toHaveBeenCalledWith("/start");
+  });
+});
+
 describe("the sources", () => {
   const SRC = resolve(__dirname, "../..");
   const files = (readdirSync(SRC, { recursive: true }) as string[])
@@ -96,14 +105,11 @@ describe("the sources", () => {
       if (found.length) calls[name] = found;
     }
     expect(calls).toEqual({
-      "App.vue": ['"repo"'],
       "components/CloneModal.vue": ['"parent"'],
       "components/ForkModal.vue": ['"parent"'],
       "components/ScopePicker.vue": ['"scope"'],
       // Its own helper, typed by purpose: each field is checked in folderFields.test.ts.
       "components/WorkspacePanel.vue": ["purpose"],
-      "composables/useRepoAdmission.ts": ['"repo"'],
-      "workspace/WorkspaceBody.vue": ['"repo"'],
     });
   });
 
@@ -117,23 +123,23 @@ describe("the sources", () => {
       if (found.length) users[name] = found;
     }
     expect(users).toEqual({
-      "composables/useRepoAdmission.ts": ["repoAdmitListed"],
+      "composables/useRepoAdmission.ts": ["repoAdmitListed", "repoOpenDialog"],
       "composables/workspaceAdmission.ts": ["repoAdmitListed"],
     });
   });
 
-  it("the classic interface opens one picker at a time, then reads the folder's state", () => {
+  it("the classic interface reads the folder's state after a clone and a fork", () => {
     const app = files.find((f) => f.name === "App.vue")!.text;
-    const open = app.match(/async function handleOpenFolder\(\) \{[\s\S]*?\n\}/)![0];
-    expect(open).toMatch(/if \(picking\) return;[\s\S]*picking = true;[\s\S]*finally \{\s*picking = false;/);
-    expect(open).toMatch(/refresh\(\[path\]\)/);
-  });
-
-  it("the classic interface confirms a clone and a fork", () => {
-    const app = files.find((f) => f.name === "App.vue")!.text;
-    expect(app).toMatch(/if \(!\(await confirmClone\(path\)\)\) repoError\.value = t\("repoAccess\.cloneNotOpened", path\)/);
+    expect(app).toMatch(/async function onCloned\(path: string\) \{[^}]*await handleOpenPath\(path\);[^}]*await confirmClone\(path\);/);
     expect(app).toMatch(/<CloneModal [^>]*@cloned="onCloned"/);
     expect(app).toMatch(/<ForkModal [^>]*@forked="onCloned"/);
+  });
+
+  it("the classic interface opens a repository through the gate only, and shows a blocked one", () => {
+    const app = files.find((f) => f.name === "App.vue")!.text;
+    expect(app).toMatch(/openRepo: loadRepo,/);
+    expect([...app.matchAll(/loadRepo\b/g)]).toHaveLength(2); // its name, and the gate that gets it
+    expect(app).toMatch(/<RepoNotOpened v-if="blocked && activeRepoPath"/);
   });
 
   it("the classic interface keeps on screen an access that could not be saved", () => {

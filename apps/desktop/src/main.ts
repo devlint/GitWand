@@ -18,9 +18,11 @@ const root: Component | Promise<Component> =
     : App;
 // Before any tab opens: a window reload puts back the terminals Rust still holds.
 void restoreTerminalSessions();
-// Before any tab loads: asks once to keep access to the folders already known.
+// Asks once to keep access to the folders already known. The interface does not
+// wait for the answer; the repositories it restores do (`enter`).
 const known = [...useRepoTabs().tabs.value, ...useFolderHistory().history.value].map((e) => e?.path);
-Promise.all([root, useRepoAdmission().migrateOnce(known)]).then(([r]) => {
+void useRepoAdmission().migrateOnce(known);
+Promise.resolve(root).then((r) => {
   createGitWandApp(r).mount("#app");
   // GitWand 4 rollout: which interface this window opened in (lazy, opt-out honoured in Rust).
   void import("./utils/uiTelemetry").then((m) => m.trackUiOpened(r === App ? "classic" : "workspace"));

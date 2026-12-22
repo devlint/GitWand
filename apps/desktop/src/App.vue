@@ -25,6 +25,7 @@ import type { PaletteAction } from "./components/header/SearchPalette.vue";
 // cold-start parse/eval cost. Vite handles the chunk separation automatically.
 // ─── Main content views (lazy — rendered only when the matching viewMode/flag
 // is active; never part of the initial paint) ─────────────────────────────────
+const RepoNotOpened = defineAsyncComponent(() => import("./components/RepoNotOpened.vue"));
 const MergeEditor = defineAsyncComponent(() => import("./components/MergeEditor.vue"));
 // DiffViewer is only shown in the `v-else` of the changes pane — never at the
 // Launchpad boot view. Lazy like its siblings (Image/CommitDiffViewer) to keep
@@ -113,6 +114,7 @@ import { useApplyFromPreview, assertOperationSucceeded, type ApplyOutcome } from
 import { useResolutionMemory, type ResolutionMemoryEntry, type ResolutionStrategy } from "./composables/useResolutionMemory";
 import { useRepoTabs } from "./composables/useRepoTabs";
 import { useRepoAdmission } from "./composables/useRepoAdmission";
+import { useRepoGate } from "./composables/useRepoGate";
 import { useBrowserFolderPicker } from "./composables/useBrowserFolderPicker";
 import { useAiTasks } from "./composables/useAiTasks";
 import { useWorktreeHookTrust } from "./composables/useWorktreeHookTrust";
@@ -196,8 +198,9 @@ const commitReview = useCommitReview();
 const { isOffline: navIsOffline } = useNetworkStatus();
 const { isOnline: probedOnline, probeConnectivity } = useConnectivity();
 const isOffline = computed(() => navIsOffline.value || !probedOnline.value);
+import { repoNotOpenedPath } from "./utils/repoRefusal";
 import { onSessionOnly } from "./utils/sessionOnly";
-import { isTauri, pickFolder, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
+import { isTauri, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
 import { useCreateIssue, CREATE_ISSUE_KEY, isNewIssueShortcut, newIssueShortcutLabel } from "./composables/useCreateIssue";
 import { githubProvider } from "./composables/forge/useForge";
 import type { RepoOperationState, WorkspaceRepo, PullRequest } from "./utils/backend";
@@ -288,7 +291,7 @@ const {
   isPulling,
   isFetching,
   fetchPercent,
-  openRepo,
+  openRepo: loadRepo,
   closeRepo,
   refresh: repoRefresh,
   refreshOnRefsEvent,
@@ -676,45 +679,35 @@ async function loadProjectWorktrees(projectPath: string) {
 // repo's state would linger (hasRepo stays true) and the user would still
 // see its files/log even though no tab is active.
 //
-// `immediate: true` is how tab restore ties into the app boot: `useRepoTabs`
-// hydrates `tabs` + `activeTabId` from localStorage at module load, so by
-// the time this watcher registers there's already an active id waiting.
-// Firing the callback immediately means the hydrated repo gets opened
-// automatically — without it, tabs would appear in the strip but the main
-// area would sit on EmptyState until the user clicks one. The handler is
-// idempotent (checks `tab.path !== repoFolderPath.value` before calling
-// `openRepo`, and only calls `closeRepo` when something is open), so
-// running on boot is safe.
-// We watch `activeRepoPath` (not `activeTabId`) so that switching a project's
+// The gate follows the active tab from its first run: `useRepoTabs` hydrates
+// `tabs` + `activeTabId` from localStorage at module load, so the restored
+// repo opens by itself, once its folder may be used (`useRepoGate`).
+// It follows `activeRepoPath` (not `activeTabId`) so that switching a project's
 // active worktree in place — via the submenu — reloads the right checkout
 // without opening a new tab.
-watch(
-  activeRepoPath,
-  async (path) => {
-    if (path === null) {
-      if (repoFolderPath.value) closeRepo();
-      return;
-    }
-    if (path !== repoFolderPath.value) {
-      // Restore the persisted monorepo scope before loading, so the first
-      // status/log fetch is already scoped (avoids a flash of the full repo).
-      await loadScope(path);
-      await openRepo(path);
-      if (viewMode.value === "history" || showGitTree.value) {
-        await loadLog();
-      }
-    }
+const { blockOf, isUsable, enter, confirmClone, pickRepo } = useRepoAdmission();
+const { opening: repoOpening, blocked, openRepo } = useRepoGate({
+  active: activeRepoPath,
+  loaded: repoFolderPath,
+  load: loadRepo,
+  close: closeRepo,
+  // Restore the persisted monorepo scope before loading, so the first
+  // status/log fetch is already scoped (avoids a flash of the full repo).
+  prepare: loadScope,
+  async shown() {
+    if (viewMode.value === "history" || showGitTree.value) await loadLog();
     // Keep the active project's caret in sync with its worktrees on disk.
     const projectTab = repoTabs.value.find((t) => t.id === activeTabId.value);
     if (projectTab) void refreshWorktreeCount(projectTab.path);
   },
-  { immediate: true },
-);
+});
 
 // Count worktrees for every open project on boot so each chip's caret is
 // correct without the user having to focus that tab first.
 onMounted(() => {
-  for (const tab of repoTabs.value) void refreshWorktreeCount(tab.path);
+  for (const { path } of repoTabs.value) {
+    void enter(path).then((block) => (block ? undefined : refreshWorktreeCount(path)));
+  }
 });
 
 // Apply the user's configured starting view (Settings → Dock). "default"
@@ -1424,33 +1417,28 @@ function handleOpenNestedRepo(path: string) {
 }
 
 // ─── Folder opening ─────────────────────────────────────
-const { refresh, confirmClone } = useRepoAdmission();
-/** A picker is open: a second request (button, menu, shortcut) starts none. */
-let picking = false;
-
 async function handleOpenFolder() {
-  if (picking) return;
-  picking = true;
-  let path: string | null;
   try {
-    path = await pickFolder("repo");
+    const path = await pickRepo();
+    if (path) await handleOpenPath(path);
   } catch (err: any) {
     repoError.value = err?.message ?? String(err);
-    return;
-  } finally {
-    picking = false;
   }
-  if (!path) return;
-  void refresh([path]);
-  await handleOpenPath(path);
+}
+
+/** "Open…" on a tab whose folder was not opened: that folder loads here, another one in its own tab. */
+async function openBlockedRepo(path: string) {
+  try {
+    const picked = await pickRepo(path);
+    if (picked && picked !== path && blockOf(path)) await handleOpenPath(picked);
+  } catch (err: any) {
+    repoError.value = err?.message ?? String(err);
+  }
 }
 
 async function handleOpenPath(path: string) {
   openTab(path);
   await openRepo(path);
-  if (viewMode.value === "history" || showGitTree.value) {
-    await loadLog();
-  }
 }
 
 // When switching tabs, load data as needed
@@ -2362,7 +2350,9 @@ async function onLaunchAgent(payload: { path: string; tool: string }) {
 // isn't on PATH — surface a clear toast instead of the raw "spawn shell failed".
 function reportAgentLaunchError(tabType: TerminalTabType, err: unknown) {
   console.error("Launch agent failed:", err);
-  if (tabType === "claude" || tabType === "codex" || tabType === "opencode" || tabType === "antigravity" || tabType === "vibe") {
+  if (repoNotOpenedPath(err) !== null) {
+    repoError.value = String(err);
+  } else if (tabType === "claude" || tabType === "codex" || tabType === "opencode" || tabType === "antigravity" || tabType === "vibe") {
     const name = tabType === "claude" ? "Claude Code" : tabType === "codex" ? "Codex" : tabType === "opencode" ? "OpenCode" : tabType === "antigravity" ? "Antigravity" : "Vibe";
     repoError.value = t("terminal.agentOpenFailed", name);
   } else {
@@ -2662,7 +2652,6 @@ async function finalizeWorktreeRemoval(path: string, projectPath: string) {
   const owner = repoTabs.value.find((t) => t.path === projectPath);
   if (owner) selectWorktree(owner.id, projectPath);
   await loadBranches();
-  if (viewMode.value === "history" || showGitTree.value) await loadLog();
 }
 
 function onAiTaskCancel() {
@@ -2879,7 +2868,6 @@ async function onRemovalClose() {
   try {
     await openRepo(closed.projectPath);
     await loadBranches();
-    if (viewMode.value === "history" || showGitTree.value) await loadLog();
   } catch (err) {
     console.error("[worktree] refresh after merge-back failed:", err);
     showDetailToast(t("aiTask.mergedRefreshFailed"), String((err as { message?: string })?.message ?? err));
@@ -2966,7 +2954,8 @@ const showForkModal = ref(false);
 /** After a clone or a fork (whose upstream remote the backend configured). */
 async function onCloned(path: string) {
   await handleOpenPath(path);
-  if (!(await confirmClone(path))) repoError.value = t("repoAccess.cloneNotOpened", path);
+  // Not opened after all: the tab says so.
+  await confirmClone(path);
 }
 
 // ─── Interactive rebase panel ────────────────────────────
@@ -3182,7 +3171,7 @@ watch(
 // currently open repo tabs (v3 nav: tabs are the source of truth — no more
 // workspace file). <LaunchpadView :repos="launchpadRepos"> consumes it.
 const launchpadRepos = computed<WorkspaceRepo[]>(() =>
-  repoTabs.value.map((t) => ({ path: t.path, name: t.name }))
+  repoTabs.value.filter((t) => isUsable(t.path)).map((t) => ({ path: t.path, name: t.name }))
 );
 function openLaunchpad() {
   viewMode.value = "launchpad";
@@ -3952,7 +3941,7 @@ function onCommitSignatureChange(enabled: boolean) {
 onSessionOnly((reason) => showDetailToast(t("repoAccess.sessionOnly", reason), null, 0, { key: "session-only" }));
 
 // ─── Folder picker (browser mode) ───────────────────────
-const { showFolderPicker, onFolderPicked } = useBrowserFolderPicker();
+const { showFolderPicker, pickerStart, onFolderPicked } = useBrowserFolderPicker();
 
 // ─── Keyboard shortcuts ──────────────────────────────────
 function onKeyDown(e: KeyboardEvent) {
@@ -4734,37 +4723,41 @@ onUnmounted(() => {
 
     <div class="app-body" :style="{ '--sidebar-width': sidebarWidth + 'px' }">
       <main class="main">
+        <Transition name="error-toast">
+          <div v-if="repoError" class="error-toast" role="alert">
+            <svg class="error-toast-icon" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="6" stroke="currentColor" stroke-width="1.4" />
+              <path d="M7 4v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+              <circle cx="7" cy="9.5" r="0.75" fill="currentColor" />
+            </svg>
+            <span class="error-toast-text">{{ repoError }}</span>
+            <button class="error-toast-logs" @click="openLogsTab" :title="t('error.viewLogs')">
+              {{ t('error.viewLogs') }}
+            </button>
+            <button class="error-toast-close" @click="repoError = null" :aria-label="t('common.close')">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                <path
+                  d="M2.646 2.646a.5.5 0 01.708 0L6 5.293l2.646-2.647a.5.5 0 01.708.708L6.707 6l2.647 2.646a.5.5 0 01-.708.708L6 6.707 3.354 9.354a.5.5 0 01-.708-.708L5.293 6 2.646 3.354a.5.5 0 010-.708z" />
+              </svg>
+            </button>
+          </div>
+        </Transition>
+
+        <!-- A tab whose folder may not be used: why, instead of its repository -->
+        <RepoNotOpened v-if="blocked && activeRepoPath" :key="activeRepoPath" :path="activeRepoPath" :state="blocked"
+          @open="openBlockedRepo(activeRepoPath)" />
+
         <!-- No repo loaded → EmptyState full screen -->
-        <EmptyState v-if="!hasRepo && !repoLoading" @open-folder="handleOpenFolder" @open-path="handleOpenPath"
+        <EmptyState v-else-if="!hasRepo && !repoLoading && !repoOpening" @open-folder="handleOpenFolder" @open-path="handleOpenPath"
           @open-clone="showCloneModal = true" @open-fork="showForkModal = true" />
 
         <template v-else>
-          <div v-if="repoLoading" class="loading-overlay">
+          <div v-if="repoLoading || repoOpening" class="loading-overlay">
             <div class="loading-spinner"></div>
             <span class="loading-text">{{ t('merge.loadingRepo') }}</span>
           </div>
 
           <template v-else>
-            <Transition name="error-toast">
-              <div v-if="repoError" class="error-toast" role="alert">
-                <svg class="error-toast-icon" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <circle cx="7" cy="7" r="6" stroke="currentColor" stroke-width="1.4" />
-                  <path d="M7 4v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-                  <circle cx="7" cy="9.5" r="0.75" fill="currentColor" />
-                </svg>
-                <span class="error-toast-text">{{ repoError }}</span>
-                <button class="error-toast-logs" @click="openLogsTab" :title="t('error.viewLogs')">
-                  {{ t('error.viewLogs') }}
-                </button>
-                <button class="error-toast-close" @click="repoError = null" :aria-label="t('common.close')">
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-                    <path
-                      d="M2.646 2.646a.5.5 0 01.708 0L6 5.293l2.646-2.647a.5.5 0 01.708.708L6.707 6l2.647 2.646a.5.5 0 01-.708.708L6 6.707 3.354 9.354a.5.5 0 01-.708-.708L5.293 6 2.646 3.354a.5.5 0 010-.708z" />
-                  </svg>
-                </button>
-              </div>
-            </Transition>
-
             <!-- Plain rebase-in-progress banner (pull --rebase paused on conflicts).
                  Non-blocking: sits at the top of the view so the resolution area
                  below stays reachable. -->
@@ -5049,7 +5042,7 @@ onUnmounted(() => {
       @install="onInstallUpdate" />
 
     <!-- Folder picker modal (browser mode) -->
-    <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
+    <FolderPicker v-if="showFolderPicker" :start="pickerStart" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
 
     <!-- Edit commit overlay (lazy — only mounted while editing a commit) -->
     <EditCommitOverlay v-if="editingCommit" :entry="editingCommit" @confirm="handleAmendConfirm" @cancel="editingCommit = null" />

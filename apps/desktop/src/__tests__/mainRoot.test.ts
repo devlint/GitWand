@@ -14,7 +14,9 @@ const h = vi.hoisted(() => ({
   /** Mount calls already made at each restore call. */
   restoreCalls: [] as number[],
   migrations: [] as string[][],
-  /** What the migration answers; the app mounts after it. */
+  /** createGitWandApp calls already made when the question was asked. */
+  createdAtAsk: [] as number[],
+  /** What the migration answers; the app does not wait for it. */
   migrated: Promise.resolve() as Promise<void>,
 }));
 
@@ -39,11 +41,12 @@ vi.mock("../composables/terminalOutput", () => ({
 }));
 
 // The question about the folders already known: its own rules are in
-// useRepoAdmission.test.ts; here, what it is given and what waits for it.
+// useRepoAdmission.test.ts; here, what it is given, and that nothing waits for it.
 vi.mock("../composables/useRepoAdmission", () => ({
   useRepoAdmission: () => ({
     migrateOnce: (paths: string[]) => {
       h.migrations.push(paths);
+      h.createdAtAsk.push(h.created.length);
       return h.migrated;
     },
   }),
@@ -73,6 +76,7 @@ describe("main.ts root", () => {
     h.shellFails = false;
     h.restoreCalls.length = 0;
     h.migrations.length = 0;
+    h.createdAtAsk.length = 0;
     h.migrated = Promise.resolve();
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
@@ -107,20 +111,18 @@ describe("main.ts root", () => {
     expect(console.error).toHaveBeenCalled();
   });
 
-  it("asks once about the known folders, tabs then history, before either interface mounts", async () => {
+  it.each([false, true])("asks once about the known folders, tabs then history, and mounts without the answer (workspace: %s)", async (workspacePreview) => {
+    localStorage.setItem("gitwand-settings", JSON.stringify({ workspacePreview }));
     localStorage.setItem("gitwand-open-tabs", JSON.stringify({ paths: ["/t1", "/t2"], activePath: "/t2" }));
     localStorage.setItem(
       "gitwand-folder-history",
       JSON.stringify([{ path: "/h1", name: "h1", lastUsed: "", pinned: false }, null]),
     );
-    let settle!: () => void;
-    h.migrated = new Promise((r) => (settle = r));
-    await startMain();
+    h.migrated = new Promise(() => {});
+    await runMain();
     expect(h.migrations).toEqual([["/t1", "/t2", "/h1", undefined]]);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(h.created).toHaveLength(0);
-    settle();
-    await vi.waitFor(() => expect(h.mount).toHaveBeenCalledTimes(1));
+    // Asked first: the interface finds the question pending and waits for it.
+    expect(h.createdAtAsk).toEqual([0]);
   });
 
   it("a new installation says so with an empty list", async () => {

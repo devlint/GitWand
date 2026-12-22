@@ -7,6 +7,8 @@ import { isTauri, registerBrowserFolderPicker } from "../utils/backend";
  */
 export function useBrowserFolderPicker() {
   const showFolderPicker = ref(false);
+  /** Where the modal starts; the home folder when undefined. */
+  const pickerStart = ref<string>();
   let answer: ((path: string | null) => void) | null = null;
 
   function onFolderPicked(path: string | null) {
@@ -17,13 +19,14 @@ export function useBrowserFolderPicker() {
 
   if (!isTauri()) {
     registerBrowserFolderPicker(
-      () =>
+      (startDir) =>
         new Promise((resolve) => {
           onFolderPicked(null);
           answer = resolve;
+          pickerStart.value = startDir;
           showFolderPicker.value = true;
         }),
     );
   }
-  return { showFolderPicker, onFolderPicked };
+  return { showFolderPicker, pickerStart, onFolderPicked };
 }

@@ -11,6 +11,8 @@ const { t } = useI18n();
 /** Opened inside the workspace (any scope): the workspace frame. Never embedded. */
 const inWorkspace = inject(MODAL_SCOPE_KEY, null) !== null;
 
+/** `start`: the folder shown first, else the home folder. */
+const props = defineProps<{ start?: string }>();
 const emit = defineEmits<{
   (e: "select", path: string): void;
   (e: "cancel"): void;
@@ -84,10 +86,12 @@ function onKeyDown(e: KeyboardEvent) {
   if (e.key === "Escape") emit("cancel");
 }
 
-onMounted(() => {
-  fetchDir();
+onMounted(async () => {
   window.addEventListener("keydown", onKeyDown);
   nextTick(() => inputEl.value?.focus());
+  await fetchDir(props.start);
+  // Gone, or not readable: from the home folder.
+  if (props.start && errorMsg.value) await fetchDir();
 });
 
 // Cleanup

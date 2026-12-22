@@ -81,6 +81,8 @@ export const DOMAINS = {
       "composables/usePinnedBranches.ts",
       // The registry of opened repositories, as the interface sees it.
       "composables/useRepoAdmission.ts",
+      // The classic tab: loads a repository once its folder may be used.
+      "composables/useRepoGate.ts",
       // The folder picker of dev:web, which has no native window.
       "composables/useBrowserFolderPicker.ts",
       "composables/useRepoPoller.ts",
@@ -106,10 +108,12 @@ export const DOMAINS = {
       "utils/commitSignature.ts",
       // Detects a merge or rebase in progress for the status view.
       "utils/conflictOperation.ts",
+      "utils/devReadmit.ts",
       "utils/discardPlan.ts",
       "utils/fetchRefresh.ts",
       "utils/pullDirtyDecision.ts",
       "utils/refspec.ts",
+      "utils/repoBlock.ts",
       "utils/repoRefusal.ts",
       "utils/repoStats.ts",
       "utils/restackRefusal.ts",
@@ -712,6 +716,7 @@ export const DOMAINS = {
       // The welcome screen with no repository open.
       "components/EmptyState.vue",
       // Opening a repository folder.
+      "components/RepoNotOpened.vue",
       "components/FolderPicker.vue",
       "components/GitWandIllustration.vue",
       "components/HelpView.vue",
@@ -828,6 +833,7 @@ export const DOMAINS = {
       "workspace/SessionStatusBar.vue",
       "workspace/TaskLauncher.vue",
       "workspace/WorkspaceEmpty.vue",
+      "workspace/RepoNotOpenedRow.vue",
       "workspace/TaskRow.vue",
       "workspace/TaskSidebar.vue",
       // The right-edge tool rail: the v3 tools, the search.
@@ -1186,6 +1192,12 @@ export const FATES = {
   },
   "components/ReleaseNotesModal.vue": { fate: "rehome", to: "palette", reviewed: false },
   "components/RemoteImagesNotice.vue": { fate: "keep", reviewed: false },
+  "components/RepoNotOpened.vue": {
+    fate: "replace",
+    by: "the row of the repository in the task sidebar (RepoNotOpenedRow)",
+    note: "A tab whose folder GitWand may not use: why, and Open.",
+    reviewed: false,
+  },
   "components/RepoSidebar.vue": {
     fate: "replace",
     by: "the Files mode's changed-files list and commit form",
@@ -1306,6 +1318,7 @@ export const FATES = {
   "workspace/FilesMode.vue": { fate: "keep", note: "A task's Files mode: changes list or tree, plus the editor area (lazy).", reviewed: false },
   "workspace/GitTreePane.vue": { fate: "keep", note: "The read-only Git Tree beside a task: the graph, a commit's diff, the combined diff.", reviewed: false },
   "workspace/PrPane.vue": { fate: "keep", note: "The task's own pull request beside it, read and answered.", reviewed: false },
+  "workspace/RepoNotOpenedRow.vue": { fate: "keep", note: "A repository whose folder GitWand may not use: why, and Open, in place of its tasks.", reviewed: false },
   "workspace/RestorePane.vue": { fate: "keep", note: "The task's restore points beside it: before each agent turn, go back, undo.", reviewed: false },
   "workspace/HomeView.vue": { fate: "keep", note: "The workspace home: Resume, For you, Running, Since your last visit, Quiet.", reviewed: false },
   "workspace/HelpPane.vue": { fate: "keep", note: "Help beside a task: the topic list and each topic's page.", reviewed: false },

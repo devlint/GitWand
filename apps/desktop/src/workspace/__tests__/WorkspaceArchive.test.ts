@@ -16,7 +16,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     ...real,
     isTauri: () => false,
     setGitConfig: vi.fn(async () => {}),
-    pickFolder: vi.fn(async () => null),
+    repoOpenDialog: vi.fn(async () => null),
     registerBrowserFolderPicker: vi.fn(),
     listDir: vi.fn(async () => {
       throw new Error("no listing in tests");

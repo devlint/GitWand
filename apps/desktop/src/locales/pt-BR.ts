@@ -2796,7 +2796,10 @@ const ptBR: Locale = {
   // ─── Acesso às pastas ───
   repoAccess: {
     sessionOnly: "O GitWand não conseguiu salvar sua escolha de pastas: ela só vale até você sair. {0}",
-    cloneNotOpened: "O clone está no disco, mas o GitWand não tem acesso a ele. Abra-o com “Abrir uma pasta”: {0}",
+    notOpened: "O GitWand ainda não tem acesso a esta pasta neste computador.",
+    missing: "Esta pasta não está mais aqui, ou o disco dela não está conectado.",
+    notARepository: "O GitWand não encontrou nenhum repositório Git utilizável nesta pasta.",
+    open: "Abrir…",
   },
 
   // ─── Modais Clone & Fork (v2.0)

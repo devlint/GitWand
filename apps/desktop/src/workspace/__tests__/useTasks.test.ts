@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { ref, nextTick, watch } from "vue";
+import { ref, nextTick, shallowReactive, watch } from "vue";
+import type { BlockedState } from "../../composables/useRepoAdmission";
 import { useFileExplorer } from "../../composables/useFileExplorer";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import type { WorktreeEntry } from "../../utils/backend";
@@ -51,6 +52,7 @@ function setup(
     throw new Error("no registry");
   },
   startOnHome?: boolean,
+  access?: Parameters<typeof createTasks>[0]["access"],
 ) {
   const storage = memoryStorage();
   if (stored) storage.map.set(SELECTED_TASK_KEY, stored);
@@ -83,6 +85,7 @@ function setup(
     report,
     registry,
     startOnHome,
+    access,
   });
   return { tasks, repos: reposRef, list, disposeScope, storage, listing, sessions, report, syncSpy, registry };
 }
@@ -1097,5 +1100,66 @@ describe("the home: no task selected", () => {
     s.tasks.select("/r-x", { refresh: false, repoPath: "/r-x" });
     s.tasks.showHome();
     expect(s.tasks.resumeTask.value?.repoPath).toBe("/r-x");
+  });
+});
+
+describe("a repository whose folder may not be used", () => {
+  function gated(first: BlockedState | null, listing: Record<string, WorktreeEntry[] | Error>, sessions: string[] = []) {
+    const states = shallowReactive(new Map<string, BlockedState | null>([["/a", first]]));
+    const s = setup([{ path: "/a", name: "a" }], listing, undefined, sessions, undefined, undefined, {
+      enter: async (p) => states.get(p) ?? null,
+      blockOf: (p) => states.get(p) ?? null,
+    });
+    return { ...s, states, group: () => s.tasks.groups.value[0] };
+  }
+  const listing = () => ({ "/a": [entry("/a", { is_main: true, branch: "main" }), entry("/a-wt", { branch: "x" })] });
+
+  it.each(["not-opened", "missing", "not-a-repository"] as const)("%s: the group stays, says so, and nothing is listed", async (state) => {
+    const { tasks, group, list, syncSpy } = gated(state, listing());
+    await tasks.refreshAll();
+    expect(group()).toMatchObject({ repoPath: "/a", name: "a", blocked: state, tasks: [] });
+    expect(list).not.toHaveBeenCalled();
+    expect(syncSpy).not.toHaveBeenCalled();
+    expect(tasks.selected.value).toBeNull();
+  });
+
+  it("opened: it is listed at once", async () => {
+    const { tasks, group, states } = gated("not-opened", listing());
+    await tasks.refreshAll();
+    states.set("/a", null);
+    await vi.waitFor(() => expect(paths(group())).toEqual(["/a", "/a-wt"]));
+    expect(group().blocked).toBeNull();
+  });
+
+  it("forgotten while it is open: says so, keeps its tasks without actions, closes no session", async () => {
+    const { tasks, group, states, disposeScope, list } = gated(null, listing(), ["/a-wt"]);
+    await tasks.refreshAll();
+    list.mockClear();
+    states.set("/a", "not-opened");
+    await vi.waitFor(() => expect(group().blocked).toBe("not-opened"));
+    expect(paths(group())).toEqual(["/a", "/a-wt"]);
+    expect(group().tasks.every((t) => t.error && t.id === null)).toBe(true);
+    expect(list).not.toHaveBeenCalled();
+    expect(disposeScope).not.toHaveBeenCalled();
+    states.set("/a", null);
+    await vi.waitFor(() => expect(group().tasks.some((t) => t.error)).toBe(false));
+  });
+
+  it("refused in the middle of its listing: blocked, not a task with an error", async () => {
+    const s = gated(null, { "/a": new Error("refused") });
+    s.list.mockImplementation(async () => {
+      s.states.set("/a", "not-opened");
+      throw new Error("refused");
+    });
+    await s.tasks.refreshAll();
+    await vi.waitFor(() => expect(s.group()).toMatchObject({ blocked: "not-opened", tasks: [] }));
+  });
+
+  it("the stored task is kept while its repository is blocked", async () => {
+    const { tasks, states, storage } = gated("not-opened", listing());
+    storage.map.set(SELECTED_TASK_KEY, "/a-wt");
+    await tasks.refreshAll();
+    expect(storage.map.get(SELECTED_TASK_KEY)).toBe("/a-wt");
+    expect(states.get("/a")).toBe("not-opened");
   });
 });

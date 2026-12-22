@@ -2829,7 +2829,10 @@ const en = {
   // ─── Folder access ───
   repoAccess: {
     sessionOnly: "GitWand could not save your choice of folders: it holds only until you quit. {0}",
-    cloneNotOpened: "The clone is on disk, but GitWand was not given access to it. Use Open folder to open it: {0}",
+    notOpened: "GitWand has not been given this folder on this machine.",
+    missing: "This folder is not there any more, or its disk is not connected.",
+    notARepository: "GitWand found no usable Git repository in this folder.",
+    open: "Open…",
   },
 
   // ─── Clone & Fork modals (v2.0) ─────────────────────────

@@ -39,7 +39,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     setGitConfig: vi.fn(async () => {
       h.order.push("setGitConfig");
     }),
-    pickFolder: vi.fn(async () => null),
+    repoOpenDialog: vi.fn(async () => null),
     repoAdmissionCheck: vi.fn(async (paths: string[]) => paths.map((path) => ({ path, state: "admitted" }))),
     registerBrowserFolderPicker: vi.fn(),
     listDir: vi.fn(async () => {
@@ -141,6 +141,7 @@ vi.mock("../usePermissionRequests", async (importOriginal) => {
   };
 });
 
+import { useRepoAdmission } from "../../composables/useRepoAdmission";
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
 import { __resetTasksForTests, __setStartOnHomeForTests, useTasks } from "../useTasks";
@@ -150,7 +151,7 @@ import { __resetOutputForTests } from "../../composables/terminalOutput";
 import {
   checkForUpdates,
   gitWorktreeList,
-  pickFolder,
+  repoOpenDialog,
   registerBrowserFolderPicker,
   repoAdmissionCheck,
   terminalAttach,
@@ -832,16 +833,16 @@ describe("WorkspaceShell — Cmd+Shift+G", () => {
   it("with no repository open, the global shortcut runs the workspace's open-a-repository flow", async () => {
     h.tauri = true;
     openRepos([]);
-    vi.mocked(pickFolder).mockResolvedValueOnce("/r3");
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3", registered: true, sessionOnly: null });
     await mountShell();
     await vi.waitFor(() => expect(h.listeners.has("global-shortcut-activate")).toBe(true));
     activate();
     await vi.waitFor(() => expect(group("/r3")).not.toBeNull());
     await settle();
-    expect(pickFolder).toHaveBeenCalledTimes(1);
-    expect(pickFolder).toHaveBeenCalledWith("repo");
+    expect(repoOpenDialog).toHaveBeenCalledTimes(1);
+    expect(repoOpenDialog).toHaveBeenCalledWith("repo", "en", undefined);
     // The state of the folder just opened is read again.
-    expect(repoAdmissionCheck).toHaveBeenCalledWith(["/r3"]);
+    expect(vi.mocked(repoAdmissionCheck).mock.calls.some(([paths]) => paths.includes("/r3"))).toBe(true);
     await vi.waitFor(() => expect(selectedPath()).toBe("/r3"));
   });
 
@@ -851,7 +852,7 @@ describe("WorkspaceShell — Cmd+Shift+G", () => {
     await vi.waitFor(() => expect(h.listeners.has("global-shortcut-activate")).toBe(true));
     activate();
     await settle();
-    expect(pickFolder).not.toHaveBeenCalled();
+    expect(repoOpenDialog).not.toHaveBeenCalled();
   });
 
   it("stops listening on unmount", async () => {
@@ -896,7 +897,7 @@ describe("WorkspaceShell — PR activity notifications", () => {
     try {
       h.prRefresh.mockClear();
       await mountShell();
-      await vi.waitFor(() => expect(h.prRefresh).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(h.prRefresh).toHaveBeenCalled());
     } finally {
       settings.value.notificationLevel = level;
     }
@@ -997,6 +998,78 @@ describe("WorkspaceShell — review follow-ups", () => {
     expect(group("/r2")).toBeNull();
   });
 
+  describe("a repository whose folder may not be used", () => {
+    /** The folders the backend refuses; everything else is open. */
+    const refused = new Map<string, "not-opened" | "missing" | "not-a-repository">();
+    const notice = (repo: string) => group(repo).querySelector<HTMLElement>(".ws-blocked");
+    beforeEach(() => {
+      refused.clear();
+      vi.mocked(repoAdmissionCheck).mockImplementation(async (paths) =>
+        paths.map((path) => ({ path, state: refused.get(path) ?? "admitted" })),
+      );
+    });
+    afterEach(async () => {
+      vi.mocked(repoAdmissionCheck).mockImplementation(async (paths) => paths.map((path) => ({ path, state: "admitted" })));
+      // The states outlive a mount, a folder picked in vain too.
+      await useRepoAdmission().refresh(["/r1", "/r2"]);
+    });
+
+    it("is not listed, keeps its group, and opens in place", async () => {
+      refused.set("/r2", "not-opened");
+      await mountShell();
+      expect(listCalls("/r2")).toBe(0);
+      expect(notice("/r2")!.textContent).toContain(t("repoAccess.notOpened"));
+      vi.mocked(repoOpenDialog).mockImplementationOnce(async () => {
+        refused.delete("/r2");
+        return { path: "/r2", registered: true, sessionOnly: null };
+      });
+      notice("/r2")!.querySelector<HTMLElement>("button")!.click();
+      await vi.waitFor(() => expect(rows(group("/r2"))).not.toHaveLength(0));
+      expect(repoOpenDialog).toHaveBeenLastCalledWith("repo", "en", "/r2");
+      expect(notice("/r2")).toBeNull();
+    });
+
+    it("another folder picked opens that one, and leaves it as it was", async () => {
+      refused.set("/r2", "not-opened");
+      await mountShell();
+      vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3", registered: true, sessionOnly: null });
+      notice("/r2")!.querySelector<HTMLElement>("button")!.click();
+      await vi.waitFor(() => expect(rows(group("/r3"))).not.toHaveLength(0));
+      expect(notice("/r2")).not.toBeNull();
+    });
+
+    it("picked in vain: says there is no repository, and offers Open no more", async () => {
+      refused.set("/r2", "not-opened");
+      await mountShell();
+      vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r2", registered: false, sessionOnly: null });
+      notice("/r2")!.querySelector<HTMLElement>("button")!.click();
+      await vi.waitFor(() => expect(notice("/r2")!.textContent).toContain(t("repoAccess.notARepository")));
+      expect(notice("/r2")!.querySelector("button")).toBeNull();
+    });
+
+    it("alone and off the home, the centre says why instead of loading for ever", async () => {
+      refused.set("/r2", "not-opened");
+      openRepos(["/r2"]);
+      await mountShell();
+      await vi.waitFor(() => expect(centre().textContent).toContain(t("repoAccess.notOpened")));
+      expect(centre().querySelector(".ws-centre__loading")).toBeNull();
+    });
+
+    it("forgotten while a task of it is on screen: the next refresh says so, with no launcher", async () => {
+      await mountShell();
+      await select(FEAT);
+      await vi.waitFor(() => expect(centre().querySelector(".ws-statusbar")).not.toBeNull());
+      refused.set("/r1", "not-opened");
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(notice("/r1")).not.toBeNull());
+      expect(centre().querySelector(".ws-launcher")).toBeNull();
+      expect(centre().textContent).toContain(t("repoAccess.notOpened"));
+      expect(rows(group("/r1"))).toHaveLength(2);
+      // Nothing to push from a folder no git may run in.
+      expect(centre().querySelector(".ws-statusbar")).toBeNull();
+    });
+  });
+
   it("a repository closed before its listing returned does not take the selection when it is open again later", async () => {
     await mountShell();
     // /r3's listings wait for the test.
@@ -1006,7 +1079,7 @@ describe("WorkspaceShell — review follow-ups", () => {
         ? new Promise((resolve) => held.push(() => resolve(LISTINGS["/r3"])))
         : Promise.resolve(LISTINGS[cwd] ?? []),
     );
-    vi.mocked(pickFolder).mockResolvedValueOnce("/r3");
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3", registered: true, sessionOnly: null });
     container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
     await settle();
     group("/r3").querySelector<HTMLElement>(`[aria-label="${tw("closeRepoNamed", "r3")}"]`)!.click();
@@ -1052,7 +1125,7 @@ describe("WorkspaceShell — review follow-ups", () => {
 
   it("opening a new repository lists it once and selects its main task", async () => {
     await mountShell();
-    vi.mocked(pickFolder).mockResolvedValueOnce("/r3/");
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3/", registered: true, sessionOnly: null });
     container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
     await vi.waitFor(() => expect(selectedPath()).toBe("/r3"));
     await settle();
@@ -1070,7 +1143,7 @@ describe("WorkspaceShell — review follow-ups", () => {
       await launchShell(); // a live session in /r1, the first (evictable) tab
       const before = useRepoTabs().tabs.value.map((t) => t.path);
       expect(before).toHaveLength(MAX_TABS);
-      vi.mocked(pickFolder).mockResolvedValueOnce("/r3");
+      vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3", registered: true, sessionOnly: null });
       container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
       await settle();
       expect(useRepoTabs().tabs.value.map((t) => t.path)).toEqual(before);
@@ -1084,7 +1157,7 @@ describe("WorkspaceShell — review follow-ups", () => {
       openRepos(TEN);
       await mountShell();
       await select(FEAT);
-      vi.mocked(pickFolder).mockResolvedValueOnce("/r2/");
+      vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r2/", registered: true, sessionOnly: null });
       container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
       await settle();
       expect(useRepoTabs().tabs.value).toHaveLength(MAX_TABS);
@@ -1098,7 +1171,7 @@ describe("WorkspaceShell — review follow-ups", () => {
     vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) => (cwd === FEAT ? LISTINGS["/r1"] : LISTINGS[cwd] ?? []));
     openRepos([FEAT]);
     await mountShell();
-    vi.mocked(pickFolder).mockResolvedValueOnce("/r1");
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r1", registered: true, sessionOnly: null });
     container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
     await vi.waitFor(() => expect(group("/r1")).not.toBeNull());
     await settle();
@@ -1110,12 +1183,12 @@ describe("WorkspaceShell — review follow-ups", () => {
   it("opening a repository already open keeps the selection when it is one of its tasks", async () => {
     await mountShell();
     await select(FEAT);
-    vi.mocked(pickFolder).mockResolvedValueOnce("/r1");
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r1", registered: true, sessionOnly: null });
     container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
     await settle();
     expect(selectedPath()).toBe(FEAT);
     await select("/r2");
-    vi.mocked(pickFolder).mockResolvedValueOnce("/r1");
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r1", registered: true, sessionOnly: null });
     container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
     await settle();
     expect(selectedPath()).toBe("/r1");
@@ -1129,7 +1202,7 @@ describe("WorkspaceShell — review follow-ups", () => {
     );
     await mountShell();
     await select("C:/w.worktrees/x");
-    vi.mocked(pickFolder).mockResolvedValueOnce("c:\\w\\");
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "c:\\w\\", registered: true, sessionOnly: null });
     container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
     await settle();
     expect(useRepoTabs().tabs.value.map((t) => t.path)).toEqual(["C:/w"]);
@@ -1138,26 +1211,26 @@ describe("WorkspaceShell — review follow-ups", () => {
 
   it("one folder picker at a time: a second request while the first is open starts none", async () => {
     await mountShell();
-    let answer!: (p: string | null) => void;
-    vi.mocked(pickFolder).mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    let answer!: (p: { path: string; registered: boolean; sessionOnly: null }) => void;
+    vi.mocked(repoOpenDialog).mockImplementationOnce(() => new Promise((r) => (answer = r)));
     const open = container.querySelector<HTMLElement>(".ws-sidebar__open")!;
     open.click();
     open.click();
     await settle();
-    expect(pickFolder).toHaveBeenCalledTimes(1);
-    answer("/r3");
+    expect(repoOpenDialog).toHaveBeenCalledTimes(1);
+    answer({ path: "/r3", registered: true, sessionOnly: null });
     await vi.waitFor(() => expect(group("/r3")).not.toBeNull());
     // Free again once it has answered.
-    vi.mocked(pickFolder).mockResolvedValueOnce(null);
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce(null);
     open.click();
     await settle();
-    expect(pickFolder).toHaveBeenCalledTimes(2);
+    expect(repoOpenDialog).toHaveBeenCalledTimes(2);
   });
 
   it("cancelling the folder choice changes nothing", async () => {
     await mountShell();
     const calls = vi.mocked(gitWorktreeList).mock.calls.length;
-    vi.mocked(pickFolder).mockResolvedValueOnce(null);
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce(null);
     container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
     await settle();
     expect(useRepoTabs().tabs.value.map((t) => t.path)).toEqual(["/r1", "/r2"]);

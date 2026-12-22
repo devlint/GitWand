@@ -2796,7 +2796,10 @@ const es: Locale = {
   // ─── Acceso a las carpetas ───
   repoAccess: {
     sessionOnly: "GitWand no pudo guardar tu elección de carpetas: solo vale hasta que salgas. {0}",
-    cloneNotOpened: "El clon está en el disco, pero GitWand no tiene acceso a él. Ábrelo con «Abrir una carpeta»: {0}",
+    notOpened: "GitWand todavía no tiene acceso a esta carpeta en este equipo.",
+    missing: "Esta carpeta ya no está, o su disco no está conectado.",
+    notARepository: "GitWand no encontró ningún repositorio Git utilizable en esta carpeta.",
+    open: "Abrir…",
   },
 
   // ─── Modales Clone & Fork (v2.0)

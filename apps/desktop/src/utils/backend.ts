@@ -51,11 +51,11 @@ import { reportSessionOnly } from './sessionOnly';
  * that opens the FolderPicker modal and resolves with the selected path.
  * This avoids coupling backend.ts to any Vue component.
  */
-let _browserFolderPicker: (() => Promise<string | null>) | null = null;
+let _browserFolderPicker: ((startDir?: string) => Promise<string | null>) | null = null;
 
 /** Register the browser folder picker (called once from App.vue). */
 export function registerBrowserFolderPicker(
-  fn: () => Promise<string | null>,
+  fn: (startDir?: string) => Promise<string | null>,
 ): void {
   _browserFolderPicker = fn;
 }
@@ -81,14 +81,14 @@ export async function pickFolder(purpose: PickPurpose, startDir?: string): Promi
 }
 
 /** The FolderPicker modal, `dev:web`'s stand-in for the native dialog. */
-async function pickFolderInBrowser(_defaultPath?: string): Promise<string | null> {
+async function pickFolderInBrowser(startDir?: string): Promise<string | null> {
   if (_browserFolderPicker) {
-    return _browserFolderPicker();
+    return _browserFolderPicker(startDir);
   }
   // Fallback if no picker registered (shouldn't happen in practice)
   return window.prompt(
     "Chemin du repo avec des conflits Git :",
-    _defaultPath ?? "~/Documents/GitHub/Dendreo",
+    startDir ?? "~/Documents/GitHub/Dendreo",
   );
 }
 
@@ -209,7 +209,13 @@ export async function repoAdmissionCheck(paths: string[]): Promise<AdmissionRepo
   if (isTauri()) {
     return tauriInvoke<AdmissionReport[]>("repo_admission_check", { paths });
   }
-  return devRegistryPost<AdmissionReport[]>("/api/repo-admission-check", { paths });
+  const ask = () => devRegistryPost<AdmissionReport[]>("/api/repo-admission-check", { paths });
+  const reports = await ask();
+  if (import.meta.env.DEV && reports.some((r) => r.state === "not-opened")) {
+    // Maybe the dev-server restarted, and forgot them.
+    if (await (await import("./devReadmit")).readmitKnownFolders()) return ask();
+  }
+  return reports;
 }
 
 /** The folders the user opened, those that are gone included. */
@@ -240,7 +246,7 @@ export async function getConflictedFiles(cwd: string): Promise<string[]> {
   if (isTauri()) {
     return tauriInvoke<string[]>("get_conflicted_files", { cwd });
   }
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/conflicted-files?cwd=${encodeURIComponent(cwd)}`,
   );
   if (!res.ok) throw new Error(`Dev server error: ${res.status}`);
@@ -266,7 +272,7 @@ export async function getTreeConflicts(cwd: string): Promise<TreeConflict[]> {
   if (isTauri()) {
     return tauriInvoke<TreeConflict[]>("get_tree_conflicts", { cwd });
   }
-  const res = await fetch(`${DEV_SERVER}/api/tree-conflicts?cwd=${encodeURIComponent(cwd)}`);
+  const res = await devFetch(`${DEV_SERVER}/api/tree-conflicts?cwd=${encodeURIComponent(cwd)}`);
   if (!res.ok) throw new Error(`Dev server error: ${res.status}`);
   const data = await res.json();
   return data.conflicts;
@@ -3018,7 +3024,7 @@ export async function getGitShortlog(cwd: string): Promise<ShortlogEntry[]> {
   if (isTauri()) {
     raw = await tauriInvoke<RawRow[]>("git_shortlog", { cwd });
   } else {
-    const res = await fetch(
+    const res = await devFetch(
       `${DEV_SERVER}/api/git-shortlog?cwd=${encodeURIComponent(cwd)}`,
     );
     if (!res.ok) {
@@ -3102,7 +3108,7 @@ export async function getGitAuthorLineStats(cwd: string): Promise<AuthorLineStat
   if (isTauri()) {
     return await tauriInvoke<AuthorLineStat[]>("git_author_line_stats", { cwd });
   }
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/git-author-line-stats?cwd=${encodeURIComponent(cwd)}`,
   );
   if (!res.ok) {
@@ -3143,7 +3149,7 @@ export async function getGitBranchTopAuthors(
   }
   const params = new URLSearchParams({ cwd, branches: branches.join(",") });
   if (defaultBranch) params.set("defaultBranch", defaultBranch);
-  const res = await fetch(`${DEV_SERVER}/api/git-branch-top-authors?${params.toString()}`);
+  const res = await devFetch(`${DEV_SERVER}/api/git-branch-top-authors?${params.toString()}`);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? `git branch top authors failed: ${res.status}`);
@@ -3441,7 +3447,7 @@ export async function gitRemoteInfo(cwd: string): Promise<RemoteInfo> {
     return applyGiteaAccountOverride(await tauriInvoke<RemoteInfo>("git_remote_info", { cwd }));
   }
   try {
-    const res = await fetch(
+    const res = await devFetch(
       `${DEV_SERVER}/api/git-remote-info?cwd=${encodeURIComponent(cwd)}`,
     );
     if (!res.ok) {

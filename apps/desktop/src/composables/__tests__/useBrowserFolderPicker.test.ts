@@ -8,6 +8,16 @@ import { useBrowserFolderPicker } from "../useBrowserFolderPicker";
 const request = () => vi.mocked(registerBrowserFolderPicker).mock.calls[0][0]();
 
 describe("useBrowserFolderPicker", () => {
+  it("keeps the start folder of the request on screen, for the modal", () => {
+    vi.mocked(registerBrowserFolderPicker).mockClear();
+    const { pickerStart } = useBrowserFolderPicker();
+    const ask = vi.mocked(registerBrowserFolderPicker).mock.calls[0][0];
+    void ask("/start");
+    expect(pickerStart.value).toBe("/start");
+    void ask();
+    expect(pickerStart.value).toBeUndefined();
+  });
+
   beforeEach(() => vi.clearAllMocks());
 
   it("shows the picker until it is answered", async () => {

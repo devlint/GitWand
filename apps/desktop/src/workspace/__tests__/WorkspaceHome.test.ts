@@ -91,7 +91,7 @@ import {
   gitRemoteInfo,
   gitRepoState,
   gitWorktreeList,
-  pickFolder,
+  repoOpenDialog,
   snapshotList,
   terminalResize,
   watchRepoStart,
@@ -435,13 +435,13 @@ describe("what leaves the home", () => {
     localStorage.setItem(SELECTED_TASK_KEY, "t1");
     world.listings["/r3"] = [entry("/r3", "main", true)];
     await mountShell({ home: true });
-    vi.mocked(pickFolder).mockResolvedValueOnce("/r3");
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3", registered: true, sessionOnly: null });
     await openRepoFromSidebar();
     await vi.waitFor(() => expect(row("/r3")).not.toBeNull());
     await settle();
     onHome();
     // Already open, picked again: still the home.
-    vi.mocked(pickFolder).mockResolvedValueOnce("/r3");
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3", registered: true, sessionOnly: null });
     await openRepoFromSidebar();
     onHome();
     expect(localStorage.getItem(SELECTED_TASK_KEY)).toBe("t1");
@@ -454,7 +454,7 @@ describe("what leaves the home", () => {
     );
     await mountShell();
     await select(X);
-    vi.mocked(pickFolder).mockResolvedValueOnce("/r3");
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3", registered: true, sessionOnly: null });
     await openRepoFromSidebar();
     await goHome();
     list([entry("/r3", "main", true)]);
@@ -629,7 +629,7 @@ describe("the home's view", () => {
     vi.mocked(gitWorktreeList).mockImplementation((cwd) => (cwd === "/r3" ? new Promise(() => {}) : Promise.resolve(world.listings[cwd] ?? [])));
     await mountShell({ home: true });
     const el = await view();
-    vi.mocked(pickFolder).mockResolvedValueOnce("/r3");
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3", registered: true, sessionOnly: null });
     await openRepoFromSidebar();
     expect($(".ws-home")).toBe(el);
     expect(el.querySelector(".ws-home__listing")!.textContent).toBe(tw("loadingTasks"));

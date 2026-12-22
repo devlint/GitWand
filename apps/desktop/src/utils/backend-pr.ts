@@ -1159,7 +1159,7 @@ export interface PendingReviewComment {
 /** Fetch all reviews for a PR. */
 export async function ghPrListReviews(cwd: string, prNumber: number): Promise<PrReview[]> {
   if (isTauri()) return tauriInvoke<PrReview[]>("gh_pr_reviews", { cwd, number: prNumber });
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/gh-pr-reviews?cwd=${encodeURIComponent(cwd)}&number=${prNumber}`,
   );
   if (!res.ok) throw new Error(`gh pr reviews failed: ${res.status}`);
@@ -1230,7 +1230,7 @@ export interface PrFileHistory {
 
 /** Fetch conflict prediction for a PR (git merge-tree analysis). */
 export async function ghPrConflictPreview(cwd: string, prNumber: number): Promise<PrConflictPreview> {
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/gh-pr-conflict-preview?cwd=${encodeURIComponent(cwd)}&number=${prNumber}`,
   );
   if (!res.ok) throw new Error(`conflict preview failed: ${res.status}`);
@@ -1241,7 +1241,7 @@ export async function ghPrConflictPreview(cwd: string, prNumber: number): Promis
 
 /** Fetch hotspot scores for a list of file paths. */
 export async function ghPrHotspots(cwd: string, paths: string[]): Promise<PrHotspot[]> {
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/gh-pr-hotspots?cwd=${encodeURIComponent(cwd)}&paths=${encodeURIComponent(paths.join(","))}`,
   );
   if (!res.ok) throw new Error(`hotspots failed: ${res.status}`);
@@ -1264,7 +1264,7 @@ export async function ghPrFileHistory(
   cwd: string,
   paths: string[],
 ): Promise<Record<string, PrFileHistory>> {
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/gh-pr-file-history?cwd=${encodeURIComponent(cwd)}&paths=${encodeURIComponent(paths.join(","))}`,
   );
   if (!res.ok) throw new Error(`file history failed: ${res.status}`);

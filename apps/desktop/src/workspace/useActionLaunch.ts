@@ -184,12 +184,15 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
 
   const run: ActionRun = {
     disabledReason(taskPath) {
-      return deps.task(taskPath)?.isMain ? tw("action.mainTask") : null;
+      const task = deps.task(taskPath);
+      return task?.isMain ? tw("action.mainTask") : (task?.error ?? null);
     },
     async runByKey(taskPath, key, known, options) {
       const task = deps.task(taskPath);
       if (!task) return tw("action.noTask");
       if (task.isMain) return tw("action.mainTask");
+      // Its repository is not available.
+      if (task.error !== null) return task.error;
       return launch({ task, entry: null, key, known, viaPicker: false, withoutPersonal: options?.withoutPersonal === true });
     },
   };

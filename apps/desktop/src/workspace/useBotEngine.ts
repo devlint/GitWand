@@ -244,7 +244,7 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
       for (const group of deps.groups()) {
         for (const task of group.tasks) {
           if (stopped) return;
-          if (task.isMain || task.branch === "") continue;
+          if (task.isMain || task.branch === "" || task.error !== null) continue;
           try {
             await onTask(group, task);
           } catch (e) {

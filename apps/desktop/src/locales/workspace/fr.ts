@@ -47,6 +47,8 @@ const dict: Record<WorkspaceKey, string> = {
   crashed: "L'aperçu de l'espace de travail n'a pas pu démarrer.",
   closeRepoNamed: "Fermer {0}",
   newTaskIn: "Nouvelle tâche dans {0}",
+  "access.openNamed": "Ouvrir {0}…",
+  "access.noNewTask": "Pas de nouvelle tâche dans {0} : son dossier n'est pas accessible",
   "sidebar.newTask": "Nouvelle tâche",
   "sidebar.collapseRepo": "Replier {0}",
   "sidebar.expandRepo": "Déplier {0}",

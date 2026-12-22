@@ -11,6 +11,8 @@
  * Sub-modules (backend-pr.ts etc.) import from here.
  */
 
+import { repoNotOpenedPath, wordRefusal } from "./repoRefusal";
+
 export const DEV_SERVER = "http://localhost:3001";
 
 /**
@@ -28,9 +30,39 @@ export const _cb = {
 };
 
 /**
- * Thin wrapper around `fetch` that honours the circuit breaker.
+ * Runs a dev-server request. Refused for a folder that is not opened: maybe
+ * the server restarted and forgot the page's folders, so they are given back
+ * and the request runs once more. A refusal that remains is thrown worded.
  */
-export async function devFetch(input: RequestInfo, init?: RequestInit): Promise<Response> {
+async function devAdmitted<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (repoNotOpenedPath(err) === null) throw err;
+    if (!import.meta.env.DEV) throw wordRefusal(err);
+    await (await import("./devReadmit")).readmitKnownFolders();
+    return run().catch((e) => {
+      throw wordRefusal(e);
+    });
+  }
+}
+
+/**
+ * Thin wrapper around `fetch` that honours the circuit breaker. Throws on the
+ * refusal of a folder; any other failed answer goes to the caller, unread.
+ */
+export function devFetch(input: RequestInfo, init?: RequestInit): Promise<Response> {
+  return devAdmitted(async () => {
+    const res = await breakerFetch(input, init);
+    if (res.status === 400) {
+      const body = await res.clone?.().json().catch(() => null);
+      if (repoNotOpenedPath(body?.error) !== null) throw new Error(body.error);
+    }
+    return res;
+  });
+}
+
+async function breakerFetch(input: RequestInfo, init?: RequestInit): Promise<Response> {
   if (Date.now() < _cb.openUntil) {
     throw new Error("dev-server unreachable (circuit breaker open)");
   }
@@ -72,7 +104,9 @@ export async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>
   if (!internals?.invoke) {
     throw new Error("Tauri invoke not available");
   }
-  const promise = internals.invoke(cmd, args) as Promise<T>;
+  const promise = Promise.resolve(internals.invoke(cmd, args) as Promise<T>).catch((err) => {
+    throw wordRefusal(err);
+  });
   if (timeoutMs <= 0) return promise;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -172,7 +206,7 @@ export function devPtyStream(
   onOutput: (chunk: string) => void,
   onReplay?: (data: string) => void,
 ): Promise<number> {
-  return new Promise((resolve, reject) => {
+  return devAdmitted(() => new Promise((resolve, reject) => {
     const es = new EventSource(`${DEV_SERVER}${route}?${params}`);
     let resolved = false;
     es.onmessage = (ev) => {
@@ -212,7 +246,7 @@ export function devPtyStream(
         reject(new Error(`dev server unreachable: ${route} SSE connection failed`));
       }
     };
-  });
+  }));
 }
 
 /** Open dev-mode watch streams, keyed by subscription id. */
@@ -234,7 +268,7 @@ export async function devWatchRepoOpen(
   onClose?: () => void,
 ): Promise<number> {
   const params = new URLSearchParams({ cwd });
-  return new Promise((resolve, reject) => {
+  return devAdmitted(() => new Promise((resolve, reject) => {
     const es = new EventSource(`${DEV_SERVER}/api/watch-repo?${params}`);
     let resolved = false;
     let subscriptionId = -1;
@@ -266,7 +300,7 @@ export async function devWatchRepoOpen(
       _devWatchStreams.delete(subscriptionId);
       onClose?.();
     };
-  });
+  }));
 }
 
 export function devWatchRepoClose(id: number): void {
@@ -329,7 +363,7 @@ export async function devGitFetch(
   remote?: string,
 ): Promise<{ success: boolean; message: string; conflicts?: boolean; refsChanged?: boolean }> {
   const params = new URLSearchParams({ cwd, ...(remote !== undefined ? { remote } : {}) });
-  return new Promise((resolve, reject) => {
+  return devAdmitted(() => new Promise((resolve, reject) => {
     const es = new EventSource(`${DEV_SERVER}/api/git-fetch-stream?${params}`);
     es.onmessage = (ev) => {
       const payload = JSON.parse(ev.data);
@@ -347,5 +381,5 @@ export async function devGitFetch(
       es.close();
       reject(new Error("dev server unreachable: git-fetch-stream SSE failed"));
     };
-  });
+  }));
 }

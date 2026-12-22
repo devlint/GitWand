@@ -2805,7 +2805,10 @@ const zhCN: Locale = {
   // ─── 文件夹访问权限 ───
   repoAccess: {
     sessionOnly: "GitWand 无法保存你对文件夹的选择：仅在退出应用前有效。{0}",
-    cloneNotOpened: "克隆已在磁盘上，但 GitWand 没有访问权限。请用“打开文件夹”打开它：{0}",
+    notOpened: "GitWand 尚未获得此文件夹在这台电脑上的访问权限。",
+    missing: "此文件夹已不存在，或其所在磁盘未连接。",
+    notARepository: "GitWand 在此文件夹中未找到可用的 Git 仓库。",
+    open: "打开…",
   },
 
   // ─── 克隆与 Fork 弹窗 (v2.0)

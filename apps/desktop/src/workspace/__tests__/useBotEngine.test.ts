@@ -89,7 +89,7 @@ function engineFor(w: World, o: {
   const trust = createActionTrust({ store: w.trustStorage, now: () => Date.now() });
   const records: NewEntry[] = [];
   const group: TaskGroup = {
-    repoPath: ROOT, name: "r", tasks: w.tasks, archived: [], defaultBranch: "main", registryError: null, showsArchive: true, commonDir: null,
+    repoPath: ROOT, name: "r", tasks: w.tasks, archived: [], defaultBranch: "main", registryError: null, showsArchive: true, commonDir: null, blocked: null,
   };
   const ci: TaskCiSource & { read: ReturnType<typeof vi.fn> } = { read: vi.fn(async (t: Task) => w.ci.get(t.path) ?? null) };
   const deps = {
@@ -158,6 +158,16 @@ describe("useBotEngine", () => {
       title: fill("feed.botStarted", "Fix bot", "label feat/t12", fill("bot.reason.ciFailed", 12)),
       body: "label feat/t12", sessionId: 42, prNumber: 12,
     }]);
+  });
+
+  it("a task whose repository is not available starts nothing", async () => {
+    const w = world([task(1, { error: "not opened" })]);
+    w.ci.set("/r/t1", failing(7, "a"));
+    enableBot(w);
+    const { engine, deps, ci } = engineFor(w);
+    await engine.tick();
+    expect(ci.read).not.toHaveBeenCalled();
+    expect(deps.launch).not.toHaveBeenCalled();
   });
 
   it("imports nothing from the notification poller or the Launchpad", () => {

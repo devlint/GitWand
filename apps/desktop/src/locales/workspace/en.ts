@@ -54,6 +54,8 @@ const en = {
   crashed: "The workspace preview could not start.",
   closeRepoNamed: "Close {0}",
   newTaskIn: "New task in {0}",
+  "access.openNamed": "Open {0}…",
+  "access.noNewTask": "No new task in {0}: its folder is not available",
   "sidebar.newTask": "New task",
   "sidebar.collapseRepo": "Fold {0}",
   "sidebar.expandRepo": "Unfold {0}",

@@ -26,6 +26,7 @@ import CloneModal from "../CloneModal.vue";
 import ForkModal from "../ForkModal.vue";
 import ScopePicker from "../ScopePicker.vue";
 import WorkspacePanel from "../WorkspacePanel.vue";
+import { RepoNotOpenedError } from "../../utils/repoRefusal";
 
 const pickFolder = vi.mocked(backend.pickFolder);
 let app: App | null = null;
@@ -184,10 +185,17 @@ describe("WorkspacePanel", () => {
 
   it("a refused workspace folder shows the error, with the button to pick again", async () => {
     vi.mocked(backend.repoAdmissionCheck).mockResolvedValue(report("not-opened", "/a", "/b"));
-    vi.mocked(backend.repoAdmitListed).mockRejectedValue("repo-not-opened: /old");
+    vi.mocked(backend.repoAdmitListed).mockRejectedValue(new RepoNotOpenedError("/old"));
     await openPicked();
-    expect($(".wp-error").textContent).toContain("/old");
+    expect($(".wp-error").textContent).toContain(`${t("repoAccess.notOpened")} /old`);
+    expect($(".wp-error").textContent).not.toContain("repo-not-opened");
     expect(button(t("workspace.openWorkspace"))).toBeTruthy();
+  });
+
+  it("a repository refused in the list of states is worded too", async () => {
+    vi.mocked(backend.workspaceStatusAll).mockResolvedValueOnce([{ path: "/a", error: "repo-not-opened: /a" } as never]);
+    await openPicked();
+    expect($(".wp-badge--error").title).toBe(`${t("repoAccess.notOpened")} /a`);
   });
 
   it("creates a workspace only in a picked folder", async () => {

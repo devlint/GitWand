@@ -2805,7 +2805,10 @@ const fr: Locale = {
   // ─── Accès aux dossiers ───
   repoAccess: {
     sessionOnly: "GitWand n'a pas pu enregistrer votre choix de dossiers : il ne vaut que jusqu'à ce que vous quittiez. {0}",
-    cloneNotOpened: "Le clone est sur le disque, mais GitWand n'y a pas accès. Ouvrez-le avec « Ouvrir un dossier » : {0}",
+    notOpened: "GitWand n'a pas encore accès à ce dossier sur cette machine.",
+    missing: "Ce dossier n'est plus là, ou son disque n'est pas connecté.",
+    notARepository: "GitWand n'a pas trouvé de dépôt Git utilisable dans ce dossier.",
+    open: "Ouvrir…",
   },
 
   // ─── Modales Clone & Fork (v2.0)

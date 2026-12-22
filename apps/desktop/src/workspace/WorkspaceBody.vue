@@ -28,6 +28,8 @@ import { useI18n } from "../composables/useI18n";
 import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
 import { useBrowserFolderPicker } from "../composables/useBrowserFolderPicker";
 import { useRepoAdmission } from "../composables/useRepoAdmission";
+import { blockedLine } from "../utils/repoBlock";
+import { repoNotOpenedPath } from "../utils/repoRefusal";
 import { onSessionOnly } from "../utils/sessionOnly";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
 import { useUpdateCheck } from "../composables/useUpdateCheck";
@@ -62,7 +64,6 @@ import {
   gitSubmoduleCheckUpdates,
   isTauri,
   openExternalUrl,
-  pickFolder,
   setGitConfig,
   terminalClose,
 } from "../utils/backend";
@@ -111,7 +112,7 @@ import { createAfterCreation } from "./afterCreation";
 import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
 import { joinTaskPath, samePath } from "./paths";
-import { useTasks, setTasksReport, taskGroup, type Task, type TaskGroup } from "./useTasks";
+import { newTaskRepoOf, useTasks, setTasksReport, taskGroup, type Task, type TaskGroup } from "./useTasks";
 import { useRuns } from "./useRuns";
 import { endSentence, exitText } from "./runChrome";
 import { exitOutcome } from "./runState";
@@ -256,6 +257,18 @@ const sidebarGroups = computed<TaskGroup[]>(() =>
 );
 const loadingRepos = computed(() =>
   repoTabs.tabs.value.filter((r) => !groups.value.some((g) => g.repoPath === r.path)).map((r) => r.path),
+);
+
+/** A repository whose folder may not be used, for the centre. */
+function blockedGroup(repoPath?: string) {
+  const g = groups.value.find((x) => x.blocked && (repoPath === undefined || x.repoPath === repoPath));
+  return g?.blocked ? { repoPath: g.repoPath, blocked: g.blocked } : null;
+}
+/** The selected task's, when it is one. */
+const selectedBlocked = computed(() => (selected.value ? blockedGroup(selected.value.repoPath) : null));
+/** Every repository is listed, and none has a task to show. */
+const centreBlocked = computed(() =>
+  selected.value || tasks.home.value || loadingRepos.value.length > 0 ? null : blockedGroup(),
 );
 
 const NO_TABS: readonly TerminalTab[] = [];
@@ -608,7 +621,8 @@ function activeTabAgent(path: string) {
 function reportLaunchError(type: TerminalTabType, err: unknown) {
   console.error("Launch failed:", err);
   const name = AGENT_NAMES[type];
-  reportError(name ? t("terminal.agentOpenFailed", name()) : errorText(err));
+  // A refused folder is not a missing agent: the error says what it is.
+  reportError(name && repoNotOpenedPath(err) === null ? t("terminal.agentOpenFailed", name()) : errorText(err));
 }
 
 // Sessions from before a window reload that no tab record claimed: a live one
@@ -786,7 +800,7 @@ function showRunForm(task: Task, resumeOf: RunRecord | null, preset: ActionPrese
 function openRunForm(resumeOf?: RunRecord | null) {
   const task = selected.value;
   // A run works in a task's own worktree, never in the main checkout.
-  if (!task || task.isMain) return;
+  if (!task || task.isMain || task.error !== null) return;
   showRunForm(task, resumeOf ?? null, null, false);
 }
 /** Starts a run on `task`. Throws when it cannot start: the form reports it, an Action's direct start falls back to the form. */
@@ -1139,7 +1153,7 @@ const freshnessView = computed<FreshnessView | null>(() =>
     : null,
 );
 /** Session's status bar has something to show (under the launcher, or in the terminal frame). */
-const barShown = computed(() => selectedChips.value !== null || freshnessView.value !== null);
+const barShown = computed(() => !selectedBlocked.value && (selectedChips.value !== null || freshnessView.value !== null));
 /** The target chip: Integration's step 1 updates from the target. */
 function openIntegrationFromBar() {
   const path = freshnessTask.value?.path;
@@ -1462,7 +1476,8 @@ onBeforeUnmount(() => {
 });
 
 // ─── Repositories ────────────────────────────────────────────────────
-const { showFolderPicker, onFolderPicked } = useBrowserFolderPicker();
+const access = useRepoAdmission();
+const { showFolderPicker, pickerStart, onFolderPicked } = useBrowserFolderPicker();
 
 /** A repository just opened whose main task is selected once its listing is in. */
 const selectWhenListed = ref<string | null>(null);
@@ -1483,22 +1498,23 @@ watch(
   },
 );
 
-/** A folder picker is open: a second request (button, Cmd+O, Cmd+Shift+G) starts none. */
-let picking = false;
-
 async function openRepo() {
-  if (picking) return;
-  let path: string | null;
-  picking = true;
   try {
-    path = await pickFolder("repo");
+    const path = await access.pickRepo();
+    if (path) openRepoAt(path);
   } catch (err) {
     reportError(errorText(err));
-    return;
-  } finally {
-    picking = false;
   }
-  if (path) openRepoAt(path);
+}
+
+/** "Open…" on a repository whose folder was not opened: it is listed in place, another folder opens beside it. */
+async function openBlocked(repoPath: string) {
+  try {
+    const path = await access.pickRepo(repoPath);
+    if (path && path !== repoPath && access.blockOf(repoPath)) openRepoAt(path);
+  } catch (err) {
+    reportError(errorText(err));
+  }
 }
 
 /**
@@ -1519,7 +1535,6 @@ function openRepoAt(path: string) {
   }
   // A new repository is listed by `useTasks` as it opens: no second listing here.
   const tab = repoTabs.openTab(existing?.path ?? path);
-  void useRepoAdmission().refresh([tab.path]);
   const group = groups.value.find((g) => g.repoPath === tab.path);
   if (wasOpen && group) {
     // Already there: keep the selection when it is one of its tasks.
@@ -2029,7 +2044,7 @@ function paletteLabel(id: WsPaletteId): string {
   }
 }
 /** The repository a new task goes in: the selected task's, else the first listed. */
-const newTaskRepo = computed(() => selected.value?.repoPath ?? groups.value[0]?.repoPath ?? null);
+const newTaskRepo = computed(() => newTaskRepoOf(groups.value, selected.value?.repoPath ?? null));
 const paletteActions = computed(() =>
   workspacePaletteActions({
     rail: railState.value,
@@ -2110,7 +2125,7 @@ const { entries: logEntries, log } = useLogs();
 const launchpadPrs = useLaunchpadPrs();
 const { isSnoozed } = useLaunchpadPins();
 const workspacePrs = createWorkspacePrs({
-  repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
+  repos: () => repoTabs.tabs.value.filter((r) => !access.blockOf(r.path)).map((r) => ({ path: r.path, name: r.name })),
   taskRepos: () => new Set(groups.value.filter((g) => g.tasks.some((t) => !t.isMain)).map((g) => g.repoPath)),
   online: () => !isOffline.value,
   // The unfiltered list: a snoozed PR is still a task's PR.
@@ -2455,6 +2470,7 @@ async function backToClassic() {
       @new-task="newTask.open"
       @close-repo="(path) => void thenFocusHome(closeRepo(path))"
       @open-repo="openRepo"
+      @open-blocked="openBlocked"
       @settings="showSettings = true"
       @classic="backToClassic"
       @rename="(task, name) => tasks.rename(task, name)"
@@ -2519,7 +2535,12 @@ async function backToClassic() {
         <button type="button" class="btn ws-btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
       </WorkspaceEmpty>
       <template v-else>
-        <div v-if="!selected && !tasks.home.value" class="ws-centre__empty ws-centre__loading" role="status">
+        <!-- Off the home with nothing to select: a repository that is not available is why. -->
+        <WorkspaceEmpty v-if="centreBlocked" class="ws-centre__empty" icon="folder" :line="blockedLine(centreBlocked.blocked)">
+          <template #detail><p class="ws-centre__blockedpath">{{ centreBlocked.repoPath }}</p></template>
+          <button v-if="centreBlocked.blocked === 'not-opened'" type="button" class="btn ws-btn--primary" @click="openBlocked(centreBlocked.repoPath)">{{ t("repoAccess.open") }}</button>
+        </WorkspaceEmpty>
+        <div v-else-if="!selected && !tasks.home.value" class="ws-centre__empty ws-centre__loading" role="status">
           {{ tw("loadingTasks") }}
         </div>
         <!-- No task is selected, everything below stays mounted, hidden. Shown while a repository
@@ -2610,7 +2631,11 @@ async function backToClassic() {
           <!-- No tab yet: the launcher, and under it the bar, so the branch's freshness reads
                before an agent starts. With tabs, the one bar sits in the terminal frame. -->
           <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
-            <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" />
+            <WorkspaceEmpty v-if="selectedBlocked" class="ws-launch__launcher" icon="folder" :line="blockedLine(selectedBlocked.blocked)">
+              <template #detail><p class="ws-centre__blockedpath">{{ selectedBlocked.repoPath }}</p></template>
+              <button v-if="selectedBlocked.blocked === 'not-opened'" type="button" class="btn ws-btn--primary" @click="openBlocked(selectedBlocked.repoPath)">{{ t("repoAccess.open") }}</button>
+            </WorkspaceEmpty>
+            <TaskLauncher v-else class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" />
             <SessionStatusBar
               v-if="barShown"
               class="ws-launch__bar"
@@ -2850,7 +2875,7 @@ async function backToClassic() {
       @close="closePalette"
       @run-action="onPaletteAction"
     />
-    <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
+    <FolderPicker v-if="showFolderPicker" :start="pickerStart" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
     <SettingsPanel
       v-if="showSettings"
       :error-log="logEntries"
@@ -3206,6 +3231,14 @@ async function backToClassic() {
   clip: rect(0 0 0 0);
   white-space: nowrap;
   border: 0;
+}
+.ws-centre__blockedpath {
+  margin: 0;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--ws-text-muted);
+  overflow-wrap: anywhere;
 }
 .ws-centre__loading {
   color: var(--ws-text-muted);
