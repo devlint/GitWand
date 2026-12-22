@@ -2077,17 +2077,19 @@ onBeforeUnmount(() => clearTimeout(updateTimer));
 const { isOffline } = useNetworkStatus();
 // The activity feed: what happened in the workspace, kept 7 days. Before the poller, whose sink records into it.
 const feed = useActivityFeed();
+const prSink = createPrFeedSink({
+  groups: () => groups.value,
+  record: (e) => void feed.record(e),
+  echo: (title, body) => {
+    if (settings.value.notifications && document.hidden) void osNotify(title, body);
+  },
+});
 usePrActivityNotifications({
   repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
   isOffline: () => isOffline.value,
   isEnabled: () => settings.value.notificationLevel !== "none" && !isOffline.value,
-  onEvents: createPrFeedSink({
-    groups: () => groups.value,
-    record: (e) => void feed.record(e),
-    echo: (title, body) => {
-      if (settings.value.notifications && document.hidden) void osNotify(title, body);
-    },
-  }),
+  onEvents: (events, prs, polled) =>
+    prSink(events, prs, polled.map((r) => ({ ...r, coverage: "poll" }))),
 });
 const { entries: logEntries } = useLogs();
 
