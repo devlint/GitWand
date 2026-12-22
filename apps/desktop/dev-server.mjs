@@ -3195,6 +3195,35 @@ function rejectCrossOrigin(req, res) {
   return true;
 }
 
+/** Mirror of Rust `is_git_folder_name` (commands/ops.rs). */
+function isGitFolderName(name) {
+  const base = name
+    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "")
+    .split(":")[0]
+    .replace(/[. ]+$/, "")
+    .toLowerCase();
+  return base === ".git" || base === "git~1";
+}
+
+/** Mirror of Rust `check_clone_destination`: the refusal, or null. */
+function cloneDestinationError(dest) {
+  return dest.split(process.platform === "win32" ? /[\\/]/ : "/").some(isGitFolderName)
+    ? `This folder name is reserved by Git: ${dest}`
+    : null;
+}
+
+/** Mirror of Rust `check_new_folder_name`, for submodules and worktrees. */
+function newFolderNameError(path) {
+  return isGitFolderName(basename(path)) ? `This folder name is reserved by Git: ${path}` : null;
+}
+
+/** Mirror of Rust `repo_name_from_url` (git/parse.rs). */
+function repoNameFromUrl(url) {
+  const trimmed = url.trim().replace(/[/\\]+$/, "").replace(/\.git$/, "");
+  const name = trimmed.split(/[/\\:]/).pop() ?? "";
+  return /^[. ]*$/.test(name) ? "" : name;
+}
+
 /**
  * Validate a clone URL before it reaches `git clone`'s argv.
  *
@@ -11935,6 +11964,8 @@ async function handleRequest(req, res) {
       try {
         const { cwd, path: wtPath, branch, new_branch } = await readBody(req);
         const resolvedCwd = resolve(cwd);
+        const reserved = newFolderNameError(wtPath);
+        if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
 
         // Ensure parent directories exist
         const parentDir = dirname(wtPath);
@@ -12227,7 +12258,10 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-submodule-add" && req.method === "POST") {
       try {
         const { cwd, url: smUrl, path: smPath } = await readBody(req);
-        execSync(`git submodule add "${smUrl}" "${smPath}"`, { cwd: resolve(cwd), encoding: "utf-8", shell: true });
+        const reserved = newFolderNameError(smPath);
+        if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
+        // Argument array, like the Rust command: no shell, no interpolation.
+        execFileSync(GIT, ["submodule", "add", "--", smUrl, smPath], { cwd: resolve(cwd), encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -12830,12 +12864,15 @@ async function handleRequest(req, res) {
 
     // POST /api/git-clone  { url, dest }
     if (url.pathname === "/api/git-clone" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
       const { url: gitUrl, dest } = await readBody(req);
       const u = (gitUrl || "").trim();
       const d = (dest || "").trim();
       if (!u) return jsonResponse(req, res, { error: "Empty URL" }, 400);
       if (!d) return jsonResponse(req, res, { error: "Empty destination" }, 400);
       if (!isValidCloneUrl(u)) return jsonResponse(req, res, { error: "Unsupported clone URL" }, 400);
+      const reserved = cloneDestinationError(d);
+      if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
       // `--`: see the git-clone-stream route below.
       const r = spawnSync(GIT, ["clone", "--", u, d], { encoding: "utf-8" });
       if (r.status !== 0) {
@@ -12860,6 +12897,8 @@ async function handleRequest(req, res) {
       if (!isValidCloneUrl(u)) {
         return jsonResponse(req, res, { error: "Unsupported clone URL" }, 400);
       }
+      const reserved = cloneDestinationError(d);
+      if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
       const sseOrigin = req.headers.origin;
       const sseAllowOrigin = sseOrigin && ALLOWED_ORIGINS.has(sseOrigin) ? sseOrigin : "";
       res.writeHead(200, {
@@ -12907,19 +12946,21 @@ async function handleRequest(req, res) {
 
     // POST /api/gh-fork  { url, parentDir }
     if (url.pathname === "/api/gh-fork" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
       const { url: ghUrl, parentDir } = await readBody(req);
       const u = (ghUrl || "").trim();
       const parent = (parentDir || "").trim();
       if (!u) return jsonResponse(req, res, { error: "Empty URL" }, 400);
       if (!parent) return jsonResponse(req, res, { error: "Empty destination" }, 400);
       // Mirror of Rust `repo_name_from_url`: strip trailing slash + .git, then
-      // take the last segment after `/` or `:`. Lets us return the final path
+      // take the last segment after `/`, `\` or `:`. Lets us return the final path
       // without parsing gh's stdout (which varies by version + locale).
-      const stripped = u.replace(/\/+$/, "").replace(/\.git$/, "");
-      const repoName = stripped.split(/[\/:]/).pop();
+      const repoName = repoNameFromUrl(u);
       if (!repoName) {
         return jsonResponse(req, res, { error: "Could not derive repo name from URL" }, 400);
       }
+      const reserved = cloneDestinationError(`${parent.replace(/\/+$/, "")}/${repoName}`);
+      if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
       const r = spawnSync(
         GH,
         ["repo", "fork", u, "--clone", "--remote-name=upstream"],

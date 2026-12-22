@@ -2811,6 +2811,7 @@ const fr: Locale = {
     willCloneInto: "Sera cloné dans :",
     cloneButton: "Cloner",
     cloning: "Clonage en cours…",
+    reservedName: "Cette adresse créerait un dossier nommé « {0} », un nom réservé à Git. Vérifiez l’adresse.",
   },
 
   fork: {

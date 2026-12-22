@@ -5,6 +5,28 @@ description: Release history for GitWand — the native Git client with AI confl
 
 # Changelog
 
+## v3.15.4 — December 2026
+
+This is a security release. Please update.
+
+### A clone can no longer land in a `.git` folder
+
+GitWand names the folder of a new clone after the last part of its address. An address ending in `/.git.git` therefore gave a folder named `.git`, and nothing stopped it. A repository built for the purpose could then pass for the Git folder of the parent directory: running Git in any plain folder beside it, from GitWand or from your own terminal, would execute commands chosen by its author.
+
+It took pasting such an address and starting the clone, in a directory that was not itself a repository. The dialog did show the destination, but without a word of warning. This name and every variant Git could take for it are now refused. Forks, submodules and worktrees follow the same rule, as a precaution.
+
+### On Windows, a clone stays in the folder you chose
+
+An address containing backslashes could name a destination outside the chosen directory. GitWand now keeps only the last part of the name.
+
+### Are you affected?
+
+Both problems exist in versions 2.0.0 to 3.15.3. To check for the first one, look in the directories where you keep your clones: a `.git` folder (in any case) that itself contains another `.git` folder most likely came from such a clone. Rename it without running Git there, and rename it back if it turns out to be yours. A `.git` folder with no `.git` inside is an ordinary repository: do not delete it.
+
+### Up-to-date development tools
+
+Three development dependencies (`vite`, `parse5` and `semver`) received their security updates. None of them ships in the app or in the npm packages.
+
 ## v3.15.3 — December 2026
 
 This release only contains fixes, and the first ones matter: GitWand could lose lines in a file it reported as resolved. If you merge changelogs or other Markdown files with GitWand, please update.
