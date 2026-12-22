@@ -2778,6 +2778,11 @@ function newFolderNameError(path) {
   return isGitFolderName(basename(path)) ? `This folder name is reserved by Git: ${path}` : null;
 }
 
+/** Mirror of Rust `is_branch_name` (commands/ops.rs): neither an option nor a refspec. */
+function isBranchName(name) {
+  return !name.startsWith("-") && spawnSync(GIT, ["check-ref-format", `refs/heads/${name}`]).status === 0;
+}
+
 /** Mirror of Rust `repo_name_from_url` (git/parse.rs). */
 function repoNameFromUrl(url) {
   const trimmed = url.trim().replace(/[/\\]+$/, "").replace(/\.git$/, "");
@@ -10818,7 +10823,9 @@ async function handleRequest(req, res) {
           try {
             let upstream;
             if (branch) {
-              spawnSync(GIT, ["fetch", "--quiet", "origin", branch], { cwd: subDir, encoding: "utf-8" });
+              // `.gitmodules` comes with the clone.
+              if (!isBranchName(branch)) continue;
+              spawnSync(GIT, ["fetch", "--quiet", "origin", `refs/heads/${branch}`], { cwd: subDir, encoding: "utf-8" });
               upstream = `origin/${branch}`;
             } else {
               spawnSync(GIT, ["fetch", "--quiet", "origin"], { cwd: subDir, encoding: "utf-8" });

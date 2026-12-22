@@ -2769,10 +2769,24 @@ pub(crate) async fn git_submodule_check_updates(
     Ok(updates)
 }
 
+/// Whether `name` can only be read as a branch: not an option of `git fetch`
+/// (`--upload-pack=<program>`), nor a refspec that writes elsewhere
+/// (`+x:refs/heads/work`).
+fn is_branch_name(name: &str) -> bool {
+    !name.starts_with('-')
+        && git_cmd()
+            .args(["check-ref-format", &format!("refs/heads/{name}")])
+            .output()
+            .is_ok_and(|out| out.status.success())
+}
+
 /// Fetch a submodule's remote and return how many commits `HEAD` is behind the
 /// tracked branch tip. Returns `None` when the comparison can't be made
 /// (offline, no remote, detached with no tracking branch, etc.).
-fn submodule_behind(sub_dir: &std::path::Path, configured_branch: Option<&str>) -> Option<u32> {
+pub(super) fn submodule_behind(
+    sub_dir: &std::path::Path,
+    configured_branch: Option<&str>,
+) -> Option<u32> {
     // Per-submodule write guard: a submodule is a separate working tree with its
     // own `.git/index.lock`. Two concurrent `git_submodule_updates` polls would
     // otherwise race the same submodule's fetch. Keyed on the submodule path, so
@@ -2781,9 +2795,13 @@ fn submodule_behind(sub_dir: &std::path::Path, configured_branch: Option<&str>) 
     // Resolve the upstream ref to compare against.
     let upstream: String = match configured_branch {
         Some(b) => {
+            // `.gitmodules` comes with the clone.
+            if !is_branch_name(b) {
+                return None;
+            }
             // Fetch just the configured branch, then compare to origin/<branch>.
             let _ = git_cmd()
-                .args(["fetch", "--quiet", "origin", b])
+                .args(["fetch", "--quiet", "origin", &format!("refs/heads/{b}")])
                 .current_dir(sub_dir)
                 .output()
                 .ok()?;
