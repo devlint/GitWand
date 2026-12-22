@@ -7,7 +7,7 @@
 import type { ForgeName } from "../composables/forge/types";
 import type { MyPrsRepo } from "../utils/backend-my-prs";
 import type { PullRequest } from "../utils/backend-pr";
-import type { WorkspacePr } from "./prDiff";
+import type { PrSource, WorkspacePr } from "./prDiff";
 import type { WorkspacePolledRepo } from "./prFeedSink";
 
 /** One repository of the 60 s poll (what useLaunchpadPrs().repos holds). */
@@ -52,12 +52,14 @@ export function mergePrReads(
 
     const polledRows = pollOk ? repo.prs : [];
     const polledUrls = new Set(polledRows.map((p) => p.url));
-    const rows = new Map(polledRows.map((p) => [p.url, p]));
+    const rows = new Map<string, PullRequest & { source: PrSource }>(
+      polledRows.map((p) => [p.url, { ...p, source: "poll" }]),
+    );
 
     if (read) {
       // Full rows first, then `me`: a PR both asked of you and assigned keeps both.
       if (read.detailed) {
-        for (const p of [...read.authored, ...read.reviewRequested, ...read.assigned]) rows.set(p.url, p);
+        for (const p of [...read.authored, ...read.reviewRequested, ...read.assigned]) rows.set(p.url, { ...p, source: "heavy" });
       }
       const hits = [
         ["reviewRequested", read.reviewRequested],
@@ -65,7 +67,7 @@ export function mergePrReads(
       ] as const;
       for (const [field, list] of hits) {
         for (const hit of list) {
-          const row = rows.get(hit.url) ?? hit;
+          const row = rows.get(hit.url) ?? { ...hit, source: "light" as const };
           rows.set(hit.url, me ? { ...row, [field]: withMe(row[field], me) } : row);
         }
       }

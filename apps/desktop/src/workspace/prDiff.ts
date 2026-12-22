@@ -1,15 +1,20 @@
 /**
  * The workspace's snapshot diff of open PRs. Same rules as diffLaunchpad
  * (useLaunchpadNotifications), which stays the classic interface's, plus what
- * the targeted read of your PRs needs: review fields are only compared between
- * two reads that both cover them, CI and comments only between two rows of the
- * same coverage, and a PR that only the targeted read lists is neither "new"
- * nor "closed".
+ * the targeted read of your PRs needs. Sources fill different fields, so CI,
+ * comments, the verdict and other people's review requests are only compared
+ * between two rows of the same source (and never from a light one); your own
+ * review request compares across sources when both reads cover it. A PR that
+ * only the targeted read lists is neither "new" nor "closed".
  */
 import type { LaunchpadEvent, LaunchpadEventKind } from "../composables/useLaunchpadNotifications";
 import type { PrWithRepo } from "../composables/useLaunchpadPrs";
 
+/** Which read a row comes from: the poll, a light search hit, or a full row of the targeted read. */
+export type PrSource = "poll" | "light" | "heavy";
+
 export interface WorkspacePr extends PrWithRepo {
+  source: PrSource;
   /** The review fields come from a read that covers them. */
   reviewKnown: boolean;
   /** Only the targeted read listed it (the poll did not). */
@@ -30,6 +35,7 @@ export function createPrDiff(): (prs: readonly WorkspacePr[], me: string) => Wor
 
     // One event per PR and kind: two tabs of one repository list it twice.
     const events = new Map<string, WorkspacePrEvent>();
+    const listedBefore = new Set([...prev.values()].map((p) => p.url));
     const emit = (pr: WorkspacePr, kind: LaunchpadEventKind, detail?: string, firstSeen?: boolean) => {
       events.set(`${kind}\n${pr.url}`, {
         kind,
@@ -47,26 +53,31 @@ export function createPrDiff(): (prs: readonly WorkspacePr[], me: string) => Wor
       const old = prev.get(key);
       const reviewers = cur.reviewRequested ?? [];
       if (!old) {
+        // A second tab on a repository lists PRs already seen.
+        if (listedBefore.has(cur.url)) continue;
         if (!cur.onlyTargeted) emit(cur, "new-pr");
         else if (me && reviewers.includes(me)) emit(cur, "review-requested", reviewers.join(", "), true);
         continue;
       }
 
-      // A light row (a search hit, no branch) or one read with another coverage leaves
-      // these fields empty: filling them is not a change.
-      const sameCoverage = cur.reviewKnown === old.reviewKnown;
-      const comparable = sameCoverage && old.branch !== "";
+      // Another source fills other fields (a search hit, none of them): not a change.
+      const comparable = cur.source === old.source && cur.source !== "light";
 
       const rollup = cur.checksRollup ?? "";
       if (comparable && rollup !== (old.checksRollup ?? "") && (rollup === "SUCCESS" || rollup === "FAILURE")) {
         emit(cur, "ci-flip", rollup);
       }
 
-      if (sameCoverage) {
-        const before = new Set(old.reviewRequested ?? []);
-        const added = reviewers.filter((r) => !before.has(r));
-        if (added.length) emit(cur, "review-requested", added.join(", "));
+      const before = new Set(old.reviewRequested ?? []);
+      let added = reviewers.filter((r) => !before.has(r));
+      // A read that does not cover the review fields leaves them empty.
+      if (!comparable || cur.reviewKnown !== old.reviewKnown) {
+        // The search covers your own request, whatever the row's source.
+        added = cur.reviewKnown && old.reviewKnown ? added.filter((r) => r === me) : [];
+      }
+      if (added.length) emit(cur, "review-requested", added.join(", "));
 
+      if (comparable && cur.reviewKnown === old.reviewKnown) {
         const decision = cur.reviewDecision ?? "";
         if (decision !== (old.reviewDecision ?? "") && (decision === "APPROVED" || decision === "CHANGES_REQUESTED")) {
           emit(cur, "review-decided", decision);

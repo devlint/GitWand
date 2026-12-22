@@ -30,6 +30,16 @@ const tasks = new Set(["/r"]);
 const none = new Set<string>();
 
 describe("mergePrReads", () => {
+  it("each row names its source", () => {
+    const sources = (mine: MyPrsRepo, taskRepos: Set<string>) =>
+      mergePrReads([polledRepo([pr(1), pr(2)])], [mine], "me", taskRepos).prs.map((p) => [p.number, p.source]);
+    // A hit on a polled row keeps the poll's; one the poll does not list is light.
+    expect(sources(myRepo({ reviewRequested: [hit(2), hit(3)] }), none)).toEqual([[1, "poll"], [2, "poll"], [3, "light"]]);
+    expect(sources(myRepo({ authored: [pr(1)], assigned: [pr(3)], detailed: true }), tasks)).toEqual(
+      [[1, "heavy"], [2, "poll"], [3, "heavy"]],
+    );
+  });
+
   it("poll only", () => {
     const out = mergePrReads([polledRepo([pr(1)], { forge: "gitlab" })], [], "me", tasks);
     expect(out.prs).toEqual([

@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createPrDiff, type WorkspacePr } from "../prDiff";
+import { mergePrReads } from "../prReads";
 import { _resetLaunchpadSnapshot, diffLaunchpad } from "../../composables/useLaunchpadNotifications";
+import type { MyPrsRepo } from "../../utils/backend-my-prs";
+import type { PullRequest } from "../../utils/backend-pr";
 
 const pr = (number: number, over: Partial<WorkspacePr> = {}): WorkspacePr =>
   ({
@@ -17,6 +20,7 @@ const pr = (number: number, over: Partial<WorkspacePr> = {}): WorkspacePr =>
     commentCount: 0,
     reviewKnown: false,
     onlyTargeted: false,
+    source: "poll",
     ...over,
   }) as WorkspacePr;
 
@@ -96,21 +100,33 @@ describe("createPrDiff", () => {
   });
 
   it("a light row that becomes a full one is not a CI flip or a comment", () => {
-    const diff = seeded(pr(7, { branch: "", onlyTargeted: true, reviewKnown: true }));
-    const full = pr(7, { branch: "b7", reviewKnown: true, checksRollup: "FAILURE", commentCount: 3 });
+    const diff = seeded(pr(7, { source: "light", onlyTargeted: true, reviewKnown: true }));
+    const full = pr(7, { source: "heavy", reviewKnown: true, checksRollup: "FAILURE", commentCount: 3 });
     expect(diff([full])).toEqual([]);
   });
 
   it("a poll row replaced by an authored row is not a CI flip or a comment", () => {
-    const diff = seeded(pr(7, { branch: "b7" }));
-    expect(diff([pr(7, { branch: "b7", reviewKnown: true, checksRollup: "FAILURE", commentCount: 3 })])).toEqual([]);
+    const diff = seeded(pr(7));
+    expect(diff([pr(7, { source: "heavy", reviewKnown: true, checksRollup: "FAILURE", commentCount: 3 })])).toEqual([]);
   });
 
   it("a flip and a comment between two reads of the same coverage still emit", () => {
-    const row = { branch: "b7", reviewKnown: true, checksRollup: "PENDING" };
+    const row = { source: "heavy" as const, reviewKnown: true, checksRollup: "PENDING" };
     const diff = seeded(pr(7, row));
     const events = diff([pr(7, { ...row, checksRollup: "FAILURE", commentCount: 1 })]);
     expect(events.map((e) => e.kind)).toEqual(["ci-flip", "new-comment"]);
+  });
+
+  it("a CI flip on a poll row still emits when the targeted read fails", () => {
+    const diff = seeded(pr(7, { reviewKnown: true, checksRollup: "PENDING" }));
+    expect(diff([pr(7, { checksRollup: "FAILURE" })])).toEqual([expect.objectContaining({ kind: "ci-flip" })]);
+  });
+
+  it("a second tab of a listed PR emits nothing", () => {
+    const hit = { onlyTargeted: true, reviewKnown: true, reviewRequested: ["me"] };
+    const diff = seeded(pr(1), pr(812, hit));
+    const second = { repoPath: "/r2" };
+    expect(diff([pr(1), pr(812, hit), pr(1, second), pr(812, { ...hit, ...second })])).toEqual([]);
   });
 
   it("a targeted-only PR that disappears is not closed", () => {
@@ -129,5 +145,73 @@ describe("createPrDiff", () => {
     const diff = seeded(...tabs());
     expect(diff(tabs({ commentCount: 1 }))).toEqual([expect.objectContaining({ kind: "new-comment" })]);
     expect(diff([pr(1, { commentCount: 1 })])).toEqual([]);
+  });
+});
+
+describe("createPrDiff over the merged reads: a row that changes source", () => {
+  const row = (over: Partial<PullRequest> = {}): PullRequest =>
+    ({
+      number: 7, title: "PR 7", author: "alice", url: "u7", branch: "b7", assignees: [],
+      reviewRequested: [], reviewDecision: "", checksRollup: "", commentCount: 0, ...over,
+    }) as PullRequest;
+  // A light search hit, and the same PR as the heavy list of a task repository gives it.
+  const light = row({ branch: "" });
+  const approved = { reviewDecision: "APPROVED", checksRollup: "SUCCESS" };
+
+  /** One tick of the store: merge the two reads, then diff. */
+  function store() {
+    const diff = createPrDiff();
+    return (
+      poll: PullRequest[] | null,
+      mine: Partial<MyPrsRepo> = {},
+      taskRepos: string[] = [],
+    ) => {
+      const merged = mergePrReads(
+        [{ repoPath: "/r", repoName: "r", forge: "github", prs: poll ?? [], error: poll ? null : "boom" }],
+        [{ repoPath: "/r", authored: [], reviewRequested: [], assigned: [], detailed: false, error: null, ...mine }],
+        "me",
+        new Set(taskRepos),
+      );
+      return diff(merged.prs, "me");
+    };
+  }
+
+  it("a light hit that enters the poll", () => {
+    const tick = store();
+    tick([], { reviewRequested: [light] });
+    const polled = row({ ...approved, reviewRequested: ["ann"] });
+    expect(tick([polled], { reviewRequested: [light] })).toEqual([]);
+  });
+
+  it("assigned to you an already approved PR of the poll, in a task repository", () => {
+    const tick = store();
+    tick([row(approved)], {}, ["/r"]);
+    const heavy = row({ ...approved, assignees: ["me"], reviewRequested: ["ann"], commentCount: 2 });
+    expect(tick([row(approved)], { assigned: [heavy], detailed: true }, ["/r"])).toEqual([]);
+  });
+
+  it("the repository gains its first task", () => {
+    const tick = store();
+    tick([row(approved)], { assigned: [light] });
+    const heavy = row({ ...approved, assignees: ["me"], reviewRequested: ["ann"] });
+    expect(tick([row(approved)], { assigned: [heavy], detailed: true }, ["/r"])).toEqual([]);
+  });
+
+  it("the poll fails one tick while the targeted read answers, then recovers", () => {
+    const tick = store();
+    const polled = row({ ...approved, reviewRequested: ["ann"] });
+    const mine = { reviewRequested: [light] };
+    tick([polled], mine);
+    expect(tick(null, mine)).toEqual([]);
+    expect(tick([polled], mine)).toEqual([]);
+  });
+
+  it("you asked to review while the row goes from poll to heavy: one event, naming only you", () => {
+    const tick = store();
+    tick([row(approved)], {}, ["/r"]);
+    const heavy = row({ ...approved, reviewRequested: ["ann", "me"] });
+    expect(tick([row(approved)], { reviewRequested: [heavy], detailed: true }, ["/r"])).toEqual([
+      expect.objectContaining({ kind: "review-requested", detail: "me" }),
+    ]);
   });
 });
