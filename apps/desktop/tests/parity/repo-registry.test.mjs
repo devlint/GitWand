@@ -22,10 +22,10 @@ let box;
 const at = (...p) => join(box, ...p);
 
 function git(cwd, ...args) {
-  execFileSync(
+  return execFileSync(
     "git",
     ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always", ...args],
-    { cwd, stdio: "pipe" },
+    { cwd, stdio: "pipe", encoding: "utf-8" },
   );
 }
 
@@ -451,8 +451,8 @@ function refusal(probe, command, args) {
  * named after the command. `get` sends the arguments in the query.
  */
 async function expectRefused(dev, probe, calls, error) {
-  for (const [command, args, get] of calls) {
-    const route = `/api/${command.replaceAll("_", "-")}`;
+  for (const [command, args, get, named] of calls) {
+    const route = named ?? `/api/${command.replaceAll("_", "-")}`;
     const node = get
       ? await dev.fetch(`${route}?${new URLSearchParams(args)}`).then(async (r) => ({ status: r.status, body: await r.json() }))
       : await post(dev, route, args);
@@ -753,8 +753,8 @@ describe("parity: processes, worktrees and snapshots", () => {
 
 /** Each `[command, args, get?]` fails on both sides with an error `why` matches. */
 async function expectFails(dev, probe, calls, why) {
-  for (const [command, args, get] of calls) {
-    const route = `/api/${command.replaceAll("_", "-")}`;
+  for (const [command, args, get, named] of calls) {
+    const route = named ?? `/api/${command.replaceAll("_", "-")}`;
     const what = `${command} ${JSON.stringify(args)}`;
     const node = get
       ? await dev.fetch(`${route}?${new URLSearchParams(args)}`).then(async (r) => ({ status: r.status, body: await r.json() }))
@@ -879,6 +879,279 @@ describe("parity: a hostile argument on an opened repository", () => {
         ["list_repo_dir", { cwd: join(repo, ".git"), dir: "", includeIgnored: true }],
         ["list_repo_dir", { cwd: join(repo, ".git/hooks"), dir: "", includeIgnored: true }],
       ], /inside the git folder/));
+  });
+});
+
+describe("parity: the other commands that run programs or write files", () => {
+  it("refuse a repository that is not opened, and change nothing", async () => {
+    const opened = initRepo(at("other-opened"));
+    const cwd = initRepo(at("other-closed/repo"));
+    const path = at("other-closed/task");
+    git(cwd, "worktree", "add", "-q", "-b", "task", path);
+    const hooks = join(cwd, ".git/hooks");
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\n");
+    const before = tree(at("other-closed"));
+    const head = git(cwd, "rev-parse", "HEAD");
+    const error = `repo-not-opened: ${cwd}`;
+    await withOpened([opened], async (dev, probe) => {
+      await expectRefused(dev, probe, [
+        ["git_exec", { cwd, args: ["tag", "-f", "x", "HEAD"] }],
+        ["git_diff", { cwd, path: "src/a.txt", staged: false }, true],
+        ["git_diff", { cwd, path: "src/", staged: false }, true],
+        ["git_hook_list", { cwd }, true],
+        ["git_hook_create", { cwd, name: "pre-commit", content: "x" }],
+        ["git_hook_toggle", { cwd, name: "pre-push", enabled: false }],
+        ["git_hook_delete", { cwd, name: "pre-push" }],
+        ["git_add_to_gitignore", { cwd, path: "x" }, false, "/api/git-gitignore"],
+        // Not installed on a test machine: a wrong answer must start nothing.
+        ["agent_session_launch", { cwd, tool: "windsurf" }],
+        ["worktree_stop_processes", { cwd, path, killForeign: false }],
+        ["worktree_hooks_trust_set", { cwd, hash: "x" }],
+        ["tasks_sync", { cwd, listed: [cwd, path] }],
+        ["worktree_agent_lock", { cwd, path, active: true }],
+        ["task_rename", { cwd, id: "x", name: "y" }],
+        ["task_archive", { cwd, id: "x" }],
+        ["task_restore", { cwd, id: "x" }],
+        ["task_forget", { cwd, id: "x" }],
+        ["task_dismiss_pr", { cwd, id: "x", number: 1 }],
+      ], error);
+      // No route: a rule runs in the app only.
+      expect(refusal(probe, "shell_exec", { cwd, command: "touch made" })).toBe(error);
+      expect(probe("shell_exec", { cwd: opened, command: "echo ran" })).toBe("ran\n");
+    });
+    expect(tree(at("other-closed"))).toEqual(before);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("a diff shows no file the file commands would refuse", async () => {
+    const home = initRepo(at("diff-home"));
+    writeFileSync(join(home, "secret"), "s\n");
+    await withOpened([home], async (dev, probe) => {
+      const diff = (path) => ["git_diff", { cwd: home, path, staged: false }, true];
+      await expectRefused(dev, probe, [diff("secret")], "not tracked by git in this home-level repository: secret");
+      await expectRefused(dev, probe, [diff(".git/config")], "inside the git folder: .git/config");
+      writeFileSync(join(home, "src/a.txt"), "changed\n");
+      const args = { cwd: home, path: "src/a.txt", staged: "false" };
+      const node = await (await dev.fetch(`/api/git-diff?${new URLSearchParams(args)}`)).json();
+      expect(node.hunks).toHaveLength(1);
+      expect(probe("git_diff", { ...args, staged: false }).hunks).toHaveLength(1);
+      // Staged, it is one git tracks.
+      git(home, "add", "secret");
+      expect(probe("git_diff", { ...args, path: "secret", staged: true }).hunks).toHaveLength(1);
+    }, { HOME: home, USERPROFILE: home });
+  });
+
+  it.skipIf(process.platform === "win32")("a hook or a .gitignore is not written through a link out of the repository", async () => {
+    const repo = initRepo(at("links/repo"));
+    const outside = at("links/outside");
+    writeFileSync(outside, "precious\n");
+    const hooks = join(repo, ".git/hooks");
+    mkdirSync(hooks, { recursive: true });
+    await withOpened([repo], async (dev, probe) => {
+      const hook = ["git_hook_create", { cwd: repo, name: "pre-commit", content: "x" }];
+      const ignore = ["git_add_to_gitignore", { cwd: repo, path: "x" }, false, "/api/git-gitignore"];
+      symlinkSync(outside, join(hooks, "pre-commit"));
+      symlinkSync(outside, join(repo, ".gitignore"));
+      await expectFails(dev, probe, [hook, ignore], /escapes cwd/);
+      // The first line of a hook is shown, not that of a file elsewhere.
+      const list = await (await dev.fetch(`/api/git-hook-list?${new URLSearchParams({ cwd: repo })}`)).json();
+      const own = (rows) => rows.find((r) => r.name === "pre-commit").preview;
+      expect([own(list), own(probe("git_hook_list", { cwd: repo }))]).toEqual(["", ""]);
+      expect(readFileSync(outside, "utf-8")).toBe("precious\n");
+      // The link itself may go.
+      const off = { cwd: repo, name: "pre-commit", enabled: false };
+      expect((await post(dev, "/api/git-hook-toggle", off)).status).toBe(200);
+      probe("git_hook_toggle", { ...off, enabled: true });
+      expect((await post(dev, "/api/git-hook-delete", off)).status).toBe(200);
+      expect(readFileSync(outside, "utf-8")).toBe("precious\n");
+      unlinkSync(join(repo, ".gitignore"));
+
+      symlinkSync(at("links/nowhere"), join(hooks, "pre-commit"));
+      symlinkSync(at("links/nowhere"), join(repo, ".gitignore"));
+      await expectFails(dev, probe, [hook, ignore], /through a symlink that does not resolve/);
+      await expectFails(dev, probe, [["git_hook_create", { cwd: repo, name: "", content: "x" }]], /Invalid hook name/);
+      expect(existsSync(at("links/nowhere"))).toBe(false);
+    });
+  });
+});
+
+describe("parity: git_exec", () => {
+  const PINS = [
+    "core.quotePath=false", "diff.noprefix=false", "diff.mnemonicPrefix=false",
+    "diff.srcPrefix=a/", "diff.dstPrefix=b/", "diff.submodule=short",
+  ].flatMap((pin) => ["-c", pin]);
+  const PATCH = ["--no-color", "--no-ext-diff", "--no-textconv"];
+
+  it("runs what the frontend asks for, with the same answer", async () => {
+    const repo = initRepo(at("exec/ok"));
+    const origin = at("exec/origin.git");
+    git(box, "clone", "-q", "--bare", repo, origin);
+    git(repo, "remote", "add", "origin", origin);
+    git(repo, "fetch", "-q", "origin");
+    git(repo, "branch", "-q", "--set-upstream-to=origin/main");
+    git(repo, "tag", "v1");
+    writeFileSync(join(repo, "src/a.txt"), "changed\n");
+    // Every call of `src/` and of `packages/core/src/history`: a new one is
+    // added here and to `src-tauri/src/git/exec_allowed.json`.
+    const reads = [
+      ["--no-optional-locks", "status", "--porcelain", "--branch"],
+      ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=no"],
+      ["status", "--short"],
+      ["remote"],
+      ["bisect", "log"],
+      ["config", "--get", "branch.main.remote"],
+      ["config", "--get-all", "remote.origin.fetch"],
+      ["describe", "--tags", "--abbrev=0"],
+      ["symbolic-ref", "-q", "HEAD"],
+      ["merge-base", "HEAD", "HEAD~1"],
+      ["merge-base", "--is-ancestor", "v1", "HEAD"],
+      ["merge-base", "--fork-point", "@{upstream}", "HEAD"],
+      ["reflog", "--format=%h\t%gd\t%gs\t%ct", "-n50"],
+      ["reflog", "show", "--format=%H%x09%gs", "refs/heads/main"],
+      ["rev-parse", "HEAD"],
+      ["rev-parse", "--short", "HEAD"],
+      ["rev-parse", "--verify", "-q", "refs/remotes/origin/main"],
+      ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+      ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+      ["rev-parse", "--symbolic-full-name", "@{upstream}", "@{push}"],
+      ["rev-list", "--count", "v1..HEAD"],
+      ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"],
+      ["rev-list", "--cherry-pick", "--right-only", "HEAD...@{upstream}"],
+      ["for-each-ref", "--contains", "HEAD", "--count=1", "--format=%(refname)", "refs/remotes/origin/"],
+      ["for-each-ref", "--format=%(refname)%09%(push:remotename)%09%(push)", "refs/heads/main"],
+      ["log", "--reverse", "--format=%h\t%H\t%s", "v1..HEAD"],
+      ["log", "--reverse", "--no-merges", "--format=%s", "v1..HEAD"],
+      ["log", "HEAD", "--oneline", "--no-decorate", "--max-count=60"],
+      ["log", "HEAD", "--max-count=5", "--no-decorate", "--no-color", "--pretty=format:--- %h%n%s%n%b"],
+      ["log", "-1", "--format=%h%x09%s", "HEAD"],
+      ["log", "--no-color", "HEAD", "--no-merges", "-n", "3", "--format=%H", "--", "src/a.txt"],
+      ["log", "--no-color", "-L", "1,1:src/a.txt", "HEAD", "--no-merges", "-n", "5", "--format=%H"],
+      ["show", "-s", "--format=%B", "HEAD"],
+      ["show", ":2:src/a.txt"],
+      [...PINS, "-c", "log.showRoot=true", "-c", "log.diffMerges=first-parent", "show", "--no-show-signature", ...PATCH, "HEAD", "--", "src/a.txt"],
+      [...PINS, "diff", ...PATCH],
+      [...PINS, "diff", ...PATCH, "--", "src/a.txt"],
+      [...PINS, "diff", ...PATCH, "--cached"],
+      ["diff", "--cached", "--name-status"],
+      ["diff", "HEAD", "--stat", "--no-color"],
+      ["diff", "--stat", "--no-color", "origin/main...HEAD"],
+      ["blame", "-L", "1,1", "--porcelain", "HEAD", "--", "src/a.txt"],
+      ["add", "--", "src/a.txt"],
+      ["-c", "sequence.editor=true", "rebase", "--continue"],
+      ["rebase", "--skip"],
+      ["rebase", "--abort"],
+      ["tag", "-f", "v2", "HEAD"],
+      ["tag", "-f", "-a", "v2", "HEAD", "-m", "--a message"],
+    ];
+    const both = async (dev, probe, args) => {
+      const node = await post(dev, "/api/git-exec", { cwd: repo, args });
+      expect(node.status, args.join(" ")).toBe(200);
+      const rust = probe("git_exec", { cwd: repo, args });
+      // A moved tag names the one before, which the first call replaced.
+      if (args[0] !== "tag") expect(rust.stdout, args.join(" ")).toBe(node.body.stdout);
+      expect(rust.exit_code ?? rust.exitCode, args.join(" ")).toBe(node.body.exitCode);
+    };
+    await withOpened([repo], async (dev, probe) => {
+      for (const args of reads) await both(dev, probe, args);
+      const exec = async (args) => {
+        const node = await post(dev, "/api/git-exec", { cwd: repo, args });
+        expect([node.status, node.body.exitCode], `${args} ${node.body.stderr}`).toEqual([200, 0]);
+      };
+      await exec(["push", "--force", "origin", "refs/tags/v2"]);
+      expect(git(origin, "tag")).toContain("v2");
+      expect(probe("git_exec", { cwd: repo, args: ["push", "--force", "origin", "refs/tags/v2"] }).stderr).toContain("up-to-date");
+      await exec(["commit", "--fixup=HEAD"]);
+      await exec(["-c", "sequence.editor=true", "rebase", "--autosquash", "HEAD~1"]);
+      await exec(["reset", "--soft", "HEAD~1"]);
+      await exec(["reset", "--hard", "HEAD"]);
+    });
+  });
+
+  it("runs nothing else", async () => {
+    const repo = initRepo(at("exec/no"));
+    git(repo, "branch", "other");
+    const victim = at("exec/victim");
+    writeFileSync(victim, "precious\n");
+    const planted = at("exec/planted.git");
+    git(box, "clone", "-q", "--bare", repo, planted);
+    const before = tree(at("exec"));
+    const config = readFileSync(join(repo, ".git/config"), "utf-8");
+    const ran = at("exec/ran");
+    const out = `--output=${victim}`;
+    const refused = [
+      [],
+      ["version"],
+      ["gc"],
+      ["update-ref", "HEAD", "other"],
+      ["clone", planted, at("exec/new")],
+      ["difftool", "-x", `touch ${ran}`],
+      ["--exec-path"],
+      ["-C", at("exec"), "status"],
+      ["--git-dir", planted, "log"],
+      [`--git-dir=${planted}`, "log"],
+      ["--work-tree=/", "status"],
+      ["-p", "log"],
+      ["-c", `core.fsmonitor=touch ${ran}`, "status"],
+      ["-c", "status"],
+      ["-c"],
+      [`-calias.x=!touch ${ran}`, "x"],
+      ["--config-env=core.pager=X", "log"],
+      ["diff", out],
+      ["diff", "--outp", victim],
+      ["diff", "--no-index", "/dev/null", victim],
+      ["diff", "/dev/null", victim],
+      ["diff", "--", "/dev/null", victim],
+      ["diff", "../victim", "src/a.txt"],
+      ["diff", "--ext-diff"],
+      ["log", out],
+      ["log", "-n", "1", out],
+      ["log", "-p", out],
+      ["show", out, "HEAD"],
+      ["show", "HEAD", "-O/x"],
+      ["blame", "--contents", victim, "src/a.txt"],
+      ["add", "src/a.txt"],
+      ["add", "-A"],
+      ["add", "--", victim],
+      ["bisect", "run", "touch", ran],
+      ["bisect", "log", "x"],
+      ["commit", "-F", victim],
+      ["commit"],
+      ["commit", "--fixup=HEAD", "src/a.txt"],
+      ["config", "core.fsmonitor", `touch ${ran}`],
+      ["config", "--file", victim, "a.b", "c"],
+      ["config", "--get", "user.name", "--file", victim],
+      ["push", "--force", "origin", "refs/tags/x"],
+      ["push", "--force", planted, "refs/tags/x"],
+      ["push", "--force"],
+      ["push", `--receive-pack=touch ${ran}`, "origin", "refs/tags/x"],
+      ["push", "--force", "origin", "refs/tags/x:refs/heads/main"],
+      ["push", "--force", "origin", "main"],
+      ["rebase", "--exec", `touch ${ran}`, "HEAD"],
+      ["rebase", "-x", `touch ${ran}`, "HEAD"],
+      ["rebase", "other"],
+      ["reflog", "expire", "--all"],
+      ["reflog", "delete", "HEAD@{0}"],
+      ["remote", "add", "x", planted],
+      ["reset", "other"],
+      ["reset", "--hard", "HEAD", "--", "src/a.txt"],
+      ["symbolic-ref", "-q", "HEAD", "refs/heads/other"],
+      ["tag", "-d", "x"],
+      ["tag", "-f", "-F", victim, "x"],
+    ];
+    await withOpened([repo], async (dev, probe) => {
+      for (const args of refused) {
+        const node = await post(dev, "/api/git-exec", { cwd: repo, args });
+        const what = JSON.stringify(args);
+        expect(node.status, what).toBe(400);
+        expect(node.body.error, what).toMatch(/^(not allowed through git_exec: |No arguments provided$)/);
+        expect(refusal(probe, "git_exec", { cwd: repo, args }), what).toBe(node.body.error);
+      }
+    });
+    expect(readFileSync(victim, "utf-8")).toBe("precious\n");
+    expect(readFileSync(join(repo, ".git/config"), "utf-8")).toBe(config);
+    expect(git(repo, "symbolic-ref", "HEAD").trim()).toBe("refs/heads/main");
+    expect(tree(at("exec"))).toEqual(before);
   });
 });
 

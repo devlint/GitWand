@@ -3351,6 +3351,8 @@ export interface TerminalResult {
 
 /**
  * Execute a git command in the repo directory. Returns stdout, stderr, and exit code.
+ * The backend runs the commands listed in `src-tauri/src/git/exec_allowed.json` only
+ * and rejects any other: a new call is added there and to the `git_exec` parity test.
  */
 export async function gitExec(cwd: string, args: string[]): Promise<TerminalResult> {
   if (isTauri()) {
@@ -3369,6 +3371,7 @@ export async function gitExec(cwd: string, args: string[]): Promise<TerminalResu
     body: JSON.stringify({ cwd, args }),
   });
   const data = await res.json();
+  if (!res.ok) throw new Error(data?.error ?? `git exec failed: ${res.status}`);
   return {
     stdout: data.stdout ?? "",
     stderr: data.stderr ?? "",

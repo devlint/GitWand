@@ -7,6 +7,7 @@
 //! hashes them, and remembers which hash the user trusted for which repo in
 //! `{data_local_dir}/gitwand/hook-trust.json`, outside any repository.
 
+use crate::repo_registry::RepoDir;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -231,9 +232,9 @@ pub(crate) async fn worktree_hooks_trust(cwd: String) -> Result<HookTrustStatus,
 }
 
 #[tauri::command]
-pub(crate) async fn worktree_hooks_trust_set(cwd: String, hash: String) -> Result<(), String> {
+pub(crate) async fn worktree_hooks_trust_set(cwd: RepoDir, hash: String) -> Result<(), String> {
     let canon =
-        crate::git::safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
+        crate::git::safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
     trust_set_at(&canon.to_string_lossy(), &hash, &store_path())
 }
 

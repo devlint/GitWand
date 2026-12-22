@@ -31,6 +31,7 @@
 //! are reached via the glob below.
 
 use crate::git::*;
+use crate::repo_registry::{in_git_folder, RepoDir};
 use crate::types::*;
 use std::path::{Component, Path};
 
@@ -772,7 +773,9 @@ pub(crate) fn truncate_diff_output(raw: &[u8]) -> (&[u8], Option<u64>) {
 }
 
 #[tauri::command]
-pub(crate) async fn git_diff(cwd: String, path: String, staged: bool) -> Result<GitDiff, String> {
+pub(crate) async fn git_diff(cwd: RepoDir, path: String, staged: bool) -> Result<GitDiff, String> {
+    let dir = cwd;
+    let cwd = dir.as_str().to_string();
     // Every mode below hands `path` to git, and the untracked fallback runs
     // `git diff --no-index`, which reads whatever file it names. Refuse
     // anything that resolves outside the repo (`..`, absolute, or through a
@@ -784,6 +787,9 @@ pub(crate) async fn git_diff(cwd: String, path: String, staged: bool) -> Result<
         .map_err(|e| format!("cwd does not resolve: {}", e))?;
     if guarded == root {
         return Err("path must not be the repository root".to_string());
+    }
+    if in_git_folder(&guarded) {
+        return Err(format!("inside the git folder: {path}"));
     }
     let _repo = repo_lock::read(&cwd);
     // A trailing slash means the sidebar handed us an untracked *directory*
@@ -851,6 +857,8 @@ pub(crate) async fn git_diff(cwd: String, path: String, staged: bool) -> Result<
             .unwrap_or(false);
 
     if is_untracked {
+        // `--no-index` reads the file itself: the rules of `read_file`.
+        dir.file(&path)?;
         if let Ok(fb) = git_cmd()
             .args(PATCH_CONFIG)
             .args(["diff", "--no-index", "--no-textconv"])
@@ -4271,9 +4279,12 @@ mod pathspec_tests {
         repo.write("newfolder/a.txt", "a");
         repo.write("newfolder/sub/b.txt", "b");
 
-        let diff =
-            tauri::async_runtime::block_on(git_diff(repo.cwd(), "newfolder/".to_string(), false))
-                .expect("git_diff on a directory failed");
+        let diff = tauri::async_runtime::block_on(git_diff(
+            RepoDir::opened_for_test(&repo.path),
+            "newfolder/".to_string(),
+            false,
+        ))
+        .expect("git_diff on a directory failed");
 
         assert_eq!(
             diff.is_directory,
@@ -4321,9 +4332,12 @@ mod pathspec_tests {
         assert!(out.status.success(), "git init (inner) failed");
         std::fs::write(inner.join("c.txt"), "c").unwrap();
 
-        let diff =
-            tauri::async_runtime::block_on(git_diff(repo.cwd(), "inner/".to_string(), false))
-                .expect("git_diff on a nested repo failed");
+        let diff = tauri::async_runtime::block_on(git_diff(
+            RepoDir::opened_for_test(&repo.path),
+            "inner/".to_string(),
+            false,
+        ))
+        .expect("git_diff on a nested repo failed");
 
         assert_eq!(
             diff.is_directory,
@@ -4352,8 +4366,12 @@ mod pathspec_tests {
         repo.commit_all("a");
         repo.write("a.txt", "two\n");
 
-        let diff = tauri::async_runtime::block_on(git_diff(repo.cwd(), "a.txt".to_string(), false))
-            .expect("git_diff on a file failed");
+        let diff = tauri::async_runtime::block_on(git_diff(
+            RepoDir::opened_for_test(&repo.path),
+            "a.txt".to_string(),
+            false,
+        ))
+        .expect("git_diff on a file failed");
 
         assert_eq!(diff.is_directory, None, "a file is not a directory");
         assert_eq!(diff.nested_repo, None);
@@ -4713,7 +4731,7 @@ mod pathspec_tests {
         repo.write("a.txt", "one\nTWO\nthree\n");
 
         let d = tauri::async_runtime::block_on(git_diff(
-            repo.cwd().to_string(),
+            RepoDir::opened_for_test(&repo.path),
             "a.txt".to_string(),
             false,
         ))
@@ -4739,7 +4757,7 @@ mod pathspec_tests {
         repo.write("new.txt", "hello\nworld\n");
 
         let d = tauri::async_runtime::block_on(git_diff(
-            repo.cwd().to_string(),
+            RepoDir::opened_for_test(&repo.path),
             "new.txt".to_string(),
             false,
         ))
@@ -4759,7 +4777,7 @@ mod pathspec_tests {
         repo.write("big.txt", &"xxxxxxxxx\n".repeat(lines));
 
         let d = tauri::async_runtime::block_on(git_diff(
-            repo.cwd().to_string(),
+            RepoDir::opened_for_test(&repo.path),
             "big.txt".to_string(),
             false,
         ))
@@ -4800,7 +4818,7 @@ mod pathspec_tests {
             .expect("git add failed");
 
         let d = tauri::async_runtime::block_on(git_diff(
-            repo.cwd().to_string(),
+            RepoDir::opened_for_test(&repo.path),
             "b.txt".to_string(),
             false,
         ))
@@ -4820,7 +4838,7 @@ mod pathspec_tests {
         repo.write("é new.json", "{\"a\": 1}\n");
         let diff = || {
             tauri::async_runtime::block_on(git_diff(
-                repo.cwd().to_string(),
+                RepoDir::opened_for_test(&repo.path),
                 "é new.json".to_string(),
                 false,
             ))
@@ -4877,7 +4895,11 @@ mod pathspec_tests {
     }
 
     fn diff(repo: &TempRepo, path: &str, staged: bool) -> Result<GitDiff, String> {
-        tauri::async_runtime::block_on(git_diff(repo.cwd(), path.to_string(), staged))
+        tauri::async_runtime::block_on(git_diff(
+            RepoDir::opened_for_test(&repo.path),
+            path.to_string(),
+            staged,
+        ))
     }
 
     fn assert_refused_without_leak(res: Result<GitDiff, String>) {

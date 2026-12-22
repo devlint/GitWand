@@ -18,15 +18,16 @@ use std::time::{Duration, Instant};
 
 use super::terminal::{close_session_ids, recorded_sessions_under, sessions_under};
 use crate::process_tree::{self, ProcInfo};
+use crate::repo_registry::RepoDir;
 
 #[tauri::command]
 pub(crate) async fn worktree_stop_processes(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     kill_foreign: bool,
 ) -> Result<Vec<ProcInfo>, String> {
     let repo =
-        crate::git::safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
+        crate::git::safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
     // The single audited path guard (AGENTS.md); `linked_worktree` then
     // narrows it to a worktree git lists for this repository.
     let worktree =

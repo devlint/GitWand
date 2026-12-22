@@ -2,6 +2,7 @@
 //! workspace's list of tasks, one per worktree. Thin: validate `cwd`, then
 //! run the registry off the UI thread.
 
+use crate::repo_registry::RepoDir;
 use crate::worktree::agent_lock::{self, LockOutcome};
 use crate::worktree::record;
 use crate::worktree::tasks::{self, TaskEntry};
@@ -64,11 +65,11 @@ pub(crate) fn sync_snapshot(cwd: &str, listed: &[String]) -> Result<TasksSnapsho
 }
 
 async fn with_common<T: Send + 'static>(
-    cwd: String,
+    cwd: RepoDir,
     f: impl FnOnce(&Path) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = canonical_cwd(&cwd)?;
+        let root = canonical_cwd(cwd.as_str())?;
         f(&record::common_dir(&root)?)
     })
     .await
@@ -76,8 +77,8 @@ async fn with_common<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub(crate) async fn tasks_sync(cwd: String, listed: Vec<String>) -> Result<TasksSnapshot, String> {
-    tauri::async_runtime::spawn_blocking(move || sync_snapshot(&cwd, &listed))
+pub(crate) async fn tasks_sync(cwd: RepoDir, listed: Vec<String>) -> Result<TasksSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || sync_snapshot(cwd.as_str(), &listed))
         .await
         .map_err(|e| format!("task sync failed: {e}"))?
 }
@@ -86,12 +87,12 @@ pub(crate) async fn tasks_sync(cwd: String, listed: Vec<String>) -> Result<Tasks
 /// while an agent runs in it; never touches a lock someone else holds.
 #[tauri::command]
 pub(crate) async fn worktree_agent_lock(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     active: bool,
 ) -> Result<LockOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = canonical_cwd(&cwd)?;
+        let root = canonical_cwd(cwd.as_str())?;
         let p = path.trim();
         if p.is_empty() {
             return Err("invalid path: empty".to_string());
@@ -104,7 +105,7 @@ pub(crate) async fn worktree_agent_lock(
 
 #[tauri::command]
 pub(crate) async fn task_rename(
-    cwd: String,
+    cwd: RepoDir,
     id: String,
     name: Option<String>,
 ) -> Result<(), String> {
@@ -114,15 +115,15 @@ pub(crate) async fn task_rename(
 
 /// Hides a task; an owned worktree is archived by `worktree_remove`.
 #[tauri::command]
-pub(crate) async fn task_archive(cwd: String, id: String) -> Result<(), String> {
+pub(crate) async fn task_archive(cwd: RepoDir, id: String) -> Result<(), String> {
     with_common(cwd, move |c| tasks::archive_id(c, &id)).await
 }
 
 /// A hidden task comes back only while git still lists its worktree.
 #[tauri::command]
-pub(crate) async fn task_restore(cwd: String, id: String) -> Result<(), String> {
+pub(crate) async fn task_restore(cwd: RepoDir, id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = canonical_cwd(&cwd)?;
+        let root = canonical_cwd(cwd.as_str())?;
         let listed: Vec<String> = crate::worktree::guard::linked(&root)?
             .into_iter()
             .map(|l| l.path.to_string_lossy().to_string())
@@ -134,12 +135,12 @@ pub(crate) async fn task_restore(cwd: String, id: String) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub(crate) async fn task_forget(cwd: String, id: String) -> Result<(), String> {
+pub(crate) async fn task_forget(cwd: RepoDir, id: String) -> Result<(), String> {
     with_common(cwd, move |c| tasks::forget(c, &id)).await
 }
 
 #[tauri::command]
-pub(crate) async fn task_dismiss_pr(cwd: String, id: String, number: u64) -> Result<(), String> {
+pub(crate) async fn task_dismiss_pr(cwd: RepoDir, id: String, number: u64) -> Result<(), String> {
     with_common(cwd, move |c| tasks::dismiss_pr(c, &id, number)).await
 }
 
@@ -354,13 +355,14 @@ mod tests {
             .id
             .clone();
         use tauri::async_runtime::block_on;
-        block_on(task_archive(cwd.clone(), id.clone())).unwrap();
+        let dir = RepoDir::opened_for_test(&repo.path);
+        block_on(task_archive(dir.clone(), id.clone())).unwrap();
         // Still listed: it comes back.
-        block_on(task_restore(cwd.clone(), id.clone())).unwrap();
-        block_on(task_archive(cwd.clone(), id.clone())).unwrap();
+        block_on(task_restore(dir.clone(), id.clone())).unwrap();
+        block_on(task_archive(dir.clone(), id.clone())).unwrap();
         // `git worktree remove` from a terminal: nothing to come back to.
         repo.git(&["worktree", "remove", "--force", wt.to_str().unwrap()]);
-        let err = block_on(task_restore(cwd.clone(), id.clone())).unwrap_err();
+        let err = block_on(task_restore(dir.clone(), id.clone())).unwrap_err();
         assert!(err.contains("is gone"), "{err}");
         let all = tasks::load(&common(&repo)).unwrap();
         let e = all.iter().find(|e| e.id == id).unwrap();

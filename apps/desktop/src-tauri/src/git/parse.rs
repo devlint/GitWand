@@ -472,12 +472,18 @@ pub(crate) fn parse_numstat_z(s: &str) -> HashMap<String, (u32, u32, bool)> {
     result
 }
 
+/// Whether git could read `arg` as a path outside the repository. Such a one
+/// makes `git diff` compare any two files, as with `--no-index`.
+pub(crate) fn leaves_repository(arg: &str) -> bool {
+    arg.starts_with(['/', '\\'])
+        || std::path::Path::new(arg).is_absolute()
+        || arg.split(['/', '\\']).any(|c| c == "..")
+}
+
 /// Refuses a revision git would read as an option, or as a path outside the
-/// repository (`git diff` then compares any two files, as with `--no-index`).
+/// repository.
 pub(crate) fn check_revision(rev: &str) -> Result<(), String> {
-    let leaves =
-        std::path::Path::new(rev).is_absolute() || rev.split(['/', '\\']).any(|c| c == "..");
-    if rev.starts_with('-') || leaves {
+    if rev.starts_with('-') || leaves_repository(rev) {
         return Err(format!("not a revision: {rev}"));
     }
     Ok(())

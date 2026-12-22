@@ -36,6 +36,7 @@ import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devB
 import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
 import { createRepoRegistry, inGitFolder, isCheckoutOfEntry, newFolder, openedFile } from "./devRepoRegistry.mjs";
+import { checkGitExec, checkRevision } from "./dev-git-exec.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
@@ -118,18 +119,6 @@ function workspaceFileOf(path) {
   const full = safeRepoPath(dir.path, WORKSPACE_FILE);
   if (inGitFolder(full)) throw new Error(`inside the git folder: ${WORKSPACE_FILE}`);
   return full;
-}
-
-/**
- * Mirrors `check_revision` in `git/parse.rs`: a revision git cannot read as an
- * option, nor as a path outside the repository (`git diff` then compares any
- * two files, as with `--no-index`).
- */
-function checkRevision(rev) {
-  if (rev.startsWith("-") || isAbsolute(rev) || rev.split(/[\\/]/).includes("..")) {
-    throw new Error(`not a revision: ${rev}`);
-  }
-  return rev;
 }
 
 /**
@@ -6183,6 +6172,8 @@ async function handleRequest(req, res) {
       const staged = url.searchParams.get("staged") === "true";
 
       if (!cwd || !path) return jsonResponse(req, res, { error: "Missing cwd or path param" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
 
       // Every branch below hands `path` to git, and the untracked fallback
       // runs `git diff --no-index`, which reads whatever file it names. Refuse
@@ -6192,13 +6183,14 @@ async function handleRequest(req, res) {
         const guarded = safeRepoPath(cwd, path);
         const root = realpathSync.native(cwd);
         if (guarded === root) throw new Error("path must not be the repository root");
+        if (inGitFolder(guarded)) throw new Error(`inside the git folder: ${path}`);
         gitPath = repoRelativePath(cwd, root, path, guarded);
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
 
       try {
-        const resolvedCwd = resolve(cwd);
+        const resolvedCwd = dir.path;
 
         // ── Directory: list new files inside instead of diffing ──────────
         if (path.endsWith("/")) {
@@ -6252,6 +6244,8 @@ async function handleRequest(req, res) {
               cwd: resolvedCwd,
               encoding: "utf-8",
             }).status === 0;
+          // `--no-index` reads the file itself: the rules of `read_file`.
+          if (!tracked && openedFileOf(req, res, cwd, path) === null) return;
           if (!tracked && existsSync(absFile) && !statSync(absFile).isDirectory()) {
             // Raw bytes, no maxBuffer cap: like the Rust side, read it all,
             // then truncate the same way as the plain diff. The repo-relative
@@ -7872,9 +7866,11 @@ async function handleRequest(req, res) {
       if (/[\r\n]/.test(filePath)) {
         return jsonResponse(req, res, { error: "gitignore entry must be a single line" }, 400);
       }
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
+      const gitignorePath = orRefuse(req, res, () => writable(safeRepoPath(dir.path, ".gitignore"), ".gitignore"));
+      if (gitignorePath === null) return;
       try {
-        const resolvedCwd = resolve(cwd);
-        const gitignorePath = join(resolvedCwd, ".gitignore");
         // Lire le .gitignore existant (ou créer vide)
         // latin1 maps each byte to one character and back: a file that is not
         // UTF-8 keeps its bytes. Mirrors the Rust side.
@@ -11200,8 +11196,12 @@ async function handleRequest(req, res) {
         if (!args || !Array.isArray(args) || args.length === 0) {
           return jsonResponse(req, res, { error: "No arguments provided" }, 400);
         }
+        const dir = openedDir(req, res, execCwd);
+        if (!dir) return;
+        const remotes = () => execFileSync(GIT, ["remote"], { cwd: dir.path, encoding: "utf-8" }).split("\n").filter(Boolean);
+        if (orRefuse(req, res, () => checkGitExec(args, remotes) ?? true) === null) return;
         // 20 MiB per stream, as before: past it the answer is exitCode -1.
-        return jsonResponse(req, res, await gitSpawnCapped(args, resolve(execCwd), 20 * 1024 * 1024));
+        return jsonResponse(req, res, await gitSpawnCapped(args, dir.path, 20 * 1024 * 1024));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11221,7 +11221,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-hooks-trust-set" && req.method === "POST") {
       try {
         const { cwd, hash } = await readBody(req);
-        devTrustSet(resolve(cwd), String(hash ?? ""));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        devTrustSet(dir.path, String(hash ?? ""));
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, err.stale ? 409 : 500);
@@ -11233,7 +11235,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-stop-processes" && req.method === "POST") {
       try {
         const { cwd, path, killForeign } = await readBody(req);
-        const left = await devStopProcessesIn(resolve(cwd), resolve(String(path ?? "")), killForeign === true, devPtys);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const left = await devStopProcessesIn(dir.path, resolve(String(path ?? "")), killForeign === true, devPtys);
         return jsonResponse(req, res, left);
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11412,9 +11416,9 @@ async function handleRequest(req, res) {
     if (req.method === "POST" && /^\/api\/(tasks-sync|task-rename|task-archive|task-restore|task-forget|task-dismiss-pr|worktree-agent-lock)$/.test(url.pathname)) {
       try {
         const b = await readBody(req);
-        // `cwd` goes in raw: the mirror resolves it and rejects an empty one,
-        // where `resolve("")` would silently become the dev-server's own cwd.
-        const cwd = b.cwd;
+        const dir = openedDir(req, res, b.cwd);
+        if (!dir) return;
+        const cwd = dir.path;
         let value = {};
         switch (url.pathname) {
           case "/api/tasks-sync": value = devTasksSync(cwd, Array.isArray(b.listed) ? b.listed : []); break;
@@ -11509,8 +11513,10 @@ async function handleRequest(req, res) {
     // GET /api/git-hook-list?cwd=<path>
     if (url.pathname === "/api/git-hook-list" && req.method === "GET") {
       try {
-        const cwd = resolve(url.searchParams.get("cwd") || "");
-        const hooksDir = join(cwd, ".git", "hooks");
+        const dir = openedDir(req, res, url.searchParams.get("cwd"));
+        if (!dir) return;
+        const hooksDir = orRefuse(req, res, () => safeRepoPath(dir.path, ".git/hooks"));
+        if (hooksDir === null) return;
         if (!existsSync(hooksDir)) return jsonResponse(req, res, []);
         const files = readdirSync(hooksDir).filter(f => !f.endsWith(".sample"));
         const seen = new Set();
@@ -11521,9 +11527,10 @@ async function handleRequest(req, res) {
           if (seen.has(name)) continue;
           seen.add(name);
           const fpath = join(hooksDir, fname);
-          const stat = statSync(fpath);
-          const executable = (stat.mode & 0o111) !== 0;
-          const content = readFileSync(fpath, "utf-8");
+          const executable = ((statSync(fpath, { throwIfNoEntry: false })?.mode ?? 0) & 0o111) !== 0;
+          // A link out of the repository is listed, but what it holds is not shown.
+          let content = "";
+          try { content = readFileSync(safeRepoPath(dir.path, `.git/hooks/${fname}`), "utf-8"); } catch { /* no preview */ }
           const preview = content.split("\n").find(l => l.trim()) || "";
           entries.push({ name, enabled: !isDisabled, executable, preview: preview.slice(0, 80) });
         }
@@ -11559,10 +11566,13 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-hook-toggle" && req.method === "POST") {
       try {
         const { cwd, name, enabled } = await readBody(req);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
         if (!name || name.includes("/") || name.includes("\\") || name.includes(".")) {
-          return jsonResponse(req, res, { error: "Invalid hook name" }, 400);
+          return jsonResponse(req, res, { error: `Invalid hook name: ${name}` }, 400);
         }
-        const hooksDir = join(resolve(cwd), ".git", "hooks");
+        const hooksDir = orRefuse(req, res, () => safeRepoPath(dir.path, ".git/hooks"));
+        if (hooksDir === null) return;
         const enabledPath = join(hooksDir, name);
         const disabledPath = join(hooksDir, `${name}.disabled`);
         if (enabled && existsSync(disabledPath)) renameSync(disabledPath, enabledPath);
@@ -11577,13 +11587,18 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-hook-create" && req.method === "POST") {
       try {
         const { cwd, name, content } = await readBody(req);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
         if (!name || name.includes("/") || name.includes("\\") || name.includes(".")) {
-          return jsonResponse(req, res, { error: "Invalid hook name" }, 400);
+          return jsonResponse(req, res, { error: `Invalid hook name: ${name}` }, 400);
         }
-        const hooksDir = join(resolve(cwd), ".git", "hooks");
+        const hooksDir = orRefuse(req, res, () => safeRepoPath(dir.path, ".git/hooks"));
+        if (hooksDir === null) return;
         mkdirSync(hooksDir, { recursive: true });
         const script = content.startsWith("#!") ? content : `#!/usr/bin/env bash\n${content}`;
-        writeFileSync(join(hooksDir, name), script, { mode: 0o755 });
+        const hook = orRefuse(req, res, () => writable(safeRepoPath(dir.path, `.git/hooks/${name}`), name));
+        if (hook === null) return;
+        writeFileSync(hook, script, { mode: 0o755 });
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11594,10 +11609,13 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-hook-delete" && req.method === "POST") {
       try {
         const { cwd, name } = await readBody(req);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
         if (!name || name.includes("/") || name.includes("\\") || name.includes(".")) {
-          return jsonResponse(req, res, { error: "Invalid hook name" }, 400);
+          return jsonResponse(req, res, { error: `Invalid hook name: ${name}` }, 400);
         }
-        const hooksDir = join(resolve(cwd), ".git", "hooks");
+        const hooksDir = orRefuse(req, res, () => safeRepoPath(dir.path, ".git/hooks"));
+        if (hooksDir === null) return;
         const enabledPath = join(hooksDir, name);
         const disabledPath = join(hooksDir, `${name}.disabled`);
         if (existsSync(enabledPath)) unlinkSync(enabledPath);
@@ -12219,8 +12237,10 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/agent-session-launch" && req.method === "POST") {
       try {
         const { cwd, tool } = await readBody(req);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
         const binary = tool === "cursor" ? "cursor" : tool === "windsurf" ? "windsurf" : "claude";
-        spawn(binary, [], { cwd: resolve(cwd), detached: true, stdio: "ignore" }).unref();
+        spawn(binary, [], { cwd: dir.path, detached: true, stdio: "ignore" }).unref();
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);

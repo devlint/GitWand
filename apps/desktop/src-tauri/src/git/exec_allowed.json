@@ -1,0 +1,59 @@
+{
+  "global": ["--no-optional-locks"],
+  "config": [
+    "core.quotePath=false",
+    "diff.noprefix=false",
+    "diff.mnemonicPrefix=false",
+    "diff.srcPrefix=a/",
+    "diff.dstPrefix=b/",
+    "diff.submodule=short",
+    "log.showRoot=true",
+    "log.diffMerges=first-parent",
+    "sequence.editor=true"
+  ],
+  "commands": {
+    "add": { "max": 0, "paths": true },
+    "bisect": { "first": ["log"], "max": 1 },
+    "blame": { "flags": ["--porcelain"], "values": ["-L"], "paths": true },
+    "commit": { "prefixes": ["--fixup="], "max": 0, "needsOption": true },
+    "config": { "flags": ["--get", "--get-all"], "needsOption": true },
+    "describe": { "flags": ["--tags", "--abbrev=0"], "max": 0 },
+    "diff": {
+      "flags": ["--cached", "--stat", "--name-status", "--no-color", "--no-ext-diff", "--no-textconv"],
+      "paths": true
+    },
+    "for-each-ref": { "prefixes": ["--count=", "--format="], "values": ["--contains"] },
+    "log": {
+      "flags": ["--reverse", "--no-merges", "--no-color", "--no-decorate", "--oneline"],
+      "prefixes": ["--max-count=", "--format=", "--pretty=format:"],
+      "values": ["-n", "-L"],
+      "counts": true,
+      "paths": true
+    },
+    "merge-base": { "flags": ["--is-ancestor", "--fork-point"] },
+    "push": { "flags": ["--force"], "max": 2, "pushesTag": true },
+    "rebase": {
+      "flags": ["--continue", "--abort", "--skip", "--autosquash"],
+      "max": 1,
+      "needsOption": true
+    },
+    "reflog": { "first": ["show"], "prefixes": ["--format="], "counts": true },
+    "remote": { "max": 0 },
+    "reset": { "flags": ["--soft", "--hard"], "max": 1, "needsOption": true },
+    "rev-list": { "flags": ["--left-right", "--count", "--cherry-pick", "--right-only"] },
+    "rev-parse": {
+      "flags": ["--verify", "--quiet", "-q", "--short", "--abbrev-ref", "--symbolic-full-name"]
+    },
+    "show": {
+      "flags": ["-s", "--no-show-signature", "--no-color", "--no-ext-diff", "--no-textconv"],
+      "prefixes": ["--format="],
+      "paths": true
+    },
+    "status": {
+      "flags": ["--porcelain", "--porcelain=v1", "--branch", "--short", "--untracked-files=no"],
+      "max": 0
+    },
+    "symbolic-ref": { "flags": ["-q"], "max": 1 },
+    "tag": { "flags": ["-f", "-a"], "values": ["-m"], "max": 2, "needsOption": true }
+  }
+}

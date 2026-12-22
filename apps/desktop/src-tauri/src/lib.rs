@@ -247,7 +247,11 @@ pub fn git_log_parity(
 /// nothing comparing the two (issue #183), and the v3.10.0 libgit2 fast path
 /// has to stay indistinguishable from the CLI output that route produces.
 pub fn git_diff_parity(cwd: String, path: String, staged: bool) -> Result<types::GitDiff, String> {
-    tauri::async_runtime::block_on(commands::read::git_diff(cwd, path, staged))
+    tauri::async_runtime::block_on(commands::read::git_diff(
+        RepoDir::parse(&cwd)?,
+        path,
+        staged,
+    ))
 }
 
 /// Parity entry point for `git_show` (multi-file commit diff). Same
@@ -618,7 +622,7 @@ pub fn command_parity(
         ))
         .map(parity_ok_marker),
         "git_add_to_gitignore" => tauri::async_runtime::block_on(
-            commands::ops::git_add_to_gitignore(s("cwd")?, s("path")?),
+            commands::ops::git_add_to_gitignore(dir("cwd")?, s("path")?),
         )
         .map(parity_ok_marker),
         "git_amend_commit" => tauri::async_runtime::block_on(commands::ops::git_amend_commit(
@@ -818,6 +822,99 @@ pub fn command_parity(
             parity_arg(&args, "workspace")?,
         ))
         .map(parity_ok_marker),
+        "git_exec" => tauri::async_runtime::block_on(commands::ops::git_exec(
+            dir("cwd")?,
+            parity_arg(&args, "args")?,
+        ))
+        .and_then(parity_json),
+        "git_diff" => tauri::async_runtime::block_on(commands::read::git_diff(
+            dir("cwd")?,
+            s("path")?,
+            parity_arg(&args, "staged")?,
+        ))
+        .and_then(parity_json),
+        "git_hook_list" => {
+            tauri::async_runtime::block_on(commands::ops::git_hook_list(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "git_hook_create" => tauri::async_runtime::block_on(commands::ops::git_hook_create(
+            dir("cwd")?,
+            s("name")?,
+            s("content")?,
+        ))
+        .map(parity_ok_marker),
+        "git_hook_toggle" => tauri::async_runtime::block_on(commands::ops::git_hook_toggle(
+            dir("cwd")?,
+            s("name")?,
+            parity_arg(&args, "enabled")?,
+        ))
+        .map(parity_ok_marker),
+        "git_hook_delete" => {
+            tauri::async_runtime::block_on(commands::ops::git_hook_delete(dir("cwd")?, s("name")?))
+                .map(parity_ok_marker)
+        }
+        "agent_session_launch" => tauri::async_runtime::block_on(
+            commands::ops::agent_session_launch(dir("cwd")?, s("tool")?),
+        )
+        .map(parity_ok_marker),
+        "shell_exec" => {
+            tauri::async_runtime::block_on(commands::ops::shell_exec(dir("cwd")?, s("command")?))
+                .and_then(parity_json)
+        }
+        "worktree_stop_processes" => {
+            tauri::async_runtime::block_on(commands::worktree_processes::worktree_stop_processes(
+                dir("cwd")?,
+                s("path")?,
+                parity_arg(&args, "killForeign")?,
+            ))
+            .and_then(parity_json)
+        }
+        "worktree_hooks_trust_set" => tauri::async_runtime::block_on(
+            commands::worktree_trust::worktree_hooks_trust_set(dir("cwd")?, s("hash")?),
+        )
+        .map(parity_ok_marker),
+        "tasks_sync" => tauri::async_runtime::block_on(commands::worktree_tasks::tasks_sync(
+            dir("cwd")?,
+            parity_arg(&args, "listed")?,
+        ))
+        .and_then(parity_json),
+        "worktree_agent_lock" => {
+            tauri::async_runtime::block_on(commands::worktree_tasks::worktree_agent_lock(
+                dir("cwd")?,
+                s("path")?,
+                parity_arg(&args, "active")?,
+            ))
+            .and_then(parity_json)
+        }
+        "task_rename" => tauri::async_runtime::block_on(commands::worktree_tasks::task_rename(
+            dir("cwd")?,
+            s("id")?,
+            parity_opt(&args, "name"),
+        ))
+        .map(parity_ok_marker),
+        "task_archive" => tauri::async_runtime::block_on(commands::worktree_tasks::task_archive(
+            dir("cwd")?,
+            s("id")?,
+        ))
+        .map(parity_ok_marker),
+        "task_restore" => tauri::async_runtime::block_on(commands::worktree_tasks::task_restore(
+            dir("cwd")?,
+            s("id")?,
+        ))
+        .map(parity_ok_marker),
+        "task_forget" => tauri::async_runtime::block_on(commands::worktree_tasks::task_forget(
+            dir("cwd")?,
+            s("id")?,
+        ))
+        .map(parity_ok_marker),
+        "task_dismiss_pr" => {
+            tauri::async_runtime::block_on(commands::worktree_tasks::task_dismiss_pr(
+                dir("cwd")?,
+                s("id")?,
+                parity_arg(&args, "number")?,
+            ))
+            .map(parity_ok_marker)
+        }
         "git_worktree_list" => {
             tauri::async_runtime::block_on(commands::ops::git_worktree_list(dir("cwd")?))
                 .and_then(parity_json)
@@ -2576,7 +2673,10 @@ pub fn tasks_sync_parity(
     cwd: String,
     listed: Vec<String>,
 ) -> Result<commands::worktree_tasks::TasksSnapshot, String> {
-    tauri::async_runtime::block_on(commands::worktree_tasks::tasks_sync(cwd, listed))
+    tauri::async_runtime::block_on(commands::worktree_tasks::tasks_sync(
+        RepoDir::parse(&cwd)?,
+        listed,
+    ))
 }
 
 /// Parity entry point for `task_changes`. Read-only: both backends can be
@@ -2637,7 +2737,9 @@ pub fn worktree_agent_lock_parity(
     active: bool,
 ) -> Result<worktree::agent_lock::LockOutcome, String> {
     tauri::async_runtime::block_on(commands::worktree_tasks::worktree_agent_lock(
-        cwd, path, active,
+        RepoDir::parse(&cwd)?,
+        path,
+        active,
     ))
 }
 
@@ -2669,16 +2771,18 @@ pub fn tasks_mutation_parity(
         worktree::record::common_dir(std::path::Path::new(&cwd))
     };
     match action.as_str() {
-        "rename" => tauri::async_runtime::block_on(t::task_rename(cwd.clone(), id()?, s("name"))),
-        "archive" => tauri::async_runtime::block_on(t::task_archive(cwd.clone(), id()?)),
-        "restore" => tauri::async_runtime::block_on(t::task_restore(cwd.clone(), id()?)),
-        "forget" => tauri::async_runtime::block_on(t::task_forget(cwd.clone(), id()?)),
+        "rename" => {
+            tauri::async_runtime::block_on(t::task_rename(RepoDir::parse(&cwd)?, id()?, s("name")))
+        }
+        "archive" => tauri::async_runtime::block_on(t::task_archive(RepoDir::parse(&cwd)?, id()?)),
+        "restore" => tauri::async_runtime::block_on(t::task_restore(RepoDir::parse(&cwd)?, id()?)),
+        "forget" => tauri::async_runtime::block_on(t::task_forget(RepoDir::parse(&cwd)?, id()?)),
         "dismissPr" => {
             let n = args
                 .get("number")
                 .and_then(|v| v.as_u64())
                 .ok_or("missing number")?;
-            tauri::async_runtime::block_on(t::task_dismiss_pr(cwd.clone(), id()?, n))
+            tauri::async_runtime::block_on(t::task_dismiss_pr(RepoDir::parse(&cwd)?, id()?, n))
         }
         "archiveRemoved" => reg::archive(
             &common()?,

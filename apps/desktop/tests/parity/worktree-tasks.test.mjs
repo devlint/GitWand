@@ -756,11 +756,11 @@ describe("parity: task mutations", () => {
     expect(probe.ok).toBe(false);
     const res = await dev.fetch("/api/tasks-sync", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd: "", listed: [] }) });
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toContain("invalid cwd");
+    expect((await res.json()).error).toContain("cwd must not be empty");
     for (const route of ["task-archive", "task-restore", "worktree-agent-lock"]) {
       const missing = await dev.fetch(`/api/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "x", path: "/x" }) });
       expect(missing.status, route).toBe(400);
-      expect((await missing.json()).error).toContain("invalid cwd");
+      expect((await missing.json()).error).toContain("cwd must not be empty");
     }
     const cwd = fixtureClean();
     const noPath = await dev.fetch("/api/worktree-agent-lock", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd, path: " ", active: true }) });

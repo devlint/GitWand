@@ -1437,7 +1437,7 @@ pub(crate) async fn git_rebase_onto(
 /// mirror `/api/git-gitignore`: create the file if absent, skip an entry that
 /// is already there, and always leave a trailing newline.
 #[tauri::command]
-pub(crate) async fn git_add_to_gitignore(cwd: String, path: String) -> Result<(), String> {
+pub(crate) async fn git_add_to_gitignore(cwd: RepoDir, path: String) -> Result<(), String> {
     let entry = path.trim().to_string();
     if entry.is_empty() {
         return Err("gitignore entry must not be empty".to_string());
@@ -1448,8 +1448,10 @@ pub(crate) async fn git_add_to_gitignore(cwd: String, path: String) -> Result<()
         return Err("gitignore entry must be a single line".to_string());
     }
 
-    let _repo = repo_lock::write(&cwd);
-    let file = safe_repo_path(&cwd, ".gitignore")?;
+    let _repo = repo_lock::write(cwd.as_str());
+    // Not `RepoDir::file`: ignoring a first path in a home-level repository
+    // creates this very file, which git does not track yet.
+    let file = writable(safe_repo_path(cwd.as_str(), ".gitignore")?, ".gitignore")?;
     // Bytes, not text: a file that is not UTF-8 must not read as empty, or the
     // write below would replace everything it holds.
     let mut next = match std::fs::read(&file) {
@@ -4199,13 +4201,21 @@ pub(crate) async fn git_hook_read_pre_commit(cwd: RepoDir) -> Result<Option<Stri
         .map_err(|e| format!("Failed to read the pre-commit hook: {e}"))
 }
 
-#[tauri::command]
-pub(crate) async fn git_hook_list(cwd: String) -> Result<Vec<HookEntry>, String> {
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
+/// The hooks folder, which may be a link inside the repository only.
+fn hooks_dir(cwd: &RepoDir) -> Result<PathBuf, String> {
+    safe_repo_path(cwd.as_str(), ".git/hooks")
+}
+
+fn check_hook_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.contains(['/', '\\', '.']) {
+        return Err(format!("Invalid hook name: {}", name));
     }
-    let repo = PathBuf::from(&cwd);
-    let hooks_dir = repo.join(".git").join("hooks");
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn git_hook_list(cwd: RepoDir) -> Result<Vec<HookEntry>, String> {
+    let hooks_dir = hooks_dir(&cwd)?;
 
     if !hooks_dir.exists() {
         return Ok(Vec::new());
@@ -4247,7 +4257,10 @@ pub(crate) async fn git_hook_list(cwd: String) -> Result<Vec<HookEntry>, String>
         #[cfg(not(unix))]
         let executable = true;
 
-        let preview = std::fs::read_to_string(&path)
+        // A link out of the repository is listed, but what it holds is not
+        // shown.
+        let preview = safe_repo_path(cwd.as_str(), &format!(".git/hooks/{fname}"))
+            .and_then(|p| std::fs::read_to_string(p).map_err(|e| e.to_string()))
             .unwrap_or_default()
             .lines()
             .find(|l| !l.trim().is_empty())
@@ -4280,18 +4293,12 @@ pub(crate) async fn git_hook_list(cwd: String) -> Result<Vec<HookEntry>, String>
 
 #[tauri::command]
 pub(crate) async fn git_hook_toggle(
-    cwd: String,
+    cwd: RepoDir,
     name: String,
     enabled: bool,
 ) -> Result<(), String> {
-    if name.contains('/') || name.contains('\\') || name.contains('.') {
-        return Err(format!("Invalid hook name: {}", name));
-    }
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
-    let repo = PathBuf::from(&cwd);
-    let hooks_dir = repo.join(".git").join("hooks");
+    check_hook_name(&name)?;
+    let hooks_dir = hooks_dir(&cwd)?;
 
     let enabled_path = hooks_dir.join(&name);
     let disabled_path = hooks_dir.join(format!("{}.disabled", name));
@@ -4312,23 +4319,20 @@ pub(crate) async fn git_hook_toggle(
 
 #[tauri::command]
 pub(crate) async fn git_hook_create(
-    cwd: String,
+    cwd: RepoDir,
     name: String,
     content: String,
 ) -> Result<(), String> {
-    if name.contains('/') || name.contains('\\') || name.contains('.') {
-        return Err(format!("Invalid hook name: {}", name));
-    }
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
-    let repo = PathBuf::from(&cwd);
-    let hooks_dir = repo.join(".git").join("hooks");
+    check_hook_name(&name)?;
+    let hooks_dir = hooks_dir(&cwd)?;
 
     std::fs::create_dir_all(&hooks_dir)
         .map_err(|e| format!("Failed to create hooks directory: {}", e))?;
 
-    let hook_path = hooks_dir.join(&name);
+    let hook_path = writable(
+        safe_repo_path(cwd.as_str(), &format!(".git/hooks/{name}"))?,
+        &name,
+    )?;
 
     let script = if content.starts_with("#!") {
         content.clone()
@@ -4353,15 +4357,9 @@ pub(crate) async fn git_hook_create(
 }
 
 #[tauri::command]
-pub(crate) async fn git_hook_delete(cwd: String, name: String) -> Result<(), String> {
-    if name.contains('/') || name.contains('\\') || name.contains('.') {
-        return Err(format!("Invalid hook name: {}", name));
-    }
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
-    let repo = PathBuf::from(&cwd);
-    let hooks_dir = repo.join(".git").join("hooks");
+pub(crate) async fn git_hook_delete(cwd: RepoDir, name: String) -> Result<(), String> {
+    check_hook_name(&name)?;
+    let hooks_dir = hooks_dir(&cwd)?;
 
     let enabled_path = hooks_dir.join(&name);
     let disabled_path = hooks_dir.join(format!("{}.disabled", name));
@@ -4526,11 +4524,7 @@ pub(crate) async fn agent_session_list(cwd: String) -> Result<Vec<AgentSession>,
 }
 
 #[tauri::command]
-pub(crate) async fn agent_session_launch(cwd: String, tool: String) -> Result<(), String> {
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
-    let path = PathBuf::from(&cwd);
+pub(crate) async fn agent_session_launch(cwd: RepoDir, tool: String) -> Result<(), String> {
     let binary = match tool.as_str() {
         "cursor" => "cursor",
         "windsurf" => "windsurf",
@@ -4538,7 +4532,7 @@ pub(crate) async fn agent_session_launch(cwd: String, tool: String) -> Result<()
     };
 
     hidden_cmd(binary)
-        .current_dir(&path)
+        .current_dir(cwd.as_str())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -4710,19 +4704,28 @@ fn shortlog_top(cwd: &str, revspec: &str) -> Option<ShortlogEntry> {
 
 // ─── Git exec / autocomplete ─────────────────────────────────
 
+/// The names of the repository's remotes.
+fn remote_names(cwd: &str) -> Result<Vec<String>, String> {
+    let out = git_cmd()
+        .arg("remote")
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("Failed to list the remotes: {e}"))?;
+    let names = String::from_utf8_lossy(&out.stdout);
+    Ok(names.lines().map(str::to_string).collect())
+}
+
 // Async + spawn_blocking: a synchronous Tauri command runs on the webview main
 // thread, so a slow `git` invocation (e.g. `status` on a large repo, ~1.3s)
 // freezes the UI. Offloading the blocking process spawn keeps the UI responsive.
 #[tauri::command]
-pub(crate) async fn git_exec(cwd: String, args: Vec<String>) -> Result<TerminalResult, String> {
+pub(crate) async fn git_exec(cwd: RepoDir, args: Vec<String>) -> Result<TerminalResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if args.is_empty() {
-            return Err("No arguments provided".to_string());
-        }
+        crate::git::exec::check_exec(&args, || remote_names(cwd.as_str()))?;
 
         let output = git_cmd()
             .args(&args)
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to execute git command: {}", e))?;
 
@@ -5360,17 +5363,14 @@ pub(crate) fn read_gitwandrc_text(cwd_path: &std::path::Path) -> String {
 /// localStorage. It runs through `/bin/sh -c`, so the user has full shell
 /// access, which is intentional (same model as git hooks).
 #[tauri::command]
-pub(crate) async fn shell_exec(cwd: String, command: String) -> Result<String, String> {
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
+pub(crate) async fn shell_exec(cwd: RepoDir, command: String) -> Result<String, String> {
     if command.trim().is_empty() {
         return Err("command must not be empty".to_string());
     }
     let output = hidden_cmd("/bin/sh")
         .arg("-c")
         .arg(&command)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to spawn shell: {}", e))?;
 
@@ -5905,8 +5905,11 @@ mod tree_conflict_tests {
     #[test]
     fn gitignore_append_creates_the_file_when_absent() {
         let repo = TempRepo::new();
-        tauri::async_runtime::block_on(git_add_to_gitignore(repo.cwd(), "build/".to_string()))
-            .expect("git_add_to_gitignore failed");
+        tauri::async_runtime::block_on(git_add_to_gitignore(
+            RepoDir::opened_for_test(&repo.path),
+            "build/".to_string(),
+        ))
+        .expect("git_add_to_gitignore failed");
 
         let content = std::fs::read_to_string(repo.path.join(".gitignore")).unwrap();
         assert_eq!(content, "build/\n");
@@ -5917,8 +5920,11 @@ mod tree_conflict_tests {
         let repo = TempRepo::new();
         repo.write(".gitignore", "node_modules/\nbuild/\n");
 
-        tauri::async_runtime::block_on(git_add_to_gitignore(repo.cwd(), "build/".to_string()))
-            .expect("git_add_to_gitignore failed");
+        tauri::async_runtime::block_on(git_add_to_gitignore(
+            RepoDir::opened_for_test(&repo.path),
+            "build/".to_string(),
+        ))
+        .expect("git_add_to_gitignore failed");
 
         let content = std::fs::read_to_string(repo.path.join(".gitignore")).unwrap();
         assert_eq!(content, "node_modules/\nbuild/\n", "entry already present");
@@ -5929,8 +5935,11 @@ mod tree_conflict_tests {
         let repo = TempRepo::new();
         repo.write(".gitignore", "node_modules/");
 
-        tauri::async_runtime::block_on(git_add_to_gitignore(repo.cwd(), "build/".to_string()))
-            .expect("git_add_to_gitignore failed");
+        tauri::async_runtime::block_on(git_add_to_gitignore(
+            RepoDir::opened_for_test(&repo.path),
+            "build/".to_string(),
+        ))
+        .expect("git_add_to_gitignore failed");
 
         let content = std::fs::read_to_string(repo.path.join(".gitignore")).unwrap();
         assert_eq!(content, "node_modules/\nbuild/\n");
@@ -5940,7 +5949,7 @@ mod tree_conflict_tests {
     fn gitignore_append_rejects_a_path_carrying_a_newline() {
         let repo = TempRepo::new();
         let err = tauri::async_runtime::block_on(git_add_to_gitignore(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             "build/\n*.key".to_string(),
         ))
         .expect_err("a multi-line entry must be refused");
