@@ -2818,6 +2818,7 @@ const zhCN: Locale = {
     willCloneInto: "将克隆到：",
     cloneButton: "克隆",
     cloning: "克隆中…",
+    reservedName: "此地址会创建名为“{0}”的文件夹，这是 Git 保留的名称。请检查地址。",
   },
 
   fork: {

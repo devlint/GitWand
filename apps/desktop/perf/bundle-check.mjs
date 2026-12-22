@@ -371,9 +371,12 @@ const BUDGETS = {
   // only count against this total.
   // 3.15.3 brought into v4: 5,801 KB (2026-12-22), same causes, plus the lazy
   // support modal and the engine's stricter merges.
+  // 3.15.4 brought into v4: 5,803 KB (2026-12-22), cloneName.ts and one string
+  // in the five main locale files.
   // v4 opened repositories: 5,804 KB (2026-12-22), same causes, plus the
   // picker-only folder fields (lazy) and their strings; 5,803 before them.
-  total_max_kb: 5_804,
+  // 3.15.4 merged with them: 5,806 KB (2026-12-22), measured; no other cause.
+  total_max_kb: 5_806,
 };
 
 if (!safeStatDir(DIST)) {

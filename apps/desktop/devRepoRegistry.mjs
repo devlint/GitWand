@@ -403,6 +403,11 @@ function cloneDestinationError(dest) {
     : null;
 }
 
+/** Mirror of Rust `check_new_folder_name`, for submodules: the refusal, or null. */
+export function newFolderNameError(path) {
+  return isGitFolderName(basename(path)) ? `This folder name is reserved by Git: ${path}` : null;
+}
+
 /** Mirror of Rust `is_config_folder_name`. APFS reads the letter U+FB01 as `fi`. */
 function isConfigFolderName(name) {
   const base = plainFolderName(name).replaceAll("\ufb01", "fi");

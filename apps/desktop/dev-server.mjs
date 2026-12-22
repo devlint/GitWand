@@ -35,7 +35,7 @@ import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestac
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
-import { createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, newFolder, openedFile } from "./devRepoRegistry.mjs";
+import { createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, newFolder, newFolderNameError, openedFile } from "./devRepoRegistry.mjs";
 import { checkGitExec, checkRebaseStep, checkRemote, checkRevision } from "./dev-git-exec.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
@@ -3265,6 +3265,13 @@ function rejectCrossOrigin(req, res) {
   res.writeHead(403, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ error: "Cross-origin request refused" }));
   return true;
+}
+
+/** Mirror of Rust `repo_name_from_url` (git/parse.rs). */
+function repoNameFromUrl(url) {
+  const trimmed = url.trim().replace(/[/\\]+$/, "").replace(/\.git$/, "");
+  const name = trimmed.split(/[/\\:]/).pop() ?? "";
+  return /^[. ]*$/.test(name) ? "" : name;
 }
 
 /**
@@ -12445,6 +12452,9 @@ async function handleRequest(req, res) {
         for (const [what, arg] of [["url", smUrl], ["path", smPath]]) {
           if (String(arg).startsWith("-")) return jsonResponse(req, res, { error: `invalid submodule ${what}: ${arg}` }, 400);
         }
+        const reserved = newFolderNameError(smPath);
+        if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
+        // Argument array, like the Rust command: no shell, no interpolation.
         execFileSync(GIT, ["submodule", "add", "--", smUrl, smPath], { cwd: resolve(cwd), encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
@@ -13168,10 +13178,9 @@ async function handleRequest(req, res) {
       if (u.startsWith("-")) return jsonResponse(req, res, { error: "Invalid URL" }, 400);
       if (!parent) return jsonResponse(req, res, { error: "Empty destination" }, 400);
       // Mirror of Rust `repo_name_from_url`: strip trailing slash + .git, then
-      // take the last segment after `/` or `:`. Lets us return the final path
+      // take the last segment after `/`, `\` or `:`. Lets us return the final path
       // without parsing gh's stdout (which varies by version + locale).
-      const stripped = u.replace(/\/+$/, "").replace(/\.git$/, "");
-      const repoName = stripped.split(/[\/:]/).pop();
+      const repoName = repoNameFromUrl(u);
       if (!repoName) {
         return jsonResponse(req, res, { error: "Could not derive repo name from URL" }, 400);
       }

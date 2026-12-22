@@ -1085,16 +1085,42 @@ pub(crate) fn guess_mime_from_ext(path: &str) -> &'static str {
     }
 }
 
+/// The folder name a clone of `url` gets: its last segment, one `.git` suffix
+/// removed. A backslash separates too: on Windows, `x/..\\..\\y` would
+/// otherwise be one name that leaves the chosen folder. Mirrored by
+/// `repoNameFromUrl` in `utils/cloneName.ts` and in the dev-server.
 pub(crate) fn repo_name_from_url(url: &str) -> Option<String> {
-    let trimmed = url.trim().trim_end_matches('/').trim_end_matches(".git");
-    if trimmed.is_empty() {
-        return None;
-    }
-    let last = trimmed.rsplit(['/', ':']).next()?;
-    if last.is_empty() {
-        None
-    } else {
-        Some(last.to_string())
+    let trimmed = url.trim().trim_end_matches(['/', '\\']);
+    let trimmed = trimmed.strip_suffix(".git").unwrap_or(trimmed);
+    let name = trimmed.rsplit(['/', '\\', ':']).next()?;
+    let only_dots = name.chars().all(|c| c == '.' || c == ' ');
+    (!only_dots).then(|| name.to_string())
+}
+
+#[cfg(test)]
+mod repo_name_tests {
+    use super::repo_name_from_url;
+
+    #[test]
+    fn repo_name_from_url_cases() {
+        for (url, name) in [
+            ("https://github.com/org/repo.git", Some("repo")),
+            ("https://github.com/org/repo/", Some("repo")),
+            ("git@github.com:org/repo.git", Some("repo")),
+            ("git@host:repo", Some("repo")),
+            ("C:\\src\\repo", Some("repo")),
+            ("https://h/x/foo.git.git", Some("foo.git")),
+            ("https://h/x/.github", Some(".github")),
+            ("https://h/x/.git.git", Some(".git")),
+            ("https://h/x/..\\.vscode\\extensions\\evil", Some("evil")),
+            ("https://h/x\\.GIT", Some(".GIT")),
+            ("https://h/x/..", None),
+            ("https://h/x/. .", None),
+            ("https://h/x/.git", None),
+            ("  ", None),
+        ] {
+            assert_eq!(repo_name_from_url(url).as_deref(), name, "{url}");
+        }
     }
 }
 

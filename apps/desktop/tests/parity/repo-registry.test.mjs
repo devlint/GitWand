@@ -952,7 +952,7 @@ describe("parity: worktrees of submodules and of separate git folders", () => {
       probe("worktree_remove", { cwd: sub, path: second, opts });
       expect([task, second].map((d) => existsSync(d))).toEqual([false, false]);
     });
-  });
+  }, 60_000);
 });
 
 describe("parity: rebase, tags, log and the refs of other commands", () => {

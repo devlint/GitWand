@@ -2809,6 +2809,7 @@ const es: Locale = {
     willCloneInto: "Se clonará en:",
     cloneButton: "Clonar",
     cloning: "Clonando…",
+    reservedName: "Esta dirección crearía una carpeta llamada «{0}», un nombre reservado por Git. Comprueba la dirección.",
   },
 
   fork: {
