@@ -1,0 +1,248 @@
+/**
+ * The home's sections, composed from the workspace's stores: what waits on you,
+ * what runs, what happened since, and the rest. Pure.
+ */
+import { classifyInboxPr } from "../composables/useLaunchpadInbox";
+import type { FeedEntry } from "./activityFeed";
+import type { WorkspacePr } from "./prDiff";
+import type { PrRepoRead } from "./prReads";
+import { taskTitle } from "./taskLabel";
+import type { TaskStat } from "./taskStats";
+import type { SessionSummary } from "./taskSummary";
+import type { PendingRequest } from "./usePermissionRequests";
+import type { Task, TaskGroup } from "./useTasks";
+
+export type HomePrRead = "reading" | "ready" | "offline";
+
+export interface HomeInput {
+  groups: readonly TaskGroup[];
+  summaries: Readonly<Record<string, SessionSummary>>;
+  requests: readonly PendingRequest[];
+  prs: readonly WorkspacePr[];
+  prRead: HomePrRead;
+  /** The PR store's per-repo read. */
+  prRepos: readonly PrRepoRead[];
+  me: string;
+  feed: readonly FeedEntry[];
+  stats: ReadonlyMap<string, TaskStat>;
+}
+
+interface At {
+  taskPath: string;
+  repoPath: string;
+  title: string;
+  repoName: string;
+}
+
+type TaskPrCase = "ci" | "changes" | "conflicts" | "merge";
+
+export type TaskItem =
+  | (At & { kind: "permission"; key: string; request: PendingRequest; at: number })
+  | (At & { kind: "agent"; key: string; status: "blocked" | "yourTurn"; tabId: number; at: number })
+  | (At & { kind: "conflicts"; key: string; count: number; at: null })
+  | (At & { kind: "pr"; key: string; case: TaskPrCase; pr: WorkspacePr; at: number });
+
+export interface UnownedItem {
+  kind: "review" | "assigned";
+  key: string;
+  pr: WorkspacePr;
+  repoName: string;
+  at: number;
+}
+
+export type HomeNotice =
+  | { kind: "reading" }
+  | { kind: "offline" }
+  | { kind: "failed"; repoPath: string; repoName: string };
+
+export interface HomeTaskGroup extends At {
+  items: TaskItem[];
+}
+
+export interface RunningRow extends At {
+  since: number;
+  agents: string[];
+}
+
+export interface QuietRow extends At {
+  pr: { number: number; draft: boolean; waiting: boolean } | null;
+  /** Changed files; null while the stats are unknown. */
+  files: number | null;
+  idle: boolean;
+  unreadable: boolean;
+}
+
+export interface HomeModel {
+  forYou: HomeTaskGroup[];
+  unowned: UnownedItem[];
+  notices: HomeNotice[];
+  running: RunningRow[];
+  since: FeedEntry[];
+  sinceMore: number;
+  quiet: QuietRow[];
+  /** Actionable items: every TaskItem plus every UnownedItem (the sidebar badge). */
+  count: number;
+}
+
+export const HOME_SINCE_MAX = 20;
+
+/** 0 for a date that cannot be read, so it never turns the ordering into NaN. */
+const updated = (pr: WorkspacePr) => Date.parse(pr.updatedAt) || 0;
+
+/**
+ * Pure. The open PR of a task's branch, or null. The main task joins only off
+ * the default branch (a fork PR headed `main` is not the main checkout's). Of
+ * several, the repository's own branch wins over a fork's, then the newest.
+ */
+export function prOfTask(task: Task, group: TaskGroup, prs: readonly WorkspacePr[]): WorkspacePr | null {
+  if (!task.branch || (task.isMain && task.branch === group.defaultBranch)) return null;
+  const matches = prs.filter((p) => p.repoPath === group.repoPath && p.branch === task.branch);
+  matches.sort((a, b) => Number(!!a.crossRepo) - Number(!!b.crossRepo) || updated(b) - updated(a));
+  return matches[0] ?? null;
+}
+
+/**
+ * Pure. What a task's PR asks of you. Your own follows the inbox's cases; any
+ * other, or `me` unknown, only says what the PR itself shows.
+ */
+export function taskPrCase(pr: WorkspacePr, me: string): TaskPrCase | null {
+  if (me && pr.author === me) {
+    // Without labels: on a task, a dependency bump is a PR like any other.
+    const c = classifyInboxPr({ ...pr, labels: [] }, me);
+    if (c?.case === "changes" || c?.case === "conflicts" || c?.case === "ci") return c.case;
+    return c?.case === "merge" && c.action === "merge" ? "merge" : null;
+  }
+  if (pr.mergeStateStatus === "DIRTY") return "conflicts";
+  return pr.checksRollup === "FAILURE" ? "ci" : null;
+}
+
+function unownedKind(pr: WorkspacePr, me: string): UnownedItem["kind"] | null {
+  if (!me) return null;
+  const c = classifyInboxPr(pr, me);
+  if (c?.kind === "dep") return null;
+  if (c?.case === "review") return "review";
+  // Assigned to you counts even on your own PR, which the inbox files elsewhere.
+  return pr.assignees.includes(me) ? "assigned" : null;
+}
+
+/** Permissions and blocked agents, then the rest with a start time, then conflicts. */
+function tier(item: TaskItem): number {
+  if (item.kind === "permission" || (item.kind === "agent" && item.status === "blocked")) return 0;
+  return item.kind === "conflicts" ? 2 : 1;
+}
+
+/** Oldest first in the urgent tier, newest first in the rest. */
+function compareItems(a: TaskItem, b: TaskItem): number {
+  const t = tier(a);
+  const byTier = t - tier(b);
+  if (byTier) return byTier;
+  const byAge = (a.at ?? 0) - (b.at ?? 0);
+  return t === 0 ? byAge : -byAge;
+}
+
+function groupByTask(items: TaskItem[]): HomeTaskGroup[] {
+  const groups = new Map<string, HomeTaskGroup>();
+  for (const item of [...items].sort(compareItems)) {
+    let g = groups.get(item.taskPath);
+    if (!g) {
+      const { taskPath, repoPath, title, repoName } = item;
+      g = { taskPath, repoPath, title, repoName, items: [] };
+      groups.set(taskPath, g);
+    }
+    // The agent line leads its task's cards.
+    if (item.kind === "agent") g.items.unshift(item);
+    else g.items.push(item);
+  }
+  return [...groups.values()];
+}
+
+export function homeModel(input: HomeInput): HomeModel {
+  const { groups, summaries, me, stats } = input;
+  const ready = input.prRead === "ready";
+  const open = new Set(groups.map((g) => g.repoPath));
+  // The store can still hold rows of a repository just closed.
+  const prs = input.prs.filter((p) => open.has(p.repoPath));
+
+  // A worktree listed under two repositories is taken once, in its first group.
+  const tasks = new Map<string, { at: At; task: Task; pr: WorkspacePr | null }>();
+  for (const g of groups) {
+    for (const task of g.tasks) {
+      if (tasks.has(task.path)) continue;
+      const at = { taskPath: task.path, repoPath: g.repoPath, title: taskTitle(task), repoName: g.name };
+      tasks.set(task.path, { at, task, pr: prOfTask(task, g, prs) });
+    }
+  }
+
+  const items: TaskItem[] = [];
+  for (const request of input.requests) {
+    const found = request.scope === null ? undefined : tasks.get(request.scope);
+    if (!found) continue;
+    items.push({ ...found.at, kind: "permission", key: `perm:${request.requestId}`, request, at: request.receivedAt });
+  }
+
+  const running: RunningRow[] = [];
+  for (const [path, { at, pr }] of tasks) {
+    const s = summaries[path];
+    if (s?.status === "working") {
+      running.push({ ...at, since: s.since ?? 0, agents: s.agents });
+    } else if ((s?.status === "blocked" || s?.status === "yourTurn") && s.tabId !== null) {
+      items.push({ ...at, kind: "agent", key: `agent:${path}`, status: s.status, tabId: s.tabId, at: s.since ?? 0 });
+    }
+    const count = stats.get(path)?.conflicts ?? 0;
+    if (count > 0) items.push({ ...at, kind: "conflicts", key: `conflicts:${path}`, count, at: null });
+    const prCase = ready && pr ? taskPrCase(pr, me) : null;
+    if (pr && prCase) {
+      items.push({ ...at, kind: "pr", key: `pr:${pr.repoPath}:${pr.number}`, case: prCase, pr, at: updated(pr) });
+    }
+  }
+  running.sort((a, b) => a.since - b.since);
+
+  // By url: two tabs of one repository each hold a row for the same PR.
+  const taken = new Set<string>();
+  for (const { pr } of tasks.values()) if (pr) taken.add(pr.url);
+  const unowned: UnownedItem[] = [];
+  if (ready) {
+    for (const g of groups) {
+      for (const pr of prs) {
+        if (pr.repoPath !== g.repoPath || taken.has(pr.url)) continue;
+        const kind = unownedKind(pr, me);
+        if (!kind) continue;
+        taken.add(pr.url);
+        unowned.push({ kind, key: `${kind}:${pr.repoPath}:${pr.number}`, pr, repoName: pr.repoName, at: updated(pr) });
+      }
+    }
+    unowned.sort((a, b) => b.at - a.at);
+  }
+
+  const notices: HomeNotice[] = input.prRead === "ready" ? [] : [{ kind: input.prRead }];
+  for (const { repoPath, repoName, ok } of input.prRepos) {
+    if (!ok && open.has(repoPath)) notices.push({ kind: "failed", repoPath, repoName });
+  }
+
+  const forYou = groupByTask(items);
+  const busy = new Set([...forYou, ...running].map((r) => r.taskPath));
+  const quiet: QuietRow[] = [];
+  for (const [path, { at, task, pr }] of tasks) {
+    if (busy.has(path)) continue;
+    quiet.push({
+      ...at,
+      pr: pr ? { number: pr.number, draft: pr.draft, waiting: pr.reviewDecision === "REVIEW_REQUIRED" } : null,
+      files: stats.get(path)?.files ?? null,
+      idle: summaries[path]?.status === "idle",
+      unreadable: !!task.error,
+    });
+  }
+
+  const unread = input.feed.filter((e) => !e.read && tasks.has(e.taskPath)).sort((a, b) => b.at - a.at);
+
+  return {
+    forYou,
+    unowned,
+    notices,
+    running,
+    since: unread.slice(0, HOME_SINCE_MAX),
+    sinceMore: Math.max(0, unread.length - HOME_SINCE_MAX),
+    quiet,
+    count: items.length + unowned.length,
+  };
+}
