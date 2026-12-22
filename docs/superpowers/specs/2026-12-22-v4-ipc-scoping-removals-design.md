@@ -1,6 +1,7 @@
 # v4 — IPC scoping and the breaking removals (design)
 
-Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: draft, not reviewed by the maintainer.
+Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: decisions 1 to 4 taken by the
+maintainer on 2026-12-22 (see the end); the rest is still the author's draft.
 
 Source: `ROADMAP.md`, v4.0.0, **Security, structural** ("an XSS in the webview still drives
 every IPC command: scope commands per window/capability, and give `read_file`/`write_file` a
@@ -386,6 +387,12 @@ migration the roadmap offers as the alternative has no caller to serve.
   paths) and Linux (portal).
 
 ## Decisions for the maintainer
+
+**Taken on 2026-12-22**, all as recommended: 1 (one native dialog lists the known repositories at
+the first 4.0 launch), 2 (a home-level root is allowed after a second native question, raw file
+commands limited to tracked paths), 3 (D7 in v4.0, the other ~270 commands with the domain split),
+4 (the terminal residual is accepted and documented). 5 to 8 are open; their recommendation applies
+until the maintainer says otherwise.
 
 1. **Migration of existing tabs** (D5). Recommended: one native dialog listing them. Otherwise:
    no dialog, every restored tab starts not-opened and is opened one by one through the picker;
