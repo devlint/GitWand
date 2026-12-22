@@ -338,17 +338,20 @@ fn from_dot_git(top: &Path) -> Option<Located> {
     if back.file_name() != Some(".git".as_ref()) || back.parent()?.canonicalize().ok()? != top {
         return None;
     }
-    let root = if common.file_name() == Some(".git".as_ref()) {
-        common.parent()?.to_path_buf()
-    } else {
-        common.clone()
-    };
     Some(Located {
-        root,
+        root: root_of(&common),
         top: top.to_path_buf(),
         linked: true,
         git_dir: common,
     })
+}
+
+/// The main root of the repository whose git folder is `common`.
+fn root_of(common: &Path) -> PathBuf {
+    match common.parent() {
+        Some(top) if is_named_dot_git(common) => top.to_path_buf(),
+        _ => common.to_path_buf(),
+    }
 }
 
 /// The git folder the `.git` of `top` is, or names.
@@ -467,13 +470,19 @@ fn is_dot_git(name: &std::ffi::OsStr) -> bool {
 }
 
 /// Whether `dir` is a task GitWand 3.x made from a submodule: beside its git
-/// folder, so in the superproject's (`.git/modules/<sub>.worktrees/<task>`).
+/// folder, so in the superproject's (`.git/modules/<sub>.worktrees/<task>`,
+/// or below `.git/worktrees/<w>/` for the submodule of a task).
 fn is_task_in_git_folder(dir: &Path) -> bool {
     let Some(store) = dir.parent() else {
         return false;
     };
     let mut names = store.iter().skip_while(|name| !is_dot_git(name));
-    if names.next().is_none() || names.next() != Some("modules".as_ref()) {
+    // `nth` drops the `.git` itself, then the name of the task's worktree.
+    let place = match names.nth(1) {
+        Some(name) if name == "worktrees" => names.nth(1),
+        name => name,
+    };
+    if place != Some("modules".as_ref()) {
         return false;
     }
     from_dot_git(dir).is_some_and(|l| {
@@ -898,18 +907,7 @@ impl Registry {
             ));
         }
         ops::check_clone_destination(dest)?;
-        // Only what does not exist at all is taken as written: a link that
-        // leads nowhere yet would have the folder made at its target.
-        let is_absent = |p: &Path| {
-            p.symlink_metadata()
-                .is_err_and(|e| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
-        };
-        let base = path.ancestors().find(|p| !is_absent(p)).unwrap_or(path);
-        let mut target = base
-            .canonicalize()
-            .map_err(|e| format!("the destination does not resolve: {dest} ({e})"))?;
-        // One name at a time: joining an empty rest would end it with a `/`.
-        target.extend(path.strip_prefix(base).unwrap_or(Path::new("")));
+        let target = destination(path)?;
         if in_git_folder_with(&target, worktree.then_some(&target)) {
             return Err(format!("the destination is inside a git folder: {dest}"));
         }
@@ -925,6 +923,46 @@ impl Registry {
             ));
         }
         Ok(target)
+    }
+
+    /// Refuses a new worktree at `dest` of the repository opened at `cwd` when
+    /// it would not be opened with it, before anything is made.
+    pub fn check_new_worktree(&self, cwd: &Path, dest: &Path) -> Result<(), String> {
+        let repo = cwd
+            .canonicalize()
+            .ok()
+            .filter(|dir| self.admit_canonical(dir).is_some())
+            .and_then(|dir| locate(&dir));
+        // A relative path is refused where it is used.
+        let Some(repo) = repo.filter(|_| dest.is_absolute()) else {
+            return Ok(());
+        };
+        let target = destination(dest)?;
+        let place = key(&target);
+        let found = Located {
+            root: root_of(&repo.git_dir),
+            top: target,
+            linked: true,
+            git_dir: repo.git_dir,
+        };
+        let covers = |e: &OpenedRepo| {
+            let holds = || {
+                let (Some(place), Some(root)) = (&place, entry_key(e)) else {
+                    return false;
+                };
+                place.starts_with(root)
+            };
+            (!e.broad && holds()) || owns(e, &found)
+        };
+        let repos = self.state().repos.clone();
+        if repos.iter().any(|e| e.kind == Kind::Repo && covers(e)) {
+            return Ok(());
+        }
+        Err(format!(
+            "the worktree could not be opened with its repository: its git folder {} does not name {} (core.worktree). Create it inside the repository's folder instead",
+            display_path(&found.git_dir),
+            display_path(&repo.top)
+        ))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -1141,6 +1179,23 @@ impl Registry {
     fn store_file(&self) -> Option<PathBuf> {
         self.state().store.clone()
     }
+}
+
+/// The folder `path` will be once made, its existing part resolved.
+fn destination(path: &Path) -> Result<PathBuf, String> {
+    // Only what does not exist at all is taken as written: a link that
+    // leads nowhere yet would have the folder made at its target.
+    let is_absent = |p: &Path| {
+        p.symlink_metadata()
+            .is_err_and(|e| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
+    };
+    let base = path.ancestors().find(|p| !is_absent(p)).unwrap_or(path);
+    let mut target = base
+        .canonicalize()
+        .map_err(|e| format!("the destination does not resolve: {} ({e})", path.display()))?;
+    // One name at a time: joining an empty rest would end it with a `/`.
+    target.extend(path.strip_prefix(base).unwrap_or(Path::new("")));
+    Ok(target)
 }
 
 /// The entry that covers the canonical folder `dir`, if any.

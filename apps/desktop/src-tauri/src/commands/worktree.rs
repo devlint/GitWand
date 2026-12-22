@@ -133,6 +133,7 @@ pub(crate) async fn worktree_create(
         other => return Err(format!("Unknown worktree kind: {other}")),
     };
     tauri::async_runtime::spawn_blocking(move || {
+        crate::worktree::create::check_place(&root, path.as_deref())?;
         let source = match source {
             None => None,
             Some(arg) => {
@@ -402,6 +403,7 @@ pub(crate) async fn snapshot_restore_as_worktree(
     let root = canonical_cwd(&cwd)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _repo = crate::git::repo_lock::write(&root.to_string_lossy());
+        crate::worktree::create::check_place(&root, None)?;
         crate::worktree::restore::restore_as_worktree(&root, &id, name.as_deref(), FETCH_TIMEOUT)
     })
     .await

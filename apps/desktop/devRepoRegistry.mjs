@@ -306,15 +306,16 @@ export function inGitFolder(path, checkout = null) {
     return (WINDOWS ? n.split(":")[0].replace(/[. ]+$/, "") : n) === ".git";
   };
   // GitWand 3.x made a submodule's tasks beside its git folder, so in the
-  // superproject's (`.git/modules/<sub>.worktrees/<task>`): such a checkout is
+  // superproject's (`.git/modules/<sub>.worktrees/<task>`, or below
+  // `.git/worktrees/<w>/` for the submodule of a task): such a checkout is
   // the user's, and only what is git's below it is refused.
   const task = [...ancestors(path)].find((dir) => {
     const store = dirname(dir);
     if (!store.endsWith(".worktrees") || !store.split(sep).some(isDotGit)) return false;
     const found = fromDotGit(dir);
     if (!found?.linked || `${found.gitDir}.worktrees` !== store) return false;
-    const names = store.split(sep);
-    return names[names.findIndex(isDotGit) + 1] === "modules";
+    const names = store.split(sep).slice(store.split(sep).findIndex(isDotGit) + 1);
+    return names[0] === "modules" || (names[0] === "worktrees" && names[2] === "modules");
   });
   const below = task === undefined ? path : relative(task, path);
   if (below.split(sep).some(isDotGit)) return true;
@@ -419,6 +420,20 @@ const isHomeConfig = (dir, home) =>
   (isBroad(dirname(dir), home) && isConfigFolderName(basename(dir))) ||
   (home !== null && tryCanonicalize(join(home, ".config")) === dir);
 
+/** The folder `dest` will be once made, its existing part resolved. Mirrors `destination`. */
+function destination(dest) {
+  // Only what does not exist at all is taken as written: a link that leads
+  // nowhere yet would have the folder made at its target.
+  const missing = [];
+  let base = dest;
+  while (present(base) === false && dirname(base) !== base) {
+    missing.unshift(basename(base));
+    base = dirname(base);
+  }
+  try { return join(canonicalize(base), ...missing); }
+  catch (e) { throw new Error(`the destination does not resolve: ${dest} (${e.message})`); }
+}
+
 /**
  * Where a command may make the new folder `dest`, resolved: the check every
  * clone and every new worktree goes through, before anything is created.
@@ -431,17 +446,7 @@ export function newFolder(dest, { worktree, home = homedir() }) {
   }
   const reserved = cloneDestinationError(dest);
   if (reserved) throw new Error(reserved);
-  // Only what does not exist at all is taken as written: a link that leads
-  // nowhere yet would have the folder made at its target.
-  const missing = [];
-  let base = dest;
-  while (present(base) === false && dirname(base) !== base) {
-    missing.unshift(basename(base));
-    base = dirname(base);
-  }
-  let target;
-  try { target = join(canonicalize(base), ...missing); }
-  catch (e) { throw new Error(`the destination does not resolve: ${dest} (${e.message})`); }
+  const target = destination(dest);
   if (inGitFolder(target, worktree ? target : null)) {
     throw new Error(`the destination is inside a git folder: ${dest}`);
   }
@@ -554,6 +559,28 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     const found = hasPlainSpelling(path) && admission(path);
     if (!found) throw new RepoNotOpened(path);
     return { path, ...found };
+  }
+
+  /**
+   * Refuses a new worktree at `dest` of the repository opened at `cwd` when it
+   * would not be opened with it, before anything is made. Mirrors
+   * `Registry::check_new_worktree`.
+   */
+  function checkNewWorktree(cwd, dest) {
+    const dir = tryCanonicalize(cwd);
+    const repo = dir !== null && isAdmitted(dir) ? locate(dir) : null;
+    // A relative path is refused where it is used.
+    if (!repo || !isAbsolute(dest)) return;
+    const { gitDir } = repo;
+    const target = destination(dest);
+    const root = basename(gitDir) === ".git" ? dirname(gitDir) : gitDir;
+    const found = { root, top: target, linked: true, gitDir };
+    const covers = (e) => (!e.broad && isUnder(key(target), key(e.path))) || owns(e, found);
+    if (entries.some((e) => e.kind === "repo" && covers(e))) return;
+    throw new Error(
+      `the worktree could not be opened with its repository: its git folder ${gitDir} does not name ${repo.top} ` +
+        "(core.worktree). Create it inside the repository's folder instead",
+    );
   }
 
   function isAdmitted(path) {
@@ -763,7 +790,7 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   for (const path of seed) register(path, "repo", "dialog");
 
   return {
-    admit, requireOpened, requireOpenedOrWorkspace, register, forget, list, check, open, admitListed,
+    admit, checkNewWorktree, requireOpened, requireOpenedOrWorkspace, register, forget, list, check, open, admitListed,
     pickParent, cloneDestination, registerClone,
   };
 }

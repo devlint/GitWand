@@ -605,7 +605,7 @@ pub(crate) fn resolve_default_branch(cwd: &str, configured: Option<&str>) -> Str
     {
         if output.status.success() {
             let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !name.is_empty() && name != "HEAD" {
+            if !name.is_empty() && name != "HEAD" && !name.starts_with('-') {
                 return name;
             }
         }

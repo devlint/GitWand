@@ -2837,9 +2837,12 @@ fn submodule_behind(sub_dir: &std::path::Path, configured_branch: Option<&str>) 
         Some(b) => {
             // `.gitmodules` comes with the clone.
             check_revision(b).ok()?;
+            if b.contains(':') {
+                return None;
+            }
             // Fetch just the configured branch, then compare to origin/<branch>.
             let _ = git_cmd()
-                .args(["fetch", "--quiet", "origin", b])
+                .args(["fetch", "--quiet", "origin", &format!("refs/heads/{b}")])
                 .current_dir(sub_dir)
                 .output()
                 .ok()?;
@@ -3244,7 +3247,9 @@ pub(crate) async fn git_worktree_add(
     for rev in new_branch.iter().chain([&branch]) {
         check_revision(rev)?;
     }
-    let target = crate::repo_registry::global().new_folder(&path, true)?;
+    let registry = crate::repo_registry::global();
+    let target = registry.new_folder(&path, true)?;
+    registry.check_new_worktree(Path::new(cwd.as_str()), &target)?;
     // Note, create folders if they dont exist.
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)

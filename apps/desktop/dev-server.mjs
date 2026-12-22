@@ -79,6 +79,16 @@ const refusedRef = (req, res, ...revs) =>
 /** Whether `remote` was refused: see `checkRemote`. */
 const refusedRemote = (req, res, remote) => orRefuse(req, res, () => checkRemote(String(remote))) === null;
 
+/**
+ * Refuses a worktree at `path`, or in the default folder, that would not be
+ * opened with its repository. Mirrors `create::check_place`.
+ */
+function checkWorktreePlace(cwd, path) {
+  const main = mainWorktreeRoot(cwd);
+  const given = String(path ?? "").trim();
+  repoRegistry.checkNewWorktree(cwd, given || join(devWorktreesDir(main, devReadSettings(main)), "task"));
+}
+
 /** The opened folder of a route's `cwd` (`RepoDir`), or null once refused. */
 const openedDir = (req, res, cwd) => orRefuse(req, res, () => repoRegistry.requireOpened(cwd));
 
@@ -2538,7 +2548,7 @@ function resolveDefaultBranchName(resolvedCwd, configured) {
   const currentRef = spawnSync(GIT, ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: resolvedCwd, encoding: "utf-8" });
   if (currentRef.status === 0) {
     const current = currentRef.stdout.trim();
-    if (current && current !== "HEAD") return current;
+    if (current && current !== "HEAD" && !current.startsWith("-")) return current;
   }
 
   return "main";
@@ -11281,6 +11291,7 @@ async function handleRequest(req, res) {
         const { cwd, name, base, branch, path, kind, source } = await readBody(req);
         const dir = openedDir(req, res, cwd);
         if (!dir) return;
+        checkWorktreePlace(dir.path, path);
         // A PR is resolved here, where the forge is (as `worktree_create` does).
         const resolved = source?.kind === "pr" ? await devResolvePrSource(dir.path, source.number) : source ?? null;
         return jsonResponse(req, res, devCreateWorktree(dir.path, { name, base, branch, path, kind, source: resolved }));
@@ -11402,6 +11413,7 @@ async function handleRequest(req, res) {
         const { cwd, id, name } = await readBody(req);
         const dir = openedDir(req, res, cwd);
         if (!dir) return;
+        checkWorktreePlace(dir.path);
         return jsonResponse(req, res, devRestoreAsWorktree(dir.path, String(id ?? ""), name ?? null, { listSnapshots, applySnapshotState }));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -12115,7 +12127,9 @@ async function handleRequest(req, res) {
         const resolvedCwd = dir.path;
         const target = orRefuse(req, res, () => {
           for (const rev of [branch, new_branch]) if (rev) checkRevision(rev);
-          return newFolder(wtPath, { worktree: true });
+          const target = newFolder(wtPath, { worktree: true });
+          repoRegistry.checkNewWorktree(dir.path, target);
+          return target;
         });
         if (target === null) return;
         mkdirSync(dirname(target), { recursive: true });
@@ -12356,7 +12370,8 @@ async function handleRequest(req, res) {
             if (branch) {
               // `.gitmodules` comes with the clone.
               checkRevision(branch);
-              spawnSync(GIT, ["fetch", "--quiet", "origin", branch], { cwd: subDir, encoding: "utf-8" });
+              if (branch.includes(":")) continue;
+              spawnSync(GIT, ["fetch", "--quiet", "origin", `refs/heads/${branch}`], { cwd: subDir, encoding: "utf-8" });
               upstream = `origin/${branch}`;
             } else {
               spawnSync(GIT, ["fetch", "--quiet", "origin"], { cwd: subDir, encoding: "utf-8" });
@@ -12486,9 +12501,9 @@ async function handleRequest(req, res) {
         }
         if (subPaths.length === 0) return jsonResponse(req, res, {});
 
-        const pathArgs = subPaths.map((p) => `"${p}"`).join(" ");
-        const raw = execSync(
-          `git log --format=GWCOMMIT:%H --raw --no-abbrev --no-renames -- ${pathArgs}`,
+        const raw = execFileSync(
+          GIT,
+          ["log", "--format=GWCOMMIT:%H", "--raw", "--no-abbrev", "--no-renames", "--", ...subPaths],
           { cwd, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 },
         );
         const map = {};
@@ -13956,7 +13971,9 @@ async function handleRequest(req, res) {
       const ref = fromHead ? "HEAD" : sourceBranch.trim();
       const refused = orRefuse(req, res, () => {
         if (ref.startsWith("-")) throw new Error(`source ref does not resolve: ${ref}`);
-        return newFolder(scratchPath, { worktree: true });
+        const target = newFolder(scratchPath, { worktree: true });
+        repoRegistry.checkNewWorktree(resolvedCwd, target);
+        return target;
       });
       if (refused === null) return;
       try {

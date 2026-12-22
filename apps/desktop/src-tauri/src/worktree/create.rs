@@ -64,6 +64,17 @@ fn valid_branch(root: &Path, branch: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Refuses a worktree at `path`, or in the default folder, that would not be
+/// opened with its repository: called before a command fetches or writes.
+pub(crate) fn check_place(cwd: &Path, path: Option<&str>) -> Result<(), String> {
+    let main = crate::commands::worktree_trust::main_worktree_root(&cwd.to_string_lossy())?;
+    let place = match path.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => settings::worktrees_dir(&main, &settings::read_settings(&main)).join("task"),
+    };
+    crate::repo_registry::global().check_new_worktree(cwd, &place)
+}
+
 /// An explicit path: absolute, and either missing or an empty directory.
 fn usable_path(p: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(p.trim());

@@ -233,7 +233,9 @@ fn scratch_worktree_create_impl(
         }
     };
     let scratch_path = scratch_dir.to_string_lossy().to_string();
-    crate::repo_registry::global().new_folder(&scratch_path, true)?;
+    let registry = crate::repo_registry::global();
+    let target = registry.new_folder(&scratch_path, true)?;
+    registry.check_new_worktree(std::path::Path::new(&cwd), &target)?;
 
     // Reuse the exact git-worktree add invocation pattern from
     // commands::ops::git_worktree_add: `worktree add -b <new> <path> <base>`.

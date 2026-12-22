@@ -830,6 +830,35 @@ describe("parity: worktrees of submodules and of separate git folders", () => {
     });
   });
 
+  it("a worktree that would not be opened is not created", async () => {
+    const apart = initRepo(at("lost-wt/repo"));
+    const gitDir = at("lost-wt/kept.git");
+    git(apart, "init", "-q", `--separate-git-dir=${gitDir}`);
+    const before = tree(at("lost-wt"));
+    const add = (name) => ({ cwd: apart, path: at(`lost-wt/new/${name}`), branch: "main", newBranch: name, new_branch: name });
+    const calls = [
+      ["git_worktree_add", add("a")],
+      ["worktree_create", { cwd: apart, name: "b", kind: "task" }],
+      ["worktree_create", { cwd: apart, name: "c", kind: "manual", path: at("lost-wt/new/c") }],
+      ["scratch_worktree_create", { cwd: apart, name: "d" }],
+    ];
+    await withOpened([apart], async (dev, probe) => {
+      await expectFails(dev, probe, calls, /its git folder .*kept\.git does not name/);
+      expect(tree(at("lost-wt"))).toEqual(before);
+      // Inside the opened folder it is opened with it.
+      const inside = { ...add("in"), path: join(apart, "tasks/in") };
+      expect((await post(dev, "/api/git-worktree-add", inside)).status).toBe(200);
+      expect(probe("git_worktree_add", { ...add("in2"), path: join(apart, "tasks/in2") }).branch).toBe("in2");
+      await expectAdmitted(dev, probe, { [inside.path]: true, [join(apart, "tasks/in2")]: true });
+    });
+    git(apart, "config", "core.worktree", apart);
+    await withOpened([apart], async (dev, probe) => {
+      expect((await post(dev, "/api/git-worktree-add", add("ok"))).status).toBe(200);
+      expect(probe("git_worktree_add", add("ok2")).branch).toBe("ok2");
+      await expectAdmitted(dev, probe, { [at("lost-wt/new/ok")]: true, [at("lost-wt/new/ok2")]: true });
+    });
+  });
+
   it("a forged .git file opens nobody else's", async () => {
     const other = initRepo(at("forge/other"));
     const otherWt = linked(other, at("forge/other-wt"));
@@ -869,6 +898,16 @@ describe("parity: worktrees of submodules and of separate git folders", () => {
   it("the tasks 3.x made inside the superproject's git folder keep working", async () => {
     const { sup, sub } = withSubmodules("legacy");
     const store = join(sup, ".git/modules/libs");
+    // The same, made from the submodule of a task of the superproject.
+    const supWt = linked(sup, at("legacy/sup-wt"));
+    git(supWt, "submodule", "update", "-q", "--init");
+    const inTask = linked(join(supWt, "libs/in"), join(sup, ".git/worktrees/sup-wt/modules/libs/in.worktrees/x"));
+    await withOpened([sup], async (dev, probe) => {
+      const read = { cwd: inTask, path: "src/a.txt" };
+      expect((await post(dev, "/api/read-file", read)).body.content).toBe("a\n");
+      expect(probe("read_file", read)).toBe("a\n");
+      await expectFails(dev, probe, [["read_file", { cwd: inTask, path: ".git" }]], /git folder/);
+    });
     const task = linked(sub, join(store, "in.worktrees/x"));
     const elsewhere = linked(sub, join(store, "elsewhere/y"));
     const bare = join(task, "planted.git");
@@ -1098,6 +1137,65 @@ describe("parity: rebase, tags, log and the refs of other commands", () => {
       expect(probe("git_submodule_check_updates", { cwd: sup })).toEqual([]);
     });
     expect(existsSync(ran)).toBe(false);
+  });
+
+  it("a branch named by .gitmodules writes no local branch, and counts the same", async () => {
+    const src = initRepo(at("refs-count/src"));
+    const sup = initRepo(at("refs-count/sup"));
+    git(sup, "submodule", "add", "-q", src, "sub");
+    git(sup, "commit", "-q", "-m", "sub");
+    const sub = join(sup, "sub");
+    git(sub, "branch", "work");
+    const work = git(sub, "rev-parse", "work");
+    git(src, "commit", "-q", "--allow-empty", "-m", "two");
+    git(src, "branch", "x/y");
+    const updates = async (dev, probe) => {
+      const node = await (await dev.fetch(`/api/git-submodule-check-updates?${new URLSearchParams({ cwd: sup })}`)).json();
+      expect(git(sub, "rev-parse", "work")).toBe(work);
+      const rust = probe("git_submodule_check_updates", { cwd: sup });
+      expect(git(sub, "rev-parse", "work")).toBe(work);
+      expect(node).toEqual(rust);
+      return rust;
+    };
+    const name = (branch) => git(sup, "config", "--file", ".gitmodules", "submodule.sub.branch", branch);
+    await withOpened([sup], async (dev, probe) => {
+      name("+main:refs/heads/work");
+      expect(await updates(dev, probe)).toEqual([]);
+      for (const branch of ["main", "x/y"]) {
+        name(branch);
+        expect(await updates(dev, probe), branch).toEqual([{ path: "sub", behind: 1, branch }]);
+      }
+    });
+  });
+
+  it("a path named by .gitmodules is no shell text", async () => {
+    const cwd = initRepo(at("refs-path"));
+    git(cwd, "config", "--file", ".gitmodules", "submodule.x.path", "$(touch ran)");
+    await withOpened([cwd], async (dev) => {
+      const res = await dev.fetch(`/api/git-commit-submodule-changes?${new URLSearchParams({ cwd })}`);
+      expect(await res.json()).toEqual({});
+    });
+    expect(existsSync(join(cwd, "ran"))).toBe(false);
+  });
+
+  it("the current branch is no option when it stands for the default one", async () => {
+    const cwd = initRepo(at("refs-default"));
+    const out = at("refs-default-out");
+    const risky = `--output=${out}`;
+    git(cwd, "update-ref", `refs/heads/${risky}`, "HEAD");
+    git(cwd, "symbolic-ref", "HEAD", `refs/heads/${risky}`);
+    git(cwd, "update-ref", "-d", "refs/heads/main");
+    await withOpened([cwd], async (dev, probe) => {
+      const made = () => readdirSync(box).filter((n) => n.startsWith("refs-default-out"));
+      const args = { cwd, branches: "HEAD" };
+      const node = await (await dev.fetch(`/api/git-branch-top-authors?${new URLSearchParams(args)}`)).json();
+      expect(node.map((a) => a.name)).toEqual(["T"]);
+      await post(dev, "/api/git-branch-merged", { cwd });
+      expect(made()).toEqual([]);
+      expect(probe("git_branch_top_authors", args).map((a) => a.name)).toEqual(["T"]);
+      try { probe("git_branch_merged", { cwd }); } catch { /* no default branch */ }
+      expect(made()).toEqual([]);
+    });
   });
 
   it("a diff through git_exec needs a repository", async () => {

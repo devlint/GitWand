@@ -851,6 +851,10 @@ pub fn command_parity(
             None,
         ))
         .and_then(parity_json),
+        "git_branch_merged" => {
+            tauri::async_runtime::block_on(commands::read::git_branch_merged(s("cwd")?, None))
+                .and_then(parity_json)
+        }
         "git_merge_base" => tauri::async_runtime::block_on(commands::ops::git_merge_base(
             s("cwd")?,
             s("ref1")?,
