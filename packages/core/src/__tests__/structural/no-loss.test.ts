@@ -78,4 +78,18 @@ describe("structural merge", () => {
     const out = await tryStructuralMergeResolve(src, "a.py");
     if (out !== null) expect(out.indexOf("b = 2")).toBeLessThan(out.indexOf("class C"));
   });
+
+  it("does not move an attribute or a comment onto another declaration", async () => {
+    const rs = conflict("struct A;\n#[test]\nfn z() {}\n", "struct A;\nfn z() {}\n", "struct A;\nfn y() {}\nfn z() {}\n");
+    const out = await tryStructuralMergeResolve(rs, "a.rs");
+    if (out !== null) expect(out).toContain("#[test]\nfn z()");
+  });
+
+  it("declines one name declared by both sides in two forms", async () => {
+    const ts = (ours: string, theirs: string) => `const q = 0;\n${conflict(ours, "", theirs)}`;
+    expect(await tryStructuralMergeResolve(ts("export function foo() {}\n", "export const foo = 1;\n"), "a.ts")).toBeNull();
+    expect(await tryStructuralMergeResolve(ts("app.port = 1;\n", "app.port = 2;\n"), "a.ts")).toBeNull();
+    const py = `import os\n${conflict("def foo():\n    return 1\n", "", "@cache\ndef foo():\n    return 2\n")}`;
+    expect(await tryStructuralMergeResolve(py, "a.py")).toBeNull();
+  });
 });

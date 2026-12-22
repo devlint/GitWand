@@ -43,6 +43,8 @@ export function reconstructFile(
     return merge?.include ? merge.mergedText : null;
   };
 
+  if (!keepsNeighbours()) return null;
+
   // Ours-only text to emit after each theirs entity, or before the first one.
   let leading = "";
   const after = new Map<string, string>();
@@ -81,4 +83,31 @@ export function reconstructFile(
   parts.push(theirsSource.slice(lastEnd));
 
   return parts.join("");
+
+  /**
+   * A comment or an attribute describes what follows it: in the merge it must
+   * still precede what it precedes in a side that has it, or `#[test]` lands
+   * on another function.
+   */
+  function keepsNeighbours(): boolean {
+    const kept = (e: TopLevelEntity) => textOf(e) !== null;
+    const order: TopLevelEntity[] = [];
+    const [ours, theirs] = [oursEntities, theirsEntities].map((entities) => entities.filter(kept));
+    const oursAfter = (from: number) => {
+      for (let i = from; i < ours.length && !theirsSigSet.has(ours[i].signature); i++) order.push(ours[i]);
+    };
+    oursAfter(0);
+    for (const entity of theirs) {
+      order.push(entity);
+      const at = ours.findIndex((e) => e.signature === entity.signature);
+      if (at >= 0) oursAfter(at + 1);
+    }
+    const next = (entities: TopLevelEntity[], signature: string) => {
+      const at = entities.findIndex((e) => e.signature === signature);
+      return at < 0 ? undefined : (entities[at + 1]?.signature ?? null);
+    };
+    return order.every(
+      (e) => e.kind !== "other" || [ours, theirs].some((side) => next(side, e.signature) === next(order, e.signature)),
+    );
+  }
 }

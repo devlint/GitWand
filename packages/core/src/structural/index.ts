@@ -147,6 +147,7 @@ export async function tryStructuralMergeResolve(
   if (allEntities.some(hasDuplicateSignature) || repeatedTextChanged(allEntities)) return null;
 
   if (bothReplaced(baseEntities, oursEntities, theirsEntities)) return null;
+  if (bothDeclare(baseEntities, oursEntities, theirsEntities)) return null;
 
   // 3-way entity matching
   const matches = matchEntities(baseEntities, oursEntities, theirsEntities);
@@ -180,6 +181,30 @@ function bothReplaced(...[base, ours, theirs]: { signature: string }[][]): boole
   const [b, o, t] = [base, ours, theirs].map((entities) => new Set(entities.map((e) => e.signature)));
   const added = [...o, ...t].some((signature) => !b.has(signature));
   return added && [...b].some((signature) => !o.has(signature) && !t.has(signature));
+}
+
+const DECLARED_NAME =
+  /^(?:(?:export|default|declare|abstract|async|unsafe|pub(?:\([^)]*\))?)\s+)*(?:function\s*\*?|const|let|var|class|interface|type|enum|namespace|def|fn|struct|trait|mod|static|func)\s+(?:mut\s+)?([\w$]+)/;
+const ASSIGNED_NAME = /^([\w$.]+)\s*(?::[^=\n]+)?=(?!=)/;
+
+/** The name a top-level node declares or assigns, if it is a simple one. */
+function declaredName(text: string): string | null {
+  const code = text.replace(/^(?:@.*\r?\n\s*)+/, "");
+  return DECLARED_NAME.exec(code)?.[1] ?? ASSIGNED_NAME.exec(code)?.[1] ?? null;
+}
+
+/**
+ * Whether both sides added the same name in two forms (`function foo` and
+ * `export const foo`): their signatures differ, and both would be kept.
+ */
+function bothDeclare(...[base, ours, theirs]: { signature: string; text: string }[][]): boolean {
+  const known = new Set(base.map((e) => e.signature));
+  const added = [ours, theirs].map((side) => side.filter((e) => !known.has(e.signature)));
+  const names = new Map(added[0].map((e) => [declaredName(e.text), e.signature]));
+  return added[1].some((e) => {
+    const name = declaredName(e.text);
+    return name !== null && names.has(name) && names.get(name) !== e.signature;
+  });
 }
 
 /**

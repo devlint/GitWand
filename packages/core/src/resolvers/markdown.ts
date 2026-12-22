@@ -94,8 +94,16 @@ export function parseSections(lines: string[]): MarkdownSection[] {
     startIdx: 0,
   };
 
+  // A `# comment` in a code block is not a heading.
+  let fence: string | null = null;
+
   for (let i = 0; i < lines.length; i++) {
-    const level = headingLevel(lines[i]);
+    const mark: string | undefined = /^ {0,3}(`{3,}|~{3,})/.exec(lines[i])?.[1];
+    const level = fence === null && mark === undefined ? headingLevel(lines[i]) : 0;
+    if (mark !== undefined) {
+      if (fence === null) fence = mark;
+      else if (mark.startsWith(fence) && lines[i].trim() === mark) fence = null;
+    }
 
     if (level > 0) {
       // Nouveau heading → sauvegarder la section courante, en commencer une nouvelle
@@ -176,13 +184,24 @@ function headingOf(key: string): string {
   return key.slice(key.lastIndexOf("\n") + 1);
 }
 
+function trailingBlanks(lines: string[]): number {
+  let n = 0;
+  while (n < lines.length && lines[lines.length - 1 - n].trim() === "") n++;
+  return n;
+}
+
+function withoutTrailingBlanks(lines: string[]): string[] {
+  return lines.slice(0, lines.length - trailingBlanks(lines));
+}
+
 /**
- * Compare deux sections (heading + contenu) pour égalité textuelle.
+ * Compare deux sections (heading + contenu) pour égalité textuelle, aux lignes
+ * vides finales près : une section ajoutée après celle-ci en ajoute une.
  */
 function sectionsEqual(a: MarkdownSection, b: MarkdownSection): boolean {
   if (a.heading !== b.heading) return false;
-  if (a.lines.length !== b.lines.length) return false;
-  return a.lines.every((line, i) => line === b.lines[i]);
+  const [x, y] = [a, b].map((section) => withoutTrailingBlanks(section.lines));
+  return x.length === y.length && x.every((line, i) => line === y[i]);
 }
 
 // ─── Merge sections ───────────────────────────────────────
@@ -271,6 +290,18 @@ export function tryResolveMarkdownConflict(
 
   // Only one side changed: its version is the result, wherever it ends.
   const oneSideOnly = [oursLines, theirsLines].some((side) => side.join("\n") === baseLines.join("\n"));
+
+  // Sections moved on one side while the other changed something: left alone.
+  const common = (keys: string[], other: string[]) => keys.filter((key) => other.includes(key)).join("\n\n");
+  if (!oneSideOnly && common(oursKeys, theirsKeys) !== common(theirsKeys, oursKeys)) {
+    return {
+      mergedLines: null,
+      conflictedSections: [],
+      resolvedSections: 0,
+      reason: "Markdown sections are in a different order on each side: manual merging required.",
+      conflict: true,
+    };
+  }
 
   // Resolve each section, then place them: an order that would file a section
   // under another parent (an entry under the wrong version) is not used.
@@ -438,18 +469,18 @@ function mergeBulletLists(
   const oursNorm   = oursLines.map(normalize);
   const theirsNorm = theirsLines.map(normalize);
 
-  if (oursNorm.join("\n") === theirsNorm.join("\n")) return oursNorm;
+  if (oursNorm.join("\n") === theirsNorm.join("\n")) return oursLines;
 
   const baseNorm = baseLines.map(normalize);
-  if (oursNorm.join("\n") === baseNorm.join("\n")) return theirsNorm;
-  if (theirsNorm.join("\n") === baseNorm.join("\n")) return oursNorm;
+  if (oursNorm.join("\n") === baseNorm.join("\n")) return theirsLines;
+  if (theirsNorm.join("\n") === baseNorm.join("\n")) return oursLines;
 
   // Union par valeur d'item (text after bullet marker)
   const stripBullet = (l: string) => l.replace(/^\s*[*-]\s+/, "").trimEnd();
   const oursSet = new Set(oursNorm.map(stripBullet));
-  const extra   = theirsNorm.filter((l) => !oursSet.has(stripBullet(l)));
+  const extra   = theirsLines.filter((l) => l.trim() !== "" && !oursSet.has(stripBullet(l)));
 
-  return [...oursNorm, ...extra];
+  return [...withoutTrailingBlanks(oursLines), ...extra];
 }
 
 /**
@@ -470,8 +501,16 @@ function resolveSectionConflict(
   const toLines = (s: MarkdownSection): string[] => {
     const lines: string[] = [];
     if (s.heading) lines.push(s.heading);
-    lines.push(...s.lines);
+    lines.push(...withFinalBlanks(s.lines));
     return lines;
+  };
+
+  // The blank lines before the next section, merged on their own.
+  const withFinalBlanks = (lines: string[]): string[] => {
+    if (!ours || !theirs) return lines;
+    const [nb, no, nt] = [b, o, t].map((s) => trailingBlanks(s.lines));
+    const side = !base ? (no >= nt ? o : t) : no === nb ? t : o;
+    return [...withoutTrailingBlanks(lines), ...side.lines.slice(side.lines.length - trailingBlanks(side.lines))];
   };
 
   // Section absente de ours et de base, présente dans theirs → ajout theirs
@@ -521,7 +560,7 @@ function resolveSectionConflict(
     if (merged !== null) {
       const resultLines: string[] = [];
       if (o.heading) resultLines.push(o.heading);
-      resultLines.push(...merged);
+      resultLines.push(...withFinalBlanks(merged));
       return { resolved: true, lines: resultLines };
     }
   }

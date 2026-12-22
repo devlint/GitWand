@@ -114,6 +114,25 @@ describe("a Markdown merge keeps what follows the hunk under its heading", () =>
   });
 });
 
+describe("Markdown sections: code blocks and blank lines", () => {
+  it("does not take a comment in a code block for a heading", () => {
+    const part = (h: string) => `## ${h}\n\n\`\`\`sh\n# install\nnpm i\n\`\`\`\n`;
+    const r = resolve(`# T\n\n${conflict(part("A"), "", part("B"))}`, "README.md");
+    if (r.mergedContent !== null) expect(r.mergedContent).toBe(`# T\n\n${part("A")}${part("B")}`);
+  });
+
+  it("merges an edited paragraph with a section added after it", () => {
+    const r = resolve(`# T\n\n${conflict("new text\n", "old\n", "old\n\n## U\n\nu\n")}`, "README.md");
+    expect(r.mergedContent).toBe("# T\n\nnew text\n\n## U\n\nu\n");
+  });
+
+  it("keeps CRLF and the blank line after a merged list", () => {
+    const doc = (items: string) => `### Fixed\r\n\r\n${items}\r\n`;
+    const r = resolve(`## [2]\r\n${conflict(doc("- o\r\n"), "", doc("- t\r\n"))}## [1]\r\n`, "CHANGELOG.md");
+    expect(r.mergedContent).toBe(`## [2]\r\n${doc("- o\r\n- t\r\n")}## [1]\r\n`);
+  });
+});
+
 describe("findMiscountedLine", () => {
   it("accepts a line the other side removed, and one added identically by both", () => {
     expect(findMiscountedLine(["a", "b"], ["a", "b", "o"], ["a"], ["a", "o"])).toBeNull();
