@@ -87,6 +87,8 @@ export const DOMAINS = {
       "components/OpenedReposSection.vue",
       "composables/useOpenedRepos.ts",
       "utils/unsavedWork.ts",
+      // What keeps a repository open when no more tab fits.
+      "utils/enabledBots.ts",
       // The classic tab: loads a repository once its folder may be used.
       "composables/useRepoGate.ts",
       "composables/useRepoScreen.ts",

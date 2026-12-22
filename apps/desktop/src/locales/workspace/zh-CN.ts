@@ -133,6 +133,7 @@ const dict: Record<WorkspaceKey, string> = {
   "archive.confirm": "关闭会话并归档",
   "unsaved.one": "1 个文件有未保存的更改。",
   "unsaved.other": "{0} 个文件有未保存的更改。",
+  "unsaved.prText": "尚未创建的拉取请求的标题或描述只在屏幕上。",
   "archive.confirmDiscard": "放弃更改并归档",
   "unsaved.goneTitle": "{0} 中的未保存更改已丢失",
   "unsaved.goneMessage": "{0} 已离开工作区，其文件标签页已关闭。这些文件有未保存的更改：{1}",

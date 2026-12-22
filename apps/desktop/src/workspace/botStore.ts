@@ -8,9 +8,10 @@
  */
 import { ref, type Ref } from "vue";
 import type { RunLevel } from "../utils/backend-runs";
+import { BOT_STORE_KEY } from "../utils/enabledBots";
 import type { BotTrigger } from "./botFile";
 
-export const BOT_STORE_KEY = "gitwand-bots";
+export { BOT_STORE_KEY };
 
 export interface BotEnable {
   level: RunLevel;

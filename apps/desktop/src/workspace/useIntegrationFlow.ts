@@ -101,6 +101,12 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
   const formOffer = computed(() =>
     formAvailability({ pr: d.standing.value, push: push.value, hasTarget: !!d.snapshot.value?.target, base: prBase.value }),
   );
+  /** The form holds a title or a description of the user's, for a pull request that does not exist yet. */
+  const writing = computed(() => {
+    const f = form.value;
+    const p = d.standing.value;
+    return f.edited && `${f.title}${f.body}`.trim() !== "" && !(p.kind === "pr" && p.state !== "closed");
+  });
   const method = ref<MergeMethod>(rememberedMethod(d.repoPath(), d.storage));
 
   // ── Refusals: they go when what caused them changes (sync: a re-check after the
@@ -306,6 +312,7 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
     mismatch,
     form,
     formOffer,
+    writing,
     method,
     generating,
     pushRefused,

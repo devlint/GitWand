@@ -237,7 +237,9 @@ const BUDGETS = {
   // (useProjectSessions), the shared Escape stack and their strings.
   // 2026-12-22: 1045, which tab makes room for one more, the repository of each
   // saved terminal, 1 string; measured, same authorisation.
-  main_max_kb: 1045,
+  // 2026-12-22: 1046, what keeps a repository open (Bots) and the name of the one
+  // closed to make room; measured, same authorisation.
+  main_max_kb: 1046,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -423,7 +425,9 @@ const BUDGETS = {
   // measured, same authorisation.
   // 2026-12-22: 5854, the same change and 1 string of the home, in 5 languages;
   // measured, same authorisation.
-  total_max_kb: 5_854,
+  // 2026-12-22: 5856, the same, Files and Integration of a repository that is not
+  // available, 2 strings in 5 languages; measured, same authorisation.
+  total_max_kb: 5_856,
 };
 
 if (!safeStatDir(DIST)) {

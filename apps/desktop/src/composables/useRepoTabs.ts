@@ -1,4 +1,5 @@
 import { ref, computed, getCurrentScope, onScopeDispose, watch } from "vue";
+import { hasEnabledBot } from "../utils/enabledBots";
 import { isUnderPath } from "../utils/paths";
 import { readRecord } from "../utils/terminalTabRecord";
 import { unsavedWork } from "../utils/unsavedWork";
@@ -39,8 +40,12 @@ interface PersistedTabs {
 export interface TabRules {
   /** The folders it shows; the active tab's may not be one of them. */
   onScreen(): (string | null)[];
-  /** Says that no more fits: each tab holds something. */
-  full(): void;
+  /** Says that no more fits: each of the `open` tabs holds something. */
+  full(open: number): void;
+  /** Says that the repository `name` was closed to make room. */
+  closed(name: string): void;
+  /** The main checkout of a tab opened on a linked worktree, when it is known. */
+  mainOf?(path: string): string | null;
 }
 let rules: TabRules | null = null;
 
@@ -187,6 +192,8 @@ export function useRepoTabs() {
     if (rules ? rules.onScreen().some((f) => f !== null && folders.includes(f)) : tab.id === activeTabId.value) return true;
     const mine = (folder: string) => folders.includes(folder) || sessions.repoOf(folder) === tab.path;
     if (folders.some(sessions.isLive) || unsavedWork()?.folders().some(mine)) return true;
+    // Bots watch the open repositories only.
+    if (hasEnabledBot([tab.path, rules?.mainOf?.(tab.path) ?? tab.path])) return true;
     if (sessions.unclaimed.value.some((s) => s.alive && (mine(s.cwd) || folders.some((f) => isUnderPath(s.cwd, f))))) return true;
     // At launch, what the window held is not back yet.
     return !sessions.restored.value && !!readRecord()?.scopes.some((s) => s && (mine(s.scope) || s.repo === tab.path));
@@ -224,12 +231,13 @@ export function useRepoTabs() {
     if (tabs.value.length >= MAX_TABS) {
       const oldest = [...tabs.value].sort((a, b) => a.id - b.id).find((t) => !holdsWork(t));
       if (!oldest) {
-        rules?.full();
+        rules?.full(tabs.value.length);
         return false;
       }
       // Terminals that have ended: nothing is lost with them.
       for (const folder of checkoutsOf(oldest.id)) if (sessions.hasTabs(folder)) sessions.disposeScope(folder).catch(() => {});
       closeTab(oldest.id);
+      rules?.closed(oldest.name);
     }
     return true;
   }

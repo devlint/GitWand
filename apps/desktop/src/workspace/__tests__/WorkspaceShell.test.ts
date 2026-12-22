@@ -147,6 +147,7 @@ import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
 import { __resetTasksForTests, __setStartOnHomeForTests, useTasks } from "../useTasks";
 import { MAX_TABS, useRepoTabs } from "../../composables/useRepoTabs";
+import { sharedBotStore } from "../botStore";
 import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
 import { __resetOutputForTests } from "../../composables/terminalOutput";
 import {
@@ -1355,12 +1356,37 @@ describe("WorkspaceShell — review follow-ups", () => {
       openRepos(TEN);
       await mountShell();
       await launchShell(); // a live session in /r1, the oldest; no work in /r2
+      const region = container.querySelector(".ws-notices");
       vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3", registered: true, sessionOnly: null });
       container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
       await vi.waitFor(() => expect(group("/r3")).not.toBeNull());
       expect(useRepoTabs().tabs.value.map((t) => t.path)).toEqual([...TEN.filter((p) => p !== "/r2"), "/r3"]);
       expect(useTerminalSessions().tabsFor("/r1")).toHaveLength(1);
-      expect(errorTexts()).toEqual([]);
+      expect(errorTexts()).toEqual([t("project.closedForRoom", "r2")]);
+      const line = [...container.querySelectorAll(".ws-notice")];
+      expect(line).toHaveLength(1);
+      expect(line[0].closest("[role=status]")).toBe(region);
+    });
+
+    it("a Bot on in the main checkout of a linked worktree opened as a repository keeps it", async () => {
+      const wt = "/wt/bots-only";
+      sharedBotStore().enable("/bots", "fix.md", { level: "read", botHash: "a".repeat(64), actionId: "x", trigger: "ci-failed", name: "Fix" });
+      try {
+        // Only the worktree is open, the oldest of the ten: not /bots.
+        openRepos([wt, ...TEN.slice(1)]);
+        LISTINGS[wt] = [entry("/bots", "main", true), entry(wt, "x", false)];
+        await mountShell();
+        await vi.waitFor(() => expect(group(wt)).not.toBeNull());
+        await select("/c0");
+        vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r3", registered: true, sessionOnly: null });
+        container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
+        await vi.waitFor(() => expect(group("/r3")).not.toBeNull());
+        expect(useRepoTabs().tabs.value.map((t) => t.path)).toContain(wt);
+        expect(useRepoTabs().tabs.value.map((t) => t.path)).not.toContain("/r2");
+      } finally {
+        sharedBotStore().disable("/bots", "fix.md");
+        delete LISTINGS[wt];
+      }
     });
 
     it("each of the ten holds something: the eleventh opens nothing, closes nothing, and says why", async () => {

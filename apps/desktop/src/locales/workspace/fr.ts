@@ -133,6 +133,7 @@ const dict: Record<WorkspaceKey, string> = {
   "archive.confirm": "Fermer les sessions et archiver",
   "unsaved.one": "1 fichier a des modifications non enregistrées.",
   "unsaved.other": "{0} fichiers ont des modifications non enregistrées.",
+  "unsaved.prText": "Le titre ou la description d'une pull request pas encore créée n'est qu'à l'écran.",
   "archive.confirmDiscard": "Abandonner les modifications et archiver",
   "unsaved.goneTitle": "Modifications non enregistrées perdues dans {0}",
   "unsaved.goneMessage": "{0} a quitté l'espace de travail et ses onglets de fichiers ont été fermés. Ces fichiers avaient des modifications non enregistrées : {1}",

@@ -108,4 +108,17 @@ describe("the interfaces, mounted for real", () => {
     await import("../main");
     await expectRegions({ ".ws-sidebar__groups": "shop", ".ws-row": "main", "main.ws-centre": "", ".ws-rail": "" });
   }, 30_000);
+
+  it("classic: a repository closed to make room is named, in a region that was there before", async () => {
+    const saved = Array.from({ length: 9 }, (_, i) => `/work/r${i}`);
+    localStorage.setItem("gitwand-open-tabs", JSON.stringify({ paths: [...saved, REPO], activePath: REPO }));
+    await import("../main");
+    await expectRegions({ ".repo-tab--active": "shop" });
+    const region = [...document.querySelectorAll("#app [role=status]")].find((el) => el.matches(".toasts"));
+    expect(region).toBeDefined();
+    const { useRepoTabs } = await import("../composables/useRepoTabs");
+    useRepoTabs().openTab("/work/new");
+    await vi.waitFor(() => expect(region!.textContent).toContain("r0 was closed to make room"));
+    expect(useRepoTabs().tabs.value.map((t) => t.path)).not.toContain("/work/r0");
+  }, 30_000);
 });

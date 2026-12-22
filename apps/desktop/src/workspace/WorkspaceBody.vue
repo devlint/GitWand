@@ -25,7 +25,7 @@ import {
 import BaseModal from "../components/BaseModal.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
-import { MAX_TABS, setTabRules, useRepoTabs } from "../composables/useRepoTabs";
+import { setTabRules, useRepoTabs } from "../composables/useRepoTabs";
 import { useBrowserFolderPicker } from "../composables/useBrowserFolderPicker";
 import { useRepoAdmission } from "../composables/useRepoAdmission";
 import { blockedLine } from "../utils/repoBlock";
@@ -396,9 +396,17 @@ async function openInTaskEditor(taskPath: string, file: string) {
  * then kept (hidden, it reads and polls nothing), as Files mode.
  */
 const integrationSeen = ref<ReadonlySet<string>>(new Set());
+/**
+ * The selected task's repository is not available: Files and Integration give
+ * their place to the reason, unless they hold work that is on screen only.
+ */
+const modeKept = ref(false);
+const modeReplaced = computed(() => selectedBlocked.value !== null && !sessionShown.value && !modeKept.value);
 watch(
-  [selectedPath, selectedMode],
-  ([path, mode]) => {
+  [selectedPath, selectedMode, modeReplaced],
+  ([path, mode, replaced]) => {
+    // Nothing is read there: mounted once the repository is available.
+    if (replaced) return;
     if (path !== null && mode === "files" && !filesSeen.value.has(path)) filesSeen.value = new Set([...filesSeen.value, path]);
     if (path !== null && mode === "integration" && !integrationSeen.value.has(path))
       integrationSeen.value = new Set([...integrationSeen.value, path]);
@@ -477,12 +485,23 @@ function setFilesRef(path: string, el: unknown) {
   if (el) filesModes.set(path, el as FilesModeHandle);
   else filesModes.delete(path);
 }
-type IntegrationModeHandle = { catchUp(): void; unsavedCount(): number };
+type IntegrationModeHandle = { catchUp(): void; unsavedCount(): number; writingPr(): boolean };
 const integrationModes = new Map<string, IntegrationModeHandle>();
 function setIntegrationRef(path: string, el: unknown) {
   if (el) integrationModes.set(path, el as IntegrationModeHandle);
   else integrationModes.delete(path);
 }
+
+// Settled when the repository is blocked, or on arriving there: a view does not
+// go from under the user as they save or clear the last of it. Kept on screen,
+// it is not shown again when the repository is back: told to read, then.
+watch([() => selectedBlocked.value !== null, selectedPath, selectedMode], ([blocked, path, mode], [, before]) => {
+  const view = path === null ? undefined : mode === "files" ? filesModes.get(path) : mode === "integration" ? integrationModes.get(path) : undefined;
+  if (!blocked && modeKept.value && path === before) view?.catchUp();
+  modeKept.value =
+    blocked && path !== null && view !== undefined &&
+    (mode === "files" ? fileExplorer.unsavedPaths(path).length > 0 : integrationModes.get(path)!.unsavedCount() > 0 || writingPrIn(path));
+});
 
 // ─── Claude Code hooks: asked once, in a shell tab where claude runs ──
 const hooksConsent = useClaudeHooksConsent();
@@ -1496,15 +1515,21 @@ watch(
 
 /** The task's files with edits, or conflict decisions, that are on screen only. */
 const unsavedIn = (path: string) => fileExplorer.unsavedPaths(path).length + (integrationModes.get(path)?.unsavedCount() ?? 0);
+/** A pull request of the task is being written. */
+const writingPrIn = (path: string) => integrationModes.get(path)?.writingPr() ?? false;
+/** What these tasks have on screen only, in sentences; "" for nothing. */
+function unsavedSentences(paths: string[]): string {
+  const count = paths.reduce((n, p) => n + unsavedIn(p), 0);
+  return [count > 0 ? unsavedLine(count) : "", paths.some(writingPrIn) ? tw("unsaved.prText") : ""].filter(Boolean).join(" ");
+}
 // Asked before Settings forgets a repository: nothing is lost at once, as its
 // tasks keep their modes, but nothing can be saved there any more.
 offerUnsavedWork({
-  folders: () => taskPaths.value.filter((p) => unsavedIn(p) > 0),
+  folders: () => taskPaths.value.filter((p) => unsavedSentences([p]) !== ""),
   async mayForget(folders, entry) {
-    const count = folders.reduce((n, p) => n + unsavedIn(p), 0);
     const ok = await confirmLater({
       title: t("files.unsavedTitle"),
-      message: `${unsavedLine(count)} ${tw("access.forgetUnsaved", entry)}`,
+      message: `${unsavedSentences(folders)} ${tw("access.forgetUnsaved", entry)}`,
       confirmLabel: t("openedRepos.forget"),
       danger: true,
     });
@@ -1562,7 +1587,9 @@ onMounted(() =>
  */
 setTabRules({
   onScreen: () => [tasks.selected.value?.repoPath ?? null],
-  full: () => reportError(t("project.tooMany", MAX_TABS)),
+  full: (open) => reportError(t("project.tooMany", open)),
+  closed: (name) => pushNotice({ text: t("project.closedForRoom", name) }),
+  mainOf: (path) => groups.value.find((g) => g.repoPath === path)?.tasks.find((x) => x.isMain)?.path ?? null,
 });
 function openRepoAt(path: string) {
   // Already open under another spelling (a trailing separator, `\` for `/`,
@@ -1591,11 +1618,11 @@ async function closeRepo(repoPath: string) {
   );
   const leaving = (group?.tasks ?? []).filter((t) => !elsewhere.has(t.path));
   const live = leaving.reduce((n, t) => n + summarizeSessions(sessions.tabsFor(t.path)).live, 0);
-  const unsaved = leaving.reduce((n, t) => n + fileExplorer.unsavedPaths(t.path).length, 0);
-  if (live > 0 || unsaved > 0) {
+  const unsaved = unsavedSentences(leaving.map((t) => t.path));
+  if (live > 0 || unsaved !== "") {
     const ok = await confirm({
       title: tw("closeRepoConfirm", group?.name ?? repoPath),
-      message: [live > 0 ? sessionsWarning(live) : "", unsaved > 0 ? unsavedLine(unsaved) : ""].filter(Boolean).join(" "),
+      message: [live > 0 ? sessionsWarning(live) : "", unsaved].filter(Boolean).join(" "),
       confirmLabel: tw("closeRepo"),
       danger: true,
     });
@@ -2673,9 +2700,15 @@ async function backToClassic() {
               @shape="(shape) => onCardShape(r, shape)"
             />
           </div>
+          <!-- Over a view that keeps unsaved work on screen. -->
+          <div v-if="selectedBlocked && modeKept" class="ws-error ws-notice">
+            <span class="ws-error__text">{{ blockedLine(selectedBlocked.blocked) }}</span>
+            <RepoBlockAction class="btn ws-btn--secondary ws-btn--sm" :path="selectedBlocked.repoPath" :state="selectedBlocked.blocked" @open="openBlocked(selectedBlocked.repoPath)" @retry="retryBlocked(selectedBlocked.repoPath)" />
+          </div>
           <!-- No tab yet: the launcher, and under it the bar, so the branch's freshness reads
-               before an agent starts. With tabs, the one bar sits in the terminal frame. -->
-          <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
+               before an agent starts. With tabs, the one bar sits in the terminal frame.
+               Or why the repository is not available, in any mode. -->
+          <div v-if="modeReplaced || (sessionShown && !selectedHasTabs)" class="ws-centre__main ws-launch">
             <WorkspaceEmpty v-if="selectedBlocked" class="ws-launch__launcher" icon="folder" :line="blockedLine(selectedBlocked.blocked)">
               <template #detail><p class="ws-centre__blockedpath">{{ selectedBlocked.repoPath }}</p></template>
               <RepoBlockAction class="btn ws-btn--primary" :path="selectedBlocked.repoPath" :state="selectedBlocked.blocked" @open="openBlocked(selectedBlocked.repoPath)" @retry="retryBlocked(selectedBlocked.repoPath)" />
@@ -2772,7 +2805,7 @@ async function backToClassic() {
           :ref="(el: unknown) => setFilesRef(path, el)"
           class="ws-centre__main ws-files"
           :task-path="path"
-          :shown="path === selectedPath && selectedMode === 'files'"
+          :shown="path === selectedPath && selectedMode === 'files' && !modeReplaced"
           :watcher="repoWatcher"
           :agent-working="tabsOf(path).some((tab) => tab.alive && tab.status === 'working')"
           :take-focus="openedFocusAsk === path"
@@ -2790,7 +2823,7 @@ async function backToClassic() {
           :task-path="path"
           :repo-path="taskRepoOf(path)"
           :branch="taskBranchOf(path)"
-          :shown="path === selectedPath && selectedMode === 'integration'"
+          :shown="path === selectedPath && selectedMode === 'integration' && !modeReplaced"
           :watcher="repoWatcher"
           :agent-state="agentStateOf(tabsOf(path))"
           :label="titlesByPath.get(path) ?? taskBranchOf(path)"

@@ -560,6 +560,8 @@ defineExpose({
   },
   /** Conflicted files whose decisions exist on screen only. */
   unsavedCount: () => residual.unsaved.value.length,
+  /** A pull request's title or description is on screen only. */
+  writingPr: () => flow.writing.value,
 });
 </script>
 

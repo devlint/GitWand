@@ -47,6 +47,8 @@ vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(asy
 import { fakeFiles, focusState, menu, perm } from "./workspaceShellMocks";
 import {
   X,
+  blockRepo,
+  centreText,
   choose,
   closeKey,
   container,
@@ -54,6 +56,7 @@ import {
   key,
   modeChord,
   mountShell,
+  openButton,
   radio,
   row,
   settle,
@@ -63,11 +66,13 @@ import {
 } from "./workspaceShellHarness";
 import { useTasks } from "../useTasks";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
-import { useFileExplorer } from "../../composables/useFileExplorer";
+import { useFileExplorer, type FileTab } from "../../composables/useFileExplorer";
 import {
   clipboardWriteText,
   gitWorktreeList,
   openInEditor,
+  repoAdmissionCheck,
+  repoOpenDialog,
   watchRepoStart,
   watchRepoStop,
   worktreeGuard,
@@ -79,6 +84,7 @@ import {
 } from "../../utils/backend";
 import { IS_MAC } from "../../utils/platform";
 import { useSettings } from "../../composables/useSettings";
+import { t } from "../../composables/useI18n";
 import { tw } from "../../utils/workspaceStrings";
 import { switchInterface } from "../../utils/interfaceSwitchAction";
 
@@ -1078,5 +1084,60 @@ describe("WorkspaceShell — Session | Files modes", () => {
         container.querySelector<HTMLElement>(`.ws-surface[data-scope="${X}"] .gw-vt-input`),
       );
     });
+  });
+});
+
+describe("WorkspaceShell — Files mode of a repository that is not available", () => {
+  const files = async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("files");
+  };
+
+  it("the reason and Open… take its place, its tabs kept; opened, it is shown again", async () => {
+    await files();
+    await blockRepo("/r1", true);
+    expect(selectedMode()).toBe("files");
+    expect(stubShown(X)).toBe("false");
+    expect(centreText()).toContain(t("repoAccess.notOpened"));
+    expect(centreText()).toContain("/r1");
+    vi.mocked(repoAdmissionCheck).mockImplementation(async (paths) => paths.map((path) => ({ path, state: "admitted" })));
+    vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r1", registered: true, sessionOnly: null });
+    openButton()!.click();
+    await vi.waitFor(() => expect(openButton()).toBeNull());
+    expect(stubShown(X)).toBe("true");
+    expect(fakeFiles.mounts).toEqual([X]);
+  });
+
+  it("with unsaved text: it stays on screen under the reason, and is read again once opened", async () => {
+    await files();
+    useFileExplorer().tabsFor(X).push({ id: 9001, path: "a.txt", content: "mine", originalContent: "a" } as FileTab);
+    try {
+      await blockRepo("/r1", true);
+      expect(stubShown(X)).toBe("true");
+      expect(centreText()).toContain(t("repoAccess.notOpened"));
+      expect(openButton()).not.toBeNull();
+      fakeFiles.catchUps = [];
+      await blockRepo("/r1", false);
+      expect(openButton()).toBeNull();
+      expect(stubShown(X)).toBe("true");
+      expect(fakeFiles.catchUps).toEqual([X]);
+    } finally {
+      useFileExplorer().disposeRepo(X);
+    }
+  });
+
+  it("chosen while it is not available: nothing is read there until it is", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await blockRepo("/r1", true);
+    await choose("files");
+    expect(fakeFiles.mounts).toEqual([]);
+    expect(openButton()).not.toBeNull();
+    await blockRepo("/r1", false);
+    await vi.waitFor(() => expect(fakeFiles.mounts).toEqual([X]));
+    expect(stubShown(X)).toBe("true");
   });
 });

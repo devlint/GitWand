@@ -133,6 +133,7 @@ const dict: Record<WorkspaceKey, string> = {
   "archive.confirm": "Fechar as sessões e arquivar",
   "unsaved.one": "1 arquivo tem alterações não salvas.",
   "unsaved.other": "{0} arquivos têm alterações não salvas.",
+  "unsaved.prText": "O título ou a descrição de uma pull request ainda não criada está só na tela.",
   "archive.confirmDiscard": "Descartar as alterações e arquivar",
   "unsaved.goneTitle": "Alterações não salvas perdidas em {0}",
   "unsaved.goneMessage": "{0} saiu do espaço de trabalho e suas abas de arquivos foram fechadas. Estes arquivos tinham alterações não salvas: {1}",

@@ -11,6 +11,7 @@ import { MAX_TABS, setTabRules, useRepoTabs } from "../useRepoTabs";
 import { useTerminalSessions, __resetForTests } from "../useTerminalSessions";
 import { offerUnsavedWork } from "../../utils/unsavedWork";
 import { TERMINAL_TABS_KEY } from "../../utils/terminalTabRecord";
+import { createBotStore } from "../../workspace/botStore";
 
 describe("useRepoTabs.selectWorktree", () => {
   beforeEach(() => {
@@ -96,6 +97,7 @@ describe("useRepoTabs.forgetCheckout", () => {
 describe("useRepoTabs.openTab when no more tab fits", () => {
   let scope = effectScope();
   const full = vi.fn();
+  const closed = vi.fn();
   let onScreen: string | null = null;
   let unsaved: string[] = [];
   const TEN = Array.from({ length: MAX_TABS }, (_, i) => `/r${i}`);
@@ -107,12 +109,14 @@ describe("useRepoTabs.openTab when no more tab fits", () => {
     __resetForTests();
     sessionStorage.clear();
     full.mockClear();
+    closed.mockClear();
+    localStorage.removeItem("gitwand-bots");
     onScreen = null;
     unsaved = [];
     useTerminalSessions().beginRestore(Promise.resolve());
     scope = effectScope();
     scope.run(() => {
-      setTabRules({ onScreen: () => [onScreen], full });
+      setTabRules({ onScreen: () => [onScreen], full, closed });
       offerUnsavedWork({ folders: () => unsaved, mayForget: async () => null });
     });
     cleanSlate();
@@ -157,6 +161,48 @@ describe("useRepoTabs.openTab when no more tab fits", () => {
     expect(full).toHaveBeenCalledTimes(1);
     expect(useRepoTabs().openTab("/r3")!.path).toBe("/r3");
     expect(full).toHaveBeenCalledTimes(1);
+  });
+
+  it("a repository with a Bot on stays: closing it would end its CI watch", () => {
+    const bots = createBotStore({ store: localStorage, now: () => 1 });
+    const on = { level: "read", botHash: "a".repeat(64), actionId: "fix-ci", trigger: "ci-failed", name: "Fix" } as const;
+    bots.enable("/r0", "fix.md", on);
+    bots.enable("/r1", "fix.md", on);
+    bots.disable("/r1", "fix.md");
+    useRepoTabs().openTab("/new");
+    expect(TEN.filter((p) => !open().includes(p))).toEqual(["/r1"]);
+  });
+
+  it("a linked worktree opened as a repository: the Bots of its main checkout count", () => {
+    createBotStore({ store: localStorage, now: () => 1 })
+      .enable("/main", "fix.md", { level: "read", botHash: "a".repeat(64), actionId: "x", trigger: "ci-failed", name: "Fix" });
+    scope.run(() => setTabRules({ onScreen: () => [], full, closed, mainOf: (p) => (p === "/r0" ? "/main" : null) }));
+    useRepoTabs().openTab("/new");
+    expect(TEN.filter((p) => !open().includes(p))).toEqual(["/r1"]);
+  });
+
+  it("a Bot list that cannot be read holds nothing", () => {
+    for (const raw of ["{", "null", '{"v":1,"repos":{"/r0":null}}', '{"v":1,"repos":{"/r0":{"at":1,"bots":{"a":null}}}}']) {
+      localStorage.setItem("gitwand-bots", raw);
+      expect(() => useRepoTabs().openTab(`/new${raw.length}`)).not.toThrow();
+    }
+    expect(open()).not.toContain("/r0");
+  });
+
+  it("the one closed is named, and only then", () => {
+    useRepoTabs().openTab("/new");
+    expect(closed.mock.calls).toEqual([["r0"]]);
+    useRepoTabs().openTab("/r3");
+    useRepoTabs().closeTab(useRepoTabs().tabs.value[0].id);
+    useRepoTabs().openTab("/fits");
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  it("a saved list of more than ten: the message has the real number", () => {
+    useRepoTabs().tabs.value.push({ id: 9001, path: "/a", name: "a" }, { id: 9002, path: "/b", name: "b" });
+    unsaved = useRepoTabs().tabs.value.map((t) => t.path);
+    expect(useRepoTabs().openTab("/new")).toBeNull();
+    expect(full.mock.calls).toEqual([[MAX_TABS + 2]]);
   });
 
   it("at launch, before the terminals are put back, those that were saved count", () => {

@@ -133,6 +133,7 @@ const dict: Record<WorkspaceKey, string> = {
   "archive.confirm": "Cerrar las sesiones y archivar",
   "unsaved.one": "1 archivo tiene cambios sin guardar.",
   "unsaved.other": "{0} archivos tienen cambios sin guardar.",
+  "unsaved.prText": "El título o la descripción de una pull request aún sin crear solo está en pantalla.",
   "archive.confirmDiscard": "Descartar los cambios y archivar",
   "unsaved.goneTitle": "Cambios sin guardar perdidos en {0}",
   "unsaved.goneMessage": "{0} ha salido del espacio de trabajo y sus pestañas de archivos se cerraron. Estos archivos tenían cambios sin guardar: {1}",

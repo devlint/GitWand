@@ -18,6 +18,7 @@ const fakeIntegration = vi.hoisted(() => ({
   props: {} as Record<string, { repoPath: string; branch: string; shown: boolean; watcher: unknown; agentState: unknown }>,
   catchUps: [] as string[],
   unsaved: {} as Record<string, number>,
+  writing: {} as Record<string, boolean>,
 }));
 
 vi.mock("../../utils/backend", async (importOriginal) =>
@@ -52,6 +53,7 @@ vi.mock("../IntegrationMode.vue", async () => {
         expose({
           catchUp: () => fakeIntegration.catchUps.push(props.taskPath),
           unsavedCount: () => fakeIntegration.unsaved[props.taskPath] ?? 0,
+          writingPr: () => fakeIntegration.writing[props.taskPath] ?? false,
         });
         return () =>
           h("div", {
@@ -71,6 +73,8 @@ vi.mock("../IntegrationMode.vue", async () => {
 import { fakeFiles, menu, perm } from "./workspaceShellMocks";
 import {
   X,
+  blockRepo,
+  centreText,
   choose,
   closeKey,
   container,
@@ -78,6 +82,7 @@ import {
   key,
   modeChord,
   mountShell,
+  openButton,
   radio,
   row,
   settle,
@@ -104,6 +109,7 @@ beforeEach(() => {
   fakeIntegration.props = {};
   fakeIntegration.catchUps = [];
   fakeIntegration.unsaved = {};
+  fakeIntegration.writing = {};
 });
 
 const MODES_SHOWN: Mode[] = ["session", "files", "integration"];
@@ -425,6 +431,73 @@ describe("WorkspaceShell — Integration mode", () => {
     } finally {
       explorer.disposeRepo(X);
     }
+  });
+
+  it("a pull request being written: Forget and closing the repository ask about it, decisions on screen too", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    fakeIntegration.writing = { [X]: true };
+    const work = unsavedWork()!;
+    expect(work.folders()).toEqual([X]);
+    const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+    const no = async () => {
+      dialog()!.querySelector<HTMLElement>(".bm-btn--ghost")!.click();
+      await vi.waitFor(() => expect(dialog()).toBeNull());
+    };
+    const answer = work.mayForget([X], "/r1");
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    expect(dialog()!.textContent).toContain(tw("unsaved.prText"));
+    expect(dialog()!.textContent).not.toContain(tw("unsaved.other", 0));
+    await no();
+    expect(await answer).toBeNull();
+
+    const close = () => container.querySelector<HTMLElement>(`[aria-label="${tw("closeRepoNamed", "r1")}"]`)!.click();
+    close();
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    expect(dialog()!.textContent).toContain(tw("unsaved.prText"));
+    await no();
+    expect(useRepoTabs().tabs.value.map((r) => r.path)).toContain("/r1");
+
+    fakeIntegration.writing = {};
+    fakeIntegration.unsaved = { [X]: 1 };
+    close();
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    expect(dialog()!.textContent).toContain(tw("unsaved.one"));
+    expect(dialog()!.textContent).not.toContain(tw("unsaved.prText"));
+    await no();
+  });
+
+  it("the repository not available: the reason and Open… take the mode's place, and it is shown again once opened", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    await blockRepo("/r1", true);
+    expect(stubShown(X)).toBe("false");
+    expect(centreText()).toContain(t("repoAccess.notOpened"));
+    expect(openButton()).not.toBeNull();
+    await blockRepo("/r1", false);
+    expect(stubShown(X)).toBe("true");
+    expect(openButton()).toBeNull();
+    expect(fakeIntegration.mounts).toEqual([X]);
+  });
+
+  it("the same with a text being written: it stays on screen under the reason, and is read again once opened", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    fakeIntegration.writing = { [X]: true };
+    await blockRepo("/r1", true);
+    expect(stubShown(X)).toBe("true");
+    expect(centreText()).toContain(t("repoAccess.notOpened"));
+    expect(openButton()).not.toBeNull();
+    fakeIntegration.catchUps = [];
+    await blockRepo("/r1", false);
+    expect(openButton()).toBeNull();
+    expect(fakeIntegration.catchUps).toEqual([X]);
   });
 
   it("a task leaving the list unmounts its IntegrationMode", async () => {

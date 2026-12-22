@@ -140,6 +140,7 @@ const en = {
   "archive.confirm": "Close sessions and archive",
   "unsaved.one": "1 file has unsaved changes.",
   "unsaved.other": "{0} files have unsaved changes.",
+  "unsaved.prText": "The title or description of a pull request not created yet is only on screen.",
   "archive.confirmDiscard": "Discard changes and archive",
   "unsaved.goneTitle": "Unsaved changes lost in {0}",
   "unsaved.goneMessage": "{0} has left the workspace and its file tabs were closed. These files had unsaved changes: {1}",

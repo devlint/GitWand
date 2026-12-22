@@ -114,7 +114,7 @@ import { spliceHunk } from "./composables/useDiffEdit";
 import { useApplyFromPreview, assertOperationSucceeded, type ApplyOutcome } from "./composables/useApplyFromPreview";
 import { useResolutionMemory, type ResolutionMemoryEntry, type ResolutionStrategy } from "./composables/useResolutionMemory";
 import { useProjectSessions } from "./composables/useProjectSessions";
-import { MAX_TABS, setTabRules, useRepoTabs } from "./composables/useRepoTabs";
+import { setTabRules, useRepoTabs } from "./composables/useRepoTabs";
 import { useRepoAdmission } from "./composables/useRepoAdmission";
 import { useRepoScreen } from "./composables/useRepoScreen";
 import { useConfirmDialog } from "./workspace/useConfirmDialog";
@@ -2529,7 +2529,8 @@ async function onCommitReviewFixWithAgent(payload: { tool: TerminalTabType }) {
 
 setTabRules({
   onScreen: () => [activeRepoPath.value, repoFolderPath.value],
-  full: () => { repoError.value = t("project.tooMany", MAX_TABS); },
+  full: (open) => { repoError.value = t("project.tooMany", open); },
+  closed: (name) => showDetailToast(t("project.closedForRoom", name), null, 8000),
 });
 
 // ─── Per-project worktree submenu actions ────────────────
@@ -4997,15 +4998,17 @@ onUnmounted(() => {
 
     <CreateIssueModal v-if="createIssue.isOpen.value" />
 
-    <!-- Success toast -->
-    <div v-if="successToast" class="toast" :class="{ 'toast--leaving': successToastLeaving }" role="status">
-      <div class="toast-body">
-        <div class="toast-title">{{ successToast }}</div>
-        <div class="toast-detail" v-if="successToastDetail">{{ successToastDetail }}</div>
+    <!-- Success toast. Its live region is always there: one inserted with its text is not announced. -->
+    <div class="toasts" role="status">
+      <div v-if="successToast" class="toast" :class="{ 'toast--leaving': successToastLeaving }">
+        <div class="toast-body">
+          <div class="toast-title">{{ successToast }}</div>
+          <div class="toast-detail" v-if="successToastDetail">{{ successToastDetail }}</div>
+        </div>
+        <button v-if="successToastLink" class="toast-dismiss" @click="openExternalUrl(successToastLink.url)">{{ successToastLink.label }}</button>
+        <button v-if="successToastAction" class="toast-dismiss" @click="successToastAction.run(); dismissToast()">{{ successToastAction.label }}</button>
+        <button class="toast-dismiss" @click="dismissToast">OK</button>
       </div>
-      <button v-if="successToastLink" class="toast-dismiss" @click="openExternalUrl(successToastLink.url)">{{ successToastLink.label }}</button>
-      <button v-if="successToastAction" class="toast-dismiss" @click="successToastAction.run(); dismissToast()">{{ successToastAction.label }}</button>
-      <button class="toast-dismiss" @click="dismissToast">OK</button>
     </div>
 
     <!-- Interactive rebase panel -->
@@ -5749,11 +5752,15 @@ onUnmounted(() => {
 }
 
 .error-toast {
+  /* Above the floating Files panel (40), whose default place is the top of the view. */
+  position: relative;
+  z-index: 41;
   display: flex;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-5);
-  background: var(--color-danger-bg, rgba(243, 139, 168, .12));
+  /* The tint is translucent: opaque under it, so that the panel does not show through. */
+  background: linear-gradient(var(--color-danger-bg, rgba(243, 139, 168, .12)) 0 0), var(--color-bg);
   border-bottom: 1px solid var(--color-danger, #f38ba8);
   color: var(--color-danger, #f38ba8);
   font-size: var(--font-size-sm);
