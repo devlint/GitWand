@@ -2,6 +2,7 @@ pub(crate) mod combined;
 pub(crate) mod commands;
 pub mod git;
 pub(crate) mod process_tree;
+pub(crate) mod repo_registry;
 pub(crate) mod shell_env;
 pub(crate) mod stack;
 pub(crate) mod types;
@@ -1081,6 +1082,12 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            // The repositories the user opened. First, so that no command
+            // can ask before the file is read.
+            if let Some(path) = repo_registry::store_path() {
+                repo_registry::init_store(path);
+            }
+
             // Tag the window title in dev builds so a `tauri dev` window can be
             // told apart from an installed GitWand. Compiled out of release builds.
             #[cfg(debug_assertions)]

@@ -62,7 +62,7 @@ pub(crate) fn load_store(path: &Path) -> HashMap<String, String> {
 }
 
 /// Writes the store atomically (temp file, then rename).
-pub(crate) fn save_store(path: &Path, store: &HashMap<String, String>) -> Result<(), String> {
+pub(crate) fn save_store<T: Serialize>(path: &Path, store: &T) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
