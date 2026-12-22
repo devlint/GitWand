@@ -58,8 +58,18 @@ describe("task changes on real git", () => {
     const c = (await devTaskChanges(wt, deps)) as TaskChanges;
     expect(statOf(c)).toEqual({
       additions: 5, deletions: 1, files: 2, truncated: false,
-      target: { ref: "main", source: "default-branch" },
+      target: { ref: "main", source: "default-branch" }, conflicts: 0,
     });
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it("a merge conflict in a worktree counts", async () => {
+    const { repo, wt } = repoWithTask();
+    writeFileSync(join(wt, "a.txt"), "task\ntwo\nthree\n");
+    git(wt, "commit", "-q", "-am", "task edit");
+    writeFileSync(join(repo, "a.txt"), "main\ntwo\nthree\n");
+    git(repo, "commit", "-q", "-am", "main edit");
+    expect(() => git(wt, "merge", "main")).toThrow();
+    expect(statOf((await devTaskChanges(wt, deps)) as TaskChanges).conflicts).toBe(1);
   }, GIT_TEST_TIMEOUT_MS);
 
   it("no target: uncommitted changes only", async () => {

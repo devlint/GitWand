@@ -13,6 +13,8 @@ export interface TaskStat {
   files: number;
   truncated: boolean;
   target: TaskTarget | null;
+  /** Files left in conflict. */
+  conflicts: number;
 }
 
 /** Sum of the rows' additions / deletions (a binary row counts as a file, 0 lines). */
@@ -23,7 +25,8 @@ export function statOf(c: TaskChanges): TaskStat {
     additions += f.additions;
     deletions += f.deletions;
   }
-  return { additions, deletions, files: c.files.length, truncated: c.truncated, target: c.target };
+  const conflicts = c.files.filter((f) => f.conflicted).length;
+  return { additions, deletions, files: c.files.length, truncated: c.truncated, target: c.target, conflicts };
 }
 
 /** Shown on a row: known, not truncated, and at least one line added or removed. */
