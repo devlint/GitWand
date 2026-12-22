@@ -1,5 +1,5 @@
 {
- "generatedFrom": "b629c3f8",
+ "generatedFrom": "d725d173",
  "domains": {
   "repository": {
    "title": "Repository & status",
@@ -2613,7 +2613,7 @@
     {
      "path": "utils/patchBuilder.ts",
      "kind": "other",
-     "loc": 136,
+     "loc": 138,
      "test": false,
      "eager": [
       "components/DiffViewer.vue",
@@ -2762,7 +2762,7 @@
     "commands": 12,
     "commandsWithoutRoute": 0,
     "filesWithoutTest": 4,
-    "loc": 9670
+    "loc": 9672
    },
    "importsFrom": {
     "repository": 3,
@@ -6265,8 +6265,8 @@
     {
      "path": "components/WorktreeRemoveDialog.vue",
      "kind": "component",
-     "loc": 236,
-     "test": false,
+     "loc": 245,
+     "test": true,
      "eager": [
       "components/WorktreeManager.vue"
      ],
@@ -6607,8 +6607,8 @@
     "others": 3,
     "commands": 27,
     "commandsWithoutRoute": 2,
-    "filesWithoutTest": 7,
-    "loc": 3614
+    "filesWithoutTest": 6,
+    "loc": 3623
    },
    "importsFrom": {
     "merge": 2,
@@ -8157,7 +8157,7 @@
     {
      "path": "locales/en.ts",
      "kind": "other",
-     "loc": 3383,
+     "loc": 3384,
      "test": false,
      "eager": [
       "components/HooksPanel.vue",
@@ -8174,7 +8174,7 @@
     {
      "path": "locales/es.ts",
      "kind": "other",
-     "loc": 3317,
+     "loc": 3318,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8184,7 +8184,7 @@
     {
      "path": "locales/fr.ts",
      "kind": "other",
-     "loc": 3327,
+     "loc": 3328,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8219,7 +8219,7 @@
     {
      "path": "locales/pt-BR.ts",
      "kind": "other",
-     "loc": 3317,
+     "loc": 3318,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8229,7 +8229,7 @@
     {
      "path": "locales/zh-CN.ts",
      "kind": "other",
-     "loc": 3326,
+     "loc": 3327,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8256,7 +8256,7 @@
     {
      "path": "utils/backend.ts",
      "kind": "other",
-     "loc": 5334,
+     "loc": 5343,
      "test": true,
      "eager": [
       "App.vue",
@@ -8667,7 +8667,7 @@
     "commands": 1,
     "commandsWithoutRoute": 0,
     "filesWithoutTest": 8,
-    "loc": 27305
+    "loc": 27319
    },
    "importsFrom": {
     "forges": 2,

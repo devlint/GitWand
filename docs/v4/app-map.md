@@ -1,6 +1,6 @@
 # GitWand — app map, by domain
 
-_Generated from commit `b629c3f8` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
+_Generated from commit `d725d173` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
 
 ## Summary
 
@@ -12,7 +12,7 @@ _Generated from commit `b629c3f8` by `pnpm app-map` (string and import matching,
 | merge | 12 | 14 | 12 | 1 | 8 | 30.8 + 84.2 KB |
 | forges | 15 | 39 | 160 | 97 | 20 | 101.8 + 211.6 KB |
 | ai | 6 | 17 | 24 | 4 | 6 | 42.9 + 24.9 KB |
-| worktrees | 7 | 6 | 27 | 2 | 7 | 9.1 + 38.7 KB |
+| worktrees | 7 | 6 | 27 | 2 | 6 | 9.1 + 38.7 KB |
 | terminal | 3 | 2 | 4 | 0 | 1 | 3.5 + 58.6 KB |
 | settings | 3 | 2 | 11 | 1 | 4 | 5.1 + 131.3 KB |
 | shell | 18 | 11 | 1 | 0 | 23 | 181 + 25 KB |
@@ -22,7 +22,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 
 _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
-_Weights were measured at `84919083`; the map was generated from `b629c3f8` — a file re-filed since then still counts under its old domain._
+_Weights were measured at `84919083`; the map was generated from `d725d173` — a file re-filed since then still counts under its old domain._
 
 ## Repository & status (`repository`)
 
@@ -291,7 +291,7 @@ _Weights were measured at `84919083`; the map was generated from `b629c3f8` — 
 
 ## Diff (`diff`)
 
-9 views, 12 composables, 17 other modules, 12 commands (0 without route), 9670 lines.
+9 views, 12 composables, 17 other modules, 12 commands (0 without route), 9672 lines.
 
 **Tests**
 
@@ -349,7 +349,7 @@ _Weights were measured at `84919083`; the map was generated from `b629c3f8` — 
 | `utils/highlight.ts` | 209 | 4 | — |
 | `utils/imagePath.ts` | 54 | 2 | — |
 | `utils/latestOnly.ts` | 29 | 2 | yes |
-| `utils/patchBuilder.ts` | 136 | 3 | — |
+| `utils/patchBuilder.ts` | 138 | 3 | — |
 | `utils/revealLabel.ts` | 17 | 1 | yes |
 | `utils/unifiedDiff.ts` | 126 | 3 | yes |
 | `utils/wordDiff.ts` | 170 | 3 | — |
@@ -796,7 +796,7 @@ _Weights were measured at `84919083`; the map was generated from `b629c3f8` — 
 
 ## Worktrees & agents (`worktrees`)
 
-7 views, 6 composables, 3 other modules, 27 commands (2 without route), 3614 lines.
+7 views, 6 composables, 3 other modules, 27 commands (2 without route), 3623 lines.
 
 **Tests**
 
@@ -816,7 +816,7 @@ _Weights were measured at `84919083`; the map was generated from `b629c3f8` — 
 | `components/MergeBackDialog.vue` | 262 | 1 | — | replace → the merge surface (v4.1) (proposed) |  |
 | `components/WorktreeHookTrustModal.vue` | 112 | 2 | — | rehome → instrument (proposed) | Trusting a repository's worktree commands is a guardrail; asked and revisited from the guardrails instrument. |
 | `components/WorktreeManager.vue` | 919 | 1 | — | replace → the worktrees view (proposed) |  |
-| `components/WorktreeRemoveDialog.vue` | 236 | 2 | — | keep (proposed) |  |
+| `components/WorktreeRemoveDialog.vue` | 245 | 2 | yes | keep (proposed) |  |
 
 ### Composables
 
@@ -1049,7 +1049,7 @@ _Weights were measured at `84919083`; the map was generated from `b629c3f8` — 
 
 ## Shared (`shared`)
 
-4 views, 9 composables, 25 other modules, 1 command (0 without route), 27305 lines.
+4 views, 9 composables, 25 other modules, 1 command (0 without route), 27319 lines.
 
 **Tests**
 
@@ -1087,14 +1087,14 @@ _Weights were measured at `84919083`; the map was generated from `b629c3f8` — 
 | Module | Lines | Importers | Test |
 | --- | --- | --- | --- |
 | `directives/tooltip.ts` | 249 | 1 | yes |
-| `locales/en.ts` | 3383 | 8 | — |
-| `locales/es.ts` | 3317 | 1 | — |
-| `locales/fr.ts` | 3327 | 1 | — |
+| `locales/en.ts` | 3384 | 8 | — |
+| `locales/es.ts` | 3318 | 1 | — |
+| `locales/fr.ts` | 3328 | 1 | — |
 | `locales/index.ts` | 102 | 16 | — |
-| `locales/pt-BR.ts` | 3317 | 1 | — |
-| `locales/zh-CN.ts` | 3326 | 1 | — |
+| `locales/pt-BR.ts` | 3318 | 1 | — |
+| `locales/zh-CN.ts` | 3327 | 1 | — |
 | `utils/backend-core.ts` | 327 | 8 | — |
-| `utils/backend.ts` | 5334 | 185 | yes |
+| `utils/backend.ts` | 5343 | 185 | yes |
 | `utils/commandRegistry.ts` | 873 | 0 | yes |
 | `utils/commandRegistryParse.ts` | 261 | 0 | — |
 | `utils/concurrentMap.ts` | 63 | 2 | yes |
