@@ -17,9 +17,10 @@ export const quietOpen = ref(false);
  * Enter opens the item. A permission's card keeps its own buttons, reached with Tab.
  *
  * Focus: `focusHeading` asks for the heading (answered by `focused`). When what
- * held the focus here goes (a request answered), the heading takes it.
+ * held the focus here is moved, it gets it back; when it goes (a request
+ * answered), its item takes the focus, else the heading.
  */
-import { computed, nextTick, onUpdated, reactive, watch } from "vue";
+import { computed, nextTick, onBeforeUpdate, onUpdated, reactive, watch } from "vue";
 import { useI18n } from "../composables/useI18n";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import PermissionCard from "./PermissionCard.vue";
@@ -123,19 +124,59 @@ function onListKeydown(e: KeyboardEvent) {
 }
 
 // ─── Focus ───────────────────────────────────────────────────────────
-/** What holds the focus in the home: the item it is in, else the element. */
-let held: Element | null = null;
-function onFocusin(e: FocusEvent) {
-  const el = e.target as HTMLElement;
-  held = el.closest(".ws-home__item") ?? el;
+/** A modal dialog (BaseModal, the palette) or a native <dialog> open on top. */
+const MODAL_OPEN = '[aria-modal="true"], dialog[open]';
+/**
+ * The exact element that has the focus in the home, and the item it is in. A
+ * reorder moves the keyed nodes, which drops the focus to <body>; a card also
+ * replaces its own buttons, or disables them while the answer is sent.
+ */
+let held: { el: HTMLElement; item: HTMLElement | null } | null = null;
+/** From before this update to after it: a focus lost then was not given up. */
+let updating = false;
+let selection: [number, number, "forward" | "backward" | "none" | undefined] | null = null;
+
+function hold(el: HTMLElement) {
+  held = { el, item: el.closest<HTMLElement>(".ws-home__item") };
 }
-onUpdated(() => {
-  if (held === null || held.isConnected) return;
-  held = null;
-  const active = document.activeElement;
-  // In place: what is being read must not scroll away.
-  if (!active || active === document.body) heading.value?.focus({ preventScroll: true });
+function onFocusin(e: FocusEvent) {
+  hold(e.target as HTMLElement);
+}
+function onFocusout(e: FocusEvent) {
+  const el = e.target as HTMLElement;
+  // The user left it. Not so when it was moved, removed or disabled under them.
+  if (!updating && el.isConnected && (e.relatedTarget !== null || !el.matches(":disabled"))) held = null;
+}
+onBeforeUpdate(() => {
+  updating = true;
+  selection = null;
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement) || !root.value?.contains(el)) return;
+  // Also when the window is in the background, where a focusout came first.
+  hold(el);
+  if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.selectionStart !== null) {
+    selection = [el.selectionStart, el.selectionEnd ?? el.selectionStart, el.selectionDirection ?? undefined];
+  }
 });
+onUpdated(() => {
+  updating = false;
+  if (held === null) return;
+  const active = document.activeElement;
+  // Held elsewhere, or about to be: a dialog and the palette keep it.
+  if ((active && active !== document.body) || document.querySelector(MODAL_OPEN)) return;
+  const { el, item } = held;
+  // In place, every time: what is being read must not scroll away.
+  if (el.isConnected) {
+    // Without effect while it is disabled: tried again at the next update.
+    el.focus({ preventScroll: true });
+    if (selection && document.activeElement === el) (el as HTMLInputElement).setSelectionRange(...selection);
+    return;
+  }
+  held = null;
+  (item?.isConnected ? item : heading.value)?.focus({ preventScroll: true });
+});
+/** Goes up when the page is scrolled back to the top: the cards move. */
+const toTop = ref(0);
 watch(
   () => props.focusHeading,
   async (ask) => {
@@ -143,7 +184,10 @@ watch(
     await nextTick();
     // Withdrawn meanwhile (a dialog opened, the home left).
     if (!props.focusHeading || !heading.value) return;
-    if (root.value) root.value.scrollTop = 0;
+    if (root.value && root.value.scrollTop !== 0) {
+      root.value.scrollTop = 0;
+      toTop.value++;
+    }
     heading.value.focus();
     emit("focused");
   },
@@ -163,7 +207,7 @@ watch(
 );
 /** Anything that moves a card on the page: its Allow waits a moment again. */
 const layout = computed(() =>
-  JSON.stringify([props.listing ?? false, props.resume?.title ?? null, forYou.value.uids.map((id) => [id, shapes.get(id) ?? ""])]),
+  JSON.stringify([toTop.value, props.listing ?? false, props.resume?.title ?? null, forYou.value.uids.map((id) => [id, shapes.get(id) ?? ""])]),
 );
 
 // ─── Lines ───────────────────────────────────────────────────────────
@@ -176,7 +220,7 @@ function lineOf(item: TaskItem | UnownedItem): { text: string; tone: Tone } {
       return { text: tw("perm.asks", props.agentNameOf(item.request), item.request.toolName), tone: "waiting" };
     case "agent": {
       const { name, run } = props.agentOf(item);
-      if (item.status === "blocked") return { text: tw("feed.blocked", name), tone: "waiting" };
+      if (item.status === "blocked") return { text: tw(run ? "feed.runBlocked" : "feed.blocked", name), tone: "waiting" };
       return { text: tw(run ? "feed.runYourTurnBare" : "feed.yourTurn", name), tone: "you" };
     }
     case "conflicts":
@@ -260,7 +304,7 @@ function quietText(r: QuietRow): string {
 </script>
 
 <template>
-  <div ref="root" class="ws-home" @focusin="onFocusin">
+  <div ref="root" class="ws-home" @focusin="onFocusin" @focusout="onFocusout">
     <header class="ws-home__head">
       <h2 ref="heading" class="ws-home__title" tabindex="-1">{{ tw("home.title") }}</h2>
       <button v-if="resume" type="button" class="btn ws-btn--primary ws-home__resume" @click="emit('resume')">

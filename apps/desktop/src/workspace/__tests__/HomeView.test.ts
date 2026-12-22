@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, reactive } from "vue";
 import HomeView, { quietOpen } from "../HomeView.vue";
 import type { FeedEntry } from "../activityFeed";
@@ -167,13 +167,13 @@ describe("HomeView: For you", () => {
     ]);
   });
 
-  it("agents and conflicts; a background run's turn is worded as in Activity", () => {
+  it("agents and conflicts; a background run is worded as in Activity", () => {
     const conflicts: TaskItem = { ...place("c"), kind: "conflicts", key: "c", count: 2, at: null };
-    const v = render(model({ forYou: [group("a", [agent("a", "blocked")]), group("b", [agent("b")]), group("r", [agent("r")]), group("c", [conflicts])] }), {
-      agentOf: (i: TaskItem) => ({ name: "Codex", run: i.title === "r" }),
+    const v = render(model({ forYou: [group("a", [agent("a", "blocked")]), group("b", [agent("b")]), group("r", [agent("r")]), group("r2", [agent("r2", "blocked")]), group("c", [conflicts])] }), {
+      agentOf: (i: TaskItem) => ({ name: "Codex", run: i.title.startsWith("r") }),
     });
     expect(v.all(".ws-home__line").map((e) => e.textContent)).toEqual([
-      tw("feed.blocked", "Codex"), tw("feed.yourTurn", "Codex"), tw("feed.runYourTurnBare", "Codex"), twCount(2, "home.item.conflictsOne", "home.item.conflictsOther"),
+      tw("feed.blocked", "Codex"), tw("feed.yourTurn", "Codex"), tw("feed.runYourTurnBare", "Codex"), tw("feed.runBlocked", "Codex"), twCount(2, "home.item.conflictsOne", "home.item.conflictsOther"),
     ]);
   });
 
@@ -214,8 +214,7 @@ describe("HomeView: For you", () => {
 
   it("the focused item is the tab stop, and its neighbour once it is gone", async () => {
     const v = render(model({ forYou: [group("a", [agent("a")]), group("b", [agent("b")]), group("c", [agent("c")])] }));
-    // Vue drops a bubbled event of the very millisecond its listener was attached in.
-    await new Promise((r) => setTimeout(r, 5));
+    await attached();
     v.items()[1].focus();
     await nextTick();
     expect(v.items().map((i) => i.tabIndex)).toEqual([-1, 0, -1]);
@@ -293,7 +292,143 @@ describe("HomeView: For you", () => {
   });
 });
 
+/** Past the millisecond the listeners were attached in: Vue drops a bubbled event of that one. */
+const attached = () => new Promise((r) => setTimeout(r, 5));
+
+describe("HomeView: the focus when the model moves", () => {
+  it("groups reordered: the focused item keeps the focus, without scrolling", async () => {
+    const v = render(model({ forYou: [group("a", [agent("a")]), group("b", [agent("b")])] }));
+    await attached();
+    const b = v.items()[1];
+    b.focus();
+    await nextTick();
+    const focus = vi.spyOn(b, "focus");
+    v.props.model = model({ forYou: [group("b", [agent("b")]), group("a", [agent("a")])] });
+    await nextTick();
+    expect(v.items()[0]).toBe(b);
+    expect(document.activeElement).toBe(b);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(v.items().map((i) => i.tabIndex)).toEqual([0, -1]);
+  });
+
+  it("a deny reason being typed keeps its field, text and caret as the cards change around it", async () => {
+    const [a, b] = [group("a", [permission("a", "p1")]), group("b", [permission("b", "p2")])];
+    const v = render(model({ forYou: [a, b, group("c", [agent("c")])] }));
+    await attached();
+    v.all(".ws-perm")[1].querySelector<HTMLElement>(".ws-btn--danger")!.click();
+    await nextTick();
+    const field = v.$<HTMLInputElement>(".ws-perm__reason")!;
+    field.focus();
+    field.value = "not in here";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.setSelectionRange(4, 6, "backward");
+    const same = () => {
+      expect(document.activeElement).toBe(field);
+      expect([field.value, field.selectionStart, field.selectionEnd, field.selectionDirection]).toEqual(["not in here", 4, 6, "backward"]);
+    };
+    // Moved to the top, then a's permission answered elsewhere.
+    v.props.model = model({ forYou: [group("c", [agent("c")]), b, a] });
+    await nextTick();
+    same();
+    v.props.model = model({ forYou: [b, group("c", [agent("c")])] });
+    await nextTick();
+    same();
+    press("Enter", {}, field);
+    expect(v.events.map((e) => [e[0], ...e.slice(2)])).toEqual([["answer", "deny", "not in here"]]);
+  });
+
+  it("the element gone, its item still there: the item", async () => {
+    const v = render(model({ forYou: [group("a", [permission("a")])] }));
+    await attached();
+    v.$(".ws-home__go")!.focus();
+    v.props.model = model({ forYou: [group("a", [permission("a", "p1", null)])] });
+    await nextTick();
+    expect(v.$(".ws-home__go")).toBeNull();
+    expect(document.activeElement).toBe(v.items()[0]);
+  });
+
+  it("Deny pressed: its button goes, the focus stays in the card", async () => {
+    const v = render(model({ forYou: [group("a", [permission("a")])] }));
+    await attached();
+    const deny = v.$(".ws-perm .ws-btn--danger")!;
+    deny.focus();
+    deny.click();
+    await nextTick();
+    expect(v.$(".ws-perm__reason")).not.toBeNull();
+    expect(document.activeElement).toBe(v.items()[0]);
+  });
+
+  it("a button disabled while its answer is sent: the focus comes back with it, or goes to the heading with its card", async () => {
+    const v = render(model({ forYou: [group("a", [permission("a", "p1")])] }));
+    await attached();
+    const deny = v.$<HTMLButtonElement>(".ws-perm .ws-btn--danger")!;
+    const sending = async () => {
+      deny.focus();
+      v.props.busy = new Set(["p1"]);
+      await nextTick();
+      expect(deny.disabled).toBe(true);
+      // What a browser does to a focused button once it is disabled; jsdom does not.
+      deny.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      vi.spyOn(document, "activeElement", "get").mockReturnValue(document.body);
+    };
+    await sending();
+    const focus = vi.spyOn(deny, "focus");
+    v.props.busy = new Set();
+    await nextTick();
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    vi.restoreAllMocks();
+    await sending();
+    v.props.model = model();
+    await nextTick();
+    vi.restoreAllMocks();
+    expect(document.activeElement).toBe(v.$(".ws-home__title"));
+  });
+
+  it("a focus the user gave up is not taken back", async () => {
+    const v = render(model({ forYou: [group("a", [agent("a")]), group("b", [agent("b")])] }));
+    await attached();
+    v.items()[1].focus();
+    v.items()[1].blur();
+    v.props.model = model({ forYou: [group("b", [agent("b")]), group("a", [agent("a")])] });
+    await nextTick();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("nothing is taken from a dialog, nor while one is open", async () => {
+    const v = render(model({ forYou: [group("a", [agent("a")]), group("b", [agent("b")])] }));
+    await attached();
+    v.items()[1].focus();
+    const dialog = document.body.appendChild(document.createElement("div"));
+    dialog.setAttribute("aria-modal", "true");
+    const field = dialog.appendChild(document.createElement("input"));
+    field.focus();
+    v.props.model = model({ forYou: [group("b", [agent("b")]), group("a", [agent("a")])] });
+    await nextTick();
+    expect(document.activeElement).toBe(field);
+    field.blur();
+    v.props.model = model();
+    await nextTick();
+    expect(document.activeElement).toBe(document.body);
+    dialog.remove();
+  });
+});
+
 describe("HomeView: the heading's focus", () => {
+  it("a focus request that scrolls back to the top makes Allow wait again", async () => {
+    const v = render(model({ forYou: [group("a", [permission("a")])] }));
+    const allow = v.$(".ws-perm .ws-btn--primary")!;
+    await vi.waitFor(() => expect(allow.getAttribute("aria-disabled")).toBeNull());
+    v.$(".ws-home")!.scrollTop = 120;
+    v.props.focusHeading = true;
+    await nextTick();
+    await nextTick();
+    await nextTick();
+    expect(v.$(".ws-home")!.scrollTop).toBe(0);
+    expect(allow.getAttribute("aria-disabled")).toBe("true");
+    allow.click();
+    expect(v.events.map((e) => e[0])).toEqual(["focused"]);
+  });
+
   it("the heading gets focus when focusHeading, mounted or later", async () => {
     const v = render(model(), { focusHeading: true });
     await nextTick();
