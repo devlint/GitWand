@@ -347,8 +347,14 @@ watch(
   },
   { flush: "post" },
 );
+// Hidden with the keyboard focus inside, it gives the focus up, as FilesMode
+// does: WebKit does not reliably blur a `display: none` subtree.
+const rootRef = ref<HTMLElement | null>(null);
 watch(shown, (on) => {
-  if (!on) focusOwner = null;
+  if (on) return;
+  focusOwner = null;
+  const el = document.activeElement as HTMLElement | null;
+  if (el && rootRef.value?.contains(el)) el.blur();
 });
 
 // ── Steps 2 and 3: push, the PR, merge (what a click does is the flow's).
@@ -543,7 +549,7 @@ defineExpose({
 </script>
 
 <template>
-  <div v-show="shown" class="im" :data-scope="taskPath" @focusin="onFocusIn">
+  <div ref="rootRef" v-show="shown" class="im" :data-scope="taskPath" @focusin="onFocusIn">
     <header class="im__head">
       <span v-if="snapshot?.plan" class="im__target">{{ tw("integration.target", snapshot.plan.ref) }}</span>
     </header>

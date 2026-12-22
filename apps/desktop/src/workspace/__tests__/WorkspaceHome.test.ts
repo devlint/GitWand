@@ -18,6 +18,13 @@ vi.mock("../../utils/backend", async (importOriginal) =>
     openExternalUrl: vi.fn(async () => {}),
     ghIssueAvailable: vi.fn(async () => false),
     snapshotList: vi.fn(async () => []),
+    getGitStatus: vi.fn(async () => ({
+      branch: "task/fix", remote: "origin/task/fix", remoteBranchExists: true, ahead: 0, behind: 2, mainCommitCount: 0,
+      pushRemote: null, aheadPush: 0, staged: [], unstaged: [], untracked: [], conflicted: [],
+    })),
+    gitRepoState: vi.fn(async () => ({ state: "clean", hasConflict: false, operationHead: null, targetBranch: null, step: 0, total: 0 })),
+    gitFetch: vi.fn(async () => ({ success: true, message: "" })),
+    gitExec: vi.fn(async (_cwd: string, args: string[]) => ({ stdout: args[0] === "remote" ? "origin\n" : "", stderr: "", exitCode: 0 })),
     worktreeHooksTrust: vi.fn(),
     worktreeGuard: vi.fn(),
     worktreeRemovePrepare: vi.fn(),
@@ -25,9 +32,17 @@ vi.mock("../../utils/backend", async (importOriginal) =>
   }),
 );
 vi.mock("../../utils/backend-tasks", async () => (await import("./workspaceShellMocks")).backendTasksMock());
-vi.mock("../../utils/backend-task-changes", async (importOriginal) =>
-  (await import("./workspaceShellMocks")).backendTaskChangesMock(await importOriginal<typeof import("../../utils/backend-task-changes")>()),
-);
+vi.mock("../../utils/backend-integration", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/backend-integration")>()),
+  gitAheadBehind: vi.fn(async () => ({ oid: "t", headOid: "h", ahead: 0, behind: 5, localBranch: false, upstream: null, remote: "origin" })),
+}));
+vi.mock("../../utils/backend-task-changes", async (importOriginal) => {
+  const m = await import("./workspaceShellMocks");
+  return m.backendTaskChangesMock(await importOriginal<typeof import("../../utils/backend-task-changes")>(), () => ({
+    ...m.emptyTaskChanges(),
+    target: { ref: "origin/main", source: "upstream" },
+  }));
+});
 vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).filesModeStub());
 vi.mock("../IntegrationMode.vue", async () => {
   const { defineComponent, h } = await import("vue");
@@ -59,6 +74,9 @@ import { useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { handleHookEvent } from "../../composables/useAgentStatus";
 import {
+  getGitStatus,
+  gitFetch,
+  gitRepoState,
   gitWorktreeList,
   pickFolder,
   snapshotList,
@@ -70,6 +88,8 @@ import {
   worktreeRemove,
   worktreeRemovePrepare,
 } from "../../utils/backend";
+import { gitAheadBehind } from "../../utils/backend-integration";
+import { _resetRepoFetch } from "../useRepoFetchPoller";
 import { t } from "../../composables/useI18n";
 import { IS_MAC } from "../../utils/platform";
 import { tw } from "../../utils/workspaceStrings";
@@ -91,6 +111,7 @@ beforeEach(() => {
     },
   );
   __resetActivityFeedForTests();
+  _resetRepoFetch();
   __resetPaneViewsForTests();
   resetTreePaneWidthForTests();
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
@@ -291,6 +312,30 @@ describe("nothing reads the selected task on the home", () => {
     // The pane is the task's: it is back with it.
     await select(X);
     await vi.waitFor(() => expect($(".ws-tree-pane")).not.toBeNull());
+  });
+
+  it("the freshness reads and the fetch poller stay silent", async () => {
+    // Timers run with the real clock, and can be pushed past the poller's 30 s.
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    try {
+      await mountShell();
+      await select(X);
+      const reads = [getGitStatus, gitRepoState, gitAheadBehind, gitFetch].map((f) => vi.mocked(f as (...a: unknown[]) => unknown));
+      const clear = () => reads.forEach((f) => f.mockClear());
+      await vi.waitFor(() => expect(gitFetch).toHaveBeenCalled());
+      await settle();
+      // The task on screen: a tick fetches and reads again (what must stop below).
+      clear();
+      await vi.advanceTimersByTimeAsync(31_000);
+      for (const f of reads) expect(f).toHaveBeenCalled();
+      await goHome();
+      clear();
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(65_000);
+      for (const f of reads) expect(f).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a permission of the task left has no card in the centre, and Go to leaves the home", async () => {

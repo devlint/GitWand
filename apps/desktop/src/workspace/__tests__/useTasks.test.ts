@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { ref, nextTick } from "vue";
+import { ref, nextTick, watch } from "vue";
 import { useFileExplorer } from "../../composables/useFileExplorer";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import type { WorktreeEntry } from "../../utils/backend";
@@ -1035,6 +1035,27 @@ describe("the home: no task selected", () => {
     expect(s.tasks.selected.value?.path).toBe("/r");
     expect(s.storage.map.get(SELECTED_TASK_KEY)).toBe("t0");
   });
+
+  // The shell's reads watch `selected` synchronously: a passing value would start git for it.
+  it.each([["a remembered task", "t1"], ["no remembered task", undefined]])(
+    "leaving the home selects the chosen task at once: %s",
+    async (_name, stored) => {
+      const s = setup(
+        [{ path: "/a", name: "a" }, ...repos],
+        { ...listing(), "/a": [entry("/a", { is_main: true, branch: "main" }), entry("/a-y", { branch: "y" })] },
+        stored,
+        [],
+        async (r) => (r === "/r" ? sync() : ({ ...(await sync()), tasks: [reg("a0", "/a"), reg("a1", "/a-y")], commonDir: "/a/.git" })),
+        true,
+      );
+      await s.tasks.refreshAll();
+      const seen: Array<string | null> = [];
+      const stop = watch(s.tasks.selected, (t) => void seen.push(t?.path ?? null), { flush: "sync" });
+      s.tasks.select("/a-y", { refresh: false });
+      stop();
+      expect(seen).toEqual(["/a-y"]);
+    },
+  );
 
   it("showHome keeps the key, and Resume names the task just left", async () => {
     const s = setup(repos, listing(), undefined, [], sync);

@@ -525,9 +525,11 @@ export function createTasks(deps: {
   function select(path: string, opts?: { refresh?: boolean; repoPath?: string }): void {
     const group = groupOf(path, opts?.repoPath);
     if (!group) return; // not a task we know: nothing changes, nothing is stored
-    home.value = false;
-    wanted.value = path;
+    // The home last: `selected` is read synchronously, and leaving it first
+    // would show the task of the previous choice for an instant.
     wantedRepo.value = group.repoPath;
+    wanted.value = path;
+    home.value = false;
     persist(group.tasks.find((t) => t.path === path) ?? null);
     if (opts?.refresh !== false) void refresh(group.repoPath);
   }
