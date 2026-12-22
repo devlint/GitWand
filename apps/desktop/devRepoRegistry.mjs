@@ -667,25 +667,27 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   /** As stored: no folder is looked at, as in the app. */
   const list = () => entries.map((e) => ({ ...e }));
 
-  function stateOf(path) {
+  function reportOf(path) {
+    const told = (state, coveredBy = null) => ({ path, state, sessionOnly: null, coveredBy });
     try {
-      admit(path);
-      return "admitted";
+      return told("admitted", admit(path).entry.path);
     } catch (e) {
-      if (!(e instanceof RepoNotOpened)) return "missing";
-      return isOutsideAnyRepository(e.path) ? "not-a-repository" : "not-opened";
+      if (!(e instanceof RepoNotOpened)) return told("missing");
+      return told(isOutsideAnyRepository(e.path) ? "not-a-repository" : "not-opened");
     }
   }
 
   /**
    * `sessionOnly` stays null: a browser session has nothing to save.
-   * `without`: as if that folder had been forgotten, which changes nothing.
+   * `without`: as if that folder had been forgotten, which changes nothing;
+   * the answer then names the opened folder that still covers each one.
    */
   function check(paths, without) {
+    if (without == null) return paths.map((path) => ({ ...reportOf(path), coveredBy: null }));
     const all = entries;
-    if (without != null) entries = entries.filter((e) => key(e.path) !== key(without));
+    entries = entries.filter((e) => key(e.path) !== key(without));
     try {
-      return paths.map((path) => ({ path, state: stateOf(path), sessionOnly: null }));
+      return paths.map(reportOf);
     } finally {
       entries = all;
     }

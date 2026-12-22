@@ -1767,6 +1767,11 @@ pub(crate) fn start_next_turn(id: u64, echo: String, prompt: String) -> Result<(
         release_turn(id);
         return Err("session not found".to_string());
     };
+    // A new process: the folder may have been forgotten since the last one.
+    if let Err(refused) = crate::repo_registry::RepoDir::parse(&cwd.to_string_lossy()) {
+        release_turn(id);
+        return Err(refused);
+    }
     let cmd = (next)(&thread_id);
     let Launched {
         child,
@@ -3850,6 +3855,7 @@ mod per_turn_tests {
         stop_on: &'static str,
         next_script: impl Fn(&str) -> String + Send + Sync + 'static,
     ) -> (u64, Receiver<TerminalEvent>) {
+        crate::repo_registry::seed_in_memory(dir).unwrap();
         let id = next_session_id();
         let (tx, rx) = std::sync::mpsc::channel();
         let sink: EventSink = Box::new(move |e| {
@@ -4011,6 +4017,33 @@ mod per_turn_tests {
         // the prompt goes through cat first: no blank echo chunk before it
         assert_eq!(chunks[0], "again\n", "{chunks:?}");
         assert!(chunks.iter().all(|c| !c.trim().is_empty()), "{chunks:?}");
+        stop(id);
+    }
+
+    #[test]
+    fn start_next_turn_starts_nothing_in_a_forgotten_folder() {
+        let dir = scratch_dir("pt-forgotten");
+        let ran = dir.join("ran");
+        let mark = ran.clone();
+        let script = format!("echo '{}'", thread_line());
+        let (id, rx) = start(&dir, &script, None, "", move |_| {
+            format!(
+                "touch '{}'; echo '{{\"type\":\"turn.started\"}}'",
+                mark.display()
+            )
+        });
+        until(&rx, "gitwand/turn-exit");
+        let registry = crate::repo_registry::global();
+        assert!(registry.forget(dir.to_str().unwrap()).unwrap());
+        let err = start_next_turn(id, "e\n".into(), "x".into()).unwrap_err();
+        assert_eq!(err, format!("repo-not-opened: {}", dir.display()));
+        no_exit_for(&rx, 200);
+        assert!(!ran.exists());
+        // The run waits at its turn: opened again, it goes on.
+        crate::repo_registry::seed_in_memory(&dir).unwrap();
+        start_next_turn(id, "e\n".into(), "x".into()).unwrap();
+        until(&rx, "turn.started");
+        assert!(ran.exists());
         stop(id);
     }
 
@@ -4394,6 +4427,7 @@ mod driver_seam_tests {
             }),
         );
         let (sink, _, rx) = tests::collecting_sink();
+        crate::repo_registry::seed_in_memory(&dir).unwrap();
         spawn_pipe_session(
             PipeSpec {
                 id,

@@ -18,6 +18,7 @@ const row = (path: string, more: Partial<RegistryRow> = {}): RegistryRow => ({
 });
 
 let stored: RegistryRow[];
+let setAside: string | null;
 /** What a check says of a folder; "hangs" never answers. */
 let disk: Record<string, string>;
 let scope: EffectScope;
@@ -31,7 +32,8 @@ beforeEach(async () => {
   vi.resetModules();
   stored = [row("/code/a"), row("/code/b"), row("/code/c")];
   disk = {};
-  backend.repoRegistryList.mockReset().mockImplementation(async () => [...stored]);
+  setAside = null;
+  backend.repoRegistryList.mockReset().mockImplementation(async () => ({ repos: [...stored], setAside }));
   backend.repoRegistryForget.mockReset().mockImplementation(async (path: string) => {
     const had = stored.some((r) => r.path === path);
     stored = stored.filter((r) => r.path !== path);
@@ -40,8 +42,9 @@ beforeEach(async () => {
   backend.repoAdmissionCheck.mockReset().mockImplementation(([path]: string[], without?: string) => {
     if (disk[path] === "hangs") return new Promise(() => {});
     const covers = (p: string) => p !== without && (path === p || path.startsWith(`${p}/`));
-    const state = disk[path] ?? (stored.some((r) => covers(r.path)) ? "admitted" : "not-opened");
-    return Promise.resolve([{ path, state }]);
+    const by = stored.find((r) => covers(r.path))?.path ?? null;
+    const state = disk[path] ?? (by ? "admitted" : "not-opened");
+    return Promise.resolve([{ path, state, coveredBy: without && state === "admitted" ? by : null }]);
   });
   mods = {
     ...(await import("../useOpenedRepos")),
@@ -67,7 +70,7 @@ describe("reading the list", () => {
     expect(paths(l)).toEqual(["/code/a", "/code/b", "/code/c"]);
     await vi.waitFor(() => expect(l.markOf("/code/b")).toBe("missing"));
     expect([l.read.value, l.markOf("/code/a"), l.markOf("/code/c")]).toEqual([true, null, null]);
-    expect(backend.repoAdmissionCheck.mock.calls).toEqual([[["/code/a"]], [["/code/b"]], [["/code/c"]]]);
+    expect(backend.repoAdmissionCheck.mock.calls).toEqual(["/code/a", "/code/b", "/code/c"].map((p) => [[p], p]));
   });
 
   it("a folder that does not answer says so in time, and is not asked again while it still hangs", async () => {
@@ -114,6 +117,7 @@ describe("reading the list", () => {
     backend.repoAdmissionCheck.mockClear();
     const l = list();
     await l.load();
+    await vi.waitFor(() => expect(backend.repoAdmissionCheck).toHaveBeenCalledTimes(2));
     expect(l.markOf("/code/a")).toBe("missing");
     expect(backend.repoAdmissionCheck.mock.calls.flat(2)).not.toContain("/code/a");
     disk = {};
@@ -145,15 +149,84 @@ describe("reading the list", () => {
   });
 
   it("an older answer never replaces a newer one", async () => {
-    let late!: (r: RegistryRow[]) => void;
+    let late!: (r: unknown) => void;
     backend.repoRegistryList.mockImplementationOnce(() => new Promise((r) => (late = r)));
     const l = list();
     const first = l.load();
     await l.load();
-    late([]);
+    late({ repos: [], setAside: null });
     await first;
     expect(paths(l)).toHaveLength(3);
     expect(l.loading.value).toBe(false);
+  });
+});
+
+describe("one row per folder", () => {
+  it("the kinds of a folder are one row, and Forget takes them all off", async () => {
+    stored = [
+      row("/code/a", { via: "clone" }),
+      row("/code/b"),
+      row("/code/a", { kind: "workspace-dir", broad: true }),
+      row("/code/ws", { kind: "workspace-dir", via: "workspace-file" }),
+    ];
+    const l = list();
+    await l.load();
+    expect(l.rows.value).toEqual([
+      { path: "/code/a", workspace: true, broad: true, vias: ["clone", "dialog"] },
+      { path: "/code/b", workspace: false, broad: false, vias: ["dialog"] },
+      { path: "/code/ws", workspace: true, broad: false, vias: ["workspace-file"] },
+    ]);
+    expect(await l.forget("/code/a")).toBe(true);
+    expect(backend.repoRegistryForget.mock.calls).toEqual([["/code/a"]]);
+    expect(paths(l)).toEqual(["/code/b", "/code/ws"]);
+  });
+
+  it("a list that was set aside is told with the one that replaced it", async () => {
+    stored = [];
+    setAside = "/data/opened-repos.json.corrupt";
+    const l = list();
+    await l.load();
+    expect(l.setAside.value).toBe(setAside);
+  });
+});
+
+describe("a folder that another one covers", () => {
+  beforeEach(() => {
+    stored = [row("/mono"), row("/mono/sub"), row("/code/b")];
+  });
+
+  it("is told on its row before anything is forgotten, for a folder on screen too", async () => {
+    await mods.useRepoAdmission().refresh(["/mono/sub"]);
+    const l = list();
+    await l.load();
+    await vi.waitFor(() => expect(l.coverOf("/mono/sub")).toBe("/mono"));
+    expect([l.coverOf("/mono"), l.coverOf("/code/b")]).toEqual([null, null]);
+    // The folder that covers it is gone: nothing covers it any more.
+    expect(await l.forget("/mono")).toBe(true);
+    await vi.waitFor(() => expect(l.coverOf("/mono/sub")).toBeNull());
+    expect(l.stillOpen.value).toBeNull();
+  });
+
+  it("after Forget: the access that remains is checked, and what gives it is named", async () => {
+    const l = list();
+    await l.load();
+    expect(await l.forget("/mono/sub")).toBe(true);
+    expect(l.stillOpen.value).toEqual({ path: "/mono/sub", by: "/mono" });
+    // The next one replaces it.
+    expect(await l.forget("/code/b")).toBe(true);
+    expect(l.stillOpen.value).toBeNull();
+  });
+
+  it("after Forget, a folder whose disk hangs: the end does not wait for ever, and nothing is claimed", async () => {
+    vi.useFakeTimers();
+    const l = list();
+    await l.load();
+    await vi.advanceTimersByTimeAsync(0);
+    disk = { "/mono/sub": "hangs" };
+    const done = l.forget("/mono/sub");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await done).toBe(true);
+    expect(l.stillOpen.value).toBeNull();
   });
 });
 

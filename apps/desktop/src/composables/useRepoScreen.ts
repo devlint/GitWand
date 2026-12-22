@@ -2,7 +2,7 @@ import { computed, nextTick, watch, type Ref } from "vue";
 import { focusIsNowhere } from "../utils/focusVisible";
 import { blockedLine } from "../utils/repoBlock";
 import type { ConfirmOptions } from "../workspace/useConfirmDialog";
-import { offerUnsavedWork } from "../utils/unsavedWork";
+import { fileNames, offerUnsavedWork } from "../utils/unsavedWork";
 import { t } from "./useI18n";
 import { useRepoAdmission } from "./useRepoAdmission";
 import { useRepoGate } from "./useRepoGate";
@@ -13,8 +13,10 @@ import { useRepoGate } from "./useRepoGate";
  * and the buttons of a blocked tab. In the main chunk: keep it small.
  */
 export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "mayClose"> & {
-  /** What may be unsaved. The File Explorer's tabs are not: they outlive the repository. */
+  /** What is lost with the repository on screen. */
   work(): { canUndo: boolean; conflicted: number; editors: ({ editing: boolean } | null)[] };
+  /** The files edited and not saved: they outlive the repository on screen, each project and worktree has its own. */
+  files: { unsavedRepos(): string[]; unsavedPaths(folder: string): string[] };
   /** Asks behind any question being read; `still` says whether it has an object yet. */
   ask(options: ConfirmOptions, still: () => boolean): Promise<boolean>;
   error: Ref<string | null>;
@@ -29,19 +31,23 @@ export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "may
     return (canUndo && conflicted > 0) || editors.some((e) => e?.editing);
   }
 
-  const askToLose = (message: string, still: () => boolean) =>
-    deps.ask(
-      { title: t("files.unsavedTitle"), message, confirmLabel: t("files.discardChanges"), danger: true },
-      still,
-    );
+  const askToLose = (message: string, still: () => boolean, confirmLabel = t("files.discardChanges")) =>
+    deps.ask({ title: t("files.unsavedTitle"), message, confirmLabel, danger: true }, still);
 
   /** The repository whose loss was agreed to in Settings: not asked again when its refusal comes. */
   let agreed: string | null = null;
+  const onScreen = () => (deps.loaded.value && hasUnsaved() ? [deps.loaded.value] : []);
   offerUnsavedWork({
-    folders: () => (deps.loaded.value && hasUnsaved() ? [deps.loaded.value] : []),
-    async mayForget([path], entry) {
-      if (!(await askToLose(t("openedRepos.loseEdits", entry), () => deps.loaded.value === path))) return null;
-      agreed = path;
+    folders: () => [...new Set([...onScreen(), ...deps.files.unsavedRepos()])],
+    async mayForget(folders, entry) {
+      const lost = onScreen().find((path) => folders.includes(path));
+      const edited = () => folders.flatMap(deps.files.unsavedPaths);
+      const lines = [];
+      if (lost) lines.push(t("openedRepos.loseEdits", entry));
+      if (edited().length) lines.push(t("openedRepos.keepFiles", entry, fileNames(edited())));
+      const still = () => (!!lost && deps.loaded.value === lost) || edited().length > 0;
+      if (!(await askToLose(lines.join(" "), still, lost ? undefined : t("openedRepos.forget")))) return null;
+      agreed = lost ?? null;
       return () => { agreed = null; };
     },
   });

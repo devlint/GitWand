@@ -2631,7 +2631,9 @@ const en = {
   // ─── Project (tab) ──────────────────────────────────────
   project: {
     closeTitle: "Close project?",
-    closeBody: "Close “{0}”? Its worktrees stay on disk — this only closes the tab.",
+    closeBody: "Close “{0}”? Its worktrees stay on disk.",
+    closeUnsaved: "The unsaved changes in these files will be lost: {0}.",
+    closeSessions: "The terminals and agents running there will be stopped.",
     close: "Close",
     cancel: "Cancel",
   },
@@ -2834,7 +2836,7 @@ const en = {
   // ─── Folder access ───
   repoAccess: {
     sessionOnly: "GitWand could not save your choice of folders: it holds only until you quit. {0}",
-    notOpened: "GitWand has not been given this folder on this machine.",
+    notOpened: "GitWand does not have access to this folder on this machine.",
     missing: "This folder is not there any more, or its disk is not connected.",
     notARepository: "GitWand found no usable Git repository in this folder.",
     noAnswer: "This folder did not answer. Its disk may be slow, or on a network that cannot be reached.",
@@ -2842,27 +2844,36 @@ const en = {
     trying: "Trying again…",
     loseEdits: "GitWand may no longer use “{0}”. Closing it discards the conflict resolutions and edits you have not saved.",
     open: "Open…",
+    stillRunning: "Terminals or agents are still running here. Closing the tab stops them.",
+    showTerminals: "Show terminals",
+    showTerminalsOf: "Show the terminals of {0}",
   },
 
   // The opened folders, in Settings.
   openedRepos: {
     title: "Opened repositories",
     hint: "The folders GitWand may use on this machine: the ones you opened or cloned. Forget one, and GitWand asks you to open it again before it uses it.",
-    forgetHint: "Forget deletes nothing on disk. Terminals and agents already running there go on until you stop them.",
-    empty: "No folder is opened yet. The ones you open or clone will be listed here.",
+    forgetHint: "Forget deletes nothing on disk. Terminals and agents already running there go on: stop them one by one, or close the repository to stop them all.",
+    empty: "No folder is opened. The ones you open or clone will be listed here.",
     failed: "The list of opened folders could not be read. {0}",
+    loadFailed: "The list could not be displayed. {0}",
+    setAside: "The previous list was damaged. GitWand moved it to “{0}”: open again the folders you still need.",
     forget: "Forget",
     forgetNamed: "Forget {0}",
     forgetting: "Forgetting…",
+    forgettingNamed: "Forgetting {0}…",
     forgotten: "“{0}” is off the list.",
     forgetFailed: "“{0}” could not be forgotten for good. {1}",
     workspaceDir: "Workspace folder",
-    homeHint: "Home folder: it covers your personal files. GitWand reads and writes only the files Git tracks in it.",
+    homeHint: "Your home folder, one above it or a whole disk: it covers your personal files. GitWand reads and writes only the files Git tracks in it.",
+    covered: "“{0}” covers this folder too: GitWand keeps its access here until you forget that one as well.",
+    stillOpen: "“{0}” is off the list, but GitWand still has access to it through “{1}”.",
     viaDialog: "Opened from the folder window",
     viaClone: "Cloned with GitWand",
     viaMigration: "Already open before this list existed",
     viaWorkspaceFile: "Opened from a workspace file",
     loseEdits: "Forgetting “{0}” closes the repository on screen. The conflict resolutions and edits you have not saved are discarded.",
+    keepFiles: "Files with unsaved changes: {1}. The changes are kept until you close the tab, but cannot be saved until you open “{0}” again.",
   },
 
   // ─── Clone & Fork modals (v2.0) ─────────────────────────

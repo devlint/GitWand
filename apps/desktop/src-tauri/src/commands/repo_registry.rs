@@ -73,6 +73,19 @@ pub struct AdmissionReport {
     /// Why access ends when the app quits, when what admits the folder could
     /// not be saved.
     pub session_only: Option<String>,
+    /// Only in the answer to `without`: the opened folder that still covers
+    /// this one, as the list spells it.
+    pub covered_by: Option<String>,
+}
+
+/// The opened folders, for Settings.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedList {
+    pub repos: Vec<OpenedRepo>,
+    /// Where a list that could not be read was moved, so that an empty list
+    /// does not pass for one that nobody filled.
+    pub set_aside: Option<String>,
 }
 
 /// A native question.
@@ -372,10 +385,20 @@ fn workspace_repos(reg: &Registry, dir: &str) -> Result<Vec<String>, String> {
 // ─── Reading and forgetting ───────────────────────────────────
 
 fn admission_check(reg: &Registry, paths: Vec<String>) -> Vec<AdmissionReport> {
+    let mut reports = reports_of(reg, paths);
+    for report in &mut reports {
+        report.covered_by = None;
+    }
+    reports
+}
+
+fn reports_of(reg: &Registry, paths: Vec<String>) -> Vec<AdmissionReport> {
     paths
         .into_iter()
         .map(|path| {
-            let (state, session_only) = match reg.admit(Path::new(&path)) {
+            let admission = reg.admit(Path::new(&path));
+            let covered_by = admission.as_ref().ok().map(|a| a.entry().path.clone());
+            let (state, session_only) = match admission {
                 Ok(admission) => ("admitted", reg.session_only(admission.entry())),
                 // Opening it would not help: there is nothing to open.
                 Err(AdmitError::NotOpened(dir)) if is_outside_any_repository(&dir) => {
@@ -388,6 +411,7 @@ fn admission_check(reg: &Registry, paths: Vec<String>) -> Vec<AdmissionReport> {
                 path,
                 state,
                 session_only,
+                covered_by,
             }
         })
         .collect()
@@ -396,11 +420,18 @@ fn admission_check(reg: &Registry, paths: Vec<String>) -> Vec<AdmissionReport> {
 /// `admission_check` had `gone` been forgotten. Nothing is granted, so nothing
 /// is said of what is saved.
 fn admission_check_without(reg: &Registry, paths: Vec<String>, gone: &str) -> Vec<AdmissionReport> {
-    let mut reports = admission_check(&reg.without(gone), paths);
+    let mut reports = reports_of(&reg.without(gone), paths);
     for report in &mut reports {
         report.session_only = None;
     }
     reports
+}
+
+fn opened_list(reg: &Registry) -> Result<OpenedList, String> {
+    Ok(OpenedList {
+        repos: reg.list_saved()?,
+        set_aside: reg.set_aside(),
+    })
 }
 
 fn forget_repo(reg: &Registry, path: &str) -> Result<bool, String> {
@@ -913,8 +944,8 @@ pub(crate) async fn repo_admission_check(
 /// not answer would hold up the whole list. `repo_admission_check` says of each
 /// whether it is there.
 #[tauri::command]
-pub(crate) async fn repo_registry_list() -> Result<Vec<OpenedRepo>, String> {
-    blocking(|| registry::global().list_saved()).await
+pub(crate) async fn repo_registry_list() -> Result<OpenedList, String> {
+    blocking(|| opened_list(registry::global())).await
 }
 
 /// Removes access to `path`, spelled as `repo_registry_list` gives it.
@@ -1651,6 +1682,57 @@ mod tests {
         assert_eq!(forget_repo(&r, &gone), Ok(true));
         assert_eq!(forget_repo(&r, &gone), Ok(false));
         assert_eq!(paths_of(&r), [main]);
+    }
+
+    #[test]
+    fn a_folder_that_another_entry_covers_is_told_with_that_entry() {
+        let repo = TempRepo::new();
+        let sub = repo.path.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        git_at(&sub, &["init", "-q"]);
+        let r = reg();
+        r.register(&repo.path, Kind::Repo, Via::Dialog).unwrap();
+        r.register(&sub, Kind::Repo, Via::Dialog).unwrap();
+        let rows = r.list_saved().unwrap();
+        let (main, inner) = (rows[0].path.clone(), rows[1].path.clone());
+
+        let without = |gone: &str| {
+            let paths = vec![main.clone(), inner.clone()];
+            let reports = admission_check_without(&r, paths, gone);
+            let told = |a: AdmissionReport| (a.state, a.covered_by);
+            reports.into_iter().map(told).collect::<Vec<_>>()
+        };
+        let by = |p: &str| ("admitted", Some(p.to_string()));
+        assert_eq!(without(&inner), [by(&main), by(&main)]);
+        assert_eq!(without(&main), [("not-opened", None), by(&inner)]);
+        // Outside that question the entry is nobody's business.
+        assert_eq!(admission_check(&r, vec![inner])[0].covered_by, None);
+    }
+
+    #[test]
+    fn a_list_set_aside_is_told_until_a_new_one_is_saved() {
+        let repo = TempRepo::new();
+        let store = repo.sandbox.join("opened-repos.json");
+        std::fs::write(&store, "{ not json").unwrap();
+        let start = || {
+            let r = reg();
+            r.init_store(store.clone());
+            r
+        };
+        let aside = Some(display_path(
+            &repo.sandbox.join("opened-repos.json.corrupt"),
+        ));
+        let r = start();
+        let list = opened_list(&r).unwrap();
+        assert!(list.repos.is_empty());
+        assert_eq!(list.set_aside, aside);
+        // Quit without opening anything: the next start says it too.
+        assert_eq!(opened_list(&start()).unwrap().set_aside, aside);
+        // Said for as long as this session lasts, and no more once there is a
+        // list of its own.
+        r.register(&repo.path, Kind::Repo, Via::Dialog).unwrap();
+        assert_eq!(opened_list(&r).unwrap().set_aside, aside);
+        assert_eq!(opened_list(&start()).unwrap().set_aside, None);
     }
 
     #[test]

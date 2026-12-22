@@ -5,12 +5,27 @@
  * over the repository kept on screen. App.vue announces the sentence.
  */
 import { useBlockedRecheck } from "../composables/useBlockedRecheck";
+import { useI18n } from "../composables/useI18n";
 import type { BlockedState } from "../composables/useRepoAdmission";
 import { blockedLine } from "../utils/repoBlock";
 import RepoBlockAction from "./RepoBlockAction.vue";
 
-const props = defineProps<{ path: string; state: BlockedState; notice?: boolean }>();
-const emit = defineEmits<{ open: []; retry: [] }>();
+const props = defineProps<{
+  path: string;
+  state: BlockedState;
+  notice?: boolean;
+  /** The checkouts of the tab that still have terminals. */
+  sessions?: { path: string; live: boolean }[];
+  /** The one whose terminals are on screen. */
+  terminals?: string | null;
+}>();
+const emit = defineEmits<{ open: []; retry: []; terminals: [path: string] }>();
+const { t } = useI18n();
+const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+function labelOf(path: string): string {
+  if (path === props.terminals) return t("terminal.hide");
+  return props.sessions!.length > 1 ? t("repoAccess.showTerminalsOf", nameOf(path)) : t("repoAccess.showTerminals");
+}
 useBlockedRecheck(() => [props]);
 </script>
 
@@ -26,6 +41,14 @@ useBlockedRecheck(() => [props]);
     <p class="repo-blocked__line">{{ blockedLine(state) }}</p>
     <p class="repo-blocked__path">{{ path }}</p>
     <RepoBlockAction class="btn btn--primary repo-blocked__open" :path="path" :state="state" @open="emit('open')" @retry="emit('retry')" />
+    <template v-if="sessions?.length">
+      <p v-if="sessions.some((s) => s.live)" class="repo-blocked__running">{{ t("repoAccess.stillRunning") }}</p>
+      <div class="repo-blocked__terminals">
+        <button v-for="s in sessions" :key="s.path" type="button" class="btn btn--secondary" @click="emit('terminals', s.path)">
+          {{ labelOf(s.path) }}
+        </button>
+      </div>
+    </template>
   </div>
 </template>
 
@@ -70,6 +93,17 @@ useBlockedRecheck(() => [props]);
   color: var(--color-text-muted);
   overflow-wrap: anywhere;
   user-select: text;
+}
+.repo-blocked__running {
+  margin: var(--space-4) 0 0;
+  max-width: 420px;
+  color: var(--color-text-muted);
+}
+.repo-blocked__terminals {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
 }
 .repo-blocked__open {
   margin-top: var(--space-3);

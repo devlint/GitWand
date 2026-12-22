@@ -2231,6 +2231,8 @@ pub(crate) mod tests {
                     task.to_str().unwrap(),
                 ],
             );
+            // A follow-up turn looks the folder up again.
+            crate::repo_registry::seed_in_memory(&main).unwrap();
             Repo {
                 root,
                 main,

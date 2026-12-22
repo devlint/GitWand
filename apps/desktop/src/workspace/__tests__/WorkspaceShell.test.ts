@@ -1235,6 +1235,34 @@ describe("WorkspaceShell — review follow-ups", () => {
       }
     });
 
+    it("forgotten while a shell runs in a task: it stays there to be stopped, and no other can be started", async () => {
+      await mountShell();
+      await launchShell();
+      expect(container.querySelector(".tp__new")).not.toBeNull();
+      refused.set("/r1", "not-opened");
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(notice("/r1")).not.toBeNull());
+      expect(container.querySelector(".tp__tab")).not.toBeNull();
+      expect(container.querySelector(".tp__new")).toBeNull();
+      refused.delete("/r1");
+      await useRepoAdmission().refresh(["/r1"]);
+      await vi.waitFor(() => expect(container.querySelector(".tp__new")).not.toBeNull());
+    });
+
+    it("a shell of a repository blocked since the window came back has no row: closing the repository asks, then stops it", async () => {
+      refused.set("/r1", "not-opened");
+      await mountShell();
+      await useTerminalSessions().openTab("/r1", "/r1", () => {});
+      const closeButton = () => container.querySelector<HTMLElement>(`[aria-label="${tw("closeRepoNamed", "r1")}"]`)!;
+      closeButton().click();
+      const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+      await vi.waitFor(() => expect(dialog()).not.toBeNull());
+      expect(useTerminalSessions().hasTabs("/r1")).toBe(true);
+      dialog()!.querySelector<HTMLElement>(".bm-btn--danger")!.click();
+      await vi.waitFor(() => expect(useTerminalSessions().hasTabs("/r1")).toBe(false));
+      expect(useRepoTabs().tabs.value.map((t) => t.path)).not.toContain("/r1");
+    });
+
     it("forgotten while a task of it is on screen: the next refresh says so, with no launcher", async () => {
       await mountShell();
       await select(FEAT);

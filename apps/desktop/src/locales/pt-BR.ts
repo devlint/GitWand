@@ -2588,7 +2588,9 @@ const ptBR: Locale = {
   // ─── Projeto (aba) ───────────────────────────────────────
   project: {
     closeTitle: "Fechar o projeto?",
-    closeBody: "Fechar “{0}”? Os worktrees permanecem no disco — isso fecha apenas a aba.",
+    closeBody: "Fechar “{0}”? Os worktrees permanecem no disco.",
+    closeUnsaved: "As alterações não salvas destes arquivos serão perdidas: {0}.",
+    closeSessions: "Os terminais e agentes em execução ali serão interrompidos.",
     close: "Fechar",
     cancel: "Cancelar",
   },
@@ -2801,7 +2803,7 @@ const ptBR: Locale = {
   // ─── Acesso às pastas ───
   repoAccess: {
     sessionOnly: "O GitWand não conseguiu salvar sua escolha de pastas: ela só vale até você sair. {0}",
-    notOpened: "O GitWand ainda não tem acesso a esta pasta neste computador.",
+    notOpened: "O GitWand não tem acesso a esta pasta neste computador.",
     missing: "Esta pasta não está mais aqui, ou o disco dela não está conectado.",
     notARepository: "O GitWand não encontrou nenhum repositório Git utilizável nesta pasta.",
     noAnswer: "Esta pasta não respondeu. O disco dela pode estar lento ou em uma rede inacessível.",
@@ -2809,27 +2811,36 @@ const ptBR: Locale = {
     trying: "Tentando de novo…",
     loseEdits: "O GitWand não tem mais acesso a “{0}”. Fechá-lo descarta as resoluções de conflitos e as edições não salvas.",
     open: "Abrir…",
+    stillRunning: "Ainda há terminais ou agentes em execução aqui. Fechar a aba os interrompe.",
+    showTerminals: "Mostrar os terminais",
+    showTerminalsOf: "Mostrar os terminais de {0}",
   },
 
   // The opened folders, in Settings.
   openedRepos: {
     title: "Repositórios abertos",
     hint: "As pastas a que o GitWand tem acesso neste computador: as que você abriu ou clonou. Esqueça uma, e o GitWand pedirá que você a abra de novo antes de usá-la.",
-    forgetHint: "Esquecer não apaga nada do disco. Os terminais e agentes que já estão em execução ali continuam até você interrompê-los.",
-    empty: "Nenhuma pasta aberta ainda. As que você abrir ou clonar aparecerão aqui.",
+    forgetHint: "Esquecer não apaga nada do disco. Os terminais e agentes que já estão em execução ali continuam: interrompa-os um a um, ou feche o repositório para interromper todos.",
+    empty: "Nenhuma pasta aberta. As que você abrir ou clonar aparecerão aqui.",
     failed: "Não foi possível ler a lista de pastas abertas. {0}",
+    loadFailed: "Não foi possível exibir a lista. {0}",
+    setAside: "A lista anterior estava danificada. O GitWand a moveu para “{0}”: abra de novo as pastas de que você ainda precisa.",
     forget: "Esquecer",
     forgetNamed: "Esquecer {0}",
     forgetting: "Esquecendo…",
+    forgettingNamed: "Esquecendo {0}…",
     forgotten: "“{0}” não está mais na lista.",
     forgetFailed: "Não foi possível esquecer “{0}” de forma definitiva. {1}",
     workspaceDir: "Pasta de espaço de trabalho",
-    homeHint: "Pasta pessoal: ela abrange seus arquivos pessoais. O GitWand só lê e grava nela os arquivos que o Git rastreia.",
+    homeHint: "Sua pasta pessoal, uma pasta acima dela ou um disco inteiro: ela abrange seus arquivos pessoais. O GitWand só lê e grava nela os arquivos que o Git rastreia.",
+    covered: "“{0}” também abrange esta pasta: o GitWand mantém o acesso a ela até você esquecer também aquela.",
+    stillOpen: "“{0}” não está mais na lista, mas o GitWand ainda tem acesso a ela por “{1}”.",
     viaDialog: "Aberta pela janela de escolha de pasta",
     viaClone: "Clonada com o GitWand",
     viaMigration: "Já aberta antes de esta lista existir",
     viaWorkspaceFile: "Aberta por um arquivo de espaço de trabalho",
     loseEdits: "Esquecer “{0}” fecha o repositório na tela. As resoluções de conflitos e as edições não salvas são descartadas.",
+    keepFiles: "Arquivos com alterações não salvas: {1}. As alterações são mantidas até você fechar a aba, mas não poderão ser salvas até você abrir “{0}” de novo.",
   },
 
   // ─── Modais Clone & Fork (v2.0)

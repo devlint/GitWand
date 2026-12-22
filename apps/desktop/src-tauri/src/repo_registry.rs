@@ -685,6 +685,19 @@ struct State {
     stamp: Stamp,
     /// Why the file must not be written: it exists and could not be read.
     blocked: Option<String>,
+    /// Where a corrupt file went, until a new list replaces it.
+    set_aside: Option<PathBuf>,
+}
+
+/// The names a corrupt `store` is given, in order: an earlier one stays.
+fn aside_names(store: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    let first = store.with_extension("json.corrupt");
+    let next = |n: u32| store.with_extension(format!("json.corrupt-{n}"));
+    std::iter::once(first).chain((2..).map(next))
+}
+
+fn is_there(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
 }
 
 impl State {
@@ -756,15 +769,25 @@ impl State {
                 }
                 Err(e) => {
                     eprintln!("[gitwand] {} is corrupt: {e}", path.display());
-                    let aside = path.with_extension("json.corrupt");
-                    if let Err(e) = std::fs::rename(&path, &aside) {
-                        self.blocked = Some(format!("cannot move {} aside: {e}", path.display()));
+                    let aside = aside_names(&path).find(|p| !is_there(p));
+                    let aside = aside.unwrap_or_else(|| path.with_extension("json.corrupt"));
+                    match std::fs::rename(&path, &aside) {
+                        Ok(()) => self.set_aside = Some(aside),
+                        Err(e) => {
+                            self.blocked =
+                                Some(format!("cannot move {} aside: {e}", path.display()));
+                        }
                     }
                     self.stamp = None;
                     StoreFile::default()
                 }
             },
-            Err(e) if e.kind() == ErrorKind::NotFound => StoreFile::default(),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                // Moved by an earlier start, or by another process.
+                let moved = aside_names(&path).take_while(|p| is_there(p)).last();
+                self.set_aside = moved.or(self.set_aside.take());
+                StoreFile::default()
+            }
             Err(e) => {
                 // Maybe only for a moment (another process holds it): what
                 // is in memory stays, and the file is neither moved nor
@@ -1198,6 +1221,11 @@ impl Registry {
             Some(why) => Err(why.clone()),
             None => Ok(s.repos.clone()),
         }
+    }
+
+    /// Where a list that could not be read was moved.
+    pub fn set_aside(&self) -> Option<String> {
+        self.state().set_aside.as_deref().map(display_path)
     }
 
     /// What this registry would admit had `path` been forgotten: a copy with
@@ -2046,6 +2074,38 @@ mod tests {
         open(&r, &repo.path);
         assert!(store.is_file());
         assert_eq!(std::fs::read(&aside).unwrap(), b"{oops \xff");
+    }
+
+    #[test]
+    fn forget_removes_a_path_whatever_it_was_opened_as() {
+        let repo = TempRepo::new();
+        let store = repo.sandbox.join("opened-repos.json");
+        let r = registry();
+        r.init_store(store.clone());
+        r.register(&repo.path, Kind::Repo, Via::Dialog).unwrap();
+        r.register(&repo.path, Kind::WorkspaceDir, Via::WorkspaceFile)
+            .unwrap();
+        assert_eq!(r.list().len(), 2);
+        assert!(r.forget(repo.path.to_str().unwrap()).unwrap());
+        assert!(r.list().is_empty());
+        let again = registry();
+        again.init_store(store);
+        assert!(again.list().is_empty());
+    }
+
+    #[test]
+    fn a_second_corrupt_file_leaves_the_first_one_alone() {
+        let repo = TempRepo::new();
+        let store = repo.sandbox.join("opened-repos.json");
+        for text in ["one", "two", "three"] {
+            std::fs::write(&store, text).unwrap();
+            registry().init_store(store.clone());
+        }
+        let read = |name: &str| std::fs::read_to_string(repo.sandbox.join(name)).unwrap();
+        assert_eq!(read("opened-repos.json.corrupt"), "one");
+        assert_eq!(read("opened-repos.json.corrupt-2"), "two");
+        assert_eq!(read("opened-repos.json.corrupt-3"), "three");
+        assert!(!store.exists());
     }
 
     #[test]

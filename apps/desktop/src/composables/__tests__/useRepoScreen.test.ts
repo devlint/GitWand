@@ -46,6 +46,8 @@ async function screen(first: string | null = "/a") {
   main.tabIndex = -1;
   const loaded = ref<string | null>(null);
   const work = reactive({ canUndo: false, conflicted: 0, editors: [null, null] as ({ editing: boolean } | null)[] });
+  /** The files edited in the File Explorer and not saved, by folder. */
+  const edits: Record<string, string[]> = {};
   const deps = {
     active: ref(first),
     loaded,
@@ -55,6 +57,7 @@ async function screen(first: string | null = "/a") {
     shown: async () => {},
     resume: vi.fn(async () => {}),
     work: () => work,
+    files: { unsavedRepos: () => Object.keys(edits), unsavedPaths: (p: string) => edits[p] ?? [] },
     ask: vi.fn(async (_o: { message: string }, _still?: () => boolean) => false),
     error: ref<string | null>(null),
     main: ref<HTMLElement | null>(main),
@@ -68,7 +71,7 @@ async function screen(first: string | null = "/a") {
     await useRepoAdmission().refresh(["/a"]);
     await settle();
   };
-  return { ...deps, ...s, work, becomes };
+  return { ...deps, ...s, work, edits, becomes };
 }
 
 describe("a repository refused while it is on screen", () => {
@@ -115,6 +118,52 @@ describe("forgetting the repository on screen from Settings", () => {
     expect(work.folders()).toEqual(["/a"]);
     s.loaded.value = null;
     expect(work.folders()).toEqual([]);
+  });
+
+  it("files edited in the explorer are named too, in every project and worktree, on screen or not", async () => {
+    const s = await screen();
+    s.edits["/a"] = ["x.ts"];
+    s.edits["/b-wt"] = ["y.ts"];
+    expect((await offered()).folders()).toEqual(["/a", "/b-wt"]);
+    s.work.editors = [null, { editing: true }];
+    expect((await offered()).folders()).toEqual(["/a", "/b-wt"]);
+  });
+
+  it("those files are kept: said so, each by its name, and nothing is called discarded", async () => {
+    const s = await screen();
+    s.edits["/a"] = ["x.ts"];
+    s.edits["/b"] = ["y.ts", "sub/z.ts"];
+    s.ask.mockResolvedValueOnce(true);
+    expect(await (await offered()).mayForget(["/a", "/b"], "/code")).not.toBeNull();
+    expect(s.ask.mock.calls[0][0]).toMatchObject({
+      message: t("openedRepos.keepFiles", "/code", "x.ts, y.ts, sub/z.ts"),
+      confirmLabel: t("openedRepos.forget"),
+    });
+    // Saved, or its tab closed, while the question waited: nothing to ask about.
+    const still = s.ask.mock.calls[0][1]!;
+    expect(still()).toBe(true);
+    for (const p of ["/a", "/b"]) delete s.edits[p];
+    expect(still()).toBe(false);
+  });
+
+  it("both kinds of work: one question that tells them apart; many files are cut short", async () => {
+    const s = await screen();
+    s.work.editors = [null, { editing: true }];
+    s.edits["/a"] = ["1", "2", "3", "4", "5", "6", "7"];
+    await (await offered()).mayForget(["/a"], "/a");
+    expect(s.ask).toHaveBeenCalledTimes(1);
+    expect(s.ask.mock.calls[0][0]).toMatchObject({
+      message: `${t("openedRepos.loseEdits", "/a")} ${t("openedRepos.keepFiles", "/a", "1, 2, 3, 4, 5, … (+2)")}`,
+      confirmLabel: t("files.discardChanges"),
+    });
+  });
+
+  it("the work on screen is not named when another repository is the one forgotten", async () => {
+    const s = await screen();
+    s.work.editors = [null, { editing: true }];
+    s.edits["/b"] = ["y.ts"];
+    await (await offered()).mayForget(["/b"], "/b");
+    expect(s.ask.mock.calls[0][0].message).toBe(t("openedRepos.keepFiles", "/b", "y.ts"));
   });
 
   it("no: nothing changes; the question waits behind the one being read", async () => {

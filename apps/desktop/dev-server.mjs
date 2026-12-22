@@ -35,7 +35,7 @@ import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestac
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devRequestedPlace, devResolveBase, devSetupSpawn, devShownDir, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
-import { createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, newFolder, newFolderNameError, openedFile } from "./devRepoRegistry.mjs";
+import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, newFolder, newFolderNameError, openedFile } from "./devRepoRegistry.mjs";
 import { checkGitExec, checkRebaseStep, checkRemote, checkRevision } from "./dev-git-exec.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
@@ -11762,7 +11762,7 @@ async function handleRequest(req, res) {
 
     // GET /api/repo-registry
     if (url.pathname === "/api/repo-registry" && req.method === "GET") {
-      return serveRegistry(req, res, () => repoRegistry.list());
+      return serveRegistry(req, res, () => ({ repos: repoRegistry.list(), setAside: null }));
     }
 
     // POST /api/repo-registry-forget  { path }
@@ -13776,7 +13776,11 @@ async function handleRequest(req, res) {
       const id = devPtyNextId++;
       let proc;
       let vibeRunDir = null;
-      const turnEnv = () => devApplyPushBlock(runBaseEnv, cwd, { git: GIT });
+      // A new process: the folder may have been forgotten since the last one.
+      const turnEnv = () => {
+        repoRegistry.requireOpened(cwd);
+        return devApplyPushBlock(runBaseEnv, cwd, { git: GIT });
+      };
       try {
         if (agent === "opencode") {
           // This server's environment without an outer GitWand's hook
@@ -13866,7 +13870,7 @@ async function handleRequest(req, res) {
         else if (entry.proc.turns) await entry.proc.sendTurn(clean);
         else entry.proc.send(userMessageLine(clean));
       } catch (e) {
-        return jsonResponse(req, res, { error: e.message }, 409);
+        return jsonResponse(req, res, { error: e.message }, e instanceof RepoNotOpened ? 400 : 409);
       }
       return jsonResponse(req, res, { ok: true });
     }

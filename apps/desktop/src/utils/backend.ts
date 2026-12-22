@@ -127,6 +127,8 @@ export interface AdmissionReport {
   state: "admitted" | "not-opened" | "not-a-repository" | "missing";
   /** Why access ends when the app quits; absent or `null` when it was saved. */
   sessionOnly?: string | null;
+  /** Only in the answer to `without`: the opened folder that still covers this one. */
+  coveredBy?: string | null;
 }
 
 export interface RegistryRow {
@@ -137,6 +139,12 @@ export interface RegistryRow {
   via: "dialog" | "clone" | "migration" | "workspace-file";
   /** Seconds since the Unix epoch. */
   addedAt: number;
+}
+
+export interface RegistryList {
+  repos: RegistryRow[];
+  /** Where a list that could not be read was moved: an empty one is not all there was. */
+  setAside: string | null;
 }
 
 /** POST to a registry route; an error answer throws with its message. */
@@ -227,9 +235,9 @@ export async function repoAdmissionCheck(paths: string[], without?: string): Pro
  * The folders the user opened, as they are stored: one that is gone, or whose
  * disk does not answer, is there too. Throws when the list cannot be read.
  */
-export async function repoRegistryList(): Promise<RegistryRow[]> {
+export async function repoRegistryList(): Promise<RegistryList> {
   if (isTauri()) {
-    return tauriInvoke<RegistryRow[]>("repo_registry_list");
+    return tauriInvoke<RegistryList>("repo_registry_list");
   }
   const res = await devFetch(`${DEV_SERVER}/api/repo-registry`);
   if (!res.ok) throw new Error(`Dev server error: ${res.status}`);

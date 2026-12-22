@@ -15,8 +15,33 @@ const LOOK_MS = 10_000;
 /** Folders looked at together. */
 const LOOKS = 6;
 
-/** What the last look at each listed folder said. */
-const found = shallowReactive(new Map<string, AdmissionState>());
+/** A folder of the list, once, whatever it was opened for. */
+export interface OpenedFolder {
+  path: string;
+  /** Opened for its workspace file. */
+  workspace: boolean;
+  broad: boolean;
+  /** How it was opened, each way once. */
+  vias: RegistryRow["via"][];
+}
+
+function byFolder(stored: RegistryRow[]): OpenedFolder[] {
+  const folders = new Map<string, OpenedFolder>();
+  for (const { path, kind, broad, via } of stored) {
+    const f = folders.get(path) ?? { path, workspace: false, broad: false, vias: [] };
+    f.workspace ||= kind === "workspace-dir";
+    f.broad ||= broad;
+    if (!f.vias.includes(via)) f.vias.push(via);
+    folders.set(path, f);
+  }
+  return [...folders.values()];
+}
+
+/**
+ * What the last look at each listed folder said: whether it is there, and
+ * which other folder would still open it once it is forgotten.
+ */
+const found = shallowReactive(new Map<string, { state: AdmissionState; by: string | null }>());
 /**
  * The looks whose call has not ended, those given up on included: a dead disk
  * may hold a thread of the backend for ever, so none is asked about twice.
@@ -31,20 +56,32 @@ async function look(path: string): Promise<void> {
   if (asked.has(path)) return;
   asked.add(path);
   let ended = false;
-  const call = repoAdmissionCheck([path])
-    .then(([report]) => report?.state ?? "no-answer", () => "no-answer" as const)
-    .then((state) => {
+  const none = { state: "no-answer", by: null } as const;
+  const call = repoAdmissionCheck([path], path)
+    .then(([r]) => (r ? { state: r.state, by: r.coveredBy ?? null } : none), () => none)
+    .then((said) => {
       ended = true;
       asked.delete(path);
-      found.set(path, state);
+      found.set(path, said);
     });
   await inTime(call);
-  if (!ended) found.set(path, "no-answer");
+  if (!ended) found.set(path, none);
+}
+
+/** Looks at `paths`, a few together. */
+function lookAt(paths: string[]): void {
+  const left = [...paths];
+  const next = async (): Promise<void> => {
+    for (let path = left.shift(); path !== undefined; path = left.shift()) await look(path);
+  };
+  for (let i = 0; i < LOOKS; i++) void next();
 }
 
 export function useOpenedRepos() {
   const { stateOf, forget: removeAccess } = useRepoAdmission();
-  const rows = shallowRef<RegistryRow[]>([]);
+  const rows = shallowRef<OpenedFolder[]>([]);
+  /** Where a list that could not be read was moved. */
+  const setAside = ref<string | null>(null);
   /** Whether the list was read once: before that, no row does not mean none. */
   const read = ref(false);
   const loading = ref(false);
@@ -52,6 +89,8 @@ export function useOpenedRepos() {
   /** The path being forgotten, its question included. */
   const forgetting = ref<string | null>(null);
   const forgetError = ref<{ path: string; why: string } | null>(null);
+  /** The folder just forgotten, when another one (`by`) still gives access to it. */
+  const stillOpen = ref<{ path: string; by: string } | null>(null);
 
   // Reads can overlap (Settings opened, then a removal): the latest one counts.
   let latest = 0;
@@ -62,7 +101,8 @@ export function useOpenedRepos() {
     try {
       const answer = await repoRegistryList();
       if (mine !== latest) return false;
-      rows.value = answer;
+      rows.value = byFolder(answer.repos);
+      setAside.value = answer.setAside;
       read.value = true;
       readError.value = null;
       return true;
@@ -77,18 +117,28 @@ export function useOpenedRepos() {
   /** Ends once the list is shown; the marks follow. */
   async function load(): Promise<void> {
     if (!(await readList())) return;
-    // The interface follows the folders it has open: their state is known.
-    const left = rows.value.map((r) => r.path).filter((p) => stateOf(p) === "unknown");
-    const next = async (): Promise<void> => {
-      for (let path = left.shift(); path !== undefined; path = left.shift()) await look(path);
-    };
-    for (let i = 0; i < LOOKS; i++) void next();
+    // One the interface found away already is not asked again: a dead disk.
+    lookAt(rows.value.map((r) => r.path).filter((p) => !["missing", "no-answer"].includes(stateOf(p))));
   }
 
   function markOf(path: string): "missing" | "no-answer" | null {
     const known = stateOf(path);
-    const state = known === "unknown" ? found.get(path) : known;
+    const state = known === "unknown" ? found.get(path)?.state : known;
     return state === "missing" || state === "no-answer" ? state : null;
+  }
+
+  /** The listed folder that keeps `path` open once it is forgotten. */
+  const coverOf = (path: string): string | null => found.get(path)?.by ?? null;
+
+  /** What is true once `path` is off the list. */
+  async function lookAfter(path: string): Promise<void> {
+    // A call that hangs has its disk's answer already: not a second one.
+    if (!asked.has(path)) {
+      const report = (await inTime(repoAdmissionCheck([path], path)).catch(() => null))?.[0];
+      if (report?.state === "admitted" && report.coveredBy) stillOpen.value = { path, by: report.coveredBy };
+    }
+    found.delete(path);
+    lookAt(rows.value.map((r) => r.path).filter((p) => coverOf(p) === path));
   }
 
   /** Those of `folders` that nothing would open any more without `entry`. */
@@ -114,6 +164,7 @@ export function useOpenedRepos() {
     if (forgetting.value !== null) return false;
     forgetting.value = path;
     forgetError.value = null;
+    stillOpen.value = null;
     let release: (() => void) | null = null;
     try {
       const work = unsavedWork();
@@ -128,12 +179,14 @@ export function useOpenedRepos() {
       await readList();
       // The interface has seen the new states by now.
       await nextTick();
-      return !rows.value.some((r) => r.path === path);
+      const gone = !rows.value.some((r) => r.path === path);
+      if (gone) await lookAfter(path);
+      return gone;
     } finally {
       release?.();
       forgetting.value = null;
     }
   }
 
-  return { rows, read, loading, readError, forgetting, forgetError, markOf, load, forget };
+  return { rows, read, loading, readError, setAside, forgetting, forgetError, stillOpen, markOf, coverOf, load, forget };
 }

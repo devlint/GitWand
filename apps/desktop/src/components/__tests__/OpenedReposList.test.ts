@@ -20,19 +20,27 @@ const row = (path: string, more: Partial<RegistryRow> = {}): RegistryRow => ({
 });
 let stored: RegistryRow[];
 let gone: string[];
+let covered: Record<string, string>;
+let setAside: string | null;
 let app: App | null = null;
 let host: HTMLElement;
 
 beforeEach(() => {
   stored = [];
   gone = [];
-  backend.repoRegistryList.mockReset().mockImplementation(async () => [...stored]);
+  covered = {};
+  setAside = null;
+  backend.repoRegistryList.mockReset().mockImplementation(async () => ({ repos: [...stored], setAside }));
   backend.repoRegistryForget.mockReset().mockImplementation(async (path: string) => {
     stored = stored.filter((r) => r.path !== path);
     return true;
   });
   backend.repoAdmissionCheck.mockReset().mockImplementation(async ([path]: string[], without?: string) => [
-    { path, state: gone.includes(path) ? "missing" : path === without ? "not-opened" : "admitted" },
+    {
+      path,
+      state: gone.includes(path) ? "missing" : path === without && !covered[path] ? "not-opened" : "admitted",
+      coveredBy: without ? covered[path] ?? null : null,
+    },
   ]);
 });
 afterEach(() => {
@@ -81,11 +89,34 @@ describe("the list", () => {
     expect(button(1).getAttribute("aria-label")).toBe(t("openedRepos.forgetNamed", "/work/two/app"));
   });
 
-  it("says that nothing is deleted, and that what runs goes on, beside each Forget", async () => {
-    stored = [row("/a")];
+  it("says that nothing is deleted, and that what runs goes on, once for the list", async () => {
+    stored = [row("/a"), row("/b")];
     await mount();
-    const says = document.getElementById(button(0).getAttribute("aria-describedby")!)!;
+    const says = document.getElementById(host.querySelector("ul")!.getAttribute("aria-describedby")!)!;
     expect(says.textContent).toContain(t("openedRepos.forgetHint"));
+    expect(host.querySelectorAll("li [aria-describedby]")).toHaveLength(0);
+  });
+
+  it("a folder opened in two ways: one row, with both", async () => {
+    stored = [row("/work/ws", { via: "clone" }), row("/work/ws", { kind: "workspace-dir" })];
+    await mount();
+    expect(rows()).toHaveLength(1);
+    for (const key of ["workspaceDir", "viaClone", "viaDialog"]) expect(rows()[0].textContent).toContain(t(`openedRepos.${key}` as never));
+  });
+
+  it("a folder that another one covers says so on its row", async () => {
+    stored = [row("/mono"), row("/mono/sub")];
+    covered = { "/mono/sub": "/mono" };
+    await mount();
+    expect(rows()[0].textContent).not.toContain(t("openedRepos.covered", "/mono"));
+    expect(rows()[1].textContent).toContain(t("openedRepos.covered", "/mono"));
+  });
+
+  it("a list that was set aside: said where the empty one would pass for a new one", async () => {
+    setAside = "/data/opened-repos.json.corrupt";
+    await mount();
+    expect(host.textContent).toContain(t("openedRepos.setAside", setAside));
+    expect(host.textContent).toContain(t("openedRepos.empty"));
   });
 
   it("empty: its own sentence", async () => {
@@ -111,6 +142,19 @@ describe("the list", () => {
 });
 
 describe("Forget", () => {
+  it("another folder still covers it: said in sight, not only to a screen reader", async () => {
+    stored = [row("/mono"), row("/mono/sub")];
+    covered = { "/mono/sub": "/mono" };
+    await mount();
+    button(1).click();
+    await flush();
+    expect(rows()).toHaveLength(1);
+    const says = host.querySelector(".opened-repos__still")!;
+    expect(says.textContent).toContain(t("openedRepos.stillOpen", "/mono/sub", "/mono"));
+    expect(says.closest("[role=status]")).not.toBeNull();
+    expect(host.textContent).not.toContain(t("openedRepos.forgotten", "/mono/sub"));
+  });
+
   it.each([
     ["the first: the one that takes its place", 0, "/b"],
     ["the last: the one before", 2, "/b"],
@@ -154,20 +198,12 @@ describe("Forget", () => {
     button(0).click();
     await flush();
     expect([button(0).disabled, button(0).getAttribute("aria-disabled")]).toEqual([false, "true"]);
+    // What is read is what is seen.
+    expect(button(0).textContent).toContain(t("openedRepos.forgetting"));
+    expect(button(0).getAttribute("aria-label")).toBe(t("openedRepos.forgettingNamed", "/a"));
     fail("disk full");
     await flush();
     expect(host.querySelector("[role=alert]")!.textContent).toContain(t("openedRepos.forgetFailed", "/a", "disk full"));
     expect(document.activeElement).toBe(button(0));
   });
-});
-
-it("Settings loads it lazily, beside the allowed AI endpoints and outside of what AI being off hides", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { resolve } = await import("node:path");
-  const panel = readFileSync(resolve(__dirname, "../SettingsPanel.vue"), "utf-8");
-  expect(panel).toMatch(/const OpenedReposList = defineAsyncComponent\(\(\) => import\("\.\/OpenedReposList\.vue"\)\)/);
-  const at = panel.indexOf("<OpenedReposList");
-  expect(at).toBeGreaterThan(panel.indexOf("settings.aiPrivacyNote"));
-  expect(at).toBeLessThan(panel.indexOf("settings.ai.fallback.title"));
-  expect(panel.slice(panel.indexOf("settings.aiPrivacyNote"), at)).toContain("</template>");
 });

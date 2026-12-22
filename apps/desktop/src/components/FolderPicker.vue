@@ -4,6 +4,7 @@ import { listDir as backendListDir, type DirEntry } from "../utils/backend";
 import { useFolderHistory } from "../composables/useFolderHistory";
 import { useI18n } from "../composables/useI18n";
 import { MODAL_SCOPE_KEY } from "../utils/modalScope";
+import { ESC_Z, useEscapeLayer } from "../utils/escapeStack";
 
 const { history, togglePin, removeFromHistory } = useFolderHistory();
 const { t } = useI18n();
@@ -82,22 +83,13 @@ function confirmEntry(entry: DirEntry) {
   emit("select", entry.path);
 }
 
-function onKeyDown(e: KeyboardEvent) {
-  if (e.key === "Escape") emit("cancel");
-}
+useEscapeLayer(() => true, () => emit("cancel"), ESC_Z.folderPicker);
 
 onMounted(async () => {
-  window.addEventListener("keydown", onKeyDown);
   nextTick(() => inputEl.value?.focus());
   await fetchDir(props.start);
   // Gone, or not readable: from the home folder.
   if (props.start && errorMsg.value) await fetchDir();
-});
-
-// Cleanup
-import { onUnmounted } from "vue";
-onUnmounted(() => {
-  window.removeEventListener("keydown", onKeyDown);
 });
 </script>
 

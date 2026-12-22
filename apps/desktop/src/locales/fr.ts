@@ -2598,7 +2598,9 @@ const fr: Locale = {
   // ─── Projet (onglet) ─────────────────────────────────────
   project: {
     closeTitle: "Fermer le projet ?",
-    closeBody: "Fermer « {0} » ? Ses worktrees restent sur le disque — cela ferme seulement l’onglet.",
+    closeBody: "Fermer « {0} » ? Ses worktrees restent sur le disque.",
+    closeUnsaved: "Les modifications non enregistrées de ces fichiers seront perdues : {0}.",
+    closeSessions: "Les terminaux et les agents qui y tournent seront arrêtés.",
     close: "Fermer",
     cancel: "Annuler",
   },
@@ -2810,7 +2812,7 @@ const fr: Locale = {
   // ─── Accès aux dossiers ───
   repoAccess: {
     sessionOnly: "GitWand n'a pas pu enregistrer votre choix de dossiers : il ne vaut que jusqu'à ce que vous quittiez. {0}",
-    notOpened: "GitWand n'a pas encore accès à ce dossier sur cette machine.",
+    notOpened: "GitWand n'a pas accès à ce dossier sur cette machine.",
     missing: "Ce dossier n'est plus là, ou son disque n'est pas connecté.",
     notARepository: "GitWand n'a pas trouvé de dépôt Git utilisable dans ce dossier.",
     noAnswer: "Ce dossier n'a pas répondu. Son disque est peut-être lent, ou sur un réseau injoignable.",
@@ -2818,27 +2820,36 @@ const fr: Locale = {
     trying: "Nouvel essai…",
     loseEdits: "GitWand n'a plus accès à « {0} ». Le fermer abandonne les résolutions de conflits et les modifications non enregistrées.",
     open: "Ouvrir…",
+    stillRunning: "Des terminaux ou des agents tournent encore ici. Fermer l'onglet les arrête.",
+    showTerminals: "Afficher les terminaux",
+    showTerminalsOf: "Afficher les terminaux de {0}",
   },
 
   // The opened folders, in Settings.
   openedRepos: {
     title: "Dépôts ouverts",
     hint: "Les dossiers auxquels GitWand a accès sur cette machine : ceux que vous avez ouverts ou clonés. Oubliez-en un, et GitWand vous demandera de le rouvrir avant de l'utiliser.",
-    forgetHint: "Oublier ne supprime rien sur le disque. Les terminaux et les agents qui y tournent déjà continuent jusqu'à ce que vous les arrêtiez.",
-    empty: "Aucun dossier ouvert pour l'instant. Ceux que vous ouvrirez ou clonerez apparaîtront ici.",
+    forgetHint: "Oublier ne supprime rien sur le disque. Les terminaux et les agents qui y tournent déjà continuent : arrêtez-les un par un, ou fermez le dépôt pour tous les arrêter.",
+    empty: "Aucun dossier ouvert. Ceux que vous ouvrirez ou clonerez apparaîtront ici.",
     failed: "La liste des dossiers ouverts n'a pas pu être lue. {0}",
+    loadFailed: "La liste n'a pas pu être affichée. {0}",
+    setAside: "La liste précédente était endommagée. GitWand l'a déplacée dans « {0} » : rouvrez les dossiers dont vous avez encore besoin.",
     forget: "Oublier",
     forgetNamed: "Oublier {0}",
     forgetting: "Oubli en cours…",
+    forgettingNamed: "Oubli de {0} en cours…",
     forgotten: "« {0} » n'est plus dans la liste.",
     forgetFailed: "« {0} » n'a pas pu être oublié définitivement. {1}",
     workspaceDir: "Dossier d'espace de travail",
-    homeHint: "Dossier personnel : il couvre vos fichiers personnels. GitWand n'y lit et n'y écrit que les fichiers suivis par Git.",
+    homeHint: "Votre dossier personnel, un dossier au-dessus ou un disque entier : il couvre vos fichiers personnels. GitWand n'y lit et n'y écrit que les fichiers suivis par Git.",
+    covered: "« {0} » couvre aussi ce dossier : GitWand y garde son accès tant que vous n'oubliez pas aussi celui-là.",
+    stillOpen: "« {0} » n'est plus dans la liste, mais GitWand y a encore accès par « {1} ».",
     viaDialog: "Ouvert depuis la fenêtre de choix de dossier",
     viaClone: "Cloné avec GitWand",
     viaMigration: "Déjà ouvert avant l'arrivée de cette liste",
     viaWorkspaceFile: "Ouvert depuis un fichier d'espace de travail",
     loseEdits: "Oublier « {0} » ferme le dépôt affiché. Les résolutions de conflits et les modifications non enregistrées sont abandonnées.",
+    keepFiles: "Fichiers avec des modifications non enregistrées : {1}. Elles sont gardées jusqu'à la fermeture de l'onglet, mais ne pourront pas être enregistrées avant que vous ne rouvriez « {0} ».",
   },
 
   // ─── Modales Clone & Fork (v2.0)

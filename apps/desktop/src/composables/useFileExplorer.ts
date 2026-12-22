@@ -63,6 +63,11 @@ export function useFileExplorer() {
     return (tabsByRepo.get(repoPath) ?? []).filter(isDirty).map((tab) => tab.path);
   }
 
+  /** The repositories, on screen or not, that have such tabs. */
+  function unsavedRepos(): string[] {
+    return [...tabsByRepo.keys()].filter((repoPath) => unsavedPaths(repoPath).length > 0);
+  }
+
   function activeTabId(repoPath: string): number | null {
     return activeByRepo.get(repoPath) ?? null;
   }
@@ -228,6 +233,7 @@ export function useFileExplorer() {
     hasTabs,
     unsavedCount,
     unsavedPaths,
+    unsavedRepos,
     activeTabId,
     setActive,
     isDirty,

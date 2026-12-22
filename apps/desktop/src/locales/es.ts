@@ -2588,7 +2588,9 @@ const es: Locale = {
   // ─── Proyecto (pestaña) ──────────────────────────────────
   project: {
     closeTitle: "¿Cerrar el proyecto?",
-    closeBody: "¿Cerrar «{0}»? Sus worktrees permanecen en el disco: esto solo cierra la pestaña.",
+    closeBody: "¿Cerrar «{0}»? Sus worktrees permanecen en el disco.",
+    closeUnsaved: "Se perderán los cambios sin guardar de estos archivos: {0}.",
+    closeSessions: "Se detendrán las terminales y los agentes que se ejecutan ahí.",
     close: "Cerrar",
     cancel: "Cancelar",
   },
@@ -2801,7 +2803,7 @@ const es: Locale = {
   // ─── Acceso a las carpetas ───
   repoAccess: {
     sessionOnly: "GitWand no pudo guardar tu elección de carpetas: solo vale hasta que salgas. {0}",
-    notOpened: "GitWand todavía no tiene acceso a esta carpeta en este equipo.",
+    notOpened: "GitWand no tiene acceso a esta carpeta en este equipo.",
     missing: "Esta carpeta ya no está, o su disco no está conectado.",
     notARepository: "GitWand no encontró ningún repositorio Git utilizable en esta carpeta.",
     noAnswer: "Esta carpeta no respondió. Puede que su disco sea lento o esté en una red inaccesible.",
@@ -2809,27 +2811,36 @@ const es: Locale = {
     trying: "Reintentando…",
     loseEdits: "GitWand ya no tiene acceso a «{0}». Al cerrarlo se descartan las resoluciones de conflictos y los cambios sin guardar.",
     open: "Abrir…",
+    stillRunning: "Todavía hay terminales o agentes en ejecución aquí. Al cerrar la pestaña se detienen.",
+    showTerminals: "Mostrar las terminales",
+    showTerminalsOf: "Mostrar las terminales de {0}",
   },
 
   // The opened folders, in Settings.
   openedRepos: {
     title: "Repositorios abiertos",
     hint: "Las carpetas a las que GitWand tiene acceso en este equipo: las que abriste o clonaste. Olvida una y GitWand te pedirá que la abras de nuevo antes de usarla.",
-    forgetHint: "Olvidar no borra nada del disco. Las terminales y los agentes que ya se ejecutan ahí continúan hasta que los detengas.",
-    empty: "Todavía no hay ninguna carpeta abierta. Las que abras o clones aparecerán aquí.",
+    forgetHint: "Olvidar no borra nada del disco. Las terminales y los agentes que ya se ejecutan ahí continúan: detenlos uno por uno, o cierra el repositorio para detenerlos todos.",
+    empty: "No hay ninguna carpeta abierta. Las que abras o clones aparecerán aquí.",
     failed: "No se pudo leer la lista de carpetas abiertas. {0}",
+    loadFailed: "No se pudo mostrar la lista. {0}",
+    setAside: "La lista anterior estaba dañada. GitWand la movió a «{0}»: abre de nuevo las carpetas que todavía necesites.",
     forget: "Olvidar",
     forgetNamed: "Olvidar {0}",
     forgetting: "Olvidando…",
+    forgettingNamed: "Olvidando {0}…",
     forgotten: "«{0}» ya no está en la lista.",
     forgetFailed: "No se pudo olvidar «{0}» de forma definitiva. {1}",
     workspaceDir: "Carpeta de espacio de trabajo",
-    homeHint: "Carpeta personal: abarca tus archivos personales. GitWand solo lee y escribe en ella los archivos que Git sigue.",
+    homeHint: "Tu carpeta personal, una carpeta superior o un disco entero: abarca tus archivos personales. GitWand solo lee y escribe en ella los archivos que Git sigue.",
+    covered: "«{0}» también abarca esta carpeta: GitWand conserva su acceso a ella hasta que olvides también esa.",
+    stillOpen: "«{0}» ya no está en la lista, pero GitWand todavía tiene acceso a ella a través de «{1}».",
     viaDialog: "Abierta desde la ventana de selección de carpeta",
     viaClone: "Clonada con GitWand",
     viaMigration: "Ya abierta antes de que existiera esta lista",
     viaWorkspaceFile: "Abierta desde un archivo de espacio de trabajo",
     loseEdits: "Al olvidar «{0}» se cierra el repositorio en pantalla. Se descartan las resoluciones de conflictos y los cambios sin guardar.",
+    keepFiles: "Archivos con cambios sin guardar: {1}. Los cambios se conservan hasta que cierres la pestaña, pero no se podrán guardar hasta que abras «{0}» de nuevo.",
   },
 
   // ─── Modales Clone & Fork (v2.0)

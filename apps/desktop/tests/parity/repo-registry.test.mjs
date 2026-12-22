@@ -87,11 +87,18 @@ const savedOrNot = (reports) =>
 
 /** Both sides give `expected`, a list of `[path, state]`. */
 async function expectStates(dev, probe, expected) {
-  const want = expected.map(([path, state]) => ({ path, state, sessionOnly: null }));
+  const want = expected.map(([path, state]) => ({ path, state, sessionOnly: null, coveredBy: null }));
   const paths = expected.map(([path]) => path);
   expect(savedOrNot(probe("repo_admission_check", { paths }))).toEqual(want);
   expect((await post(dev, "/api/repo-admission-check", { paths })).body).toEqual(want);
 }
+
+/** The rows of a list, which nothing was set aside for here. */
+const rowsOf = ({ repos, setAside }) => {
+  expect(setAside).toBe(null);
+  return repos;
+};
+const listOf = async (dev) => rowsOf(await (await dev.fetch("/api/repo-registry")).json());
 
 const withoutDate = (rows) =>
   rows.map(({ addedAt, ...row }) => {
@@ -104,10 +111,10 @@ describe("parity: registry of opened repositories", () => {
     const a = initRepo(at("list-a"));
     const b = initRepo(at("list-b"));
     await withOpened([a, b], async (dev, probe) => {
-      const read = async () => withoutDate(await (await dev.fetch("/api/repo-registry")).json());
+      const read = async () => withoutDate(await listOf(dev));
       const stored = [a, b].map((path) => ({ path, kind: "repo", broad: false, via: "dialog" }));
       expect(await read()).toEqual(stored);
-      expect(withoutDate(probe("repo_registry_list"))).toEqual(stored);
+      expect(withoutDate(rowsOf(probe("repo_registry_list")))).toEqual(stored);
       // Whether it is there is asked folder by folder: a dead disk must not hold up the list.
       rmSync(b, { recursive: true });
       expect(await read()).toEqual(stored);
@@ -129,10 +136,15 @@ describe("parity: registry of opened repositories", () => {
         expect(probe("repo_admission_check", { paths, without })).toEqual(node);
         return node.map((r) => r.state);
       };
+      const covers = async (without) =>
+        (await post(dev, "/api/repo-admission-check", { paths, without })).body.map((r) => r.coveredBy);
+      expect(await covers(nested)).toEqual([one, one, one, one, two, null]);
+      expect(await covers(one)).toEqual([null, null, null, nested, two, null]);
+      expect(await covers(undefined)).toEqual(Array(6).fill(null));
       expect(await ask(one)).toEqual(["not-opened", "not-opened", "not-opened", "admitted", "admitted", "missing"]);
       expect(await ask(nested)).toEqual([...Array(5).fill("admitted"), "missing"]);
       expect(await ask(at("without/never"))).toEqual([...Array(5).fill("admitted"), "missing"]);
-      expect(await (await dev.fetch("/api/repo-registry")).json()).toHaveLength(3);
+      expect(await listOf(dev)).toHaveLength(3);
     });
   });
 
@@ -266,11 +278,11 @@ describe("parity: registry of opened repositories", () => {
         const rust = probe("repo_registry_forget", { path });
         const node = {
           forgotten: (await post(dev, "/api/repo-registry-forget", { path })).body,
-          left: await (await dev.fetch("/api/repo-registry")).json(),
+          left: await listOf(dev),
         };
         expect(node.forgotten).toBe(forgotten);
         expect(rust.forgotten).toBe(forgotten);
-        expect(withoutDate(node.left)).toEqual(withoutDate(rust.left));
+        expect(withoutDate(node.left)).toEqual(withoutDate(rowsOf(rust.left)));
         const { body } = await post(dev, "/api/repo-admission-check", { paths: [a] });
         expect(body[0].state).toBe(forgotten ? "not-opened" : "admitted");
       });
@@ -382,8 +394,8 @@ describe("parity: registry of opened repositories", () => {
     ];
     await withOpened([home], async (dev, probe) => {
       await expectStates(dev, probe, states);
-      expect(probe("repo_registry_list")[0].broad).toBe(true);
-      expect((await (await dev.fetch("/api/repo-registry")).json())[0].broad).toBe(true);
+      expect(rowsOf(probe("repo_registry_list"))[0].broad).toBe(true);
+      expect((await listOf(dev))[0].broad).toBe(true);
     }, { HOME: home });
     // Opened by name, the nested one answers for itself.
     await withOpened([home, project], (dev, probe) =>
@@ -414,8 +426,8 @@ describe("parity: registry of opened repositories", () => {
     const home = initRepo(at("firm-home"));
     const alias = join("/System/Volumes/Data", home);
     await withOpened([alias], async (dev, probe) => {
-      const node = await (await dev.fetch("/api/repo-registry")).json();
-      expect(withoutDate(node)).toEqual(withoutDate(probe("repo_registry_list")));
+      const node = await listOf(dev);
+      expect(withoutDate(node)).toEqual(withoutDate(rowsOf(probe("repo_registry_list"))));
       expect(node[0].broad).toBe(true);
     }, { HOME: home });
   });
@@ -497,7 +509,7 @@ describe("dev-server: opening folders", () => {
       expect((await open(repo, "scope")).body).toEqual({ path: repo, registered: false, sessionOnly: null });
       expect((await open(plain)).body.registered).toBe(false);
       expect((await open(wt)).body).toEqual({ path: wt, registered: true, sessionOnly: null });
-      const rows = await (await dev.fetch("/api/repo-registry")).json();
+      const rows = await listOf(dev);
       expect(rows.map((r) => [r.path, r.via])).toEqual([[repo, "dialog"]]);
       expect((await open(at("absent"))).status).toBe(400);
       expect((await open(repo, "parent")).status).toBe(400);
@@ -518,7 +530,7 @@ describe("dev-server: opening folders", () => {
         expect((await post(dev, route, body, evil)).status, route).toBe(403);
       }
       expect((await dev.fetch("/api/repo-registry", { headers: evil })).status).toBe(403);
-      const rows = await (await dev.fetch("/api/repo-registry")).json();
+      const rows = await listOf(dev);
       expect(rows).toHaveLength(1);
 
       // A clone or a fork is refused before anything about it is read.
@@ -573,7 +585,7 @@ describe("dev-server: opening folders", () => {
         `/api/git-clone-stream?${new URLSearchParams({ url: source, dest: join(parent, "streamed") })}`,
       );
       expect(await streamed.text()).toContain('"done"');
-      const rows = await (await dev.fetch("/api/repo-registry")).json();
+      const rows = await listOf(dev);
       expect(rows.map((r) => [r.path, r.via])).toEqual([
         [join(parent, "new"), "clone"],
         [join(parent, "streamed"), "clone"],

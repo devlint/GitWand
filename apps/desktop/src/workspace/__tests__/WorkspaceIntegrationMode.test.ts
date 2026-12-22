@@ -17,6 +17,7 @@ const fakeIntegration = vi.hoisted(() => ({
   /** The props of every mounted IntegrationMode, live. */
   props: {} as Record<string, { repoPath: string; branch: string; shown: boolean; watcher: unknown; agentState: unknown }>,
   catchUps: [] as string[],
+  unsaved: {} as Record<string, number>,
 }));
 
 vi.mock("../../utils/backend", async (importOriginal) =>
@@ -48,7 +49,10 @@ vi.mock("../IntegrationMode.vue", async () => {
         fakeIntegration.mounts.push(props.taskPath);
         fakeIntegration.props[props.taskPath] = props;
         onBeforeUnmount(() => fakeIntegration.unmounts.push(props.taskPath));
-        expose({ catchUp: () => fakeIntegration.catchUps.push(props.taskPath) });
+        expose({
+          catchUp: () => fakeIntegration.catchUps.push(props.taskPath),
+          unsavedCount: () => fakeIntegration.unsaved[props.taskPath] ?? 0,
+        });
         return () =>
           h("div", {
             class: "im-stub",
@@ -90,6 +94,8 @@ import { worktreeAgentLock } from "../../utils/backend-tasks";
 import { useSettings } from "../../composables/useSettings";
 import { tw } from "../../utils/workspaceStrings";
 import { t } from "../../composables/useI18n";
+import { useFileExplorer, type FileTab } from "../../composables/useFileExplorer";
+import { unsavedWork } from "../../utils/unsavedWork";
 
 useShellHarness();
 beforeEach(() => {
@@ -97,6 +103,7 @@ beforeEach(() => {
   fakeIntegration.unmounts = [];
   fakeIntegration.props = {};
   fakeIntegration.catchUps = [];
+  fakeIntegration.unsaved = {};
 });
 
 const MODES_SHOWN: Mode[] = ["session", "files", "integration"];
@@ -394,6 +401,30 @@ describe("WorkspaceShell — Integration mode", () => {
     expect(worktreeAgentLock).toHaveBeenCalledTimes(1);
     // ...and the removal it started is that task's: the dialog names its worktree.
     await vi.waitFor(() => expect(removeDialog()).not.toBeNull(), { timeout: 5000 });
+  });
+
+  it("decisions on screen only count in the question asked before Settings forgets the repository", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    const work = unsavedWork()!;
+    expect(work.folders()).toEqual([]);
+    fakeIntegration.unsaved = { [X]: 2 };
+    expect(work.folders()).toEqual([X]);
+    const explorer = useFileExplorer();
+    explorer.tabsFor(X).push({ id: 9001, path: "a.txt", content: "mine", originalContent: "a" } as FileTab);
+    try {
+      const answer = work.mayForget([X], "/r1");
+      const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+      await vi.waitFor(() => expect(dialog()).not.toBeNull());
+      // The two decided conflicts and the open tab.
+      expect(dialog()!.textContent).toContain(tw("unsaved.other", 3));
+      dialog()!.querySelector<HTMLElement>(".bm-btn--ghost")!.click();
+      expect(await answer).toBeNull();
+    } finally {
+      explorer.disposeRepo(X);
+    }
   });
 
   it("a task leaving the list unmounts its IntegrationMode", async () => {

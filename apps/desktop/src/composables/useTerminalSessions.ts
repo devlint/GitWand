@@ -394,6 +394,16 @@ export function useTerminalSessions() {
     return listFor(scope);
   }
 
+  /** Whether `scope` has tabs. Unlike `tabsFor`, never creates an entry. */
+  function hasTabs(scope: string): boolean {
+    return (tabsByScope.get(scope)?.length ?? 0) > 0;
+  }
+
+  /** Whether something still runs in the tabs of `scope`. */
+  function isLive(scope: string): boolean {
+    return tabsByScope.get(scope)?.some((tab) => tab.alive) ?? false;
+  }
+
   function activeTabId(scope: string): number | null {
     return activeByScope.get(scope) ?? null;
   }
@@ -823,6 +833,8 @@ export function useTerminalSessions() {
 
   return {
     tabsFor,
+    hasTabs,
+    isLive,
     activeTabId,
     openTab,
     attachSession,

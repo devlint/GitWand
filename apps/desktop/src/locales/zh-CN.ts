@@ -2597,7 +2597,9 @@ const zhCN: Locale = {
   // ─── 项目（标签页）─────────────────────────────────────
   project: {
     closeTitle: "关闭项目？",
-    closeBody: "关闭“{0}”？其工作树会保留在磁盘上——这只会关闭标签页。",
+    closeBody: "关闭“{0}”？其工作树会保留在磁盘上。",
+    closeUnsaved: "以下文件中未保存的更改将丢失：{0}。",
+    closeSessions: "在其中运行的终端和代理将被停止。",
     close: "关闭",
     cancel: "取消",
   },
@@ -2810,7 +2812,7 @@ const zhCN: Locale = {
   // ─── 文件夹访问权限 ───
   repoAccess: {
     sessionOnly: "GitWand 无法保存你对文件夹的选择：仅在退出应用前有效。{0}",
-    notOpened: "GitWand 尚未获得此文件夹在这台电脑上的访问权限。",
+    notOpened: "GitWand 在这台电脑上无权访问此文件夹。",
     missing: "此文件夹已不存在，或其所在磁盘未连接。",
     notARepository: "GitWand 在此文件夹中未找到可用的 Git 仓库。",
     noAnswer: "此文件夹没有响应。其磁盘可能较慢，或位于无法访问的网络上。",
@@ -2818,27 +2820,36 @@ const zhCN: Locale = {
     trying: "正在重试…",
     loseEdits: "GitWand 已无法访问“{0}”。关闭它会放弃尚未保存的冲突解决结果和编辑内容。",
     open: "打开…",
+    stillRunning: "此处仍有终端或代理在运行。关闭标签页会停止它们。",
+    showTerminals: "显示终端",
+    showTerminalsOf: "显示 {0} 的终端",
   },
 
   // The opened folders, in Settings.
   openedRepos: {
     title: "已打开的仓库",
     hint: "GitWand 在这台电脑上有权访问的文件夹：由你打开或克隆的文件夹。忘记其中一个后，GitWand 再次使用它之前会请你重新打开。",
-    forgetHint: "忘记不会删除磁盘上的任何内容。已在其中运行的终端和代理会继续运行，直到你停止它们。",
-    empty: "还没有打开任何文件夹。你打开或克隆的文件夹会列在这里。",
+    forgetHint: "忘记不会删除磁盘上的任何内容。已在其中运行的终端和代理会继续运行：可以逐个停止，或关闭仓库以全部停止。",
+    empty: "没有打开任何文件夹。你打开或克隆的文件夹会列在这里。",
     failed: "无法读取已打开文件夹的列表。{0}",
+    loadFailed: "无法显示此列表。{0}",
+    setAside: "之前的列表已损坏。GitWand 已将其移至“{0}”：请重新打开你仍需要的文件夹。",
     forget: "忘记",
     forgetNamed: "忘记 {0}",
     forgetting: "正在忘记…",
+    forgettingNamed: "正在忘记 {0}…",
     forgotten: "“{0}”已从列表中移除。",
     forgetFailed: "无法彻底忘记“{0}”。{1}",
     workspaceDir: "工作区文件夹",
-    homeHint: "主文件夹：其中包含你的个人文件。GitWand 只读写其中由 Git 跟踪的文件。",
+    homeHint: "你的主文件夹、其上级文件夹或整个磁盘：其中包含你的个人文件。GitWand 只读写其中由 Git 跟踪的文件。",
+    covered: "“{0}”也包含此文件夹：在你把它也忘记之前，GitWand 仍可访问这里。",
+    stillOpen: "“{0}”已从列表中移除，但 GitWand 仍可通过“{1}”访问它。",
     viaDialog: "通过文件夹窗口打开",
     viaClone: "通过 GitWand 克隆",
     viaMigration: "在此列表出现之前已打开",
     viaWorkspaceFile: "通过工作区文件打开",
     loseEdits: "忘记“{0}”会关闭屏幕上的仓库，并放弃尚未保存的冲突解决结果和编辑内容。",
+    keepFiles: "有未保存更改的文件：{1}。这些更改会保留到你关闭标签页为止，但在重新打开“{0}”之前无法保存。",
   },
 
   // ─── 克隆与 Fork 弹窗 (v2.0)

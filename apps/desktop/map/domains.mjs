@@ -84,11 +84,13 @@ export const DOMAINS = {
       "composables/useRepoAdmission.ts",
       // Its list in Settings, and what is asked before a folder leaves it.
       "components/OpenedReposList.vue",
+      "components/OpenedReposSection.vue",
       "composables/useOpenedRepos.ts",
       "utils/unsavedWork.ts",
       // The classic tab: loads a repository once its folder may be used.
       "composables/useRepoGate.ts",
       "composables/useRepoScreen.ts",
+      "composables/useProjectSessions.ts",
       // The folder picker of dev:web, which has no native window.
       "composables/useBrowserFolderPicker.ts",
       "composables/useRepoPoller.ts",
@@ -327,6 +329,7 @@ export const DOMAINS = {
       "utils/combinedError.ts",
       // The Escape ladder's combined-diff rung, read by App.vue.
       "utils/combinedEsc.ts",
+      "utils/escapeStack.ts",
       "utils/combinedLoader.ts",
       "utils/commitColors.ts",
       "utils/diffLineKey.ts",
@@ -1174,6 +1177,7 @@ export const FATES = {
   "components/MergeSuccessModal.vue": { fate: "replace", by: "the merge surface (v4.1)", reviewed: false },
   "components/ModalCloseButton.vue": { fate: "keep", reviewed: false },
   "components/MonorepoPanel.vue": { fate: "remove", note: "Nothing imports it (ScopePicker took over).", reviewed: false },
+  "components/OpenedReposSection.vue": { fate: "keep", note: "Settings: loads the list of opened folders, and says so when it cannot; both interfaces.", reviewed: false },
   "components/OpenedReposList.vue": { fate: "keep", note: "Settings: the folders GitWand may use, and Forget; both interfaces.", reviewed: false },
   "components/PrCommentThread.vue": { fate: "keep", note: "Follows the PR view.", reviewed: false },
   "components/PrCreateView.vue": { fate: "rehome", to: "instrument", note: "PR & CI instrument, opened from the task.", reviewed: false },

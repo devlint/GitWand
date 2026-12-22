@@ -232,7 +232,10 @@ const BUDGETS = {
   // measured at 1,065,851 bytes (+2,071 B): its English strings, the question
   // before a repository with unsaved edits is forgotten, Escape for the topmost
   // window only. The list itself and its logic are lazy.
-  main_max_kb: 1041,
+  // Forgetting loses nothing: 1,044 KB (2026-12-22, same authorisation),
+  // measured at 1,068,883 bytes (+3,032 B): what a project's tab still holds
+  // (useProjectSessions), the shared Escape stack and their strings.
+  main_max_kb: 1044,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -414,7 +417,9 @@ const BUDGETS = {
   // The list of opened repositories: 5,840 KB (2026-12-22), the 2 KB of main
   // above, the lazy list (5 KB of code and its style), 17 strings in the 5
   // languages and 1 of the workspace; measured, same authorisation.
-  total_max_kb: 5_840,
+  // 2026-12-22: 5852, the same change, its strings in 5 languages included;
+  // measured, same authorisation.
+  total_max_kb: 5_852,
 };
 
 if (!safeStatDir(DIST)) {

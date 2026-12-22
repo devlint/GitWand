@@ -133,6 +133,9 @@ watch(activeTabId, (id) => save(tabs.value, id));
 // a value equal to the tab's own path, both mean "main".
 const worktreeSelections = ref<Record<number, string>>({});
 
+/** The worktrees each tab showed in place: their terminals and edited files are still its own. */
+const visited = ref<Record<number, string[]>>({});
+
 /**
  * The path of the checkout that should actually be loaded for the active
  * tab — its selected worktree, or the project root when none is selected.
@@ -194,6 +197,7 @@ export function useRepoTabs() {
 
     tabs.value.splice(index, 1);
 
+    delete visited.value[tabId];
     // Drop any worktree selection bound to this tab.
     if (tabId in worktreeSelections.value) {
       const next = { ...worktreeSelections.value };
@@ -230,7 +234,20 @@ export function useRepoTabs() {
       worktreeSelections.value = next;
     } else {
       worktreeSelections.value = { ...worktreeSelections.value, [tabId]: normalized };
+      const seen = (visited.value[tabId] ??= []);
+      if (!seen.includes(normalized)) seen.push(normalized);
     }
+  }
+
+  /**
+   * The folders whose terminals and edited files go with a tab: its project
+   * and the worktrees it showed, but for one that has its own tab.
+   */
+  function checkoutsOf(tabId: number): string[] {
+    const tab = tabs.value.find((t) => t.id === tabId);
+    if (!tab) return [];
+    const others = tabs.value.filter((t) => t.id !== tabId).map((t) => t.path);
+    return [tab.path, ...(visited.value[tabId] ?? []).filter((p) => !others.includes(p))];
   }
 
   /**
@@ -246,6 +263,10 @@ export function useRepoTabs() {
       const next = { ...worktreeSelections.value };
       for (const [id] of selected) delete next[Number(id)];
       worktreeSelections.value = next;
+    }
+    for (const seen of Object.values(visited.value)) {
+      const at = seen.indexOf(normalized);
+      if (at >= 0) seen.splice(at, 1);
     }
     for (const tab of tabs.value.filter((t) => t.path === normalized)) closeTab(tab.id);
   }
@@ -280,6 +301,7 @@ export function useRepoTabs() {
     openTab,
     closeTab,
     selectWorktree,
+    checkoutsOf,
     forgetCheckout,
     activeRepoPath,
     switchTab,

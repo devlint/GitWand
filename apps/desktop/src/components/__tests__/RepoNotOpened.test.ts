@@ -34,7 +34,7 @@ describe.each([
 ] as const)("%s", (_n, component, props) => {
   it("not-opened: the sentence, the path and Open", () => {
     const { host, onOpen } = mount(component, { ...props, state: "not-opened" });
-    expect(host.textContent).toContain("GitWand has not been given this folder on this machine.");
+    expect(host.textContent).toContain("GitWand does not have access to this folder on this machine.");
     expect(host.textContent).toContain("/code/app");
     const button = host.querySelector("button")!;
     expect(button.textContent!.trim()).toBe("Open…");
@@ -97,4 +97,33 @@ it("over a repository kept on screen, it is the same sentence and button", () =>
   expect(host.querySelector(".repo-blocked--notice")!.textContent).toContain(t("repoAccess.notOpened"));
   host.querySelector("button")!.click();
   expect(onOpen).toHaveBeenCalledTimes(1);
+});
+
+describe("terminals still in a tab whose folder may not be used", () => {
+  const props = { path: "/code/app", state: "not-opened" };
+
+  it("one checkout: says what runs and what stops it, and shows them", async () => {
+    const onTerminals = vi.fn();
+    const { host } = mount(RepoNotOpened, { ...props, sessions: [{ path: "/code/app", live: true }], terminals: null, onTerminals });
+    expect(host.textContent).toContain(t("repoAccess.stillRunning"));
+    const button = [...host.querySelectorAll("button")].find((b) => b.textContent!.trim() === t("repoAccess.showTerminals"))!;
+    button.click();
+    expect(onTerminals).toHaveBeenCalledWith("/code/app");
+  });
+
+  it("several: one button each, by its folder; the one on screen hides them", () => {
+    const sessions = [{ path: "/code/app", live: true }, { path: "/code/app-wt", live: true }];
+    const { host } = mount(RepoNotOpened, { ...props, sessions, terminals: "/code/app-wt" });
+    const labels = [...host.querySelectorAll("button")].map((b) => b.textContent!.trim());
+    expect(labels).toContain(t("repoAccess.showTerminalsOf", "app"));
+    expect(labels).toContain(t("terminal.hide"));
+  });
+
+  it("all ended: their output can be read, and nothing is said to run; none: nothing", () => {
+    const { host } = mount(RepoNotOpened, { ...props, sessions: [{ path: "/code/app", live: false }], terminals: null });
+    expect(host.textContent).toContain(t("repoAccess.showTerminals"));
+    expect(host.textContent).not.toContain(t("repoAccess.stillRunning"));
+    app!.unmount();
+    expect(mount(RepoNotOpened, props).host.textContent).not.toContain(t("repoAccess.showTerminals"));
+  });
 });

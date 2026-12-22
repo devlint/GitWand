@@ -105,13 +105,15 @@ import { COMMIT_SIGNATURE, withoutSignature } from "./utils/commitSignature";
 import { invalidateIssues, sharedIssueCache } from "./composables/useIssueSuggest";
 import { getPersistedDiffMode, persistDiffMode, type DiffMode } from "./utils/diffMode";
 import { isImagePath } from "./utils/imagePath";
-import { escLayer, combinedEscAllowed } from "./utils/combinedEsc";
+import { combinedEscAllowed } from "./utils/combinedEsc";
+import { ESC_Z, useEscapeLayer } from "./utils/escapeStack";
 import { useGitWand, type ApplyPredicate } from "./composables/useGitWand";
 import { useResolutionSelection, contentStamp } from "./composables/useResolutionSelection";
 import { getPendingSplitForHash, resolvePendingSplit } from "./composables/useInteractiveRebase";
 import { spliceHunk } from "./composables/useDiffEdit";
 import { useApplyFromPreview, assertOperationSucceeded, type ApplyOutcome } from "./composables/useApplyFromPreview";
 import { useResolutionMemory, type ResolutionMemoryEntry, type ResolutionStrategy } from "./composables/useResolutionMemory";
+import { useProjectSessions } from "./composables/useProjectSessions";
 import { useRepoTabs } from "./composables/useRepoTabs";
 import { useRepoAdmission } from "./composables/useRepoAdmission";
 import { useRepoScreen } from "./composables/useRepoScreen";
@@ -711,6 +713,7 @@ const { opening: repoOpening, blocked, notice: repoNotice, openRepo, liveFolder,
     await Promise.all([repoRefresh(), refreshRepoState(), loadStashes()]);
   },
   work: () => ({ canUndo: canUndo.value, conflicted: repoStats.value.conflicted, editors: [diffViewerRef.value, mergeEditorRef.value] }),
+  files: useFileExplorer(),
   ask: askConfirmLater,
   error: repoError,
   main: mainEl,
@@ -2140,12 +2143,16 @@ async function confirmTryWorkspace() {
 const showTerminal = ref(terminalPanelWasOpen());
 watch(showTerminal, (open) => rememberTerminalPanel(open));
 const termSessions = useTerminalSessions();
+// The checkout whose terminals show: a tab that may no longer be used keeps
+// those it has, to be seen and stopped.
+const { sessionsHere, termScope, toggleTerminalsOf, closing: closeProjectConfirm, askClose: closeRepoTab, confirmClose: confirmCloseProject } =
+  useProjectSessions({ loaded: repoFolderPath, blocked, showTerminal });
 // The terminal on screen is the open panel's, for the repository shown (a
 // scope is a repository path): output to another repository's tabs, or with
 // the panel closed, is unread, and a tab whose program exits cleanly there
 // waits to be seen before it closes.
 watch(
-  () => (showTerminal.value ? repoFolderPath.value ?? null : null),
+  () => (showTerminal.value ? termScope.value : null),
   (scope) => {
     termSessions.setShownScope(scope);
     // Shown again: its active tab's output is read (as WorkspaceBody does).
@@ -2167,7 +2174,7 @@ async function adoptForRepo(repoPath: string): Promise<void> {
   const roots = repoTabs.value.map((tab) => tab.path);
   await adoptUnclaimed(repoPath, (i) => deepestContaining(i.cwd, [...roots, repoPath]) === repoPath);
 }
-watch(repoFolderPath, (repoPath) => {
+watch(() => repoFolderPath.value ?? (blocked.value ? activeRepoPath.value : null), (repoPath) => {
   if (!repoPath) return;
   const run = adoptForRepo(repoPath).catch((err) => console.error("[terminal] adoption failed:", err));
   adopting.set(repoPath, run);
@@ -2520,34 +2527,6 @@ async function onCommitReviewFixWithAgent(payload: { tool: TerminalTabType }) {
   } catch (err) {
     reportAgentLaunchError(payload.tool, err);
   }
-}
-
-/**
- * Definitively close a repo (project) tab. Closing a project never deletes its
- * worktrees — it only drops the tab — so we just confirm (the new submenu
- * caret sits next to the close button and is easy to misclick) and then tear
- * down the PTY sessions.
- */
-function closeRepoTab(tabId: number) {
-  const found = repoTabs.value.find((t) => t.id === tabId);
-  if (!found) return;
-  closeProjectConfirm.value = { tabId, name: found.name };
-}
-
-// ─── Close-project confirmation ──────────────────────────
-const closeProjectConfirm = ref<{ tabId: number; name: string } | null>(null);
-
-function confirmCloseProject() {
-  const target = closeProjectConfirm.value;
-  if (!target) return;
-  const found = repoTabs.value.find((t) => t.id === target.tabId);
-  if (found) {
-    // Fire-and-forget: PTY cleanup is best-effort; don't block UI on it.
-    termSessions.disposeScope(found.path).catch(() => {});
-    fileExplorer.disposeRepo(found.path);
-  }
-  closeTab(target.tabId);
-  closeProjectConfirm.value = null;
 }
 
 // ─── Per-project worktree submenu actions ────────────────
@@ -3791,38 +3770,17 @@ function confirmDirtyCommitFirst() {
   viewMode.value = "changes";
 }
 
-/**
- * Global Escape handler — closes the topmost open overlay. Preferred
- * over per-component `@keydown.esc` because those only fire while a
- * specific input inside the modal has focus; Escape should work from
- * anywhere. Priority follows z-index: switch-stash (45) beats stash
- * manager (40).
- */
+// Escape, one window at a time (`escapeStack`; the dialogs are BaseModals, in it by themselves).
+useEscapeLayer(() => showCommandLog.value, () => { showCommandLog.value = false; }, ESC_Z.commandLog);
+useEscapeLayer(() => showHelp.value, () => { showHelp.value = false; }, ESC_Z.help);
+useEscapeLayer(() => pendingSwitchBranch.value, cancelSwitchStash, ESC_Z.switchStash);
+
+/** ⌘⇧L / Ctrl+Shift+L — toggle Command Log panel */
 function onGlobalKeydown(e: KeyboardEvent) {
-  // ⌘⇧L / Ctrl+Shift+L — toggle Command Log panel
-  const mod = e.metaKey || e.ctrlKey;
-  if (mod && e.shiftKey && (e.key === "L" || e.key === "l")) {
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "L" || e.key === "l")) {
     e.preventDefault();
     showCommandLog.value = !showCommandLog.value;
-    return;
   }
-  if (e.key !== "Escape") return;
-  // Each closes one thing and marks the key handled, so a diff's line
-  // selection (#301) stays when Escape was meant for this.
-  const layer = escLayer({
-    commandLog: showCommandLog.value,
-    help: showHelp.value,
-    switchStash: !!pendingSwitchBranch.value,
-    stash: showStash.value,
-    combined: !!combinedRequest.value && combinedEscAllowed(e),
-  });
-  if (!layer) return;
-  e.preventDefault();
-  if (layer === "commandLog") showCommandLog.value = false;
-  else if (layer === "help") showHelp.value = false;
-  else if (layer === "switchStash") cancelSwitchStash();
-  else if (layer === "stash") showStash.value = false;
-  else combinedRequest.value = null;
 }
 onMounted(() => window.addEventListener("keydown", onGlobalKeydown));
 onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown));
@@ -3918,7 +3876,7 @@ function onKeyDown(e: KeyboardEvent) {
   const termAction = resolveTerminalShortcut(e, termSessions.terminalFocused.value);
   if (termAction) {
     e.preventDefault();
-    dispatchTerminalShortcut(termAction, repoFolderPath.value, () => {
+    dispatchTerminalShortcut(termAction, termScope.value, () => {
       void openTerminalTab();
     });
     return;
@@ -4589,6 +4547,10 @@ const combinedRequest = ref<import("./composables/useCombinedDiff").CombinedRequ
 // is dropped too.
 watch(repoFolderPath, () => { combinedRequest.value = null; clearCombinedCache(); });
 watch(combinedRequest, (req) => { if (!req) clearCombinedCache(); });
+useEscapeLayer(() => combinedRequest.value, (e) => {
+  if (!combinedEscAllowed(e)) return false;
+  combinedRequest.value = null;
+}, ESC_Z.view);
 const graphScrollIdx = ref<number | null>(null);
 
 /** Graph → select a commit: load its diffs, keep the graph, open no file. */
@@ -4711,6 +4673,7 @@ onUnmounted(() => {
 
         <!-- A tab whose folder may not be used: why, instead of its repository -->
         <RepoNotOpened v-if="blocked && activeRepoPath" :key="activeRepoPath" :path="activeRepoPath" :state="blocked"
+          :sessions="sessionsHere" :terminals="showTerminal ? termScope : null" @terminals="toggleTerminalsOf"
           @open="openBlocked(activeRepoPath)" @retry="retryBlocked(activeRepoPath)" />
 
         <!-- No repo loaded → EmptyState full screen -->
@@ -4969,8 +4932,9 @@ onUnmounted(() => {
            instances — buffer + PTY view survive a hide/show cycle. -->
       <KeepAlive>
         <TerminalPanel
-          v-if="showTerminal && repoFolderPath"
-          :repo-path="repoFolderPath"
+          v-if="showTerminal && termScope"
+          :repo-path="termScope"
+          :no-new="!repoFolderPath"
           @close="showTerminal = false"
           @launch-error="reportAgentLaunchError"
           @open-sessions="showAgents = true"
@@ -5114,7 +5078,7 @@ onUnmounted(() => {
     <!-- Close-project confirmation — guards against misclicks near the submenu caret -->
     <BaseModal v-if="closeProjectConfirm" :title="t('project.closeTitle')" size="sm" role="alertdialog"
       @close="closeProjectConfirm = null">
-      <p class="ptc-desc">{{ t('project.closeBody', closeProjectConfirm.name) }}</p>
+      <p v-for="line in closeProjectConfirm.lines" :key="line" class="ptc-desc">{{ line }}</p>
       <template #footer>
         <button class="bm-btn bm-btn--ghost" @click="closeProjectConfirm = null">{{ t('project.cancel') }}</button>
         <button class="bm-btn bm-btn--danger" @click="confirmCloseProject">{{ t('project.close') }}</button>

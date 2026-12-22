@@ -5,12 +5,12 @@
  */
 import { nextTick, onMounted, ref, useId } from "vue";
 import { useI18n } from "../composables/useI18n";
-import { useOpenedRepos } from "../composables/useOpenedRepos";
+import { useOpenedRepos, type OpenedFolder } from "../composables/useOpenedRepos";
 import { focusIsNowhere } from "../utils/focusVisible";
 import type { RegistryRow } from "../utils/backend";
 
 const { t } = useI18n();
-const { rows, read, loading, readError, forgetting, forgetError, markOf, load, forget } = useOpenedRepos();
+const { rows, read, loading, readError, setAside, forgetting, forgetError, stillOpen, markOf, coverOf, load, forget } = useOpenedRepos();
 onMounted(load);
 
 const root = ref<HTMLElement | null>(null);
@@ -20,6 +20,10 @@ const hintId = useId();
 const said = ref("");
 
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+/** Why it is there: what it was opened for when not as a repository, then how. */
+const metaOf = (repo: OpenedFolder) =>
+  [...(repo.workspace ? [t("openedRepos.workspaceDir")] : []), ...repo.vias.map(viaText)].join(" · ");
 
 function viaText(via: RegistryRow["via"]): string {
   switch (via) {
@@ -47,7 +51,7 @@ async function onForget(path: string, index: number) {
   if (forgetting.value !== null) return;
   said.value = "";
   if (!(await forget(path))) return;
-  said.value = t("openedRepos.forgotten", path);
+  if (!stillOpen.value) said.value = t("openedRepos.forgotten", path);
   await placeFocus(index);
 }
 
@@ -63,6 +67,11 @@ async function onRetry() {
     <p class="opened-repos__hint">{{ t("openedRepos.hint") }}</p>
     <p :id="hintId" class="opened-repos__hint">{{ t("openedRepos.forgetHint") }}</p>
     <div class="opened-repos__status" role="status">{{ said }}</div>
+    <!-- In sight: the access that was to be taken away is still there. -->
+    <div class="opened-repos__live" role="status">
+      <p v-if="stillOpen" class="opened-repos__mark opened-repos__still">{{ t("openedRepos.stillOpen", stillOpen.path, stillOpen.by) }}</p>
+    </div>
+    <p v-if="setAside" class="opened-repos__mark">{{ t("openedRepos.setAside", setAside) }}</p>
 
     <div v-if="readError !== null" class="opened-repos__error" role="alert">
       <span>{{ t("openedRepos.failed", readError) }}</span>
@@ -75,25 +84,22 @@ async function onRetry() {
       {{ t("openedRepos.forgetFailed", forgetError.path, forgetError.why) }}
     </div>
 
-    <ul v-if="rows.length > 0" class="opened-repos__rows">
-      <li v-for="(repo, i) in rows" :key="`${repo.kind} ${repo.path}`" class="opened-repos__row">
+    <ul v-if="rows.length > 0" class="opened-repos__rows" :aria-describedby="hintId">
+      <li v-for="(repo, i) in rows" :key="repo.path" class="opened-repos__row">
         <div class="opened-repos__info">
           <span class="opened-repos__name">{{ nameOf(repo.path) }}</span>
           <code class="opened-repos__path mono">{{ repo.path }}</code>
-          <span class="opened-repos__meta">
-            <template v-if="repo.kind === 'workspace-dir'">{{ t("openedRepos.workspaceDir") }} · </template>{{ viaText(repo.via) }}
-          </span>
+          <span class="opened-repos__meta">{{ metaOf(repo) }}</span>
           <span v-if="repo.broad" class="opened-repos__mark">{{ t("openedRepos.homeHint") }}</span>
           <span v-if="markOf(repo.path)" class="opened-repos__mark">
             {{ markOf(repo.path) === "missing" ? t("repoAccess.missing") : t("repoAccess.noAnswer") }}
           </span>
+          <span v-if="coverOf(repo.path)" class="opened-repos__mark">{{ t("openedRepos.covered", coverOf(repo.path)!) }}</span>
         </div>
         <button
-          v-tooltip="t('openedRepos.forgetHint')"
           type="button"
           class="opened-repos__btn"
-          :aria-label="t('openedRepos.forgetNamed', repo.path)"
-          :aria-describedby="hintId"
+          :aria-label="t(forgetting === repo.path ? 'openedRepos.forgettingNamed' : 'openedRepos.forgetNamed', repo.path)"
           :aria-disabled="forgetting !== null || undefined"
           @click="onForget(repo.path, i)"
         >
@@ -191,6 +197,17 @@ async function onRetry() {
   padding-left: var(--space-3);
   border-left: 2px solid var(--color-warning);
   color: var(--color-text);
+}
+
+/* Nothing said: no second gap. */
+.opened-repos__live:empty {
+  margin-top: calc(-1 * var(--space-3));
+}
+
+p.opened-repos__mark {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
 }
 
 .opened-repos__btn {

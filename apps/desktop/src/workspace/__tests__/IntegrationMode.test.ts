@@ -976,8 +976,8 @@ describe("IntegrationMode — the PR follows the local HEAD", () => {
 });
 
 describe("IntegrationMode — lifecycle", () => {
-  it("catchUp forwards to the state; unmount disposes the update", async () => {
-    let inst: { catchUp(): void } | null = null;
+  it("catchUp forwards to the state, unsavedCount counts the files decided on screen only; unmount disposes the update", async () => {
+    let inst: { catchUp(): void; unsavedCount(): number } | null = null;
     hostProps = reactive({ shown: true, agentState: null }) as typeof hostProps;
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -994,6 +994,9 @@ describe("IntegrationMode — lifecycle", () => {
     await settle();
     inst!.catchUp();
     expect(fakes.state!.catchUp).toHaveBeenCalled();
+    expect(inst!.unsavedCount()).toBe(0);
+    fakes.residual!.unsaved.value = ["a.txt", "b.txt"];
+    expect(inst!.unsavedCount()).toBe(2);
     const updater = fakes.updater!;
     app.unmount();
     app = null;

@@ -880,14 +880,6 @@ function openActionPicker(task: Task | null | undefined) {
 function closeActionEditor() {
   actionEditor.value = null;
 }
-/**
- * Escape reaches every open modal's window listener at once: while a dialog sits over the picker
- * (trust, editor, delete confirmation), its own Escape must not also close the picker.
- */
-function cancelPicker() {
-  if (trustAsk.value !== null || actionEditor.value !== null || pendingConfirm.value !== null || botEnableAsk.value !== null) return;
-  actionLaunch.close();
-}
 function runActionFromRow(task: Task) {
   tasks.select(task.path, { repoPath: task.repoPath });
   openActionPicker(task);
@@ -1599,7 +1591,10 @@ async function closeRepo(repoPath: string) {
     groups.value.filter((g) => g.repoPath !== repoPath).flatMap((g) => g.tasks.map((t) => t.path)),
   );
   const leaving = (group?.tasks ?? []).filter((t) => !elsewhere.has(t.path));
-  const live = leaving.reduce((n, t) => n + summarizeSessions(sessions.tabsFor(t.path)).live, 0);
+  // A repository blocked since the window came back lists no task: what runs in its folder has no row.
+  const unlisted = !group?.tasks.length && !elsewhere.has(repoPath) && sessions.hasTabs(repoPath);
+  const live = [...leaving.map((t) => t.path), ...(unlisted ? [repoPath] : [])]
+    .reduce((n, path) => n + summarizeSessions(sessions.tabsFor(path)).live, 0);
   const unsaved = leaving.reduce((n, t) => n + fileExplorer.unsavedPaths(t.path).length, 0);
   if (live > 0 || unsaved > 0) {
     const ok = await confirm({
@@ -1617,6 +1612,7 @@ async function closeRepo(repoPath: string) {
     const marked = leaving.filter((t) => fileExplorer.unsavedPaths(t.path).length > 0).map((t) => t.path);
     for (const p of marked) discarding.add(p);
     repoTabs.closeTab(tab.id);
+    if (unlisted) sessions.disposeScope(repoPath).catch((err) => console.error("[terminal] close failed:", err));
     // The list has changed (the watcher consumed the marks) or nothing left.
     await nextTick();
     for (const p of marked) discarding.delete(p);
@@ -2753,6 +2749,7 @@ async function backToClassic() {
             :cwd="path"
             :shown="path === selectedPath && sessionShown"
             keep-focus
+            :no-new="!!access.blockOf(taskAt(path)?.repoPath ?? path)"
             :runs="taskAt(path)?.isMain === false"
             @launch-error="reportLaunchError"
             @new-run="openRunForm()"
@@ -2981,7 +2978,7 @@ async function backToClassic() {
       @edit="actionLaunch.openEditor"
       @delete="actionLaunch.deleteAction"
       @blank="actionLaunch.blank"
-      @cancel="cancelPicker"
+      @cancel="actionLaunch.close()"
       :bots="botControls.state.value"
       @enable-bot="(file) => void botControls.askEnable(file)"
       @disable-bot="botControls.disable"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, watch } from "vue";
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from "vue";
 import { clampHistoryBudget, DEFAULT_ENTROPY_THRESHOLD } from "@gitwand/core";
 import { mergeLlmFallbackForSave } from "../utils/llmFallbackRc";
 import { useI18n } from "../composables/useI18n";
@@ -11,6 +11,7 @@ import { useWorkspacePreviewRow } from "../composables/useWorkspacePreviewRow";
 import { useClaudeHooksRow } from "../composables/useClaudeHooksRow";
 import { tw } from "../utils/workspaceStrings";
 import BaseModal from "./BaseModal.vue";
+import OpenedReposSection from "./OpenedReposSection.vue";
 import HooksPanel from "./HooksPanel.vue";
 import AutomationsPanel from "./AutomationsPanel.vue";
 import SettingsAccountsTab from "./SettingsAccountsTab.vue";
@@ -130,8 +131,6 @@ import { openExternalUrl, telemetryGetState, telemetrySetEnabled, softwareRender
 import { useAiApiKey, useAiApiKeyDraft, stripAiApiKey, toPersistedSettings, normalizeEndpointSetting } from "../composables/useAiApiKey";
 import { useAllowedAiEndpoints } from "../composables/useAllowedAiEndpoints";
 export type { AIProvider };
-
-const OpenedReposList = defineAsyncComponent(() => import("./OpenedReposList.vue"));
 
 // Re-export for back-compat — earlier callers imported this shape from
 // SettingsPanel. The canonical definition lives in `useLogs.ts`.
@@ -2505,6 +2504,10 @@ function openAiTemplateKind(kind: AiTemplateKind) {
             <span class="sp-hint">{{ t('settings.git.inactiveDaysHint') }}</span>
           </div>
 
+          <!-- The folders GitWand may use -->
+          <h3 class="sp-section-label">{{ t('openedRepos.title') }}</h3>
+          <OpenedReposSection />
+
           <!-- ── Identités ── -->
           <div ref="identitiesSection" class="sp-group">
             <div class="sp-group__head">
@@ -3629,10 +3632,6 @@ function openAiTemplateKind(kind: AiTemplateKind) {
               <p>{{ t('settings.aiPrivacyNote') }}</p>
             </div>
           </template>
-
-          <!-- The other access the user grants and takes back; there with AI off too -->
-          <h3 class="sp-section-label">{{ t('openedRepos.title') }}</h3>
-          <OpenedReposList />
 
           <!-- ─── AI fallback (v2.5 — .gitwandrc per-repo) ─────── -->
           <h3 class="sp-section-label">{{ t('settings.ai.fallback.title') }}</h3>

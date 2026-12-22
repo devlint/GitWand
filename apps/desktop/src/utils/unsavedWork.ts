@@ -15,6 +15,11 @@ export interface UnsavedWork {
   mayForget(folders: string[], entry: string): Promise<(() => void) | null>;
 }
 
+const NAMED = 5;
+/** Files in a sentence: the first ones, and how many more. */
+export const fileNames = (paths: string[]): string =>
+  paths.slice(0, NAMED).join(", ") + (paths.length > NAMED ? `, … (+${paths.length - NAMED})` : "");
+
 let offered: UnsavedWork | null = null;
 
 export const unsavedWork = (): UnsavedWork | null => offered;
