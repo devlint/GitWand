@@ -4863,7 +4863,7 @@ async function handleRequest(req, res) {
         const remoteRef = `origin/${branch}`;
         for (const base of ["main", "master", "origin/main", "origin/master"]) {
           try {
-            const countOut = execSync(`git rev-list --count ${base}..${remoteRef}`, {
+            const countOut = execFileSync(GIT, ["rev-list", "--count", `${base}..${remoteRef}`], {
               cwd: resolvedCwd,
               encoding: "utf-8",
             }).trim();
@@ -5256,12 +5256,8 @@ async function handleRequest(req, res) {
         const resolvedCwd = resolve(cwd);
         // Remove stale index.lock if present (can happen after a crash)
         const lockFile = `${resolvedCwd}/.git/index.lock`;
-        try { execSync(`rm -f "${lockFile}"`, { shell: true }); } catch { /* ignore */ }
-        execSync(`git add -- ${paths.map((p) => `"${p}"`).join(" ")}`, {
-          cwd: resolvedCwd,
-          encoding: "utf-8",
-          shell: true,
-        });
+        try { rmSync(lockFile, { force: true }); } catch { /* ignore */ }
+        execFileSync(GIT, ["add", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         const detail = err.stderr?.toString().trim() || err.stdout?.toString().trim() || err.message;
@@ -5275,11 +5271,7 @@ async function handleRequest(req, res) {
       if (!cwd || !paths) return jsonResponse(req, res, { error: "Missing cwd or paths" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        execSync(`git reset HEAD -- ${paths.map((p) => `"${p}"`).join(" ")}`, {
-          cwd: resolvedCwd,
-          encoding: "utf-8",
-          shell: true,
-        });
+        execFileSync(GIT, ["reset", "HEAD", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         const detail = err.stderr?.toString().trim() || err.stdout?.toString().trim() || err.message;
@@ -6515,18 +6507,10 @@ async function handleRequest(req, res) {
         const snapshot = snapshotBefore(resolvedCwd, snapshotsEnabled, "discard", `Discard ${paths.length} file(s)`);
         if (untracked) {
           // Fichiers non-suivis → git clean -f
-          execSync(`git clean -f -- ${paths.map((p) => `"${p}"`).join(" ")}`, {
-            cwd: resolvedCwd,
-            encoding: "utf-8",
-            shell: true,
-          });
+          execFileSync(GIT, ["clean", "-f", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
         } else {
           // Fichiers suivis modifiés → git restore
-          execSync(`git restore -- ${paths.map((p) => `"${p}"`).join(" ")}`, {
-            cwd: resolvedCwd,
-            encoding: "utf-8",
-            shell: true,
-          });
+          execFileSync(GIT, ["restore", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
           // A submodule pointer change is not reset by `git restore`; reset the
           // submodule's working HEAD to the index SHA for any declared submodule.
           let subPaths = new Set();
@@ -6779,7 +6763,7 @@ async function handleRequest(req, res) {
       try {
         const resolvedCwd = resolve(cwd);
         const snapshot = snapshotBefore(resolvedCwd, snapshotsEnabled, "checkout", `Switch to ${name}`);
-        execSync(`git checkout "${name}"`, { cwd: resolvedCwd, encoding: "utf-8", shell: true });
+        execFileSync(GIT, ["checkout", name], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true, snapshot });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -6793,7 +6777,7 @@ async function handleRequest(req, res) {
       try {
         const resolvedCwd = resolve(cwd);
         const flag = force ? "-D" : "-d";
-        execSync(`git branch ${flag} "${name}"`, { cwd: resolvedCwd, encoding: "utf-8", shell: true });
+        execFileSync(GIT, ["branch", flag, name], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -6819,7 +6803,7 @@ async function handleRequest(req, res) {
       if (!cwd || !oldName || !newName) return jsonResponse(req, res, { error: "Missing cwd, oldName or newName" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        execSync(`git branch -m "${oldName}" "${newName}"`, { cwd: resolvedCwd, encoding: "utf-8", shell: true });
+        execFileSync(GIT, ["branch", "-m", oldName, newName], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -10955,9 +10939,9 @@ async function handleRequest(req, res) {
         }
         if (subPaths.length === 0) return jsonResponse(req, res, {});
 
-        const pathArgs = subPaths.map((p) => `"${p}"`).join(" ");
-        const raw = execSync(
-          `git log --format=GWCOMMIT:%H --raw --no-abbrev --no-renames -- ${pathArgs}`,
+        const raw = execFileSync(
+          GIT,
+          ["log", "--format=GWCOMMIT:%H", "--raw", "--no-abbrev", "--no-renames", "--", ...subPaths],
           { cwd, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 },
         );
         const map = {};
