@@ -852,9 +852,11 @@ impl Registry {
     }
 
     /// Saves the grants that could not be saved before, if any.
-    pub fn save_again(&self) -> Saved {
-        let saved = self.update(|_| {});
-        self.outcome(saved)
+    /// `session_only` tells which ones still are not.
+    pub fn save_again(&self) {
+        if !self.state().unsaved.is_empty() {
+            let _ = self.update(|_| {});
+        }
     }
 
     /// Why access through `entry` ends when the app quits, `None` when the
@@ -1769,7 +1771,9 @@ mod tests {
         assert!(results.iter().all(Result::is_ok));
         assert!(matches!(saved, Saved::SessionOnly(_)));
         assert!(r.migrated() && r.list().len() == 3);
-        assert!(matches!(r.save_again(), Saved::Persisted));
+        assert!(r.session_only(&r.list()[0]).is_some());
+        r.save_again();
+        assert!(r.list().iter().all(|e| r.session_only(e).is_none()));
     }
 
     // ─── RepoDir ──────────────────────────────────────────────

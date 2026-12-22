@@ -233,9 +233,39 @@ function inGitFolder(path) {
   return false;
 }
 
+/**
+ * Mirror of Rust `plain_folder_name` (commands/ops.rs): a folder name without
+ * what a disk ignores in it (case, Windows endings, invisible characters).
+ */
+const plainFolderName = (name) =>
+  name
+    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "")
+    .split(":")[0]
+    .replace(/[. ]+$/, "")
+    .toLowerCase();
+
+/** Mirror of Rust `is_git_folder_name` (commands/ops.rs). */
+export function isGitFolderName(name) {
+  const base = plainFolderName(name);
+  return base === ".git" || base === "git~1";
+}
+
+/** Mirror of Rust `check_clone_destination`: the refusal, or null. */
+function cloneDestinationError(dest) {
+  return dest.split(WINDOWS ? /[\\/]/ : "/").some(isGitFolderName)
+    ? `This folder name is reserved by Git: ${dest}`
+    : null;
+}
+
+/** Mirror of Rust `is_config_folder_name`. APFS reads the letter U+FB01 as `fi`. */
+function isConfigFolderName(name) {
+  const base = plainFolderName(name).replaceAll("\ufb01", "fi");
+  return base === ".config" || base === "config~1";
+}
+
 /** Mirrors `disguises`: a path that would fake, reorder or blank a line of a list. */
 const disguises = (path) =>
-  /[\p{Cc}\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\u2800\u3164\ufeff]/u.test(path);
+  /[\p{Cc}\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/u.test(path);
 
 /** Mirrors `lines_of`: the lines `path` takes in a native alert, estimated. */
 export function linesOf(path) {
@@ -480,6 +510,10 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   /** Where a clone to `dest` may be written. Mirrors `clone_destination`. */
   function cloneDestination(dest) {
     if (!isAbsolute(dest)) throw new Error(`destination must be absolute (got: ${dest})`);
+    // Git would take the clone for the repository of every folder beside it,
+    // and run what its files say.
+    const reserved = cloneDestinationError(dest);
+    if (reserved) throw new Error(reserved);
     const name = basename(dest);
     if (!name || name === "." || name === "..") throw new Error(`invalid destination: ${dest}`);
     let parent;
@@ -489,10 +523,9 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
       throw new Error(`choose the destination folder again: ${parent} was not picked in this session`);
     }
     const target = join(parent, name);
-    // Git would take the clone for the repository of every folder beside it,
-    // and run what its files say. `git~1` is `.git` on Windows.
-    if (inGitFolder(target) || name.toLowerCase() === "git~1") {
-      throw new Error(`the destination is inside a git folder: ${dest}`);
+    if (inGitFolder(target)) throw new Error(`the destination is inside a git folder: ${dest}`);
+    if (isBroad(parent, home) && isConfigFolderName(name)) {
+      throw new Error(`git reads its own settings from .config in the home folder: ${dest}`);
     }
     let free = true;
     if (present(target)) {
@@ -505,10 +538,14 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     return target;
   }
 
-  /** Opens the repository just cloned to `target`, if one was made there. */
+  /**
+   * Opens the repository just cloned to `target`, if one was made there: not a
+   * link, and in the same folder. The disk may spell its name another way.
+   */
   function registerClone(target) {
     const own = tryCanonicalize(target);
-    if (own !== null && locate(own)?.root === own) register(own, "repo", "clone");
+    if (own === null || !lstatSync(target).isDirectory() || dirname(own) !== dirname(target)) return;
+    if (locate(own)?.root === own) register(own, "repo", "clone");
   }
 
   for (const path of seed) register(path, "repo", "dialog");

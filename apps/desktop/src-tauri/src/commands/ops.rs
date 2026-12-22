@@ -4009,7 +4009,7 @@ mod clone_fetch_channel_tests {
         assert!(gh_fork_inner("--help/x", given, never).is_err());
         for name in [".GIT", "git~1"] {
             let err = gh_fork_inner(&format!("https://h/o/{name}"), given, never).unwrap_err();
-            assert!(err.contains("inside a git folder"), "{err}");
+            assert!(err.contains("reserved by Git"), "{err}");
         }
         assert!(gh_fork_inner("https://h/..", given, never).is_err());
         gh_fork_inner("/gitwand-nope/failed", given, gh).unwrap_err();
@@ -4021,6 +4021,81 @@ mod clone_fetch_channel_tests {
         // Already there: `gh` could only clone elsewhere.
         assert!(gh_fork_inner(url, given, never).is_err());
     }
+
+    #[test]
+    fn git_folder_names() {
+        for name in [
+            ".git",
+            ".GIT",
+            ".Git",
+            ".git.",
+            ".git ",
+            ".git. .",
+            "git~1",
+            "GIT~1",
+            ".git::$INDEX_ALLOCATION",
+            ".git:x",
+            ".g\u{200c}it",
+            "\u{feff}.git",
+        ] {
+            assert!(is_git_folder_name(name), "{name:?}");
+        }
+        for name in [
+            "git",
+            ".github",
+            ".gitignore",
+            "repo.git",
+            "git~2",
+            "my.git",
+            ".gitwand",
+            "",
+            ".",
+        ] {
+            assert!(!is_git_folder_name(name), "{name:?}");
+        }
+    }
+}
+
+/// A folder name without what a disk ignores in it: its case, the Windows
+/// spellings of the same folder (trailing dots and spaces, an alternate
+/// stream) and the invisible characters HFS+ ignores.
+fn plain_folder_name(name: &str) -> String {
+    let visible: String = name
+        .chars()
+        .filter(|c| {
+            !matches!(*c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}')
+        })
+        .collect();
+    let base = visible.split(':').next().unwrap_or_default();
+    base.trim_end_matches(['.', ' ']).to_lowercase()
+}
+
+/// True for a folder name git could take for its own `.git`, in any spelling,
+/// `git~1` (its short name on Windows) included.
+fn is_git_folder_name(name: &str) -> bool {
+    let base = plain_folder_name(name);
+    base == ".git" || base == "git~1"
+}
+
+/// Refuse a destination that is, or is inside, a git folder.
+pub(crate) fn check_clone_destination(dest: &str) -> Result<(), String> {
+    let reserved = std::path::Path::new(dest).components().any(|c| match c {
+        std::path::Component::Normal(n) => is_git_folder_name(&n.to_string_lossy()),
+        _ => false,
+    });
+    if reserved {
+        Err(format!("This folder name is reserved by Git: {dest}"))
+    } else {
+        Ok(())
+    }
+}
+
+/// True for a spelling of `.config`: git reads `~/.config/git/config`, and
+/// runs what it says in every repository.
+pub(crate) fn is_config_folder_name(name: &str) -> bool {
+    // APFS reads the one letter `U+FB01` as `fi`.
+    let base = plain_folder_name(name).replace('\u{fb01}', "fi");
+    base == ".config" || base == "config~1"
 }
 
 #[tauri::command]

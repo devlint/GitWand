@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
-import { createRepoRegistry, linesOf } from "../../devRepoRegistry.mjs";
+import { createRepoRegistry, isGitFolderName, linesOf } from "../../devRepoRegistry.mjs";
 
 let box;
 const at = (...p) => join(box, ...p);
@@ -411,16 +411,17 @@ describe("dev-server: opening folders", () => {
 
       expect((await post(dev, "/api/repo-pick-parent", { path: parent })).body).toBe(parent);
       // As `.git`, the clone would be the repository of every folder beside it.
-      for (const name of [".git", ".GIT", "git~1", "GIT~1"]) {
+      for (const name of [".git", ".GIT", ".git. .", "GIT~1", ".git:x"]) {
         const dest = join(parent, name);
-        const error = `the destination is inside a git folder: ${dest}`;
+        const error = `This folder name is reserved by Git: ${dest}`;
         expect(await clone(source, dest)).toEqual({ status: 400, body: { error } });
         const url = `https://example.invalid/o/${name}`;
-        if (name !== ".git") {
+        // `:` ends the host part of an address, `.git` its last segment.
+        if (name !== ".git" && !name.includes(":")) {
           expect(await post(dev, "/api/gh-fork", { url, parentDir: parent })).toEqual({ status: 400, body: { error } });
         }
         const refusedStream = await dev.fetch(`/api/git-clone-stream?${new URLSearchParams({ url: source, dest })}`);
-        expect(await refusedStream.text()).toContain("inside a git folder");
+        expect(await refusedStream.text()).toContain("reserved by Git");
         expect(existsSync(dest)).toBe(false);
       }
       expect((await clone(at("absent"), join(parent, "failed"))).status).toBe(500);
@@ -488,8 +489,11 @@ describe("devRepoRegistry", () => {
     const r = registry();
     const objects = join(repo, ".git/objects");
     for (const parent of [box, bare, objects, checkout]) r.pickParent(parent);
-    for (const parent of [bare, objects]) {
-      expect(message(() => r.cloneDestination(join(parent, "new")))).toMatch(/inside a git folder/);
+    const refusal = (parent, name) => message(() => r.cloneDestination(`${parent}/${name}`));
+    expect(refusal(bare, "new")).toMatch(/inside a git folder/);
+    expect(refusal(objects, "new")).toMatch(/reserved by Git/);
+    for (const name of [".git/", ".git/sub", ".g\u200cit", "\ufeff.git", ".git::$INDEX_ALLOCATION"]) {
+      expect(refusal(box, name), name).toMatch(/reserved by Git/);
     }
     // A worktree checked out inside a bare repository is not git's own.
     expect(r.cloneDestination(join(checkout, "new"))).toBe(join(checkout, "new"));
@@ -498,9 +502,58 @@ describe("devRepoRegistry", () => {
     }
   });
 
+  it("knows the names git could take for its own folder", () => {
+    // The same cases as `git_folder_names` in `commands/ops.rs`.
+    for (const name of [
+      ".git", ".GIT", ".Git", ".git.", ".git ", ".git. .", "git~1", "GIT~1",
+      ".git::$INDEX_ALLOCATION", ".git:x", ".g\u200cit", "\ufeff.git",
+    ]) {
+      expect(isGitFolderName(name), name).toBe(true);
+    }
+    for (const name of ["git", ".github", ".gitignore", "repo.git", "git~2", "my.git", ".gitwand", "", "."]) {
+      expect(isGitFolderName(name), name).toBe(false);
+    }
+  });
+
+  it("a clone in the home folder is not its .config", () => {
+    const home = at("clone-home");
+    mkdirSync(home);
+    const [onHome, elsewhere] = [registry([], home), registry()];
+    for (const r of [onHome, elsewhere]) r.pickParent(home);
+    for (const name of [".config", ".CONFIG", ".Config.", ".config ", ".config:x", "config~1", ".con\u200cfig", ".con\ufb01g"]) {
+      const dest = join(home, name);
+      expect(message(() => onHome.cloneDestination(dest)), name).toMatch(/\.config in the home folder/);
+      expect(elsewhere.cloneDestination(dest)).toBe(dest);
+    }
+    for (const name of [".dotfiles", ".emacs.d", "config", ".config2"]) {
+      expect(onHome.cloneDestination(join(home, name))).toBe(join(home, name));
+    }
+  });
+
+  it("registers a clone only where it was made", () => {
+    const r = registry();
+    const parent = at("moved-parent");
+    mkdirSync(parent);
+    if (process.platform !== "win32") {
+      symlinkSync(initRepo(at("moved-other")), join(parent, "clone"));
+      r.registerClone(join(parent, "clone"));
+      initRepo(at("moved-elsewhere/new"));
+      symlinkSync(at("moved-elsewhere"), at("moved-link"));
+      r.registerClone(at("moved-link/new"));
+      expect(r.list()).toEqual([]);
+    }
+    const made = initRepo(join(parent, "New"));
+    r.registerClone(made);
+    // Another spelling of the same folder, where the disk accepts it.
+    if (existsSync(join(parent, "new"))) r.registerClone(join(parent, "new"));
+    expect(r.list().map((e) => e.path)).toEqual([made]);
+  });
+
   it("a blank or zero-width character is never opened from a list", () => {
     const r = registry();
-    const odd = [..."\u200b\u200c\u200d\u2060\ufeff\u00ad\u2800\u3164"].map((c, i) => initRepo(at(`odd${i}${c}x`)));
+    const odd = [
+      ..."\u200b\u200c\u200d\u2060\ufeff\u00ad\u2800\u3164\u034f\u115f\u1160\u180b\u180f\u2061\u2064\u206a\u206f\uffa0\u{e0041}\u{e007f}",
+    ].map((c, i) => initRepo(at(`odd${i}${c}x`)));
     expect(r.admitListed("migration", { paths: odd })).toMatchObject({ admitted: [], leftOut: odd });
   });
 

@@ -10,6 +10,7 @@
 //! `open_endpoint_prompt` (`ai_http.rs`): the webview passes a locale code,
 //! never a text.
 
+use crate::commands::ops::{check_clone_destination, is_config_folder_name};
 use crate::repo_registry::{
     self as registry, in_git_folder, is_outside_any_repository, repo_root_of, root_to_open,
     AdmitError, Kind, OpenedRepo, Registry, Saved, Shown, Via,
@@ -150,7 +151,10 @@ fn open_picked(
     match reg.admit(picked) {
         // Already opened. Nothing to add, but a grant that could not be saved
         // before may be now.
-        Ok(_) => return answer(true, session_only(reg.save_again())),
+        Ok(admission) => {
+            reg.save_again();
+            return answer(true, reg.session_only(admission.entry()));
+        }
         Err(e @ AdmitError::Missing(_)) => return Err(e.to_string()),
         Err(AdmitError::NotOpened(_)) => {}
     }
@@ -346,8 +350,10 @@ fn disguises(path: &str) -> bool {
     path.chars().any(|c| {
         c.is_control()
             || matches!(c,
-                '\u{AD}' | '\u{61C}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
-                | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{2800}' | '\u{3164}' | '\u{FEFF}')
+                '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206F}' | '\u{2800}' | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}'
+                | '\u{E0000}'..='\u{E007F}')
     })
 }
 
@@ -434,10 +440,18 @@ pub(crate) fn remember_parent(picked: &Path) -> Result<String, String> {
 /// Where a clone to `dest` may be written: a new folder, directly in a parent
 /// the user picked. Returned canonical, so that nothing is resolved twice.
 pub(crate) fn clone_destination(dest: &str) -> Result<PathBuf, String> {
+    clone_destination_in(registry::global(), dest)
+}
+
+fn clone_destination_in(reg: &Registry, dest: &str) -> Result<PathBuf, String> {
     let path = Path::new(dest);
     if !path.is_absolute() {
         return Err(format!("destination must be absolute (got: {dest})"));
     }
+    // Git takes a folder named `.git` for the repository of every folder
+    // beside it, and runs what its config says: the clone's files would be
+    // that config.
+    check_clone_destination(dest)?;
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(format!("invalid destination: {dest}"));
     };
@@ -451,11 +465,13 @@ pub(crate) fn clone_destination(dest: &str) -> Result<PathBuf, String> {
         ));
     }
     let target = parent.join(name);
-    // Git takes a folder named `.git` for the repository of every folder
-    // beside it, and runs what its config says: the clone's files would be
-    // that config. `git~1` is `.git` on Windows.
-    if in_git_folder(&target) || name.eq_ignore_ascii_case("git~1") {
+    if in_git_folder(&target) {
         return Err(format!("the destination is inside a git folder: {dest}"));
+    }
+    if reg.is_broad(&parent) && is_config_folder_name(&name.to_string_lossy()) {
+        return Err(format!(
+            "git reads its own settings from .config in the home folder: {dest}"
+        ));
     }
     let free = match target.symlink_metadata() {
         // A symlink is not a folder here: it could lead anywhere.
@@ -477,18 +493,30 @@ pub(crate) fn register_clone(target: &Path) {
 }
 
 fn register_clone_in(reg: &Registry, target: &Path) {
-    let own = target.canonicalize().ok();
-    if own.is_none() || repo_root_of(target) != own {
+    // Not a link, and in the folder it was given: it leads nowhere else. Its
+    // last name is not compared, the disk may spell it another way (case,
+    // accents).
+    let is_folder = target.symlink_metadata().is_ok_and(|m| m.is_dir());
+    let own = match target.canonicalize() {
+        Ok(own) if is_folder && own.parent() == target.parent() => own,
+        _ => return,
+    };
+    if repo_root_of(&own).as_ref() != Some(&own) {
         return;
     }
-    match reg.register(target, Kind::Repo, Via::Clone) {
-        Ok(Saved::Persisted) => {}
-        Ok(Saved::SessionOnly(why)) | Err(why) => {
-            eprintln!(
-                "[gitwand] {} is not saved as opened: {why}",
-                target.display()
-            );
-        }
+    // From here on `own` is checked, and registered as it is.
+    let made = Shown {
+        dir: own.clone(),
+        broad: reg.broad_folder(&own, &own),
+        root: own,
+    };
+    let (results, saved) = reg.register_all(&[made], Via::Clone, false);
+    let refused = results.into_iter().find_map(Result::err);
+    if let Some(why) = refused.or(session_only(saved)) {
+        eprintln!(
+            "[gitwand] {} is not saved as opened: {why}",
+            target.display()
+        );
     }
 }
 
@@ -1032,6 +1060,25 @@ mod tests {
     }
 
     #[test]
+    fn picking_a_saved_folder_waits_for_no_other_process() {
+        let repo = TempRepo::new();
+        let r = reg();
+        r.init_store(repo.sandbox.join("opened-repos.json"));
+        assert_eq!(open(&r, &repo.path, &never).unwrap().session_only, None);
+        let lock = std::fs::File::create(repo.sandbox.join("opened-repos.json.lock")).unwrap();
+        lock.lock().unwrap();
+        let start = std::time::Instant::now();
+        assert_eq!(open(&r, &repo.path, &never).unwrap().session_only, None);
+        assert!(start.elapsed() < std::time::Duration::from_millis(1500));
+
+        // Another folder cannot be saved now, which says nothing of the first.
+        let b = repo.sandbox.join("b");
+        init(&b);
+        assert!(open(&r, &b, &never).unwrap().session_only.is_some());
+        assert_eq!(open(&r, &repo.path, &never).unwrap().session_only, None);
+    }
+
+    #[test]
     fn a_folder_outside_any_repository_is_returned_unregistered() {
         let repo = TempRepo::new();
         let plain = repo.sandbox.join("plain");
@@ -1206,9 +1253,19 @@ mod tests {
 
     #[test]
     fn a_blank_or_zero_width_character_is_never_shown() {
-        for c in "\u{200b}\u{200c}\u{200d}\u{2060}\u{feff}\u{ad}\u{2800}\u{3164}".chars() {
+        let mut hidden: Vec<char> =
+            "\u{200b}\u{200c}\u{200d}\u{2060}\u{feff}\u{ad}\u{2800}\u{3164}\
+            \u{34f}\u{115f}\u{1160}\u{ffa0}"
+                .chars()
+                .collect();
+        hidden.extend('\u{180b}'..='\u{180f}');
+        hidden.extend('\u{2061}'..='\u{2064}');
+        hidden.extend('\u{206a}'..='\u{206f}');
+        hidden.extend('\u{e0000}'..='\u{e007f}');
+        for c in hidden {
             assert!(disguises(&format!("/x{c}y")), "{c:?}");
         }
+        assert!(!disguises("/e\u{301}/한/ᄒ"));
     }
 
     #[cfg(unix)]
@@ -1735,16 +1792,88 @@ mod tests {
         }
         let dest =
             |parent: &Path, name: &str| clone_destination(&format!("{}/{name}", parent.display()));
-        for name in [".git", ".GIT", ".Git", "git~1", "GIT~1"] {
+        for name in [
+            ".git",
+            ".GIT",
+            ".git/",
+            ".git/sub",
+            ".git. .",
+            "GIT~1",
+            ".git::$INDEX_ALLOCATION",
+            ".g\u{200c}it",
+        ] {
             let err = dest(&picked, name).unwrap_err();
-            assert!(err.contains("inside a git folder"), "{name}: {err}");
+            assert!(err.contains("reserved by Git"), "{name}: {err}");
         }
-        for parent in [&bare, &hooks] {
-            let err = dest(parent, "new").unwrap_err();
-            assert!(err.contains("inside a git folder"), "{err}");
-        }
+        assert!(dest(&hooks, "new").unwrap_err().contains("reserved by Git"));
+        // Git's own folder under another name.
+        let err = dest(&bare, "new").unwrap_err();
+        assert!(err.contains("inside a git folder"), "{err}");
         for name in ["git", ".github", "x.git", "git~10"] {
             assert!(dest(&picked, name).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_clone_in_the_home_folder_is_not_its_config() {
+        let repo = TempRepo::new();
+        let home = repo.sandbox.join("home");
+        std::fs::create_dir(&home).unwrap();
+        remember_parent(&home).unwrap();
+        let on_home = Registry::new(Some(home.clone()));
+        let dest = |r: &Registry, name: &str| {
+            clone_destination_in(r, &format!("{}/{name}", home.display()))
+        };
+        for name in [
+            ".config",
+            ".CONFIG",
+            ".Config.",
+            ".config ",
+            ".config:x",
+            "config~1",
+            ".con\u{200c}fig",
+            // One letter, which APFS reads as `fi`.
+            ".con\u{fb01}g",
+        ] {
+            let err = dest(&on_home, name).unwrap_err();
+            assert!(err.contains(".config in the home folder"), "{name}: {err}");
+            // Elsewhere it is a name like any other.
+            assert!(dest(&reg(), name).is_ok(), "{name}");
+        }
+        for name in [".dotfiles", ".emacs.d", "config", ".config2"] {
+            assert!(dest(&on_home, name).is_ok(), "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clone_replaced_by_a_link_is_not_registered() {
+        let other = TempRepo::new();
+        let parent = other.sandbox.join("parent");
+        std::fs::create_dir(&parent).unwrap();
+        let r = reg();
+        std::os::unix::fs::symlink(&other.path, parent.join("clone")).unwrap();
+        register_clone_in(&r, &parent.join("clone"));
+        // The same with the folder that was picked.
+        init(&other.sandbox.join("elsewhere/new"));
+        std::fs::rename(&parent, other.sandbox.join("moved")).unwrap();
+        std::os::unix::fs::symlink(other.sandbox.join("elsewhere"), &parent).unwrap();
+        register_clone_in(&r, &parent.join("new"));
+        assert!(r.list().is_empty(), "{:?}", paths_of(&r));
+    }
+
+    #[test]
+    fn a_clone_is_registered_under_the_name_the_disk_gives_it() {
+        let repo = TempRepo::new();
+        let r = reg();
+        for (made, asked) in [("New", "new"), ("caf\u{e9}", "cafe\u{301}")] {
+            let on_disk = init(&repo.sandbox.join(made));
+            let target = repo.sandbox.join(asked);
+            if !target.exists() {
+                continue; // This disk tells the two names apart.
+            }
+            register_clone_in(&r, &target);
+            assert_eq!(paths_of(&r).last(), Some(&on_disk));
         }
     }
 
