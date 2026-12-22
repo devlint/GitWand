@@ -24,6 +24,7 @@ use crate::commands::github_api;
 use crate::git::*;
 use crate::types::*;
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -286,6 +287,409 @@ pub(crate) async fn gh_pr_count(cwd: String, state: String) -> Result<i64, Strin
     tauri::async_runtime::spawn_blocking(move || gh_pr_count_inner(cwd, state))
         .await
         .map_err(|e| e.to_string())?
+}
+
+// ─── Your own pull requests (v4 home screen) ────────────────────────────────
+//
+// A targeted, bounded read across every open repository. Two `gh search prs`
+// per host say where your review is requested and what is assigned to you, as
+// light rows (a search knows neither branches nor checks). Only the
+// repositories in `task_repos` cost a `gh pr list`: your own PRs, plus the
+// full rows of the hit kinds that have at least one hit there. Errors are per
+// repository, so one that cannot be read does not cost the others.
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MyPrsRepo {
+    pub repo_path: String,
+    /// `gh pr list --author @me` with the heavy fields; empty unless the repo is in task_repos.
+    pub authored: Vec<PullRequest>,
+    /// Review requested of you: heavy rows when `detailed`, else light rows (branch "", heavy fields empty).
+    pub review_requested: Vec<PullRequest>,
+    pub assigned: Vec<PullRequest>,
+    /// The repo was in task_repos: authored was read and the hits were filled.
+    pub detailed: bool,
+    pub error: Option<String>,
+}
+
+/// One `gh search prs` hit: the repository it belongs to and its light row.
+pub(crate) struct GhSearchHit {
+    pub nwo: String,
+    pub pr: PullRequest,
+}
+
+/// The JSON fields of one `gh search prs --json` hit.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhSearchRaw {
+    number: i64,
+    title: String,
+    state: String,
+    #[serde(default)]
+    author: Option<GhPrAuthor>,
+    url: String,
+    created_at: String,
+    updated_at: String,
+    is_draft: bool,
+    #[serde(default)]
+    labels: Vec<GhPrLabel>,
+    #[serde(default)]
+    assignees: Vec<GhPrAssignee>,
+    repository: GhSearchRepository,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhSearchRepository {
+    name_with_owner: String,
+}
+
+pub(crate) fn parse_gh_search_prs(json: &str) -> Result<Vec<GhSearchHit>, String> {
+    let trimmed = json.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Two passes, like `parse_gh_pr_json`: one malformed hit is skipped
+    // instead of dropping them all.
+    let values: Vec<serde_json::Value> = serde_json::from_str(trimmed)
+        .map_err(|e| format!("Failed to parse gh search prs output: {}", e))?;
+    Ok(values
+        .into_iter()
+        .filter_map(|v| match serde_json::from_value::<GhSearchRaw>(v) {
+            Ok(raw) => Some(gh_search_raw_to_hit(raw)),
+            Err(e) => {
+                eprintln!("[parse_gh_search_prs] skipping a hit: {}", e);
+                None
+            }
+        })
+        .collect())
+}
+
+fn gh_search_raw_to_hit(r: GhSearchRaw) -> GhSearchHit {
+    GhSearchHit {
+        nwo: r.repository.name_with_owner,
+        pr: PullRequest {
+            number: r.number,
+            title: r.title,
+            // `gh pr list` gives the state upper-cased, `gh search` does not.
+            state: r.state.to_uppercase(),
+            author: r.author.and_then(|a| a.login).unwrap_or_default(),
+            branch: String::new(),
+            base: String::new(),
+            draft: r.is_draft,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+            url: r.url,
+            additions: 0,
+            deletions: 0,
+            labels: r.labels.into_iter().map(|l| l.name).collect(),
+            assignees: r.assignees.into_iter().filter_map(|a| a.login).collect(),
+            review_requested: Vec::new(),
+            review_decision: String::new(),
+            merge_state_status: String::new(),
+            checks_rollup: String::new(),
+            comment_count: 0,
+            auto_merge: Default::default(),
+            cross_repo: false,
+        },
+    }
+}
+
+/// Pure: hits of one host, matched to the repos of that host by base nwo (case-insensitive).
+pub(crate) fn hits_by_repo(
+    repos: &[(String, GhRepo)],
+    hits: &[GhSearchHit],
+) -> HashMap<String, Vec<PullRequest>> {
+    repos
+        .iter()
+        .filter_map(|(cwd, base)| {
+            let rows: Vec<PullRequest> = hits
+                .iter()
+                .filter(|h| h.nwo.eq_ignore_ascii_case(&base.nwo))
+                .map(|h| h.pr.clone())
+                .collect();
+            (!rows.is_empty()).then(|| (cwd.clone(), rows))
+        })
+        .collect()
+}
+
+/// The `gh pr list` fields of a full row on the home screen.
+const HEAVY: &str = "number,title,state,author,headRefName,baseRefName,isDraft,createdAt,updatedAt,url,labels,assignees,reviewRequests,reviewDecision,mergeStateStatus,statusCheckRollup,autoMergeRequest,isCrossRepository";
+
+/// Every open PR of `host_repo`'s host matching `filter` for you.
+fn my_prs_search(host_repo: &GhRepo, filter: &str) -> Result<Vec<GhSearchHit>, String> {
+    let mut cmd = gh_host_cmd(Some(host_repo));
+    cmd.args([
+        "search",
+        "prs",
+        "--state",
+        "open",
+        filter,
+        "@me",
+        "--json",
+        "number,title,state,author,url,createdAt,updatedAt,isDraft,labels,assignees,repository",
+        "--limit",
+        "100",
+    ]);
+    let output =
+        output_with_timeout(cmd, GH_TIMEOUT).map_err(|e| format!("gh search prs failed: {}", e))?;
+    if !output.status.success() {
+        return Err(format!(
+            "gh search prs failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    parse_gh_search_prs(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The open PRs of `base` selected by `flag value`, as full rows.
+fn my_prs_list(
+    cwd: &str,
+    base: &GhRepo,
+    flag: &str,
+    value: &str,
+) -> Result<Vec<PullRequest>, String> {
+    let mut cmd = gh_cmd(Some(base));
+    cmd.args([
+        "pr", "list", "--state", "open", flag, value, "--json", HEAVY, "--limit", "50",
+    ]);
+    cmd.current_dir(cwd);
+    let output =
+        output_with_timeout(cmd, GH_TIMEOUT).map_err(|e| format!("gh pr list failed: {}", e))?;
+    if !output.status.success() {
+        return Err(format!(
+            "gh pr list failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    parse_gh_pr_json(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Read the lists of a repository in `task_repos`: your PRs, and the full
+/// rows replacing each kind of light hit it has. A failed list leaves the
+/// light rows in place and sets `error` (the first one wins).
+fn my_prs_detail(row: &mut MyPrsRepo, base: &GhRepo) {
+    let cwd = row.repo_path.as_str();
+    let fill = |hits: &[PullRequest], flag: &str, value: &str| {
+        (!hits.is_empty()).then(|| my_prs_list(cwd, base, flag, value))
+    };
+    let (authored, (review_requested, assigned)) = rayon::join(
+        || my_prs_list(cwd, base, "--author", "@me"),
+        || {
+            rayon::join(
+                || fill(&row.review_requested, "--search", "review-requested:@me"),
+                || fill(&row.assigned, "--assignee", "@me"),
+            )
+        },
+    );
+    let mut error = None;
+    let mut keep = |list: Result<Vec<PullRequest>, String>, rows: &mut Vec<PullRequest>| match list
+    {
+        Ok(prs) => *rows = prs,
+        Err(e) => {
+            error.get_or_insert(e);
+        }
+    };
+    keep(authored, &mut row.authored);
+    if let Some(list) = review_requested {
+        keep(list, &mut row.review_requested);
+    }
+    if let Some(list) = assigned {
+        keep(list, &mut row.assigned);
+    }
+    row.detailed = error.is_none();
+    row.error = error;
+}
+
+pub(crate) fn gh_my_prs_inner(
+    repos: Vec<String>,
+    task_repos: Vec<String>,
+) -> Result<Vec<MyPrsRepo>, String> {
+    let bases: Vec<Result<GhRepo, String>> = repos
+        .par_iter()
+        .map(|cwd| gh_base_repo(cwd)?.ok_or_else(|| "No GitHub origin".to_string()))
+        .collect();
+
+    let mut by_host: HashMap<&str, Vec<(String, GhRepo)>> = HashMap::new();
+    for (cwd, base) in repos.iter().zip(&bases) {
+        if let Ok(base) = base {
+            by_host
+                .entry(base.host())
+                .or_default()
+                .push((cwd.clone(), base.clone()));
+        }
+    }
+
+    let searched: Vec<_> = by_host
+        .into_par_iter()
+        .map(|(host, on_host)| {
+            // Any repository of the group names the host.
+            let (review, assigned) = rayon::join(
+                || my_prs_search(&on_host[0].1, "--review-requested"),
+                || my_prs_search(&on_host[0].1, "--assignee"),
+            );
+            let error = review.as_ref().err().or(assigned.as_ref().err()).cloned();
+            let review = hits_by_repo(&on_host, &review.unwrap_or_default());
+            let assigned = hits_by_repo(&on_host, &assigned.unwrap_or_default());
+            (host, review, assigned, error)
+        })
+        .collect();
+
+    let mut rows: Vec<MyPrsRepo> = repos
+        .iter()
+        .zip(&bases)
+        .map(|(cwd, base)| {
+            let mut row = MyPrsRepo {
+                repo_path: cwd.clone(),
+                authored: Vec::new(),
+                review_requested: Vec::new(),
+                assigned: Vec::new(),
+                detailed: false,
+                error: None,
+            };
+            match base {
+                Err(e) => row.error = Some(e.clone()),
+                Ok(base) => {
+                    if let Some((_, review, assigned, error)) =
+                        searched.iter().find(|(host, ..)| *host == base.host())
+                    {
+                        row.review_requested = review.get(cwd).cloned().unwrap_or_default();
+                        row.assigned = assigned.get(cwd).cloned().unwrap_or_default();
+                        row.error = error.clone();
+                    }
+                }
+            }
+            row
+        })
+        .collect();
+
+    rows.par_iter_mut()
+        .zip(bases.par_iter())
+        .for_each(|(row, base)| {
+            if let Ok(base) = base {
+                if row.error.is_none() && task_repos.contains(&row.repo_path) {
+                    my_prs_detail(row, base);
+                }
+            }
+        });
+
+    Ok(rows)
+}
+
+/// Your open pull requests across `repos`, in input order: those awaiting your
+/// review or assigned to you everywhere, plus your own ones in `task_repos`.
+#[tauri::command]
+pub(crate) async fn gh_my_prs(
+    repos: Vec<String>,
+    task_repos: Vec<String>,
+) -> Result<Vec<MyPrsRepo>, String> {
+    tauri::async_runtime::spawn_blocking(move || gh_my_prs_inner(repos, task_repos))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod my_prs_tests {
+    use super::*;
+
+    const HITS: &str = r#"[
+      {"number":1,"title":"One","state":"open","author":{"login":"bob"},
+       "url":"https://github.com/acme/widgets/pull/1",
+       "createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-02T00:00:00Z",
+       "isDraft":false,"labels":[{"name":"bug"}],"assignees":[{"login":"ann"}],
+       "repository":{"name":"widgets","nameWithOwner":"acme/widgets"}},
+      {"number":2,"title":"Two","state":"open","author":{"login":"bob"},
+       "url":"https://github.com/Acme/Gadgets/pull/2",
+       "createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-02T00:00:00Z",
+       "isDraft":true,"labels":[],"assignees":[],
+       "repository":{"name":"Gadgets","nameWithOwner":"Acme/Gadgets"}}
+    ]"#;
+
+    fn hit(nwo: &str, number: i64) -> GhSearchHit {
+        let json = format!(
+            r#"[{{"number":{number},"title":"T","state":"open","url":"u",
+                "createdAt":"c","updatedAt":"u","isDraft":false,
+                "repository":{{"nameWithOwner":"{nwo}"}}}}]"#
+        );
+        parse_gh_search_prs(&json).unwrap().remove(0)
+    }
+
+    fn repo(cwd: &str, nwo: &str) -> (String, GhRepo) {
+        (cwd.to_string(), GhRepo::github_com(nwo))
+    }
+
+    #[test]
+    fn parse_search_reads_repo_and_light_fields() {
+        let hits = parse_gh_search_prs(HITS).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].nwo, "acme/widgets");
+        assert_eq!(hits[1].nwo, "Acme/Gadgets");
+        let pr = &hits[0].pr;
+        assert_eq!(pr.number, 1);
+        assert_eq!(pr.state, "OPEN");
+        assert_eq!(pr.author, "bob");
+        assert_eq!(pr.branch, "");
+        assert_eq!(pr.base, "");
+        assert_eq!(pr.checks_rollup, "");
+        assert_eq!(pr.labels, vec!["bug"]);
+        assert_eq!(pr.assignees, vec!["ann"]);
+        assert!(!pr.draft);
+        assert!(hits[1].pr.draft);
+    }
+
+    #[test]
+    fn parse_search_skips_a_hit_without_repository() {
+        let json = r#"[
+          {"number":1,"title":"a","state":"open","url":"u","createdAt":"c",
+           "updatedAt":"u","isDraft":false},
+          {"number":2,"title":"b","state":"open","url":"u","createdAt":"c",
+           "updatedAt":"u","isDraft":false,
+           "repository":{"nameWithOwner":"acme/widgets"}}
+        ]"#;
+        let hits = parse_gh_search_prs(json).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].pr.number, 2);
+    }
+
+    #[test]
+    fn parse_search_empty_is_ok() {
+        assert!(parse_gh_search_prs("[]").unwrap().is_empty());
+        assert!(parse_gh_search_prs("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn hits_match_base_repo_case_insensitively() {
+        let repos = [repo("/a", "acme/widgets"), repo("/b", "acme/gadgets")];
+        let hits = [hit("ACME/Widgets", 1), hit("other/x", 2)];
+        let by_repo = hits_by_repo(&repos, &hits);
+        assert_eq!(by_repo.len(), 1);
+        assert_eq!(by_repo["/a"].len(), 1);
+        assert_eq!(by_repo["/a"][0].number, 1);
+    }
+
+    #[test]
+    fn hits_go_to_both_tabs_of_one_repo() {
+        let repos = [repo("/a", "acme/widgets"), repo("/a-wt", "acme/widgets")];
+        let by_repo = hits_by_repo(&repos, &[hit("acme/widgets", 7)]);
+        assert_eq!(by_repo["/a"][0].number, 7);
+        assert_eq!(by_repo["/a-wt"][0].number, 7);
+    }
+
+    #[test]
+    fn my_prs_repo_serializes_camel_case() {
+        let value = serde_json::to_value(MyPrsRepo {
+            repo_path: "/a".into(),
+            authored: vec![],
+            review_requested: vec![],
+            assigned: vec![],
+            detailed: false,
+            error: None,
+        })
+        .unwrap();
+        for key in ["repoPath", "reviewRequested", "detailed", "error"] {
+            assert!(value.get(key).is_some(), "missing {key}");
+        }
+    }
 }
 
 /// Pure extraction of `(number, updated_at)` from `gh pr list --json
