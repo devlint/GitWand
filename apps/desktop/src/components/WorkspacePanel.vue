@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref } from "vue";
 import {
   workspaceRead,
   workspaceWrite,
@@ -42,7 +42,7 @@ const showAddRepo = ref(false);
 const addRepoPath = ref("");
 const addRepoName = ref("");
 
-// ─── Persistence ─────────────────────────────────────────
+// ─── Workspace file ─────────────────────────────────────────
 
 async function loadWorkspace(dir: string) {
   loading.value = true;
@@ -199,21 +199,6 @@ function openAll() {
 function statusFor(path: string): WorkspaceRepoStatus | undefined {
   return statuses.value.find(s => s.path === path);
 }
-
-onMounted(() => {
-  // Try to load from localStorage (remember last workspace)
-  const saved = localStorage.getItem("gitwand-workspace-dir");
-  if (saved) loadWorkspace(saved).catch(() => {});
-});
-
-// Persist workspace dir
-function persistDir(dir: string) {
-  localStorage.setItem("gitwand-workspace-dir", dir);
-}
-
-// Watch workspace dir changes
-import { watch } from "vue";
-watch(workspaceDir, (dir) => { if (dir) persistDir(dir); });
 </script>
 
 <template>

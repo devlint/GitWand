@@ -102,14 +102,42 @@ describe("the sources", () => {
       "components/ScopePicker.vue": ['"scope"'],
       // Its own helper, typed by purpose: each field is checked in folderFields.test.ts.
       "components/WorkspacePanel.vue": ["purpose"],
-      "composables/useGitWand.ts": ['"repo"'],
       "composables/useRepoAdmission.ts": ['"repo"'],
       "workspace/WorkspaceBody.vue": ['"repo"'],
     });
   });
 
-  it("the classic interface shows an access that could not be saved", () => {
+  it("only the two admission modules open folders without pickFolder", () => {
+    const opens = /\b(repoOpenDialog|repoPickParentDialog|repoAdmitListed|repo_open_dialog|repo_pick_parent_dialog|repo_admit_listed)\b/g;
+    const users: Record<string, string[]> = {};
+    for (const { name, text } of files) {
+      // Where they are defined, and the list of every command.
+      if (name === "utils/backend.ts" || name === "utils/commandRegistry.ts") continue;
+      const found = [...new Set(text.match(opens) ?? [])];
+      if (found.length) users[name] = found;
+    }
+    expect(users).toEqual({
+      "composables/useRepoAdmission.ts": ["repoAdmitListed"],
+      "composables/workspaceAdmission.ts": ["repoAdmitListed"],
+    });
+  });
+
+  it("the classic interface opens one picker at a time, then reads the folder's state", () => {
     const app = files.find((f) => f.name === "App.vue")!.text;
-    expect(app).toMatch(/onSessionOnly\(\(reason\) => showDetailToast\(t\("repoAccess\.sessionOnly", reason\)/);
+    const open = app.match(/async function handleOpenFolder\(\) \{[\s\S]*?\n\}/)![0];
+    expect(open).toMatch(/if \(picking\) return;[\s\S]*picking = true;[\s\S]*finally \{\s*picking = false;/);
+    expect(open).toMatch(/refresh\(\[path\]\)/);
+  });
+
+  it("the classic interface confirms a clone and a fork", () => {
+    const app = files.find((f) => f.name === "App.vue")!.text;
+    expect(app).toMatch(/if \(!\(await confirmClone\(path\)\)\) repoError\.value = t\("repoAccess\.cloneNotOpened", path\)/);
+    expect(app).toMatch(/<CloneModal [^>]*@cloned="onCloned"/);
+    expect(app).toMatch(/<ForkModal [^>]*@forked="onCloned"/);
+  });
+
+  it("the classic interface keeps on screen an access that could not be saved", () => {
+    const app = files.find((f) => f.name === "App.vue")!.text;
+    expect(app).toMatch(/onSessionOnly\(\(reason\) => showDetailToast\(t\("repoAccess\.sessionOnly", reason\), null, 0, \{ key: "session-only" \}\)/);
   });
 });

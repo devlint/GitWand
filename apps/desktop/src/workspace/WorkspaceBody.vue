@@ -26,6 +26,8 @@ import BaseModal from "../components/BaseModal.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
 import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
+import { useBrowserFolderPicker } from "../composables/useBrowserFolderPicker";
+import { useRepoAdmission } from "../composables/useRepoAdmission";
 import { onSessionOnly } from "../utils/sessionOnly";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
 import { useUpdateCheck } from "../composables/useUpdateCheck";
@@ -61,7 +63,6 @@ import {
   isTauri,
   openExternalUrl,
   pickFolder,
-  registerBrowserFolderPicker,
   setGitConfig,
   terminalClose,
 } from "../utils/backend";
@@ -1461,25 +1462,7 @@ onBeforeUnmount(() => {
 });
 
 // ─── Repositories ────────────────────────────────────────────────────
-const showFolderPicker = ref(false);
-let folderPickerResolve: ((path: string | null) => void) | null = null;
-
-if (!isTauri()) {
-  registerBrowserFolderPicker(
-    () =>
-      new Promise<string | null>((resolve) => {
-        folderPickerResolve?.(null);
-        folderPickerResolve = resolve;
-        showFolderPicker.value = true;
-      }),
-  );
-}
-
-function onFolderPicked(path: string | null) {
-  showFolderPicker.value = false;
-  folderPickerResolve?.(path);
-  folderPickerResolve = null;
-}
+const { showFolderPicker, onFolderPicked } = useBrowserFolderPicker();
 
 /** A repository just opened whose main task is selected once its listing is in. */
 const selectWhenListed = ref<string | null>(null);
@@ -1536,6 +1519,7 @@ function openRepoAt(path: string) {
   }
   // A new repository is listed by `useTasks` as it opens: no second listing here.
   const tab = repoTabs.openTab(existing?.path ?? path);
+  void useRepoAdmission().refresh([tab.path]);
   const group = groups.value.find((g) => g.repoPath === tab.path);
   if (wasOpen && group) {
     // Already there: keep the selection when it is one of its tasks.

@@ -112,6 +112,8 @@ import { spliceHunk } from "./composables/useDiffEdit";
 import { useApplyFromPreview, assertOperationSucceeded, type ApplyOutcome } from "./composables/useApplyFromPreview";
 import { useResolutionMemory, type ResolutionMemoryEntry, type ResolutionStrategy } from "./composables/useResolutionMemory";
 import { useRepoTabs } from "./composables/useRepoTabs";
+import { useRepoAdmission } from "./composables/useRepoAdmission";
+import { useBrowserFolderPicker } from "./composables/useBrowserFolderPicker";
 import { useAiTasks } from "./composables/useAiTasks";
 import { useWorktreeHookTrust } from "./composables/useWorktreeHookTrust";
 import { usePinnedBranches } from "./composables/usePinnedBranches";
@@ -195,7 +197,7 @@ const { isOffline: navIsOffline } = useNetworkStatus();
 const { isOnline: probedOnline, probeConnectivity } = useConnectivity();
 const isOffline = computed(() => navIsOffline.value || !probedOnline.value);
 import { onSessionOnly } from "./utils/sessionOnly";
-import { isTauri, registerBrowserFolderPicker, pickFolder, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
+import { isTauri, pickFolder, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
 import { useCreateIssue, CREATE_ISSUE_KEY, isNewIssueShortcut, newIssueShortcutLabel } from "./composables/useCreateIssue";
 import { githubProvider } from "./composables/forge/useForge";
 import type { RepoOperationState, WorkspaceRepo, PullRequest } from "./utils/backend";
@@ -1422,21 +1424,25 @@ function handleOpenNestedRepo(path: string) {
 }
 
 // ─── Folder opening ─────────────────────────────────────
+const { refresh, confirmClone } = useRepoAdmission();
+/** A picker is open: a second request (button, menu, shortcut) starts none. */
+let picking = false;
+
 async function handleOpenFolder() {
+  if (picking) return;
+  picking = true;
   let path: string | null;
   try {
     path = await pickFolder("repo");
   } catch (err: any) {
     repoError.value = err?.message ?? String(err);
     return;
+  } finally {
+    picking = false;
   }
-  if (path) {
-    openTab(path);
-    await openRepo(path);
-    if (viewMode.value === "history" || showGitTree.value) {
-      await loadLog();
-    }
-  }
+  if (!path) return;
+  void refresh([path]);
+  await handleOpenPath(path);
 }
 
 async function handleOpenPath(path: string) {
@@ -2957,22 +2963,10 @@ function onSidebarMouseDown(e: MouseEvent) {
 const showCloneModal = ref(false);
 const showForkModal = ref(false);
 
+/** After a clone or a fork (whose upstream remote the backend configured). */
 async function onCloned(path: string) {
-  openTab(path);
-  await openRepo(path);
-  if (viewMode.value === "history" || showGitTree.value) {
-    await loadLog();
-  }
-}
-
-async function onForked(path: string) {
-  // Same flow as a clone — the upstream remote was already configured by
-  // `gh repo fork --remote-name=upstream` on the backend.
-  openTab(path);
-  await openRepo(path);
-  if (viewMode.value === "history" || showGitTree.value) {
-    await loadLog();
-  }
+  await handleOpenPath(path);
+  if (!(await confirmClone(path))) repoError.value = t("repoAccess.cloneNotOpened", path);
 }
 
 // ─── Interactive rebase panel ────────────────────────────
@@ -3954,33 +3948,11 @@ function onCommitSignatureChange(enabled: boolean) {
   }
 }
 
-// A folder access that could not be saved (this pick, or the start's question).
-onSessionOnly((reason) => showDetailToast(t("repoAccess.sessionOnly", reason), null, 10000));
+// A folder access that could not be saved (a pick, a clone, the start's question): stays until dismissed.
+onSessionOnly((reason) => showDetailToast(t("repoAccess.sessionOnly", reason), null, 0, { key: "session-only" }));
 
 // ─── Folder picker (browser mode) ───────────────────────
-const showFolderPicker = ref(false);
-let folderPickerResolve: ((path: string | null) => void) | null = null;
-
-if (!isTauri()) {
-  registerBrowserFolderPicker(() => {
-    return new Promise<string | null>((resolve) => {
-      folderPickerResolve = resolve;
-      showFolderPicker.value = true;
-    });
-  });
-}
-
-function onFolderSelected(path: string) {
-  showFolderPicker.value = false;
-  folderPickerResolve?.(path);
-  folderPickerResolve = null;
-}
-
-function onFolderPickerCancel() {
-  showFolderPicker.value = false;
-  folderPickerResolve?.(null);
-  folderPickerResolve = null;
-}
+const { showFolderPicker, onFolderPicked } = useBrowserFolderPicker();
 
 // ─── Keyboard shortcuts ──────────────────────────────────
 function onKeyDown(e: KeyboardEvent) {
@@ -5077,7 +5049,7 @@ onUnmounted(() => {
       @install="onInstallUpdate" />
 
     <!-- Folder picker modal (browser mode) -->
-    <FolderPicker v-if="showFolderPicker" @select="onFolderSelected" @cancel="onFolderPickerCancel" />
+    <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
 
     <!-- Edit commit overlay (lazy — only mounted while editing a commit) -->
     <EditCommitOverlay v-if="editingCommit" :entry="editingCommit" @confirm="handleAmendConfirm" @cancel="editingCommit = null" />
@@ -5125,7 +5097,7 @@ onUnmounted(() => {
     <CloneModal v-if="showCloneModal" @close="showCloneModal = false" @cloned="onCloned" />
 
     <!-- Fork modal (v2.0) -->
-    <ForkModal v-if="showForkModal" @close="showForkModal = false" @forked="onForked" />
+    <ForkModal v-if="showForkModal" @close="showForkModal = false" @forked="onCloned" />
 
     <!-- Agent Sessions panel -->
     <AgentSessionsPanel v-if="showAgents && repoFolderPath" :cwd="repoFolderPath" @close="showAgents = false"

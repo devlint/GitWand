@@ -46,6 +46,7 @@ const canFork = computed(
 
 /** The backend writes only into a folder picked in this session: the field is never typed. */
 async function browseForParent() {
+  error.value = null;
   try {
     const path = await pickFolder("parent");
     if (path) parentDir.value = path;

@@ -40,6 +40,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
       h.order.push("setGitConfig");
     }),
     pickFolder: vi.fn(async () => null),
+    repoAdmissionCheck: vi.fn(async (paths: string[]) => paths.map((path) => ({ path, state: "admitted" }))),
     registerBrowserFolderPicker: vi.fn(),
     listDir: vi.fn(async () => {
       throw new Error("no listing in tests");
@@ -151,6 +152,7 @@ import {
   gitWorktreeList,
   pickFolder,
   registerBrowserFolderPicker,
+  repoAdmissionCheck,
   terminalAttach,
   terminalClose,
   terminalOpen,
@@ -838,6 +840,8 @@ describe("WorkspaceShell — Cmd+Shift+G", () => {
     await settle();
     expect(pickFolder).toHaveBeenCalledTimes(1);
     expect(pickFolder).toHaveBeenCalledWith("repo");
+    // The state of the folder just opened is read again.
+    expect(repoAdmissionCheck).toHaveBeenCalledWith(["/r3"]);
     await vi.waitFor(() => expect(selectedPath()).toBe("/r3"));
   });
 

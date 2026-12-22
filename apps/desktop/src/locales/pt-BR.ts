@@ -2792,11 +2792,13 @@ const ptBR: Locale = {
     rangeHistory: "Histórico das linhas {0}–{1}",
   },
 
-  // ─── Modais Clone & Fork (v2.0)
+  // ─── Acesso às pastas ───
   repoAccess: {
-    sessionOnly: "O GitWand não conseguiu salvar o acesso a esta pasta: ele termina quando você sai. {0}",
+    sessionOnly: "O GitWand não conseguiu salvar sua escolha de pastas: ela só vale até você sair. {0}",
+    cloneNotOpened: "O clone está no disco, mas o GitWand não tem acesso a ele. Abra-o com “Abrir uma pasta”: {0}",
   },
 
+  // ─── Modais Clone & Fork (v2.0)
   clone: {
     title: "Clonar repositório",
     urlLabel: "URL do Git",

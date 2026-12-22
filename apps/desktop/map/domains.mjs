@@ -81,6 +81,8 @@ export const DOMAINS = {
       "composables/usePinnedBranches.ts",
       // The registry of opened repositories, as the interface sees it.
       "composables/useRepoAdmission.ts",
+      // The folder picker of dev:web, which has no native window.
+      "composables/useBrowserFolderPicker.ts",
       "composables/useRepoPoller.ts",
       "composables/useRepoWatcher.ts",
       "composables/useRestackHost.ts",

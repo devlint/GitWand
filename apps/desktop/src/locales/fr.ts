@@ -2801,11 +2801,13 @@ const fr: Locale = {
     rangeHistory: "Historique des lignes {0}–{1}",
   },
 
-  // ─── Modales Clone & Fork (v2.0)
+  // ─── Accès aux dossiers ───
   repoAccess: {
-    sessionOnly: "GitWand n'a pas pu enregistrer l'accès à ce dossier : il prend fin quand vous quittez. {0}",
+    sessionOnly: "GitWand n'a pas pu enregistrer votre choix de dossiers : il ne vaut que jusqu'à ce que vous quittiez. {0}",
+    cloneNotOpened: "Le clone est sur le disque, mais GitWand n'y a pas accès. Ouvrez-le avec « Ouvrir un dossier » : {0}",
   },
 
+  // ─── Modales Clone & Fork (v2.0)
   clone: {
     title: "Cloner un référentiel",
     urlLabel: "URL Git",

@@ -2825,11 +2825,13 @@ const en = {
     retagConfirm: "Move tag",
   },
 
-  // ─── Clone & Fork modals (v2.0) ─────────────────────────
+  // ─── Folder access ───
   repoAccess: {
-    sessionOnly: "GitWand could not save its access to this folder: it ends when you quit. {0}",
+    sessionOnly: "GitWand could not save your choice of folders: it holds only until you quit. {0}",
+    cloneNotOpened: "The clone is on disk, but GitWand was not given access to it. Use Open folder to open it: {0}",
   },
 
+  // ─── Clone & Fork modals (v2.0) ─────────────────────────
   clone: {
     title: "Clone repository",
     urlLabel: "Git URL",

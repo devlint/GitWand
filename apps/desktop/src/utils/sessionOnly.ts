@@ -1,9 +1,10 @@
 import { shallowRef, watch } from "vue";
 
 /**
- * Why the last folder access given by the user could not be saved (it ends
- * when the app quits), until an interface has shown it. Whoever opens a
- * folder reports it here; the interface on screen shows it.
+ * Why what the user last decided about folders (one opened, several, or the
+ * answer at the first start) could not be saved: it holds until the app quits.
+ * Kept until an interface has shown it. Whoever opens a folder reports it
+ * here; the interface on screen shows it.
  */
 export const sessionOnlyReason = shallowRef<string | null>(null);
 

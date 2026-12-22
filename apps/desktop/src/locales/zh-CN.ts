@@ -2801,11 +2801,13 @@ const zhCN: Locale = {
     rangeHistory: "行 {0}–{1} 的历史",
   },
 
-  // ─── 克隆与 Fork 弹窗 (v2.0)
+  // ─── 文件夹访问权限 ───
   repoAccess: {
-    sessionOnly: "GitWand 无法保存对此文件夹的访问权限：退出应用后即失效。{0}",
+    sessionOnly: "GitWand 无法保存你对文件夹的选择：仅在退出应用前有效。{0}",
+    cloneNotOpened: "克隆已在磁盘上，但 GitWand 没有访问权限。请用“打开文件夹”打开它：{0}",
   },
 
+  // ─── 克隆与 Fork 弹窗 (v2.0)
   clone: {
     title: "克隆仓库",
     urlLabel: "Git URL",

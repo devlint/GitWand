@@ -1,4 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+// @ts-expect-error plain JavaScript, no types
+import { createRepoRegistry } from "../../../devRepoRegistry.mjs";
 
 vi.mock("../../utils/backend", () => ({
   repoAdmitListed: vi.fn(),
@@ -66,6 +72,98 @@ describe("migrateOnce", () => {
     backend.repoAdmitListed.mockResolvedValue({ ...answer, admitted: ["/a"], sessionOnly: "disk full" });
     await useRepoAdmission().migrateOnce(["/a"]);
     expect(sessionOnlyReason.value).toBe("disk full");
+  });
+});
+
+describe("the end of the migration", () => {
+  it("is a promise: waiting for it never starts the question, and it ends with the answer", async () => {
+    const a = useRepoAdmission();
+    let ended = false;
+    void a.migrated.then(() => (ended = true));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(ended).toBe(false);
+    expect(backend.repoAdmitListed).not.toHaveBeenCalled();
+    await a.migrateOnce(["/a"]);
+    await a.migrated;
+    expect(sentPaths()).toEqual(["/a"]);
+  });
+
+  it("ends too when the backend refuses", async () => {
+    backend.repoAdmitListed.mockRejectedValue("already asked");
+    void useRepoAdmission().migrateOnce([]);
+    await expect(useRepoAdmission().migrated).resolves.toBeUndefined();
+  });
+
+  it("reports a migration that could not be saved, with no folder opened", async () => {
+    backend.repoAdmitListed.mockResolvedValue({ ...answer, leftOut: ["/a"], sessionOnly: "disk full" });
+    await useRepoAdmission().migrateOnce(["/a"]);
+    expect(sessionOnlyReason.value).toBe("disk full");
+  });
+
+  it("removes the workspace folder an earlier version remembered", async () => {
+    localStorage.setItem("gitwand-workspace-dir", "/old");
+    await useRepoAdmission().migrateOnce([]);
+    expect(localStorage.getItem("gitwand-workspace-dir")).toBeNull();
+  });
+});
+
+describe("a clone or a fork that just ended", () => {
+  it("is confirmed, and an access that could not be saved is reported", async () => {
+    backend.repoAdmissionCheck.mockResolvedValue([{ path: "/c", state: "admitted", sessionOnly: "disk full" }]);
+    const a = useRepoAdmission();
+    expect(await a.confirmClone("/c")).toBe(true);
+    expect(a.stateOf("/c")).toBe("admitted");
+    expect(sessionOnlyReason.value).toBe("disk full");
+  });
+
+  it.each(["not-opened", "not-a-repository", "missing"] as const)("is not when the backend answers %s", async (state) => {
+    backend.repoAdmissionCheck.mockResolvedValue([{ path: "/c", state }]);
+    expect(await useRepoAdmission().confirmClone("/c")).toBe(false);
+  });
+
+  it("a check that failed says nothing against it", async () => {
+    backend.repoAdmissionCheck.mockRejectedValue(new Error("away"));
+    expect(await useRepoAdmission().confirmClone("/c")).toBe(true);
+  });
+});
+
+// The rules of the backend's twin, on real folders.
+describe("a folder that is not a repository is not one never opened", () => {
+  let base: string;
+  let registry: { check(p: string[]): never; open(purpose: string, p: string): unknown };
+  const repo = (name: string) => {
+    const dir = join(base, name);
+    execFileSync("git", ["init", "-q", dir]);
+    return dir;
+  };
+
+  beforeEach(() => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "gw-admission-")));
+    registry = createRepoRegistry();
+    backend.repoAdmissionCheck.mockImplementation(async (paths) => registry.check(paths));
+  });
+  afterEach(() => rmSync(base, { recursive: true, force: true }));
+
+  it("reopen on a plain folder ends as not-a-repository", async () => {
+    const plain = join(base, "plain");
+    mkdirSync(plain);
+    backend.pickFolder.mockImplementation(async (purpose, dir) => {
+      registry.open(purpose, dir!);
+      return dir!;
+    });
+    const a = useRepoAdmission();
+    expect(await a.reopen(plain)).toBe(plain);
+    expect(a.stateOf(plain)).toBe("not-a-repository");
+  });
+
+  it("a tab whose .git was deleted goes from not-opened to not-a-repository", async () => {
+    const tab = repo("tab");
+    const a = useRepoAdmission();
+    await a.refresh([tab]);
+    expect(a.stateOf(tab)).toBe("not-opened");
+    rmSync(join(tab, ".git"), { recursive: true });
+    await a.refresh([tab]);
+    expect(a.stateOf(tab)).toBe("not-a-repository");
   });
 });
 

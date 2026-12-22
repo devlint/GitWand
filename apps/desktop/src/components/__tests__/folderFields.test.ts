@@ -90,11 +90,13 @@ describe.each([
     expect(vi.mocked(run).mock.calls[0][1]).toBe(sent);
   });
 
-  it("shows why the picker failed", async () => {
-    pickFolder.mockRejectedValue("no window");
+  it("shows why the picker failed, until the next pick", async () => {
+    pickFolder.mockRejectedValueOnce("no window");
     await mount(comp);
     await click($(`.${p}-browse`));
     expect($(`.${p}-error`).textContent).toBe("no window");
+    await click($(`.${p}-browse`)); // cancelled
+    expect($(`.${p}-error`)).toBeNull();
   });
 });
 
@@ -170,11 +172,20 @@ describe("WorkspacePanel", () => {
     expect(backend.repoAdmitListed).not.toHaveBeenCalled();
   });
 
-  it("a workspace folder remembered from before the registry must be picked again: the error shows, with the button", async () => {
+  it("remembers no folder between sessions: a stored one is not read, an opened one is not stored", async () => {
     localStorage.setItem("gitwand-workspace-dir", "/old");
+    await mount(WorkspacePanel);
+    expect(backend.workspaceRead).not.toHaveBeenCalled();
+    app!.unmount();
+    localStorage.clear();
+    await openPicked();
+    expect(localStorage.getItem("gitwand-workspace-dir")).toBeNull();
+  });
+
+  it("a refused workspace folder shows the error, with the button to pick again", async () => {
     vi.mocked(backend.repoAdmissionCheck).mockResolvedValue(report("not-opened", "/a", "/b"));
     vi.mocked(backend.repoAdmitListed).mockRejectedValue("repo-not-opened: /old");
-    await mount(WorkspacePanel);
+    await openPicked();
     expect($(".wp-error").textContent).toContain("/old");
     expect(button(t("workspace.openWorkspace"))).toBeTruthy();
   });

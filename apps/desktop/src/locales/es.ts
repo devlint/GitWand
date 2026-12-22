@@ -2792,11 +2792,13 @@ const es: Locale = {
     rangeHistory: "Historial de líneas {0}–{1}",
   },
 
-  // ─── Modales Clone & Fork (v2.0)
+  // ─── Acceso a las carpetas ───
   repoAccess: {
-    sessionOnly: "GitWand no pudo guardar el acceso a esta carpeta: termina cuando sales. {0}",
+    sessionOnly: "GitWand no pudo guardar tu elección de carpetas: solo vale hasta que salgas. {0}",
+    cloneNotOpened: "El clon está en el disco, pero GitWand no tiene acceso a él. Ábrelo con «Abrir una carpeta»: {0}",
   },
 
+  // ─── Modales Clone & Fork (v2.0)
   clone: {
     title: "Clonar repositorio",
     urlLabel: "URL de Git",

@@ -18,20 +18,36 @@ const states = shallowReactive(new Map<string, AdmissionState>());
 const latest = new Map<string, number>();
 let checks = 0;
 let migration: Promise<void> | undefined;
+let endMigration!: () => void;
+/** Resolves once `migrateOnce`, called by `main.ts`, has its answer. Waiting starts nothing. */
+const migrated = new Promise<void>((resolve) => (endMigration = resolve));
 
 /** `unknown` until a check has answered, and after one that failed. */
 function stateOf(path: string): AdmissionState {
   return states.get(path) ?? "unknown";
 }
 
+async function check(paths: string[]) {
+  const id = ++checks;
+  for (const p of paths) latest.set(p, id);
+  const reports: { path: string; state: AdmissionState; sessionOnly?: string | null }[] =
+    await repoAdmissionCheck(paths).catch(() => paths.map((path) => ({ path, state: "unknown" as const })));
+  for (const { path, state } of reports) if (latest.get(path) === id) states.set(path, state);
+  return reports;
+}
+
 async function refresh(paths: string[]): Promise<void> {
-  if (!paths.length) return;
-  const check = ++checks;
-  for (const p of paths) latest.set(p, check);
-  const reports = await repoAdmissionCheck(paths).catch(() =>
-    paths.map((path) => ({ path, state: "unknown" as const })),
-  );
-  for (const { path, state } of reports) if (latest.get(path) === check) states.set(path, state);
+  if (paths.length) await check(paths);
+}
+
+/**
+ * A clone or a fork just ended at `path`: `false` when the backend answers
+ * that it may not work there. Reports an access that could not be saved.
+ */
+async function confirmClone(path: string): Promise<boolean> {
+  const [report] = await check([path]);
+  reportSessionOnly(report?.sessionOnly ?? null);
+  return report?.state === "admitted" || report?.state === "unknown";
 }
 
 /**
@@ -41,11 +57,19 @@ async function refresh(paths: string[]): Promise<void> {
  * app mounts after it; a folder left out keeps its tab.
  */
 function migrateOnce(paths: string[]): Promise<void> {
+  try {
+    // The workspace panel's last folder: it is picked at each opening now.
+    localStorage.removeItem("gitwand-workspace-dir");
+  } catch {
+    // No storage: nothing was kept.
+  }
   const known = [...new Set(paths)].filter((p) => p && typeof p === "string").slice(0, MAX_LISTED);
-  return (migration ??= repoAdmitListed({ reason: "migration", paths: known }, useI18n().locale.value).then(
-    (answer) => reportSessionOnly(answer.sessionOnly),
-    (err) => console.info("[repo access]", err),
-  ));
+  return (migration ??= repoAdmitListed({ reason: "migration", paths: known }, useI18n().locale.value)
+    .then(
+      (answer) => reportSessionOnly(answer.sessionOnly),
+      (err) => console.info("[repo access]", err),
+    )
+    .then(endMigration));
 }
 
 /** Opens the picker at `path`. Returns what was picked, maybe another folder; throws when that failed. */
@@ -56,5 +80,5 @@ async function reopen(path: string): Promise<string | null> {
 }
 
 export function useRepoAdmission() {
-  return { stateOf, refresh, migrateOnce, reopen };
+  return { stateOf, refresh, confirmClone, migrateOnce, migrated, reopen };
 }
