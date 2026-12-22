@@ -17,7 +17,7 @@
  * - Pas de write-race possible : chaque fichier n'a qu'un seul writer.
  */
 
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import {
@@ -35,6 +35,7 @@ import { c, printBanner, WAND } from "../ui.js";
 import { getConflictedFiles, detectMergeContext } from "../git.js";
 import { makeCliGitRunner, repoRelativePath } from "../git-runner.js";
 import { parseConcurrency, runPool } from "../concurrency.js";
+import { NotUtf8Error, readUtf8 } from "../read-text.js";
 import { buildPartialContent } from "../partial-content.js";
 import { buildCIReport } from "../reporting.js";
 import { buildLlmEndpoint } from "../llm-endpoint.js";
@@ -178,7 +179,8 @@ export async function cmdResolve(
   // l'ordre de complétion des workers.
   type FileOutcome = {
     file: string;
-    result: MergeResult | null; // null = fichier introuvable
+    result: MergeResult | null; // null = fichier introuvable ou non UTF-8
+    notUtf8?: boolean;
     printLines: string[];
   };
 
@@ -233,8 +235,12 @@ export async function cmdResolve(
     const filePath = resolvePath(file);
     let content: string;
     try {
-      content = await readFile(filePath, "utf-8");
-    } catch {
+      content = await readUtf8(filePath);
+    } catch (err) {
+      if (err instanceof NotUtf8Error) {
+        const line = `  ${c.red}\u2717 ${file} — not valid UTF-8: left untouched, resolve it by hand${c.reset}`;
+        return { file, result: null, notUtf8: true, printLines: [line] };
+      }
       return {
         file,
         result: null,
@@ -397,7 +403,7 @@ export async function cmdResolve(
             // sur disque EST déjà le contenu final (rien à fusionner) : on le
             // lit directement plutôt que de le rechercher dans `outcomes`.
             try {
-              const diskContent = await readFile(resolvePath(source.path), "utf-8");
+              const diskContent = await readUtf8(resolvePath(source.path));
               resolvedSources.push({ path: source.path, content: diskContent });
               continue;
             } catch {
@@ -523,10 +529,17 @@ export async function cmdResolve(
 
   // CI mode: JSON output
   if (isCIMode) {
-    const report = buildCIReport(results);
+    // Not listed in the report, whose shape is a contract: named on stderr, and the
+    // run is not a success, since their conflicts are still there.
+    const notUtf8 = outcomes.filter((o) => o.notUtf8);
+    const report = buildCIReport(results, notUtf8.length);
     console.log(JSON.stringify(report, null, 2));
 
-    if (report.summary.remaining > 0) {
+    for (const { file } of notUtf8) {
+      console.error(`gitwand: ${file} is not valid UTF-8: left untouched, resolve it by hand`);
+    }
+
+    if (report.summary.remaining > 0 || notUtf8.length > 0) {
       process.exit(1);
     }
     process.exit(0);
@@ -542,7 +555,7 @@ export async function cmdResolve(
     console.log(
       `${c.yellow}${totalRemaining} conflict(s) remaining — manual resolution needed${c.reset}`,
     );
-  } else if (totalConflicts > 0) {
+  } else if (totalConflicts > 0 && !outcomes.some((o) => o.notUtf8)) {
     console.log(
       `${c.green}${c.bold}All conflicts resolved! ${WAND}${c.reset}`,
     );

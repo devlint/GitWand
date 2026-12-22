@@ -22,6 +22,9 @@ export type LineSelection = Map<number, Set<number>>;
  * - Unselected `add` lines are omitted entirely
  * - Selected `delete` lines are included as `-` lines
  * - Unselected `delete` lines become context lines (the line stays in the new file)
+ *
+ * Lines are written with the ending they have in the file (`\r\n`, or none at
+ * the end of the file): git compares them exactly.
  */
 export function buildPatch(
   diff: GitDiff,
@@ -80,44 +83,43 @@ function buildPartialHunk(
   hunk: DiffHunk,
   selected: Set<number>,
 ): string | null {
-  const outputLines: string[] = [];
-  let oldCount = 0;
-  let newCount = 0;
-  let hasChanges = false;
-
-  for (let i = 0; i < hunk.lines.length; i++) {
-    const line = hunk.lines[i];
+  const kept: PatchLine[] = [];
+  hunk.lines.forEach((line, i) => {
     const isSelected = selected.has(i);
+    if (line.type === "context") kept.push({ ...line, sign: " " });
+    else if (isSelected) kept.push({ ...line, sign: line.type === "delete" ? "-" : "+" });
+    // Unselected delete → context (the line stays in the new file);
+    // unselected add → omitted.
+    else if (line.type === "delete") kept.push({ ...line, sign: " " });
+  });
 
-    if (line.type === "context") {
-      outputLines.push(` ${line.content}`);
-      oldCount++;
-      newCount++;
-    } else if (line.type === "delete") {
-      if (isSelected) {
-        outputLines.push(`-${line.content}`);
-        oldCount++;
-        hasChanges = true;
-      } else {
-        // Unselected delete → keep as context (line stays in new file)
-        outputLines.push(` ${line.content}`);
-        oldCount++;
-        newCount++;
-      }
-    } else if (line.type === "add") {
-      if (isSelected) {
-        outputLines.push(`+${line.content}`);
-        newCount++;
-        hasChanges = true;
-      }
-      // Unselected add → omit entirely
-    }
-  }
-
+  const lines = endLinesBeforeAdditions(kept);
+  const hasChanges = lines.some((l) => l.sign !== " ");
+  const oldCount = lines.filter((l) => l.sign !== "+").length;
+  const newCount = lines.filter((l) => l.sign !== "-").length;
   if (!hasChanges) return null;
 
   const header = `@@ -${hunk.oldStart},${oldCount} +${hunk.newStart},${newCount} @@`;
-  return header + "\n" + outputLines.join("\n");
+  const body = lines.map(
+    (l) => `${l.sign}${l.content}${l.cr ? "\r" : ""}${l.noNewline ? "\n\\ No newline at end of file" : ""}`,
+  );
+  return header + "\n" + body.join("\n");
+}
+
+type PatchLine = Pick<DiffLine, "content" | "cr" | "noNewline"> & { sign: " " | "-" | "+" };
+
+/**
+ * A partial selection can put an addition after a line that ends the old file
+ * without a newline and stays (its own replacement was not selected). That
+ * line then needs a newline: it is rewritten with one.
+ */
+function endLinesBeforeAdditions(lines: PatchLine[]): PatchLine[] {
+  return lines.flatMap((line, i) => {
+    const next = lines.slice(i + 1).find((l) => l.sign !== "-");
+    if (!line.noNewline || line.sign === "-" || !next) return [line];
+    const ended: PatchLine = { ...line, sign: "+", noNewline: false, cr: line.cr || next.cr };
+    return line.sign === "+" ? [ended] : [{ ...line, sign: "-" }, ended];
+  });
 }
 
 /**

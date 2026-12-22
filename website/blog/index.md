@@ -6,6 +6,24 @@ description: Technical articles on Git workflows, AI-powered conflict resolution
 # Blog
 
 <div class="blog-list">
+  <a href="/blog/undo-merge-or-rebase" class="blog-card">
+    <div class="blog-meta">December 22, 2026 · 11 min read</div>
+    <h2 class="blog-title">After a conflict goes wrong: undoing a merge or a rebase, at each stage</h2>
+    <p class="blog-excerpt">The right undo depends on where you are. Still in the operation: <code>--abort</code> throws away every resolution, staged or not, while <code>--quit</code> keeps everything and leaves the conflict in the index. Merge committed: <code>git reset --merge ORIG_HEAD</code>. Merge pushed: <code>git revert -m 1</code>, and why <strong>the next merge of that branch silently skips the reverted changes</strong>. Rebase finished: the branch reflog, not <code>HEAD</code>'s. Plus how to keep your resolutions with <code>git rerere</code> before aborting, and where GitWand's own undo falls short.</p>
+    <span class="blog-read">Read article →</span>
+  </a>
+  <a href="/blog/merge-tools-compared" class="blog-card">
+    <div class="blog-meta">December 15, 2026 · 13 min read</div>
+    <h2 class="blog-title">Merge tools compared: Meld, KDiff3, Beyond Compare, P4Merge, VS Code, JetBrains and GitWand</h2>
+    <p class="blog-excerpt">Seven tools for the moment Git says CONFLICT, compared on four questions: do you see the base, <strong>what does it resolve beyond what Git already merged</strong>, platforms and price (Beyond Compare's three-way merge is Pro only), and the exact <code>git mergetool</code> setup, from KDiff3's <code>--auto</code> to VS Code's built-in backend since Git 2.47. For each tool, what it does better than GitWand, and a tested answer to whether GitWand can be your mergetool: <strong>the desktop app cannot, the CLI only with <code>--ci</code> and <code>trustExitCode</code></strong>.</p>
+    <span class="blog-read">Read article →</span>
+  </a>
+  <a href="/blog/git-on-windows-line-endings" class="blog-card">
+    <div class="blog-meta">December 10, 2026 · 10 min read</div>
+    <h2 class="blog-title">Git on Windows: choosing a client, and the conflicts Windows itself causes</h2>
+    <p class="blog-excerpt">Four Windows-specific sources of diffs and conflicts nobody wrote: <strong>CRLF vs LF</strong> (<code>core.autocrlf</code>, <code>text=auto</code>, <code>eol</code>, <code>-X renormalize</code>), file names that differ only in case, the 260-character path limit (<code>core.longpaths</code>) and the executable bit. The setting behind each, the durable fix, what to check in a client because of them, and what GitWand does on Windows, including <strong>a CRLF bug I found, and fixed, while writing this</strong>.</p>
+    <span class="blog-read">Read article →</span>
+  </a>
   <a href="/blog/best-git-client-linux-2026" class="blog-card">
     <div class="blog-meta">December 1, 2026 · 10 min read</div>
     <h2 class="blog-title">The best Git client for Linux in 2026: an honest guide</h2>

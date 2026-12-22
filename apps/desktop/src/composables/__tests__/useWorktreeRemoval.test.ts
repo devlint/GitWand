@@ -11,6 +11,7 @@ const guard = (over: Partial<WorktreeGuard> = {}): WorktreeGuard => ({
   teardown_required: true,
   branch: "task/x",
   lock_reason: null,
+  ignored: { count: 0, sample: [] },
   ...over,
 });
 

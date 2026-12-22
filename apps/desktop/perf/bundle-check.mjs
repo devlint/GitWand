@@ -162,6 +162,16 @@ const BUDGETS = {
   // to main's export list (useRepoTabs, useRepoWatcher, setGitConfig, …),
   // plus its chunk names in main's preload map. Raised by 1 KB on the
   // maintainer's decision of 2026-12-01; measured at 1,038,318 bytes.
+  // dompurify 3.5.x (security, #333): 1,016 KB — its SAFE_FOR_TEMPLATES fix
+  // adds 2,007 bytes to main, where useSafeHtml loads it; measured at
+  // 1,040,325 bytes.
+  // Support invitation (#335): 1,017 KB — its logic and modal are lazy;
+  // main keeps its en strings (en.ts is the main-chunk locale), the
+  // `supportPrompt` setting default and App.vue's flag and dynamic import;
+  // measured at 1,041,527 bytes (+1,202).
+  // 3.15.3: 1,018 KB — line endings written back in patches (patchBuilder)
+  // and the ignored-files warning's en string; measured at 1,041,978 bytes
+  // (+451).
   // Agent status slice: 1,015 KB (maintainer, 2026-12-02), measured at
   // 1,039,032 bytes.
   // Files-mode commit slice: 1,017 KB (maintainer, 2026-12-05). The commit
@@ -194,7 +204,10 @@ const BUDGETS = {
   // its confirm modal and lazy handler in App.vue, the strings in the main
   // locale, and main.ts's lazy ui_opened call. The switch logic and the
   // telemetry helper (headerInterfaceSwitch.ts, uiTelemetry.ts) are lazy.
-  main_max_kb: 1027,
+  // 3.15.3 brought into v4: 1,030 KB (2026-12-22, raised without asking by the
+  // same authorisation), measured at 1,055,032 bytes: what main added in 3.15.2 and
+  // 3.15.3 (dompurify 3.5.x, support invitation, line endings in patches).
+  main_max_kb: 1030,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -348,10 +361,12 @@ const BUDGETS = {
   //   2026-12-21 (v4 Bots, final review fixes) 5732 KB — the Bot consent limit to CI output (blockedVariable), the skipped-head outcome in botStore, the worktree-HEAD wait and the gate re-check, the residual's unsaved-decision question, and their strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5732 KB, raised from 5725 as the maintainer authorised.
   //   2026-12-22 (v4 home) 5777 KB — the gh_my_prs wrapper, the workspace PR store (prDiff, prReads, useWorkspacePrs), homeItems, homeOpen, HomeView, the home icon, the preset PR of the new-task dialog and the home strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5777 KB, raised from 5732 as the maintainer authorised.
   //
-  // Kept at 5777. The four non-default locale chunks (387 KB combined) are
+  // The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_777,
+  // 3.15.3 brought into v4: 5,801 KB (2026-12-22), same causes, plus the lazy
+  // support modal and the engine's stricter merges.
+  total_max_kb: 5_801,
 };
 
 if (!safeStatDir(DIST)) {

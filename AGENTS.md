@@ -166,6 +166,11 @@ The rule, with strict per-side counts from the header:
   some forges serve it).
 - anything else (`\ No newline at end of file`) is not a hunk line.
 
+A diff line's `content` never holds the line ending. `cr` (the line ended with
+`\r\n`) and `noNewline` (`\ No newline at end of file` follows it) carry it, on
+both backends, and `utils/patchBuilder.ts` writes them back: `git apply` compares
+lines exactly, so a patch rebuilt without them is refused.
+
 A line whose side is used up is not a hunk line: a header that undercounts
 its body ends the hunk there, so a following `--- a/x` is read as a header
 (fail closed). Outside a body — before the first `@@`, after `diff --git`,

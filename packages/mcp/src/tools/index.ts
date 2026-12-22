@@ -13,7 +13,8 @@
  *                                 origin or its fork parent, after a secrets scan
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
+import { readFailure, readUtf8 } from "../read-text.js";
 import { execFileSync } from "node:child_process";
 import { resolve as resolvePath } from "node:path";
 import { resolve, summarizeTiers, validateMergedContent, type MergeResult, type ConflictType, type GitWandOptions } from "@gitwand/core";
@@ -26,6 +27,7 @@ import {
   loadGitwandrcResolveGeneratedFiles,
   loadGitwandrcMinConfidenceScore,
   loadPersistedConventions,
+  repoResolveOptions,
   type RegenerationReportEntry,
 } from "../regenerate-report.js";
 
@@ -520,7 +522,7 @@ async function toolStatus(cwd: string, args: Record<string, unknown> = {}) {
   const conflicts = files.map((file) => {
     const filePath = resolvePath(cwd, file);
     try {
-      const content = readFileSync(filePath, "utf-8");
+      const content = readUtf8(filePath, file);
       // NOT `explainOnly`: that flag short-circuits `resolveHunk` before the
       // format-aware dispatch and the confidence gate, so every hunk comes back
       // unresolved and `stats.autoResolved` is always 0. This is a prediction on
@@ -618,7 +620,7 @@ async function toolResolve(cwd: string, args: Record<string, unknown>) {
   const results = files.map((file) => {
     const filePath = resolvePath(cwd, file);
     try {
-      const content = readFileSync(filePath, "utf-8");
+      const content = readUtf8(filePath, file);
       const result = resolve(content, file, {
         ...(policy ? { policy: policy as any } : {}),
         // accuracy lot C — l'opération en cours rend déterministes les décisions qui en
@@ -669,7 +671,7 @@ async function toolResolve(cwd: string, args: Record<string, unknown>) {
           totalConflicts,
           autoResolved: totalResolved,
           remaining: totalConflicts - totalResolved,
-          allResolved: totalConflicts - totalResolved === 0,
+          allResolved: totalConflicts - totalResolved === 0 && !results.some((r) => "error" in r),
           tierSummary,
         },
         files: results,
@@ -718,7 +720,7 @@ async function toolPreview(cwd: string, args: Record<string, unknown>) {
   const previews = files.map((file) => {
     const filePath = resolvePath(cwd, file);
     try {
-      const content = readFileSync(filePath, "utf-8");
+      const content = readUtf8(filePath, file);
       // NOT `explainOnly`: that flag short-circuits `resolveHunk` before the
       // format-aware dispatch and the confidence gate, so every hunk comes back
       // unresolved and `stats.autoResolved` is always 0. This is a prediction on
@@ -975,12 +977,14 @@ async function toolExplain(cwd: string, args: Record<string, unknown>) {
   const filePath = resolvePath(cwd, file);
   let content: string;
   try {
-    content = readFileSync(filePath, "utf-8");
-  } catch {
-    return { content: [{ type: "text" as const, text: `File not found: ${file}` }], isError: true };
+    content = readUtf8(filePath, file);
+  } catch (err) {
+    return { content: [{ type: "text" as const, text: readFailure(err, file) }], isError: true };
   }
 
-  const result = resolve(content, file, { explainOnly: true });
+  // NOT `explainOnly`: it resolves nothing, so `resolved` was always false and
+  // the reason said "explain-only" instead of why the hunk is (not) settled.
+  const result = resolve(content, file, repoResolveOptions(cwd));
 
   const hunk = result.resolutions.find((r) => r.hunk.startLine === targetLine);
   if (!hunk) {
@@ -1041,9 +1045,9 @@ async function toolApply(cwd: string, args: Record<string, unknown>) {
   const filePath = resolvePath(cwd, file);
   let fileContent: string;
   try {
-    fileContent = readFileSync(filePath, "utf-8");
-  } catch {
-    return { content: [{ type: "text" as const, text: `File not found: ${file}` }], isError: true };
+    fileContent = readUtf8(filePath, file);
+  } catch (err) {
+    return { content: [{ type: "text" as const, text: readFailure(err, file) }], isError: true };
   }
 
   const lines = fileContent.split("\n");
@@ -1135,10 +1139,10 @@ async function toolResolvHunkLlm(cwd: string, args: Record<string, unknown>) {
   const filePath = resolvePath(cwd, file);
   let fileContent: string;
   try {
-    fileContent = readFileSync(filePath, "utf-8");
-  } catch {
+    fileContent = readUtf8(filePath, file);
+  } catch (err) {
     return {
-      content: [{ type: "text" as const, text: `File not found: ${file}` }],
+      content: [{ type: "text" as const, text: readFailure(err, file) }],
       isError: true,
     };
   }
@@ -1182,7 +1186,7 @@ async function toolResolvHunkLlm(cwd: string, args: Record<string, unknown>) {
   // ─── Validation ────────────────────────────────────────────────────────────
   // Check 1: residual conflict markers in the LLM's ANSWER only. The rest of
   // the file may legitimately still contain other, unresolved hunks.
-  const RESIDUAL_MARKER_RE = /^(<{7}\s|>{7}\s|\|{7}\s|={7}$)/m;
+  const RESIDUAL_MARKER_RE = /^(<{7}\s|>{7}\s|\|{7}\s|={7}\r?$)/m;
   const hasResidualMarkers = RESIDUAL_MARKER_RE.test(resolution);
 
   // Check 2: syntax for structured formats (JSON, YAML, TOML), with the same

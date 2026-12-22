@@ -217,6 +217,8 @@ mod tests {
                         content: "x".repeat(bytes),
                         old_line_no: None,
                         new_line_no: Some(i as i32 + 1),
+                        cr: false,
+                        no_newline: false,
                     })
                     .collect(),
             }],

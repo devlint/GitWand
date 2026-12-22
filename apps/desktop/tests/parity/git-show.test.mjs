@@ -98,7 +98,7 @@ describe("parity: git-show", () => {
   });
 
   // Both backends split git's output like Rust's `str::lines()`: a CRLF
-  // file's lines lose their `\r`, on both sides.
+  // file's lines lose their `\r`, on both sides, and are flagged `cr`.
   it("a CRLF file parses like Rust's lines()", async () => {
     const cwd = mkTempRepo("gw-parity-show-crlf-");
     noEolConversion(cwd);
@@ -112,10 +112,10 @@ describe("parity: git-show", () => {
       httpPath: `/api/git-show?cwd=${encodeURIComponent(cwd)}&hash=HEAD`,
     });
     for (const side of [rust, node]) {
-      expect(side[0].hunks[0].lines.map((l) => [l.type, l.content])).toEqual([
-        ["context", "a"],
-        ["delete", "b"],
-        ["add", "B"],
+      expect(side[0].hunks[0].lines.map((l) => [l.type, l.content, l.cr])).toEqual([
+        ["context", "a", true],
+        ["delete", "b", true],
+        ["add", "B", true],
       ]);
     }
   });

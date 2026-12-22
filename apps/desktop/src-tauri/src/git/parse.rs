@@ -199,6 +199,7 @@ pub(crate) fn push_hunk_line(
     hunk: &mut DiffHunk,
     kind: HunkLineKind,
     line: &str,
+    cr: bool,
     old_line_no: &mut i32,
     new_line_no: &mut i32,
 ) {
@@ -211,6 +212,8 @@ pub(crate) fn push_hunk_line(
                 content,
                 old_line_no: None,
                 new_line_no: Some(*new_line_no),
+                cr,
+                no_newline: false,
             });
             *new_line_no += 1;
         }
@@ -220,6 +223,8 @@ pub(crate) fn push_hunk_line(
                 content,
                 old_line_no: Some(*old_line_no),
                 new_line_no: None,
+                cr,
+                no_newline: false,
             });
             *old_line_no += 1;
         }
@@ -229,6 +234,8 @@ pub(crate) fn push_hunk_line(
                 content,
                 old_line_no: Some(*old_line_no),
                 new_line_no: Some(*new_line_no),
+                cr,
+                no_newline: false,
             });
             *old_line_no += 1;
             *new_line_no += 1;
@@ -244,12 +251,24 @@ pub(crate) fn parse_diff_hunks(stdout: &str) -> (Vec<DiffHunk>, Option<String>) 
     let mut new_line_no = 0i32;
     let mut detected_status: Option<String> = None;
 
-    for line in stdout.lines() {
+    // `split_terminator`, not `lines()`: the same lines, but the `\r` of a CRLF
+    // file is noted before it is dropped.
+    for raw in stdout.split_terminator('\n') {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        let cr = line.len() != raw.len();
         // Inside a hunk body, classify by first character only: content may
         // start with `--`/`++` (see `HunkBody`).
         if let Some(ref mut hunk) = current_hunk {
             if let Some(kind) = body.classify(line) {
-                push_hunk_line(hunk, kind, line, &mut old_line_no, &mut new_line_no);
+                push_hunk_line(hunk, kind, line, cr, &mut old_line_no, &mut new_line_no);
+                continue;
+            }
+            // `\ No newline at end of file` (translated by some gits: only the
+            // first character is fixed) is about the line before it.
+            if line.starts_with('\\') {
+                if let Some(last) = hunk.lines.last_mut() {
+                    last.no_newline = true;
+                }
                 continue;
             }
         }

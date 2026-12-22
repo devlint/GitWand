@@ -242,11 +242,28 @@ function attachRegenerationPlan(
   return { reason: `${reason} Or re-run with --regenerate.`, regenerationPlan };
 }
 
+/**
+ * The first non-blank line after a conflict: null at the end of the file,
+ * undefined when another conflict comes first.
+ */
+function lineAfter(
+  segments: ReturnType<typeof parseConflictMarkers>["segments"],
+  index: number,
+): string | null | undefined {
+  for (const segment of segments.slice(index + 1)) {
+    if (segment.type === "conflict") return undefined;
+    const line = segment.lines.find((l) => l.trim() !== "");
+    if (line !== undefined) return line;
+  }
+  return null;
+}
+
 function resolveHunk(
   hunk: ConflictHunk,
   filePath: string,
   options: Required<GitWandOptions>,
   genInfo: { generated: boolean; label: string },
+  nextLine: string | null | undefined,
 ): { hunk: ConflictHunk; lines: string[] | null; reason: string; regenerationPlan?: RegenerationPlan } {
   // explainOnly : ne pas appliquer de résolution, juste tracer
   if (options.explainOnly) {
@@ -296,7 +313,7 @@ function resolveHunk(
   // trace) puis soumis au même seuil de confiance que les patterns.
   let dispatchNote = "";
   if (!generatedGate) {
-    const dispatch = dispatchFormatAware(hunk, filePath, options);
+    const dispatch = dispatchFormatAware(hunk, filePath, options, nextLine);
     if (dispatch.status === "resolved") {
       // `llm_proposed` is what `complex` becomes while the LLM fallback is on.
       // It keeps that type, so a merge refused here (policy, confidence) or
@@ -441,7 +458,7 @@ export function resolve(
   // Appliqué comme pénalité sur la dimension fileFrequency du score de confiance.
   let priorComplexHunks = 0;
 
-  for (const segment of segments) {
+  for (const [index, segment] of segments.entries()) {
     if (segment.type === "text") {
       outputLines.push(...segment.lines);
       continue;
@@ -460,7 +477,7 @@ export function resolve(
       lines: resolvedLines,
       reason: resolutionReason,
       regenerationPlan,
-    } = resolveHunk(hunk, filePath, options, genInfo);
+    } = resolveHunk(hunk, filePath, options, genInfo, lineAfter(segments, index));
     hunk = effectiveHunk;
     hunks.push(hunk);
 

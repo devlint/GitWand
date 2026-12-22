@@ -162,7 +162,7 @@ beforeEach(() => {
     recorded: true,
     teardown_required: false,
     branch: "task/fix",
-    lock_reason: null,
+    lock_reason: null, ignored: { count: 0, sample: [] },
   });
   vi.mocked(worktreeRemovePrepare).mockResolvedValue({ survivors: [], snapshot: { id: "s1" } as never });
   vi.mocked(worktreeRemove).mockImplementation(async () => {

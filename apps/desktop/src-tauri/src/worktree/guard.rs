@@ -39,7 +39,22 @@ pub struct GuardReport {
     pub branch: Option<String>,
     /// The reason given to `git worktree lock --reason`, if any.
     pub lock_reason: Option<String>,
+    /// What git ignores in the worktree. The removal snapshot never holds it,
+    /// so removing deletes it for good. Filled by `with_ignored`, for the
+    /// dialog; `None` when it was not read.
+    pub ignored: Option<IgnoredFiles>,
 }
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct IgnoredFiles {
+    /// Ignored files and folders (a wholly ignored folder counts once).
+    pub count: usize,
+    /// The first ones, files before folders (`.env` says more than
+    /// `node_modules/`); a folder ends with `/`.
+    pub sample: Vec<String>,
+}
+
+const IGNORED_SAMPLE: usize = 5;
 
 /// A linked worktree as `git worktree list --porcelain` describes it.
 pub(crate) struct Listed {
@@ -194,6 +209,51 @@ pub(crate) fn guard(repo: &Path, worktree: &Path) -> Result<GuardReport, String>
         teardown_required,
         branch: entry.branch,
         lock_reason: entry.locked.filter(|r| !r.is_empty()),
+        ignored: None,
+    })
+}
+
+/// `guard`, plus what the removal would delete without a trace. Apart from
+/// `guard`, which runs again at each removal step and does not need it.
+pub(crate) fn guard_with_ignored(repo: &Path, worktree: &Path) -> Result<GuardReport, String> {
+    let mut report = guard(repo, worktree)?;
+    report.ignored = ignored_files(worktree);
+    Ok(report)
+}
+
+/// `None` when git fails or the folder is gone: unknown, not "nothing".
+fn ignored_files(worktree: &Path) -> Option<IgnoredFiles> {
+    let out = crate::git::git_cmd()
+        .args([
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=all",
+            // Explicit: `status.showUntrackedFiles=no` would hide them.
+            "--untracked-files=normal",
+            "--ignored=traditional",
+        ])
+        .current_dir(worktree)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (dirs, files): (Vec<&str>, Vec<&str>) = text
+        .split('\0')
+        .filter_map(|entry| entry.strip_prefix("!! "))
+        .partition(|path| path.ends_with('/'));
+    Some(IgnoredFiles {
+        count: files.len() + dirs.len(),
+        sample: files
+            .into_iter()
+            .chain(dirs)
+            .take(IGNORED_SAMPLE)
+            .map(str::to_string)
+            .collect(),
     })
 }
 
@@ -330,6 +390,38 @@ mod tests {
         let g = guard(&repo.path, &wt).unwrap();
         assert!(!g.untouchable);
         assert!(g.owned && g.recorded);
+    }
+
+    #[test]
+    fn guard_names_the_ignored_files_a_removal_deletes() {
+        let repo = TempRepo::new();
+        repo.commit(".gitignore", ".env\nnode_modules/\n", "ignore");
+        let wt = add(&repo, "wt/a", "a");
+        let read = || guard_with_ignored(&repo.path, &wt).unwrap().ignored;
+        assert_eq!(
+            read(),
+            Some(IgnoredFiles {
+                count: 0,
+                sample: vec![]
+            })
+        );
+
+        std::fs::create_dir_all(wt.join("node_modules/x")).unwrap();
+        std::fs::write(wt.join("node_modules/x/i.js"), "").unwrap();
+        std::fs::write(wt.join(".env"), "A=1").unwrap();
+        // In a folder that is itself untracked, and with git told to hide
+        // untracked files.
+        std::fs::create_dir_all(wt.join("new")).unwrap();
+        std::fs::write(wt.join("new/.env"), "B=1").unwrap();
+        std::fs::write(wt.join("new/kept.txt"), "in the snapshot").unwrap();
+        repo.git(&["config", "status.showUntrackedFiles", "no"]);
+        assert_eq!(
+            read(),
+            Some(IgnoredFiles {
+                count: 3,
+                sample: vec![".env".into(), "new/.env".into(), "node_modules/".into()]
+            })
+        );
     }
 
     #[test]

@@ -58,6 +58,9 @@ function findChildByType(node: any, typeName: string): any | undefined {
   return undefined;
 }
 
+/** Prefix of the signatures made of a node's text, which may repeat in a file. */
+const REPEATABLE = "text:";
+
 /**
  * Derive a stable signature and kind for a top-level tree-sitter node.
  *
@@ -324,7 +327,10 @@ function nodeSignature(node: any, source: string): { sig: string; kind: EntityKi
   // ║  Fallback                                            ║
   // ╚══════════════════════════════════════════════════════╝
 
-  return { sig: `${type}:${node.startIndex}`, kind: "other" };
+  // The text, not the position: an `if __name__ == "__main__":` or a comment
+  // stays the same node when something is added above it. `extractEntities`
+  // numbers the ones that repeat (`// ----`).
+  return { sig: `${REPEATABLE}${type}:${source.slice(node.startIndex, node.endIndex)}`, kind: "other" };
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────────
@@ -341,6 +347,7 @@ function nodeSignature(node: any, source: string): { sig: string; kind: EntityKi
 export function extractEntities(tree: any, source: string): TopLevelEntity[] {
   const entities: TopLevelEntity[] = [];
   const root = tree.rootNode;
+  const seen = new Map<string, number>();
 
   for (let i = 0; i < root.childCount; i++) {
     const node = root.child(i);
@@ -348,9 +355,11 @@ export function extractEntities(tree: any, source: string): TopLevelEntity[] {
     if (!node.isNamed || node.type === "ERROR") continue;
 
     const { sig, kind } = nodeSignature(node, source);
+    const nth = (seen.get(sig) ?? 0) + 1;
+    seen.set(sig, nth);
 
     entities.push({
-      signature: sig,
+      signature: nth > 1 && sig.startsWith(REPEATABLE) ? `${sig}#${nth}` : sig,
       kind,
       text: source.slice(node.startIndex, node.endIndex),
       startByte: node.startIndex,

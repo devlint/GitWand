@@ -499,6 +499,11 @@ export interface AppSettings {
    * changed only through `switchInterface`, which reloads. Default: false.
    */
   workspacePreview: boolean;
+  /**
+   * Now and then, after a merge GitWand helped with, offer to support the
+   * project (useSupportPrompt: at most twice, local thresholds). Default: true.
+   */
+  supportPrompt: boolean;
   /** Background runs: the turn limit a run starts with (1-200; each run may change it). */
   runMaxTurns: number;
   /** Background runs: the dollar limit offered with an API key (0.01-100; a subscription login has none). */
@@ -630,6 +635,7 @@ export const defaultAppSettings: AppSettings = {
   remoteImagesByRepo:                {},
   gravatarEnabled:                   false,
   workspacePreview:                  false,
+  supportPrompt:                     true,
   runMaxTurns:                       30,
   runMaxBudgetUsd:                   2,
   runActions:                        [],

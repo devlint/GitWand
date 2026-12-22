@@ -12,13 +12,16 @@
  *      a. Si identique dans ours et theirs → garder
  *      b. Si modifiée d'un seul côté → accepter la modification
  *      c. Si section ajoutée d'un côté → ajouter
- *      d. Si modifiée des deux côtés différemment → conflit partiel (insert les deux versions)
+ *      d. Si modifiée des deux côtés différemment → conflit
+ *     Une section est identifiée par son heading ET ses headings parents.
  *  4. Gestion du frontmatter YAML (entre --- au début du fichier) : traité séparément
  *
  * Limites :
  *  - Ne pas résoudre les conflits intra-section (renvoyés au moteur textuel)
  *  - Pas de merge sémantique du contenu riche (listes, tableaux, code)
  */
+
+import { findMiscountedLine } from "../resolver/lost-lines.js";
 
 // ─── Types internes ───────────────────────────────────────
 
@@ -91,8 +94,16 @@ export function parseSections(lines: string[]): MarkdownSection[] {
     startIdx: 0,
   };
 
+  // A `# comment` in a code block is not a heading.
+  let fence: string | null = null;
+
   for (let i = 0; i < lines.length; i++) {
-    const level = headingLevel(lines[i]);
+    const mark: string | undefined = /^ {0,3}(`{3,}|~{3,})/.exec(lines[i])?.[1];
+    const level = fence === null && mark === undefined ? headingLevel(lines[i]) : 0;
+    if (mark !== undefined) {
+      if (fence === null) fence = mark;
+      else if (mark.startsWith(fence) && lines[i].trim() === mark) fence = null;
+    }
 
     if (level > 0) {
       // Nouveau heading → sauvegarder la section courante, en commencer une nouvelle
@@ -116,21 +127,92 @@ export function parseSections(lines: string[]): MarkdownSection[] {
 
 // ─── Section key ─────────────────────────────────────────
 
+const PROLOGUE = "__prologue__";
+
 /**
- * Retourne une clé unique pour identifier une section par son heading.
- * Les sections sans heading utilisent "__prologue__".
+ * One key per section: its heading under its parent headings. The heading
+ * alone is not enough: a changelog has one "### Fixed" per version.
  */
-function sectionKey(section: MarkdownSection): string {
-  return section.heading ?? "__prologue__";
+function sectionKeys(sections: MarkdownSection[]): string[] {
+  const parents: MarkdownSection[] = [];
+  return sections.map((section) => {
+    if (section.heading === null) return PROLOGUE;
+    while (parents.length > 0 && parents[parents.length - 1].level >= section.level) parents.pop();
+    parents.push(section);
+    return parents.map((p) => p.heading).join("\n");
+  });
+}
+
+/** The headings of `key` that would hold a new heading of this level. */
+function parentsAt(key: string, level: number): string {
+  if (key === PROLOGUE) return "";
+  return key.split("\n").filter((h) => headingLevel(h) < level).join("\n");
+}
+
+/** The section a side ends on. */
+function lastKey(keys: string[]): string {
+  return keys[keys.length - 1] ?? PROLOGUE;
 }
 
 /**
- * Compare deux sections (heading + contenu) pour égalité textuelle.
+ * Whether what comes after the hunk ends up in the right section. It belongs to
+ * the last section of each version (the rest of its text), or to its parents (a
+ * subsection): a three-way merge of that owner. When ours cuts a release above
+ * `### Fixed` while theirs adds an entry before it, `### Fixed` goes to ours'
+ * release.
+ *
+ * `next` is the first line after the hunk: null at the end of the file.
+ */
+function keepsWhatFollows(base: string[], ours: string[], theirs: string[], merged: string[], next: string | null): boolean {
+  if (next === null) return true;
+  const level = headingLevel(next);
+  const [b, o, t, m] = [base, ours, theirs, merged].map((keys) =>
+    level > 0 ? parentsAt(lastKey(keys), level) : lastKey(keys),
+  );
+  if (o === t || t === b) return m === o;
+  return o === b && m === t;
+}
+
+/**
+ * The same when the next line is not known (another conflict follows): each
+ * side's last section must be the last of the merge, or a sibling of it when it
+ * has some text already (`### Added` before `### Fixed`).
+ */
+function keepsUnknownEnd(sections: MarkdownSection[], keys: string[], merged: string[]): boolean {
+  const last = lastKey(keys);
+  const end = lastKey(merged);
+  if (last === end || !merged.includes(last)) return true;
+  const { lines, level } = sections[sections.length - 1];
+  return (
+    lines.some((line) => line.trim() !== "") &&
+    level === (end === PROLOGUE ? 0 : headingLevel(headingOf(end))) &&
+    parentsAt(last, level) === parentsAt(end, level)
+  );
+}
+
+/** The heading a key names, for messages. */
+function headingOf(key: string): string {
+  return key.slice(key.lastIndexOf("\n") + 1);
+}
+
+function trailingBlanks(lines: string[]): number {
+  let n = 0;
+  while (n < lines.length && lines[lines.length - 1 - n].trim() === "") n++;
+  return n;
+}
+
+function withoutTrailingBlanks(lines: string[]): string[] {
+  return lines.slice(0, lines.length - trailingBlanks(lines));
+}
+
+/**
+ * Compare deux sections (heading + contenu) pour égalité textuelle, aux lignes
+ * vides finales près : une section ajoutée après celle-ci en ajoute une.
  */
 function sectionsEqual(a: MarkdownSection, b: MarkdownSection): boolean {
   if (a.heading !== b.heading) return false;
-  if (a.lines.length !== b.lines.length) return false;
-  return a.lines.every((line, i) => line === b.lines[i]);
+  const [x, y] = [a, b].map((section) => withoutTrailingBlanks(section.lines));
+  return x.length === y.length && x.every((line, i) => line === y[i]);
 }
 
 // ─── Merge sections ───────────────────────────────────────
@@ -144,6 +226,11 @@ export interface MarkdownMergeResult {
   resolvedSections: number;
   /** Description de la fusion */
   reason: string;
+  /**
+   * The sections cannot be merged safely, and a text merge that ignores them
+   * would do no better: leave the hunk to the user.
+   */
+  conflict?: boolean;
 }
 
 /**
@@ -152,11 +239,14 @@ export interface MarkdownMergeResult {
  * @param baseLines  - Lignes de la version base
  * @param oursLines  - Lignes de la version ours
  * @param theirsLines - Lignes de la version theirs
+ * @param nextLine   - Première ligne non vide après le hunk (null : fin du
+ *                     fichier, absent : inconnue)
  */
 export function tryResolveMarkdownConflict(
   baseLines: string[],
   oursLines: string[],
   theirsLines: string[],
+  nextLine?: string | null,
 ): MarkdownMergeResult {
   // Extraire frontmatter de chaque version
   const baseFm = extractFrontmatter(baseLines);
@@ -184,50 +274,86 @@ export function tryResolveMarkdownConflict(
   const oursSections = parseSections(oursFm.rest);
   const theirsSections = parseSections(theirsFm.rest);
 
-  // Indexer par clé
-  const baseMap = new Map<string, MarkdownSection>(
-    baseSections.map((s) => [sectionKey(s), s]),
-  );
-  const oursMap = new Map<string, MarkdownSection>(
-    oursSections.map((s) => [sectionKey(s), s]),
-  );
-  const theirsMap = new Map<string, MarkdownSection>(
-    theirsSections.map((s) => [sectionKey(s), s]),
-  );
+  const baseKeys = sectionKeys(baseSections);
+  const oursKeys = sectionKeys(oursSections);
+  const theirsKeys = sectionKeys(theirsSections);
 
-  // Ordre des sections : union de toutes les clés dans l'ordre d'apparition
-  const orderedKeys = buildSectionOrder(baseSections, oursSections, theirsSections);
+  // The same heading twice under one parent: no way to tell which section is
+  // which, and matching them anyway would drop one.
+  const repeated = [baseKeys, oursKeys, theirsKeys]
+    .map((keys) => keys.find((key, i) => keys.indexOf(key) !== i))
+    .find((key) => key !== undefined);
+  if (repeated !== undefined) {
+    return {
+      mergedLines: null,
+      conflictedSections: [headingOf(repeated)],
+      resolvedSections: 0,
+      reason: `The heading "${headingOf(repeated)}" appears more than once at the same place: manual merging required.`,
+      conflict: true,
+    };
+  }
 
-  const mergedLines: string[] = [...mergedFrontmatter];
-  const conflictedSections: string[] = [];
-  let resolvedSections = 0;
+  const toMap = (keys: string[], sections: MarkdownSection[]) =>
+    new Map<string, MarkdownSection>(keys.map((key, i) => [key, sections[i]]));
+  const baseMap = toMap(baseKeys, baseSections);
+  const oursMap = toMap(oursKeys, oursSections);
+  const theirsMap = toMap(theirsKeys, theirsSections);
 
-  for (const key of orderedKeys) {
-    const baseSection = baseMap.get(key);
-    const oursSection = oursMap.get(key);
-    const theirsSection = theirsMap.get(key);
+  // Only one side changed: its version is the result, wherever it ends.
+  const oneSideOnly = [oursLines, theirsLines].some((side) => side.join("\n") === baseLines.join("\n"));
 
-    const resolution = resolveSectionConflict(baseSection, oursSection, theirsSection, key);
+  // Sections moved on one side while the other changed something: left alone.
+  const common = (keys: string[], other: string[]) => keys.filter((key) => other.includes(key)).join("\n\n");
+  if (!oneSideOnly && common(oursKeys, theirsKeys) !== common(theirsKeys, oursKeys)) {
+    return {
+      mergedLines: null,
+      conflictedSections: [],
+      resolvedSections: 0,
+      reason: "Markdown sections are in a different order on each side: manual merging required.",
+      conflict: true,
+    };
+  }
 
-    if (resolution.resolved) {
-      const lines = resolution.lines;
-      mergedLines.push(...lines);
-      resolvedSections++;
-    } else {
-      // Conflit non résolvable → insérer les deux versions avec marqueurs de section
-      conflictedSections.push(key);
-      if (oursSection) {
-        if (oursSection.heading) mergedLines.push(oursSection.heading);
-        mergedLines.push(...oursSection.lines);
-      }
-      if (theirsSection && !sectionsEqual(oursSection ?? emptySectionFor(key), theirsSection)) {
-        // Ajouter la version theirs avec un commentaire d'avertissement
-        mergedLines.push(`<!-- ⚠️ GitWand: section "${key}" modified on both sides -->`);
-        if (theirsSection.heading) mergedLines.push(theirsSection.heading);
-        mergedLines.push(...theirsSection.lines);
+  // Resolve each section, then place them: an order that would file a section
+  // under another parent (an entry under the wrong version) is not used.
+  const merge = (orderedKeys: string[]) => {
+    const mergedLines: string[] = [];
+    const keptKeys: string[] = [];
+    const conflictedSections: string[] = [];
+    let resolvedSections = 0;
+
+    for (const key of orderedKeys) {
+      const baseSection = baseMap.get(key);
+      const oursSection = oursMap.get(key);
+      const theirsSection = theirsMap.get(key);
+
+      const resolution = resolveSectionConflict(baseSection, oursSection, theirsSection, key);
+
+      if (resolution.resolved) {
+        const lines = resolution.lines;
+        if (lines.length > 0 || key === PROLOGUE) keptKeys.push(key);
+        mergedLines.push(...lines);
+        resolvedSections++;
+      } else {
+        conflictedSections.push(headingOf(key));
       }
     }
-  }
+
+    const placed = sectionKeys(parseSections(mergedLines));
+    const wellPlaced =
+      placed.length === keptKeys.length &&
+      placed.every((key, i) => key === keptKeys[i]) &&
+      (oneSideOnly ||
+        (nextLine === undefined
+          ? keepsUnknownEnd(oursSections, oursKeys, keptKeys) && keepsUnknownEnd(theirsSections, theirsKeys, keptKeys)
+          : keepsWhatFollows(baseKeys, oursKeys, theirsKeys, keptKeys, nextLine)));
+    return { mergedLines: [...mergedFrontmatter, ...mergedLines], conflictedSections, resolvedSections, wellPlaced };
+  };
+
+  const orders = buildSectionOrders(oursKeys, theirsKeys);
+  const attempts = orders.map(merge);
+  const { mergedLines, conflictedSections, resolvedSections, wellPlaced } =
+    attempts.find((attempt) => attempt.wellPlaced) ?? attempts[0];
 
   // Si des conflits partiels → le contenu est produit mais marqué
   if (conflictedSections.length > 0) {
@@ -236,6 +362,33 @@ export function tryResolveMarkdownConflict(
       conflictedSections,
       resolvedSections,
       reason: `Partial Markdown merge: ${resolvedSections} section(s) resolved, ${conflictedSections.length} still in conflict (${conflictedSections.join(", ")}).`,
+      // The text engine is only safe inside one set of sections: with others
+      // added or removed around, it files a line under the wrong one. The same
+      // goes for a nested list, where it can move a child to another item.
+      conflict:
+        new Set([baseKeys, oursKeys, theirsKeys].map((keys) => keys.join("\n\n"))).size > 1 ||
+        [...baseLines, ...oursLines, ...theirsLines].some((line) => /^\s+(?:[-*+]|\d+[.)])\s/.test(line)),
+    };
+  }
+
+  if (!wellPlaced) {
+    return {
+      mergedLines: null,
+      conflictedSections: [],
+      resolvedSections: 0,
+      reason: "Markdown sections added on both sides cannot be ordered safely: manual merging required.",
+      conflict: true,
+    };
+  }
+
+  const wrong = findMiscountedLine(baseLines, oursLines, theirsLines, mergedLines);
+  if (wrong !== null) {
+    return {
+      mergedLines: null,
+      conflictedSections: [],
+      resolvedSections: 0,
+      reason: `The Markdown merge would lose or bring back a line ("${wrong.trim()}"): manual merging required.`,
+      conflict: true,
     };
   }
 
@@ -250,7 +403,7 @@ export function tryResolveMarkdownConflict(
 // ─── Helpers ──────────────────────────────────────────────
 
 function emptySectionFor(key: string): MarkdownSection {
-  return { heading: key === "__prologue__" ? null : key, level: 0, lines: [], startIdx: 0 };
+  return { heading: key === PROLOGUE ? null : headingOf(key), level: 0, lines: [], startIdx: 0 };
 }
 
 /**
@@ -275,43 +428,26 @@ function resolveFrontmatter(
 }
 
 /**
- * Détermine l'ordre de fusion des sections en combinant les ordres de ours et theirs.
- * Utilise une heuristique simple : préserver l'ordre de ours, insérer les nouvelles
- * sections de theirs après leur section précédente dans theirs.
+ * Orders to try for the merged sections, best first: ours' order, each section
+ * only theirs has going after the one before it in theirs. When ours added
+ * sections at that same place, theirs' go after them, or, when that would file
+ * them under another parent, before them.
  */
-function buildSectionOrder(
-  base: MarkdownSection[],
-  ours: MarkdownSection[],
-  theirs: MarkdownSection[],
-): string[] {
-  const oursKeys = ours.map(sectionKey);
-  const theirsKeys = theirs.map(sectionKey);
-  const baseKeys = new Set(base.map(sectionKey));
-
-  // Sections présentes dans ours en premier
-  const result: string[] = [...oursKeys];
-  const resultSet = new Set(result);
-
-  // Ajouter les sections de theirs absentes de ours (sections ajoutées par theirs)
-  for (let i = 0; i < theirsKeys.length; i++) {
-    const key = theirsKeys[i];
-    if (!resultSet.has(key)) {
-      // Trouver la bonne position : après la section précédente dans theirs
-      const prevKey = i > 0 ? theirsKeys[i - 1] : null;
-      const insertIdx = prevKey ? result.indexOf(prevKey) + 1 : 0;
-      result.splice(insertIdx, 0, key);
-      resultSet.add(key);
-    }
-  }
-
-  // Retirer les sections supprimées des deux côtés
-  return result.filter((key) => {
-    const inOurs = oursKeys.includes(key);
-    const inTheirs = theirsKeys.includes(key);
-    const inBase = baseKeys.has(key);
-    // Garder si présent dans au moins une branche active
-    return inOurs || inTheirs || !inBase;
-  });
+function buildSectionOrders(oursKeys: string[], theirsKeys: string[]): string[][] {
+  const inTheirs = new Set(theirsKeys);
+  const build = (afterOurs: boolean): string[] => {
+    const result = [...oursKeys];
+    const placed = new Set(result);
+    theirsKeys.forEach((key, i) => {
+      if (placed.has(key)) return;
+      let at = i > 0 ? result.indexOf(theirsKeys[i - 1]) + 1 : 0;
+      while (afterOurs && at < result.length && !inTheirs.has(result[at])) at++;
+      result.splice(at, 0, key);
+      placed.add(key);
+    });
+    return result;
+  };
+  return [build(true), build(false)];
 }
 
 interface SectionResolution {
@@ -348,18 +484,43 @@ function mergeBulletLists(
   const oursNorm   = oursLines.map(normalize);
   const theirsNorm = theirsLines.map(normalize);
 
-  if (oursNorm.join("\n") === theirsNorm.join("\n")) return oursNorm;
+  if (oursNorm.join("\n") === theirsNorm.join("\n")) return oursLines;
 
   const baseNorm = baseLines.map(normalize);
-  if (oursNorm.join("\n") === baseNorm.join("\n")) return theirsNorm;
-  if (theirsNorm.join("\n") === baseNorm.join("\n")) return oursNorm;
+  if (oursNorm.join("\n") === baseNorm.join("\n")) return theirsLines;
+  if (theirsNorm.join("\n") === baseNorm.join("\n")) return oursLines;
 
-  // Union par valeur d'item (text after bullet marker)
+  // An item is its line and the more indented ones below it: taken alone, a
+  // child would be dropped (`  - see docs` under two items) or moved.
+  const indentOf = (l: string) => /^\s*/.exec(l)![0].length;
+  const top = Math.min(...[...baseNorm, ...oursNorm, ...theirsNorm].filter((l) => l !== "").map(indentOf));
+  const itemsOf = (lines: string[]): string[][] => {
+    const items: string[][] = [];
+    for (const line of lines) {
+      if (line.trim() === "") continue;
+      if (indentOf(line) === top || items.length === 0) items.push([line]);
+      else items[items.length - 1].push(line);
+    }
+    return items;
+  };
+  // Text after the bullet marker
   const stripBullet = (l: string) => l.replace(/^\s*[*-]\s+/, "").trimEnd();
-  const oursSet = new Set(oursNorm.map(stripBullet));
-  const extra   = theirsNorm.filter((l) => !oursSet.has(stripBullet(l)));
+  const textOf = (item: string[]) => item.map(stripBullet).join("\n");
+  const [baseItems, oursItems, theirsItems] = [baseLines, oursLines, theirsLines].map(itemsOf);
+  const [inBase, inOurs, inTheirs] = [baseItems, oursItems, theirsItems].map((items) => new Set(items.map(textOf)));
 
-  return [...oursNorm, ...extra];
+  // An item gone from both sides while each has a new one: most likely the
+  // same item reworded twice, not two items.
+  const adds = (side: Set<string>) => [...side].some((text) => !inBase.has(text));
+  const goneFromBoth = [...inBase].some((text) => !inOurs.has(text) && !inTheirs.has(text));
+  if (goneFromBoth && adds(inOurs) && adds(inTheirs)) return null;
+
+  // Union by item; the same item with other children on each side is a conflict.
+  const extra = theirsItems.filter((item) => !inOurs.has(textOf(item)));
+  const oursHeads = new Set(oursItems.map((item) => stripBullet(item[0])));
+  if (extra.some((item) => oursHeads.has(stripBullet(item[0])))) return null;
+
+  return [...withoutTrailingBlanks(oursLines), ...extra.flat()];
 }
 
 /**
@@ -380,8 +541,16 @@ function resolveSectionConflict(
   const toLines = (s: MarkdownSection): string[] => {
     const lines: string[] = [];
     if (s.heading) lines.push(s.heading);
-    lines.push(...s.lines);
+    lines.push(...withFinalBlanks(s.lines));
     return lines;
+  };
+
+  // The blank lines before the next section, merged on their own.
+  const withFinalBlanks = (lines: string[]): string[] => {
+    if (!ours || !theirs) return lines;
+    const [nb, no, nt] = [b, o, t].map((s) => trailingBlanks(s.lines));
+    const side = !base ? (no >= nt ? o : t) : no === nb ? t : o;
+    return [...withoutTrailingBlanks(lines), ...side.lines.slice(side.lines.length - trailingBlanks(side.lines))];
   };
 
   // Section absente de ours et de base, présente dans theirs → ajout theirs
@@ -431,7 +600,7 @@ function resolveSectionConflict(
     if (merged !== null) {
       const resultLines: string[] = [];
       if (o.heading) resultLines.push(o.heading);
-      resultLines.push(...merged);
+      resultLines.push(...withFinalBlanks(merged));
       return { resolved: true, lines: resultLines };
     }
   }

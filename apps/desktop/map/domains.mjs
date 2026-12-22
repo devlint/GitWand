@@ -365,6 +365,9 @@ export const DOMAINS = {
       "components/RebaseProgressBanner.vue",
       "components/ResolutionPreviewPanel.vue",
       "components/ResolveAutoSummaryModal.vue",
+      // The support invitation: offered after a completed merge, its numbers
+      // are the engine's resolutions (useTierStats).
+      "components/SupportPromptModal.vue",
       "components/TokenMergePanel.vue",
       "composables/useAcceptedReports.ts",
       // The AI queue of the merge editor's hunks.
@@ -380,6 +383,7 @@ export const DOMAINS = {
       "composables/useMergeRisk.ts",
       "composables/useResolutionMemory.ts",
       "composables/useResolutionSelection.ts",
+      "composables/useSupportPrompt.ts",
       "composables/useTierStats.ts",
       // Translated conflict explanations, loaded by utils/hunkExplanation.ts.
       "locales/explain/*.ts",
@@ -1219,6 +1223,11 @@ export const FATES = {
   "components/StackOnHost.vue": { fate: "keep", reviewed: false },
   "components/StashManager.vue": { fate: "rehome", to: "palette", reviewed: false },
   "components/SubmodulePanel.vue": { fate: "rehome", to: "palette", reviewed: false },
+  "components/SupportPromptModal.vue": {
+    fate: "keep",
+    note: "The merge surface (v4.1) calls useSupportPrompt().offerAfterMerge() where MergeSuccessModal is dismissed today.",
+    reviewed: false,
+  },
   "components/TagsPanel.vue": { fate: "rehome", to: "palette", reviewed: false },
   "components/TerminalPanel.vue": { fate: "rehome", to: "session", reviewed: false },
   "components/TimeMachinePanel.vue": { fate: "rehome", to: "instrument", note: "The restore points instrument.", reviewed: false },

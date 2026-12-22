@@ -482,7 +482,7 @@ describe("what leaves the home", () => {
   it("archiving from the sidebar keeps the home", async () => {
     vi.mocked(worktreeHooksTrust).mockResolvedValue({ hooks: { setup: null, teardown: null, url: null }, hash: "h", trusted: true, repoRoot: "/r1" });
     vi.mocked(worktreeGuard).mockResolvedValue({
-      untouchable: false, reasons: [], owned: true, recorded: true, teardown_required: false, branch: "task/fix", lock_reason: null,
+      untouchable: false, reasons: [], owned: true, recorded: true, teardown_required: false, branch: "task/fix", lock_reason: null, ignored: { count: 0, sample: [] },
     });
     vi.mocked(worktreeRemovePrepare).mockResolvedValue({ survivors: [], snapshot: { id: "s1" } as never });
     vi.mocked(worktreeRemove).mockImplementation(async () => {

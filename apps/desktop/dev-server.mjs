@@ -33,7 +33,7 @@ import { devHitsByRepo, devMyPrsRow, devParseGhPrList, devParseGhSearchPrs } fro
 import { devPrNumber, devPrTaskSource } from "./dev-pr-repo.mjs";
 import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devValidateBranchName } from "./dev-stack-service.mjs";
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
-import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
+import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
@@ -304,6 +304,15 @@ function loadDevCore() {
   return devCorePromise;
 }
 
+/** Mirror of `refuse_lossy_patch` (ops.rs): the error to answer, or null. */
+function lossyPatchError(patch, written) {
+  if (!patch.split("\n").some((l) => l.startsWith(written) && l.includes("\ufffd"))) return null;
+  return (
+    "The selection has characters that are not valid UTF-8, and staging part of the file " +
+    "would alter them. Stage or unstage the whole file instead."
+  );
+}
+
 /**
  * Parse one file's unified diff into hunks — the dev-server twin of Rust's
  * `parse_diff_hunks` (src-tauri/src/git/parse.rs). `core` is the module from
@@ -325,22 +334,31 @@ function devParseDiffHunks(core, text) {
   let oldLineNo = 0;
   let newLineNo = 0;
 
-  // Rust iterates `str::lines()`: a CRLF file's `\r` is not part of the line.
-  for (const line of rustLines(text)) {
+  // Like Rust's `split_terminator('\n')`: no empty line after the last "\n".
+  const lines = text.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  for (const raw of lines) {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    // Omitted when false, as in Rust: a rebuilt patch needs the `\r` back.
+    const eol = line === raw ? {} : { cr: true };
     const kind = currentHunk ? classifyHunkLine(body, line) : null;
     if (kind) {
       const content = line.substring(1);
       if (kind === "add") {
-        currentHunk.lines.push({ type: "add", content, oldLineNo: null, newLineNo });
+        currentHunk.lines.push({ type: "add", content, oldLineNo: null, newLineNo, ...eol });
         newLineNo++;
       } else if (kind === "delete") {
-        currentHunk.lines.push({ type: "delete", content, oldLineNo, newLineNo: null });
+        currentHunk.lines.push({ type: "delete", content, oldLineNo, newLineNo: null, ...eol });
         oldLineNo++;
       } else {
-        currentHunk.lines.push({ type: "context", content, oldLineNo, newLineNo });
+        currentHunk.lines.push({ type: "context", content, oldLineNo, newLineNo, ...eol });
         oldLineNo++;
         newLineNo++;
       }
+    } else if (currentHunk && line.startsWith("\\")) {
+      // `\ No newline at end of file`: about the line before it.
+      const last = currentHunk.lines[currentHunk.lines.length - 1];
+      if (last) last.noNewline = true;
     } else if (line.startsWith("new file mode")) {
       status = "added";
     } else if (line.startsWith("@@")) {
@@ -458,8 +476,11 @@ function symmetricGitHeaderName(line) {
  * (path, status, oldPath) but no hunks, and reports `truncatedFromBytes`.
  */
 function devParseMultiFileDiff(core, stdout, cap = null) {
+  // Lines keep their `\r`: `devParseDiffHunks` reads it. Header lines have none.
   const sections = [];
-  for (const line of rustLines(stdout)) {
+  const lines = stdout.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  for (const line of lines) {
     if (line.startsWith("diff --git ")) sections.push([line]);
     else if (sections.length > 0) sections[sections.length - 1].push(line);
   }
@@ -497,7 +518,7 @@ function devParseMultiFileDiff(core, stdout, cap = null) {
     const truncated = cap !== null && size > cap;
     diffs.push({
       path,
-      hunks: truncated ? [] : devParseDiffHunks(core, section.join("\n")).hunks,
+      hunks: truncated ? [] : devParseDiffHunks(core, `${section.join("\n")}\n`).hunks,
       ...(status !== null ? { status } : {}),
       ...(oldPath !== null ? { oldPath } : {}),
       ...(truncated ? { truncatedFromBytes: size } : {}),
@@ -5330,9 +5351,11 @@ async function handleRequest(req, res) {
       try {
         const oursP = join(dir, "ours"), baseP = join(dir, "base"), theirsP = join(dir, "theirs");
         writeFileSync(oursP, ours); writeFileSync(baseP, base); writeFileSync(theirsP, theirs);
-        const r = spawnSync(GIT, ["merge-file", "-p", "--diff3", "-L", "ours", "-L", "base", "-L", "theirs", oursP, baseP, theirsP], { cwd: resolvedCwd, encoding: "utf-8" });
+        const r = spawnSync(GIT, ["merge-file", "-p", "--diff3", "-L", "ours", "-L", "base", "-L", "theirs", oursP, baseP, theirsP], { cwd: resolvedCwd, encoding: "buffer" });
         if (r.status === 255) return jsonResponse(req, res, { error: `git merge-file error: ${r.stderr || ""}` }, 500);
-        content = r.stdout || "";
+        // Strict, like `/api/read-file`: this text gets resolved and written back.
+        try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(r.stdout); }
+        catch { return jsonResponse(req, res, { error: `${path} is not valid UTF-8` }, 400); }
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -5447,7 +5470,7 @@ async function handleRequest(req, res) {
       let content;
       try {
         const bytes = readFileSync(fullPath);
-        content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
       } catch (e) {
         const reason = e instanceof TypeError
           ? "stream did not contain valid UTF-8"
@@ -6546,9 +6569,11 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-stage-patch" && req.method === "POST") {
       const { cwd, patch } = await readBody(req);
       if (!cwd || !patch) return jsonResponse(req, res, { error: "Missing cwd or patch" }, 400);
+      const lossy = lossyPatchError(patch, "+");
+      if (lossy) return jsonResponse(req, res, { error: lossy }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        execSync("git apply --cached --unidiff-zero -", {
+        execSync("git apply --cached --unidiff-zero --whitespace=nowarn -", {
           cwd: resolvedCwd,
           input: patch,
           encoding: "utf-8",
@@ -6563,9 +6588,11 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-unstage-patch" && req.method === "POST") {
       const { cwd, patch } = await readBody(req);
       if (!cwd || !patch) return jsonResponse(req, res, { error: "Missing cwd or patch" }, 400);
+      const lossy = lossyPatchError(patch, "-");
+      if (lossy) return jsonResponse(req, res, { error: lossy }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        execSync("git apply --cached --reverse --unidiff-zero -", {
+        execSync("git apply --cached --reverse --unidiff-zero --whitespace=nowarn -", {
           cwd: resolvedCwd,
           input: patch,
           encoding: "utf-8",
@@ -6634,6 +6661,8 @@ async function handleRequest(req, res) {
       if (!cwd || !firstPatch || !firstMessage || !secondMessage) {
         return jsonResponse(req, res, { error: "Missing cwd, firstPatch, firstMessage, or secondMessage" }, 400);
       }
+      const lossy = lossyPatchError(firstPatch, "+");
+      if (lossy) return jsonResponse(req, res, { error: lossy }, 400);
       const resolvedCwd = resolve(cwd);
       let originalSha = null;
       const rollback = () => {
@@ -6718,7 +6747,7 @@ async function handleRequest(req, res) {
 
       try {
         // 4. Stage first patch
-        execSync("git apply --cached --unidiff-zero -", {
+        execSync("git apply --cached --unidiff-zero --whitespace=nowarn -", {
           cwd: resolvedCwd,
           input: firstPatch,
           encoding: "utf-8",
@@ -7779,15 +7808,19 @@ async function handleRequest(req, res) {
         const resolvedCwd = resolve(cwd);
         const gitignorePath = join(resolvedCwd, ".gitignore");
         // Lire le .gitignore existant (ou créer vide)
+        // latin1 maps each byte to one character and back: a file that is not
+        // UTF-8 keeps its bytes. Mirrors the Rust side.
+        const entry = Buffer.from(filePath, "utf-8").toString("latin1");
         let existing = "";
-        try { existing = readFileSync(gitignorePath, "utf-8"); } catch {}
+        try { existing = readFileSync(gitignorePath, "latin1"); }
+        catch (e) { if (e.code !== "ENOENT") throw e; }
         // Vérifier si l'entrée existe déjà
-        const lines = existing.split("\n");
-        if (!lines.includes(filePath)) {
+        const lines = existing.split(/\r?\n/);
+        if (!lines.includes(entry)) {
           const newContent = existing.endsWith("\n") || existing === ""
-            ? existing + filePath + "\n"
-            : existing + "\n" + filePath + "\n";
-          writeFileSync(gitignorePath, newContent, "utf-8");
+            ? existing + entry + "\n"
+            : existing + "\n" + entry + "\n";
+          writeFileSync(gitignorePath, newContent, "latin1");
         }
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
@@ -11180,7 +11213,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-guard" && req.method === "POST") {
       try {
         const { cwd, path } = await readBody(req);
-        return jsonResponse(req, res, devWorktreeGuard(resolve(cwd), resolve(String(path ?? ""))));
+        return jsonResponse(req, res, devWorktreeGuardWithIgnored(resolve(cwd), resolve(String(path ?? ""))));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }

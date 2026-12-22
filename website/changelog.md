@@ -5,6 +5,56 @@ description: Release history for GitWand — the native Git client with AI confl
 
 # Changelog
 
+## v3.15.3 — December 2026
+
+This release only contains fixes, and the first ones matter: GitWand could lose lines in a file it reported as resolved. If you merge changelogs or other Markdown files with GitWand, please update.
+
+### Merges that keep everything
+
+In a Markdown file, GitWand matched sections by their heading alone. A changelog has one "Fixed" heading per version, so one section could replace another, and its entries disappeared from a file marked as resolved. Sections are now told apart by the headings above them too.
+
+The structural merge, which works on TypeScript, JavaScript, Python, Go and Rust declarations, had a similar problem: when both sides had added code at the same place, yours could be dropped. It is used by `gitwand resolve --llm-fallback` and by programs that call `resolveAsync()`.
+
+Both now check their result. If a line went missing, if a removed one came back, or if two sections or declarations cannot be told apart, the conflict is left to you. You will see a few more open conflicts than before, for example when two versions were added at the same place in a changelog.
+
+### Staging part of a Windows file
+
+Staging a single hunk or a few lines failed with "patch does not apply" in files with CRLF line endings, and on a last line without a final newline. Both now work, and so does splitting a commit that contains them.
+
+### Accents in older files
+
+Files saved in Latin-1 or Windows-1252 are still common. When GitWand read one as UTF-8 and wrote it back, each accented letter could turn into a `�`. It no longer writes such a file back from its decoded text. Staging part of a line it cannot read is refused, with the advice to stage the whole file; the CLI and the MCP server leave the conflicted file untouched and name it; and "Add to .gitignore" no longer empties a `.gitignore` in one of these encodings.
+
+### Removing a worktree, with the list of what goes
+
+Removing a worktree also deletes the files Git ignores, such as a `.env` or a local database, and the snapshot GitWand takes first does not contain them. The dialog now shows how many there are and names the first ones. After a merge-back, GitWand asks before removing a worktree that holds some.
+
+### More accurate answers for agents
+
+Two answers of the MCP server understated what GitWand can do: `gitwand://repo/conflicts` always counted zero conflicts it could resolve, and `gitwand_explain_hunk` always said "not resolved". They now agree with `gitwand_status`.
+
+## v3.15.2 — December 2026
+
+### Conflicts in CRLF files, resolved again
+
+On Windows, with `core.autocrlf=true`, Git writes every conflict marker with a carriage return, the `=======` separator included. GitWand's parser expected that line to end right after the seven `=`, so it never found the separator: the incoming side was read as part of yours, and no conflict in such a file was resolved automatically. A two-way hunk could even be proposed as a deletion. The parser now accepts the carriage return, and the resolved file keeps its CRLF endings. We found it while writing [Git on Windows](/blog/git-on-windows-line-endings).
+
+### A first look at GitWand 4
+
+Settings › General › Preview › *Start in the workspace* opens GitWand in the new workspace, still a preview and off by default. Each worktree of every open repository is a task in the sidebar, with its branch, the agents running in it and a dot when a terminal has news. Select a task and its terminals fill the window; they keep running while you look at another one, and come back as you left them, scrollback included. You can open and close repositories, create a task (a new worktree, with its setup hook shown in a tab), move between tasks from the keyboard, and go back to the classic interface at any time. The workspace has its own small macOS menu, and `Cmd+W` closes a terminal tab, never the window.
+
+### A word from the person behind GitWand
+
+GitWand is made by one person, for free, with no ads and no tracking. Once you have used it for a couple of weeks and its engine has resolved a few conflicts for you, a small window may appear after a merge, once, with how many conflicts it resolved since when, a link to buy me a coffee and another to star the project. "Maybe later" brings it back three months later, one time only, and a setting turns it off for good. The count comes from statistics GitWand keeps on your machine; nothing is sent.
+
+### Safer dependencies
+
+The desktop app's Rust dependencies are now checked with `cargo deny` on every change and every day, for known vulnerabilities, withdrawn crates, licenses and sources. This release also patches `libz-sys`, `rustls-webpki`, `serde_json` and `pin-project-lite` on the Rust side, and `dompurify`, which cleans the Markdown and pull request descriptions GitWand displays. The MCP server picks up fixed versions of `cross-spawn`, `hono` and `@hono/node-server`.
+
+### Terminal fixes
+
+Output that reaches a terminal tab while you are in another repository is kept and shown when you come back. Keys typed while a tab is still opening arrive in order. A shell that fails to start from the "+" menu says so. The git binary chosen in Settings is used from the very first git call.
+
 ## v3.15.1 — December 2026
 
 ### Merges that keep what each side meant

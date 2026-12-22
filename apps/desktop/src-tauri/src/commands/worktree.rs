@@ -237,9 +237,11 @@ pub(crate) async fn worktree_guard(
 ) -> Result<crate::worktree::guard::GuardReport, String> {
     let root = canonical_cwd(&cwd)?;
     let worktree = worktree_arg(&path)?;
-    tauri::async_runtime::spawn_blocking(move || crate::worktree::guard::guard(&root, &worktree))
-        .await
-        .map_err(|e| format!("worktree guard failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::worktree::guard::guard_with_ignored(&root, &worktree)
+    })
+    .await
+    .map_err(|e| format!("worktree guard failed: {e}"))?
 }
 
 /// Removal steps 1–3 (spec §7.2): guards, stop the processes, snapshot.

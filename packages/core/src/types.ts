@@ -357,6 +357,11 @@ export interface ClassifyInput {
   theirsLines: string[];
   startLine: number;
   endLine: number;
+  /**
+   * The conflict has a base section and it is empty (both sides only added).
+   * Absent when `baseLines` is empty because there was no base section at all.
+   */
+  emptyBase?: true;
 }
 
 /** Résultat complet de la classification d'un hunk */

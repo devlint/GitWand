@@ -549,6 +549,10 @@ export interface DiffLine {
   content: string;
   oldLineNo?: number;
   newLineNo?: number;
+  /** The line ends with `\r\n` (`content` leaves the `\r` out). */
+  cr?: boolean;
+  /** Last line of a file with no final newline. */
+  noNewline?: boolean;
 }
 
 export interface DiffHunk {
@@ -4470,6 +4474,11 @@ export interface WorktreeGuard {
   teardown_required: boolean;
   branch: string | null;
   lock_reason: string | null;
+  /**
+   * What git ignores there: no snapshot holds it, so removing deletes it for
+   * good. `sample`: the first ones, files before folders. null: not read.
+   */
+  ignored: { count: number; sample: string[] } | null;
 }
 
 /** Removal steps 1–3: processes still running block it, then no snapshot. */

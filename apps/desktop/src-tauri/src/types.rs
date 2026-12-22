@@ -83,6 +83,13 @@ pub struct DiffLine {
     pub content: String,
     pub old_line_no: Option<i32>,
     pub new_line_no: Option<i32>,
+    /// The line ends with `\r\n` in git's output (`content` leaves the `\r`
+    /// out). A patch rebuilt from these lines needs it to apply.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cr: bool,
+    /// `\ No newline at end of file` follows the line.
+    #[serde(skip_serializing_if = "std::ops::Not::not", rename = "noNewline")]
+    pub no_newline: bool,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
