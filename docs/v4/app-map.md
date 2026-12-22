@@ -1,6 +1,6 @@
 # GitWand — app map, by domain
 
-_Generated from commit `d725d173` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
+_Generated from commit `2cc95a5a` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
 
 ## Summary
 
@@ -22,11 +22,11 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 
 _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
-_Weights were measured at `84919083`; the map was generated from `d725d173` — a file re-filed since then still counts under its old domain._
+_Weights were measured at `84919083`; the map was generated from `2cc95a5a` — a file re-filed since then still counts under its old domain._
 
 ## Repository & status (`repository`)
 
-28 views, 32 composables, 11 other modules, 72 commands (1 without route), 22408 lines.
+28 views, 32 composables, 12 other modules, 72 commands (1 without route), 22431 lines.
 
 **Tests**
 
@@ -43,7 +43,7 @@ _Weights were measured at `84919083`; the map was generated from `d725d173` — 
 | `components/AdventCard.vue` | 90 | 1 | — | remove (proposed) | Loss of function, maintainer's decision: the Git advent calendar card shipped in v3.13.3 lives only on the Dashboard and goes with it. Alternative: re-home it to the palette if the calendar is wanted next December. |
 | `components/BranchDirtySwitchModal.vue` | 115 | 1 | — | keep (proposed) |  |
 | `components/BranchNameField.vue` | 130 | 2 | — | keep (proposed) |  |
-| `components/CloneModal.vue` | 418 | 1 | yes | rehome → sidebar (proposed) | Guess: adding a repository happens from the task sidebar. |
+| `components/CloneModal.vue` | 423 | 1 | yes | rehome → sidebar (proposed) | Guess: adding a repository happens from the task sidebar. |
 | `components/CommandLogPanel.vue` | 246 | 1 | — | rehome → instrument (proposed) | Guess: seeing every git command run is control and visibility; could also be a palette entry. |
 | `components/DashboardView.vue` | 2614 | 1 | yes | remove (proposed) | Loss of function, maintainer's decision: the repository view is no longer a destination and the centre always shows a task, so the dashboard's log, contributors and README panels have no v4 home in this proposal. Alternative: rehome to instrument as a repository overview. |
 | `components/MonorepoPanel.vue` | 178 | 0 | — | remove (proposed) | Nothing imports it (ScopePicker took over). |
@@ -116,6 +116,7 @@ _Weights were measured at `84919083`; the map was generated from `d725d173` — 
 | `utils/conflictOperation.ts` | 30 | 1 | yes |
 | `utils/discardPlan.ts` | 122 | 1 | yes |
 | `utils/fetchRefresh.ts` | 14 | 1 | yes |
+| `utils/gitFolderName.ts` | 18 | 2 | yes |
 | `utils/pullDirtyDecision.ts` | 20 | 2 | yes |
 | `utils/refspec.ts` | 85 | 1 | yes |
 | `utils/repoStats.ts` | 140 | 1 | yes |
@@ -454,7 +455,7 @@ _Weights were measured at `84919083`; the map was generated from `d725d173` — 
 
 ## Forges & PRs (`forges`)
 
-15 views, 39 composables, 14 other modules, 160 commands (97 without route), 29430 lines.
+15 views, 39 composables, 14 other modules, 160 commands (97 without route), 29435 lines.
 
 **Tests**
 
@@ -469,7 +470,7 @@ _Weights were measured at `84919083`; the map was generated from `d725d173` — 
 | View | Lines | Importers | Test | v4 fate | Note |
 | --- | --- | --- | --- | --- | --- |
 | `components/CreateIssueModal.vue` | 623 | 1 | yes | rehome → palette (proposed) | New issue is a palette action. |
-| `components/ForkModal.vue` | 313 | 1 | — | rehome → palette (proposed) | Guess: forking is occasional. |
+| `components/ForkModal.vue` | 318 | 1 | — | rehome → palette (proposed) | Guess: forking is occasional. |
 | `components/IssueDetailView.vue` | 362 | 1 | — | rehome → instrument (proposed) | Guess: read beside the task with PR & CI; a task can start from an issue. |
 | `components/IssueSuggestList.vue` | 95 | 1 | yes | keep (proposed) | Follows the commit field. |
 | `components/LaunchpadView.vue` | 2099 | 1 | yes | replace → the task sidebar, across repositories, with what waits for an answer on top (proposed) | Guess: the cross-repository inbox is what the sidebar becomes; alternative: rehome to instrument for PRs that are not tasks. |
@@ -1049,7 +1050,7 @@ _Weights were measured at `84919083`; the map was generated from `d725d173` — 
 
 ## Shared (`shared`)
 
-4 views, 9 composables, 25 other modules, 1 command (0 without route), 27319 lines.
+4 views, 9 composables, 25 other modules, 1 command (0 without route), 27324 lines.
 
 **Tests**
 
@@ -1087,12 +1088,12 @@ _Weights were measured at `84919083`; the map was generated from `d725d173` — 
 | Module | Lines | Importers | Test |
 | --- | --- | --- | --- |
 | `directives/tooltip.ts` | 249 | 1 | yes |
-| `locales/en.ts` | 3384 | 8 | — |
-| `locales/es.ts` | 3318 | 1 | — |
-| `locales/fr.ts` | 3328 | 1 | — |
+| `locales/en.ts` | 3385 | 8 | — |
+| `locales/es.ts` | 3319 | 1 | — |
+| `locales/fr.ts` | 3329 | 1 | — |
 | `locales/index.ts` | 102 | 16 | — |
-| `locales/pt-BR.ts` | 3318 | 1 | — |
-| `locales/zh-CN.ts` | 3327 | 1 | — |
+| `locales/pt-BR.ts` | 3319 | 1 | — |
+| `locales/zh-CN.ts` | 3328 | 1 | — |
 | `utils/backend-core.ts` | 327 | 8 | — |
 | `utils/backend.ts` | 5343 | 185 | yes |
 | `utils/commandRegistry.ts` | 873 | 0 | yes |
@@ -1128,7 +1129,7 @@ _Per domain, how many of its files import at least one file of another domain, b
 | history | repository 4, diff 5, forges 3, ai 12, settings 7, shell 1, shared 27 |
 | diff | repository 3, history 2, forges 1, ai 2, settings 1, shell 1, shared 30 |
 | merge | repository 2, diff 1, forges 2, ai 6, settings 3, shell 1, shared 23 |
-| forges | repository 1, diff 4, merge 2, ai 9, settings 5, shell 3, shared 55 |
+| forges | repository 2, diff 4, merge 2, ai 9, settings 5, shell 3, shared 55 |
 | ai | diff 1, terminal 1, settings 4, shell 1, shared 16 |
 | worktrees | merge 2, settings 2, shared 15 |
 | terminal | ai 1, settings 3, shared 5 |

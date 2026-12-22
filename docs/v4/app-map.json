@@ -1,5 +1,5 @@
 {
- "generatedFrom": "d725d173",
+ "generatedFrom": "2cc95a5a",
  "domains": {
   "repository": {
    "title": "Repository & status",
@@ -58,7 +58,7 @@
     {
      "path": "components/CloneModal.vue",
      "kind": "component",
-     "loc": 418,
+     "loc": 423,
      "test": true,
      "eager": [],
      "lazy": [
@@ -878,6 +878,17 @@
      "lazy": []
     },
     {
+     "path": "utils/gitFolderName.ts",
+     "kind": "other",
+     "loc": 18,
+     "test": true,
+     "eager": [
+      "components/CloneModal.vue",
+      "components/ForkModal.vue"
+     ],
+     "lazy": []
+    },
+    {
      "path": "utils/pullDirtyDecision.ts",
      "kind": "other",
      "loc": 20,
@@ -1511,11 +1522,11 @@
    "totals": {
     "components": 28,
     "composables": 32,
-    "others": 11,
+    "others": 12,
     "commands": 72,
     "commandsWithoutRoute": 1,
     "filesWithoutTest": 28,
-    "loc": 22408
+    "loc": 22431
    },
    "importsFrom": {
     "history": 2,
@@ -3400,7 +3411,7 @@
     {
      "path": "components/ForkModal.vue",
      "kind": "component",
-     "loc": 313,
+     "loc": 318,
      "test": false,
      "eager": [],
      "lazy": [
@@ -5519,10 +5530,10 @@
     "commands": 160,
     "commandsWithoutRoute": 97,
     "filesWithoutTest": 20,
-    "loc": 29430
+    "loc": 29435
    },
    "importsFrom": {
-    "repository": 1,
+    "repository": 2,
     "diff": 4,
     "merge": 2,
     "ai": 9,
@@ -8157,7 +8168,7 @@
     {
      "path": "locales/en.ts",
      "kind": "other",
-     "loc": 3384,
+     "loc": 3385,
      "test": false,
      "eager": [
       "components/HooksPanel.vue",
@@ -8174,7 +8185,7 @@
     {
      "path": "locales/es.ts",
      "kind": "other",
-     "loc": 3318,
+     "loc": 3319,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8184,7 +8195,7 @@
     {
      "path": "locales/fr.ts",
      "kind": "other",
-     "loc": 3328,
+     "loc": 3329,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8219,7 +8230,7 @@
     {
      "path": "locales/pt-BR.ts",
      "kind": "other",
-     "loc": 3318,
+     "loc": 3319,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8229,7 +8240,7 @@
     {
      "path": "locales/zh-CN.ts",
      "kind": "other",
-     "loc": 3327,
+     "loc": 3328,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8667,7 +8678,7 @@
     "commands": 1,
     "commandsWithoutRoute": 0,
     "filesWithoutTest": 8,
-    "loc": 27319
+    "loc": 27324
    },
    "importsFrom": {
     "forges": 2,
