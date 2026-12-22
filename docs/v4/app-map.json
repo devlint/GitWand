@@ -1,5 +1,5 @@
 {
- "generatedFrom": "2cc95a5a",
+ "generatedFrom": "0e521690",
  "domains": {
   "repository": {
    "title": "Repository & status",
@@ -58,7 +58,7 @@
     {
      "path": "components/CloneModal.vue",
      "kind": "component",
-     "loc": 423,
+     "loc": 418,
      "test": true,
      "eager": [],
      "lazy": [
@@ -835,6 +835,17 @@
      "lazy": []
     },
     {
+     "path": "utils/cloneName.ts",
+     "kind": "other",
+     "loc": 30,
+     "test": true,
+     "eager": [
+      "components/CloneModal.vue",
+      "components/ForkModal.vue"
+     ],
+     "lazy": []
+    },
+    {
      "path": "utils/commitSignature.ts",
      "kind": "other",
      "loc": 17,
@@ -874,17 +885,6 @@
      "test": true,
      "eager": [
       "composables/useGitRepo.ts"
-     ],
-     "lazy": []
-    },
-    {
-     "path": "utils/gitFolderName.ts",
-     "kind": "other",
-     "loc": 18,
-     "test": true,
-     "eager": [
-      "components/CloneModal.vue",
-      "components/ForkModal.vue"
      ],
      "lazy": []
     },
@@ -1526,7 +1526,7 @@
     "commands": 72,
     "commandsWithoutRoute": 1,
     "filesWithoutTest": 28,
-    "loc": 22431
+    "loc": 22438
    },
    "importsFrom": {
     "history": 2,
@@ -3411,8 +3411,8 @@
     {
      "path": "components/ForkModal.vue",
      "kind": "component",
-     "loc": 318,
-     "test": false,
+     "loc": 313,
+     "test": true,
      "eager": [],
      "lazy": [
       "App.vue"
@@ -5529,8 +5529,8 @@
     "others": 14,
     "commands": 160,
     "commandsWithoutRoute": 97,
-    "filesWithoutTest": 20,
-    "loc": 29435
+    "filesWithoutTest": 19,
+    "loc": 29430
    },
    "importsFrom": {
     "repository": 2,

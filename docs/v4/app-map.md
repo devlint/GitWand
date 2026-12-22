@@ -1,6 +1,6 @@
 # GitWand — app map, by domain
 
-_Generated from commit `2cc95a5a` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
+_Generated from commit `0e521690` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
 
 ## Summary
 
@@ -10,7 +10,7 @@ _Generated from commit `2cc95a5a` by `pnpm app-map` (string and import matching,
 | history | 10 | 18 | 25 | 0 | 17 | 14.5 + 141.2 KB |
 | diff | 9 | 12 | 12 | 0 | 4 | 6.1 + 105.7 KB |
 | merge | 12 | 14 | 12 | 1 | 8 | 30.8 + 84.2 KB |
-| forges | 15 | 39 | 160 | 97 | 20 | 101.8 + 211.6 KB |
+| forges | 15 | 39 | 160 | 97 | 19 | 101.8 + 211.6 KB |
 | ai | 6 | 17 | 24 | 4 | 6 | 42.9 + 24.9 KB |
 | worktrees | 7 | 6 | 27 | 2 | 6 | 9.1 + 38.7 KB |
 | terminal | 3 | 2 | 4 | 0 | 1 | 3.5 + 58.6 KB |
@@ -22,11 +22,11 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 
 _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
-_Weights were measured at `84919083`; the map was generated from `2cc95a5a` — a file re-filed since then still counts under its old domain._
+_Weights were measured at `84919083`; the map was generated from `0e521690` — a file re-filed since then still counts under its old domain._
 
 ## Repository & status (`repository`)
 
-28 views, 32 composables, 12 other modules, 72 commands (1 without route), 22431 lines.
+28 views, 32 composables, 12 other modules, 72 commands (1 without route), 22438 lines.
 
 **Tests**
 
@@ -43,7 +43,7 @@ _Weights were measured at `84919083`; the map was generated from `2cc95a5a` — 
 | `components/AdventCard.vue` | 90 | 1 | — | remove (proposed) | Loss of function, maintainer's decision: the Git advent calendar card shipped in v3.13.3 lives only on the Dashboard and goes with it. Alternative: re-home it to the palette if the calendar is wanted next December. |
 | `components/BranchDirtySwitchModal.vue` | 115 | 1 | — | keep (proposed) |  |
 | `components/BranchNameField.vue` | 130 | 2 | — | keep (proposed) |  |
-| `components/CloneModal.vue` | 423 | 1 | yes | rehome → sidebar (proposed) | Guess: adding a repository happens from the task sidebar. |
+| `components/CloneModal.vue` | 418 | 1 | yes | rehome → sidebar (proposed) | Guess: adding a repository happens from the task sidebar. |
 | `components/CommandLogPanel.vue` | 246 | 1 | — | rehome → instrument (proposed) | Guess: seeing every git command run is control and visibility; could also be a palette entry. |
 | `components/DashboardView.vue` | 2614 | 1 | yes | remove (proposed) | Loss of function, maintainer's decision: the repository view is no longer a destination and the centre always shows a task, so the dashboard's log, contributors and README panels have no v4 home in this proposal. Alternative: rehome to instrument as a repository overview. |
 | `components/MonorepoPanel.vue` | 178 | 0 | — | remove (proposed) | Nothing imports it (ScopePicker took over). |
@@ -112,11 +112,11 @@ _Weights were measured at `84919083`; the map was generated from `2cc95a5a` — 
 | --- | --- | --- | --- |
 | `utils/branchSort.ts` | 27 | 3 | — |
 | `utils/branchSwitchDecision.ts` | 29 | 3 | yes |
+| `utils/cloneName.ts` | 30 | 2 | yes |
 | `utils/commitSignature.ts` | 17 | 4 | yes |
 | `utils/conflictOperation.ts` | 30 | 1 | yes |
 | `utils/discardPlan.ts` | 122 | 1 | yes |
 | `utils/fetchRefresh.ts` | 14 | 1 | yes |
-| `utils/gitFolderName.ts` | 18 | 2 | yes |
 | `utils/pullDirtyDecision.ts` | 20 | 2 | yes |
 | `utils/refspec.ts` | 85 | 1 | yes |
 | `utils/repoStats.ts` | 140 | 1 | yes |
@@ -455,7 +455,7 @@ _Weights were measured at `84919083`; the map was generated from `2cc95a5a` — 
 
 ## Forges & PRs (`forges`)
 
-15 views, 39 composables, 14 other modules, 160 commands (97 without route), 29435 lines.
+15 views, 39 composables, 14 other modules, 160 commands (97 without route), 29430 lines.
 
 **Tests**
 
@@ -470,7 +470,7 @@ _Weights were measured at `84919083`; the map was generated from `2cc95a5a` — 
 | View | Lines | Importers | Test | v4 fate | Note |
 | --- | --- | --- | --- | --- | --- |
 | `components/CreateIssueModal.vue` | 623 | 1 | yes | rehome → palette (proposed) | New issue is a palette action. |
-| `components/ForkModal.vue` | 318 | 1 | — | rehome → palette (proposed) | Guess: forking is occasional. |
+| `components/ForkModal.vue` | 313 | 1 | yes | rehome → palette (proposed) | Guess: forking is occasional. |
 | `components/IssueDetailView.vue` | 362 | 1 | — | rehome → instrument (proposed) | Guess: read beside the task with PR & CI; a task can start from an issue. |
 | `components/IssueSuggestList.vue` | 95 | 1 | yes | keep (proposed) | Follows the commit field. |
 | `components/LaunchpadView.vue` | 2099 | 1 | yes | replace → the task sidebar, across repositories, with what waits for an answer on top (proposed) | Guess: the cross-repository inbox is what the sidebar becomes; alternative: rehome to instrument for PRs that are not tasks. |
