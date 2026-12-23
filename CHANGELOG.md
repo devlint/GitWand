@@ -126,6 +126,7 @@ Names chosen by a repository or its remote could reach git as options. Where git
 ### Fixed
 
 - **"Also delete from remote", offered after a merge, now deletes the branch.** It asked the remote to delete a tag of that name and showed nothing when that failed: the branch stayed, and a tag called like the branch would have been deleted instead. It now deletes the branch on the remote it tracks, never one of another name, and shows a refusal.
+- **The AI settings no longer overwrite a `.gitwandrc` they did not read.** When the file was not valid JSON, or the repository changed while it was being read, "Save" could replace it with these settings alone, or with those of the previous repository, and its policy, hooks and secret patterns were lost. The panel now says that it could not read the file and saves nothing, and it only ever writes the settings of the repository on screen.
 
 ## [3.15.4] - 2026-12-22
 

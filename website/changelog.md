@@ -23,6 +23,10 @@ A project can choose the folder of its worktrees in `.gitwandrc`. A repository c
 
 After a merge, GitWand offers to delete the branch, and its copy on the remote too. That second part never worked: it looked for a tag of the same name instead. The branch is now really deleted from the remote, and GitWand tells you when the remote refuses.
 
+### Your project settings stay yours
+
+Saving the AI settings of a project rewrites its `.gitwandrc`. If GitWand could not understand that file, or if you switched projects while it was loading, your other settings could be lost. GitWand now tells you when it cannot read the file, and leaves it alone.
+
 ### Are you affected?
 
 Versions 3.13.0 to 3.15.4 are affected by all of the security problems above, and some of them go back much further. The [technical changelog](https://github.com/devlint/GitWand/blob/main/CHANGELOG.md) gives the first version for each.
