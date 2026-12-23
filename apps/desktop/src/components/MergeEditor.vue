@@ -83,7 +83,12 @@ const emit = defineEmits<{
 // ─── Inline Edit State ──────────────────────────────────
 const editingHunkIndex = ref<number | null>(null);
 const editContent = ref("");
-defineExpose({ editing: computed(() => editingHunkIndex.value !== null) });
+/** The text the box opened with: both sides, or the AI's. */
+const editStart = ref("");
+defineExpose({
+  editing: computed(() => editingHunkIndex.value !== null),
+  typed: computed(() => editingHunkIndex.value !== null && editContent.value !== editStart.value),
+});
 
 /**
  * How the open edit box was filled. The label above the box and the
@@ -96,7 +101,7 @@ defineExpose({ editing: computed(() => editingHunkIndex.value !== null) });
 const editSource = ref<"custom" | "ai" | null>(null);
 
 function startEditing(hunkIndex: number, hunk: ConflictHunk) {
-  editContent.value = [...hunk.oursLines, ...hunk.theirsLines].join("\n");
+  editContent.value = editStart.value = [...hunk.oursLines, ...hunk.theirsLines].join("\n");
   editSource.value = "custom";
   editingHunkIndex.value = hunkIndex;
 }
@@ -167,7 +172,7 @@ function consumeWholeFile() {
 function openAISuggestion(hunkIndex: number): void {
   const suggestion = aiQueue.suggestionFor(hunkIndex);
   if (!suggestion) return;
-  editContent.value = suggestion.resolvedContent;
+  editContent.value = editStart.value = suggestion.resolvedContent;
   editSource.value = "ai";
   editingHunkIndex.value = hunkIndex;
 }

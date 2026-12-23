@@ -46,7 +46,7 @@ afterEach(() => {
 async function mount(view: Component, props: Record<string, unknown>) {
   const el = document.body.appendChild(document.createElement("div"));
   const panel = {
-    cwd: ref("/r"), newPrTitle: ref(""), newPrBody: ref(""), newPrBase: ref("main"), newPrDraft: ref(false),
+    cwd: ref("/r"), newPrTitle: ref(""), newPrBody: ref(""), newPrPrefill: ref({ title: "", body: "" }), newPrBase: ref("main"), newPrDraft: ref(false),
     newPrReviewers: ref([]), newPrBaseRepo: ref(""), forkInfo: ref(null), isCreating: ref(false), error: ref(null), prs: ref([]),
     forgeLabel: ref("GitHub"), forge: ref({ name: "github" }),
   };

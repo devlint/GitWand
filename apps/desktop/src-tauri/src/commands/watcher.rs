@@ -538,6 +538,14 @@ pub(crate) fn watch_repo_stop(id: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Drops every subscription: GitWand is quitting.
+pub(crate) fn stop_all() {
+    let ids: Vec<u64> = lock_subscribers().keys().copied().collect();
+    for id in ids {
+        drop_subscription(id);
+    }
+}
+
 /// Reap every subscription opened by a webview. Called from `lib.rs` on
 /// `PageLoadEvent::Started` and on `WindowEvent::Destroyed`, after
 /// `page::replaced`: a `watch_repo_start` still running then adds none.

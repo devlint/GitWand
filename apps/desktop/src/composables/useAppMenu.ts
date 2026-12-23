@@ -2,7 +2,7 @@ import { onMounted, onUnmounted, watch, type ComputedRef, type Ref } from "vue";
 import { Menu, Submenu, MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import { useI18n } from "./useI18n";
 import { useFolderHistory } from "./useFolderHistory";
-import { isTauri, openExternalUrl } from "../utils/backend";
+import { appMenuAddQuit, isTauri, openExternalUrl } from "../utils/backend";
 
 /**
  * Native macOS menu bar — File / Edit / Repository / View / Window / Help.
@@ -15,10 +15,12 @@ import { isTauri, openExternalUrl } from "../utils/backend";
  *
  * Scope notes:
  * - Predefined items (Cut/Copy/Paste/SelectAll, Minimize/Zoom/Fullscreen,
- *   Hide/HideOthers/ShowAll/Quit, About) are used wherever possible. They
+ *   Hide/HideOthers/ShowAll, About) are used wherever possible. They
  *   route to the focused responder natively, which means Cmd+Z stays
  *   webview-default for text undo (we deliberately don't claim it for the
  *   GitWand undo stack — text editing in inputs would break otherwise).
+ * - Quit is not one of them: the system's item cannot ask before it stops
+ *   running work. Rust adds its own (`appMenuAddQuit`).
  * - Items planned in v2.0.0 but not yet implemented (Clone, Fork, Find in
  *   Log, Open in Terminal, Toggle Sidebar) are omitted. They'll be added
  *   when their respective handlers exist.
@@ -101,6 +103,12 @@ export function useAppMenu(actions: AppMenuActions, state: AppMenuState) {
 
   const enabled = isTauri() && isMacPlatform();
 
+  /** Installs the menu; if it cannot, the one before it stays, with its Quit. */
+  function install() {
+    // Fire-and-forget — Tauri serializes setAsAppMenu calls.
+    build().catch((err) => console.error("[menu]", err));
+  }
+
   /** Build (or rebuild) the entire menu and install it as the app menu. */
   async function build() {
     if (!enabled) return;
@@ -127,9 +135,9 @@ export function useAppMenu(actions: AppMenuActions, state: AppMenuState) {
         await PredefinedMenuItem.new({ item: "HideOthers" }),
         await PredefinedMenuItem.new({ item: "ShowAll" }),
         await PredefinedMenuItem.new({ item: "Separator" }),
-        await PredefinedMenuItem.new({ item: "Quit" }),
       ],
     });
+    await appMenuAddQuit(appSubmenu, locale.value);
 
     // ── File menu — Open Recent populated from useFolderHistory
     const recents = history.value.slice(0, 10);
@@ -382,17 +390,14 @@ export function useAppMenu(actions: AppMenuActions, state: AppMenuState) {
   let stopWatcher: (() => void) | null = null;
 
   onMounted(() => {
-    void build();
+    install();
     stopWatcher = watch(
       [
         locale,
         () => state.hasRepo.value,
         () => history.value.map((e) => `${e.pinned ? "p" : ""}${e.path}`).join("|"),
       ],
-      () => {
-        // Fire-and-forget — Tauri serializes setAsAppMenu calls.
-        void build();
-      },
+      install,
     );
   });
 

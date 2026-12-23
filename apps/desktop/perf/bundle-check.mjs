@@ -256,7 +256,17 @@ const BUDGETS = {
   // measured.
   // 2026-12-23: 1050, a .gitwandrc that is not used is said (4 strings of en.ts);
   // measured, same authorisation.
-  main_max_kb: 1050,
+  // 2026-12-23: 1051, the typed texts quitting would lose, counted where the stores
+  // in main hold them (utils/unsavedWork; the report itself is lazy); measured at
+  // 1,076,691 bytes, same authorisation.
+  // 2026-12-23: 1052, what quitting really loses of a merge (useGitWand,
+  // useRepoScreen) and what the AI wrote told from what was typed; measured at
+  // 1,077,649 bytes, same authorisation.
+  // 2026-12-23: 1053, a failed update is told to Rust and forgotten (backend.ts, in
+  // main already); measured at 1,078,038 bytes, same authorisation.
+  // 2026-12-23: 1054, a resolution whose save failed is not staged, and said (App,
+  // useGitWand, 1 string of en.ts); measured at 1,079,036 bytes, same authorisation.
+  main_max_kb: 1054,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -458,7 +468,17 @@ const BUDGETS = {
   // measured.
   // 2026-12-23: 5864, the same 4 strings in 5 languages; measured, same
   // authorisation.
-  total_max_kb: 5_864,
+  // 2026-12-23: 5869, the 1 KB of main above, the report (useQuitReport) and the
+  // forms that count their text; no string; measured, same authorisation.
+  // 2026-12-23: 5871, the update that asks first (installUpdate, lazy) and 2
+  // strings in 5 languages; main stays at 1051; measured, same authorisation.
+  // 2026-12-23: 5874, the 1 KB of main above and the forms the AI fills; no
+  // string; measured, same authorisation.
+  // 2026-12-23: 5876, the 1 KB of main above and its string in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-23: 5878, one more sentence of the help in 5 languages; measured, same
+  // authorisation.
+  total_max_kb: 5_878,
 };
 
 if (!safeStatDir(DIST)) {

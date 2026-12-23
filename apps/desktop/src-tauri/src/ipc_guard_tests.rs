@@ -32,7 +32,6 @@ const EXEMPT: &[(&str, &str)] = &[
         "set_git_config.git_path",
         "a program, not a folder: choose_git checks that it is a git",
     ),
-    ("mcp_read_config.path", MCP_FILES),
     ("mcp_install_server.config_paths", MCP_FILES),
     ("mcp_uninstall_server.config_paths", MCP_FILES),
     (
@@ -130,6 +129,7 @@ const TYPES: &[(&str, &str)] = &[
     ("SnapshotSession", "the ids of an agent's session"),
     ("SourceArg", "a branch or a PR number"),
     ("TrayLabels", "texts of the tray menu"),
+    ("UnsavedText", "counts and flags"),
 ];
 
 /// Types that hold nothing but what their parameter's name says.

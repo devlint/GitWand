@@ -409,6 +409,7 @@ const es: Locale = {
     editHunk: "Editar este hunk",
     editBusy: "Termina primero el hunk que est\u00e1s editando",
     editStale: "El archivo cambi\u00f3 desde que se calcul\u00f3 este diff. Actualiza e int\u00e9ntalo de nuevo.",
+    saveFailed: "No se pudo guardar {0}. Sin preparar, sigue en conflicto.",
     newFolder: "Carpeta nueva",
     newFolderCount: "{0} archivo(s)",
     nestedRepo: "Repositorio Git anidado",
@@ -2867,6 +2868,9 @@ const es: Locale = {
     tagline: "Descubre las novedades, mejoras y correcciones de esta versión.",
     viewChangelog: "Ver el changelog completo",
     relaunchErrorHint: "Actualización instalada — el reinicio automático falló. Cierra y vuelve a abrir GitWand para aplicar la nueva versión.",
+    downloadFailed: "No se pudo descargar la actualización. Comprueba tu conexión e inténtalo de nuevo.",
+    askFailed: "GitWand no pudo preguntar antes de instalar la actualización. No se ha instalado nada. Inténtalo de nuevo.",
+    installFailed: "No se pudo instalar la actualización. Inténtalo de nuevo.",
   },
 
   // ─── Barra de menú nativa de macOS (v2.0)

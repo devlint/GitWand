@@ -1401,18 +1401,6 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::mcp_catalog::mcp_detect_configs())
                 .and_then(parity_json)
         }
-        "mcp_read_config" => {
-            tauri::async_runtime::block_on(commands::mcp_catalog::mcp_read_config(s("path")?))
-                .and_then(parity_json)
-        }
-        "mcp_install_server" => {
-            tauri::async_runtime::block_on(commands::mcp_catalog::mcp_install_server(
-                s("serverKey")?,
-                s("serverJson")?,
-                parity_arg(&args, "configPaths")?,
-            ))
-            .map(parity_ok_marker)
-        }
         "mcp_uninstall_server" => {
             tauri::async_runtime::block_on(commands::mcp_catalog::mcp_uninstall_server(
                 s("serverKey")?,
@@ -1817,6 +1805,8 @@ pub fn run() {
     commands::agent_hooks::clear_inherited_hook_env();
 
     let builder = tauri::Builder::default()
+        // First: see there.
+        .plugin(commands::quit_guard::cleanup_plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -1845,6 +1835,9 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            commands::quit_guard::watch_quit_key(app.handle());
+
             // The repositories the user opened. First, so that no command
             // can ask before the file is read.
             if let Some(path) = repo_registry::store_path() {
@@ -2304,7 +2297,6 @@ pub fn run() {
             commands::gitea::gitea_pr_edit,
             // ── MCP catalog ──
             commands::mcp_catalog::mcp_detect_configs,
-            commands::mcp_catalog::mcp_read_config,
             commands::mcp_catalog::mcp_install_server,
             commands::mcp_catalog::mcp_uninstall_server,
             // ── Transparent command log ──
@@ -2333,6 +2325,12 @@ pub fn run() {
             commands::claude_hooks::claude_hooks_remove,
             // ── v4 agent status: tray menu (macOS, Windows) ──
             commands::agent_tray::tray_set_tasks,
+            // ── v4: what quitting would lose ──
+            commands::quit_guard::quit_unsaved_set,
+            commands::quit_guard::quit_confirm_update,
+            commands::quit_guard::quit_update_installing,
+            commands::quit_guard::quit_update_failed,
+            commands::quit_guard::app_menu_add_quit,
             // ── v4 agent permissions: held PermissionRequest hooks ──
             commands::agent_permissions::agent_permissions_attach,
             commands::agent_permissions::agent_permissions_detach,
@@ -2366,6 +2364,8 @@ pub fn run() {
                     // A reload keeps its sessions; the new page re-attaches.
                     // Until then their output goes to their replay buffers.
                     commands::terminal::detach_all();
+                    // The text it held is gone.
+                    commands::quit_guard::page_replaced();
                 }
             }
             // The webview came up: this launch got past the EGL abort.
@@ -2373,15 +2373,20 @@ pub fn run() {
                 commands::render_fallback::launch_succeeded();
             }
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                page::replaced(window.label());
-                commands::terminal::terminal_close_all();
-                commands::watcher::stop_all_for_webview(window.label());
+        .on_menu_event(|app, event| commands::quit_guard::on_menu_event(app, event.id().as_ref()))
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                if commands::quit_guard::keeps_open(window.app_handle()) {
+                    api.prevent_close();
+                }
             }
+            // What it held is stopped by the exit that follows, below.
+            tauri::WindowEvent::Destroyed => page::replaced(window.label()),
+            _ => {}
         })
-        .run(tauri::generate_context!())
-        .expect("error while running GitWand");
+        .build(tauri::generate_context!())
+        .expect("error while running GitWand")
+        .run(|_app, _event| {});
 }
 
 // `parse_wip_status` lives in `src/git/parse.rs`. Tests below import it via

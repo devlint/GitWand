@@ -2,6 +2,7 @@
 import { ref, computed, nextTick, onMounted, onUnmounted, watch } from "vue";
 import { clampHistoryBudget, DEFAULT_ENTROPY_THRESHOLD } from "@gitwand/core";
 import { mergeLlmFallbackForSave } from "../utils/llmFallbackRc";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { useI18n } from "../composables/useI18n";
 import type { LocaleKey } from "../locales/en";
 import { useTierStats } from "../composables/useTierStats";
@@ -1601,6 +1602,11 @@ const templateForm = ref<{ name: string; subject: string; body: string }>({
   name: "", subject: "", body: "",
 });
 const editingTemplateId = ref<string | null>(null);
+useTypedDraft(() => {
+  const start = templates.value.find((x) => x.id === editingTemplateId.value);
+  const { subject, body } = templateForm.value;
+  return showTemplateForm.value && (isTyped(subject, start?.subject) || isTyped(body, start?.body));
+});
 const showTemplateForm = ref(false);
 const importingTemplate = ref(false);
 /** Why the last .gitmessage import failed (git's or the backend's message), or null. */
@@ -1706,6 +1712,9 @@ const aiTemplateForm = ref<{ name: string; description: string; systemPrompt: st
 /** null = form closed; "view" = read-only built-in. */
 const aiTemplateFormMode = ref<"add" | "edit" | "view" | null>(null);
 const aiTemplateFormId = ref<string | null>(null);
+/** The prompt the form opened with (a template edited, duplicated or viewed). */
+const aiTemplateStart = ref("");
+useTypedDraft(() => aiTemplateFormMode.value !== null && isTyped(aiTemplateForm.value.systemPrompt, aiTemplateStart.value));
 
 function aiTemplateName(tpl: AiTemplate): string {
   return tpl.id === DEFAULT_TEMPLATE_ID ? t("settings.aiTemplates.default") : tpl.name;
@@ -1722,6 +1731,7 @@ function openAiTemplateForm(mode: "add" | "edit" | "view", tpl?: AiTemplate, nam
     description: tpl?.description ?? "",
     systemPrompt: tpl?.systemPrompt ?? "",
   };
+  aiTemplateStart.value = aiTemplateForm.value.systemPrompt;
   aiTemplateFormMode.value = mode;
   aiTemplateFormId.value = mode === "add" ? null : tpl?.id ?? null;
 }

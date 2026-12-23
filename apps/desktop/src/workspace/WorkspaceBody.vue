@@ -17,6 +17,7 @@ import {
   provide,
   reactive,
   ref,
+  shallowReactive,
   shallowRef,
   watch,
   watchEffect,
@@ -92,6 +93,7 @@ import { startAgentNotifications } from "./useAgentAttention";
 import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
 import { useLeaving, type IntegrationWork } from "./useLeaving";
+import { followListedTaskDrafts } from "./useTaskCommit";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
 import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "./sessionChrome";
@@ -454,6 +456,7 @@ watch(titlesByPath, (_titles, beforeTitles) => {
   toolWindows.forgetExcept(paths);
   // The task holding the issue form is gone: its draft shows as a modal.
   if (issueHostOf.value !== null && !paths.includes(issueHostOf.value.path)) issueHostOf.value = null;
+  followListedTaskDrafts(groups.value);
   // Read before the render that unmounts FilesMode, which disposes the task's
   // file tabs (this watcher is "pre": it runs ahead of that render).
   for (const [path, title] of beforeTitles ?? []) {
@@ -480,7 +483,8 @@ function setFilesRef(path: string, el: unknown) {
   else filesModes.delete(path);
 }
 type IntegrationModeHandle = IntegrationWork & { catchUp(): void };
-const integrationModes = new Map<string, IntegrationModeHandle>();
+// Reactive: the quit report sees the work of a mode mounted after it.
+const integrationModes = shallowReactive(new Map<string, IntegrationModeHandle>());
 function setIntegrationRef(path: string, el: unknown) {
   if (el) integrationModes.set(path, el as IntegrationModeHandle);
   else integrationModes.delete(path);

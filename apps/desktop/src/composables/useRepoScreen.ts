@@ -3,7 +3,7 @@ import { focusIsNowhere } from "../utils/focusVisible";
 import { blockedLine } from "../utils/repoBlock";
 import type { ConfirmOptions } from "../workspace/useConfirmDialog";
 import { nameFromPath } from "../utils/paths";
-import { fileNames, offerUnsavedWork, type Unsaved } from "../utils/unsavedWork";
+import { fileNames, offerUnsavedWork, type UnsavedIn } from "../utils/unsavedWork";
 import { t } from "./useI18n";
 import { useRepoAdmission } from "./useRepoAdmission";
 import { useRepoGate } from "./useRepoGate";
@@ -15,7 +15,13 @@ import { useRepoGate } from "./useRepoGate";
  */
 export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "mayClose" | "mayLeave"> & {
   /** What is lost with the repository on screen. */
-  work(): { canUndo: boolean; conflicted: number; editors: ({ editing: boolean } | null)[] };
+  work(): {
+    canUndo: boolean;
+    conflicted: number;
+    editors: ({ editing: boolean } | null)[];
+    /** A conflict decided or typed in on screen only: all that quitting loses of the merge. */
+    lost: boolean;
+  };
   /** The files edited and not saved: they outlive the repository on screen, each project and worktree has its own. */
   files: { unsavedRepos(): string[]; unsavedPaths(folder: string): string[] };
   /** Asks behind any question being read; `still` says whether it has an object yet. */
@@ -40,7 +46,7 @@ export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "may
   /** The repository whose loss was agreed to in Settings: not asked again when its refusal comes. */
   let agreed: string | null = null;
   const onScreen = () => (deps.loaded.value && hasUnsaved() ? [deps.loaded.value] : []);
-  const what = (folders?: string[]): Unsaved => ({
+  const what = (folders?: string[]): UnsavedIn => ({
     files: (folders ?? deps.files.unsavedRepos()).flatMap(deps.files.unsavedPaths),
     merge: onScreen().some((path) => !folders || folders.includes(path)),
     prText: false,
@@ -48,6 +54,7 @@ export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "may
   offerUnsavedWork({
     folders: () => [...new Set([...onScreen(), ...deps.files.unsavedRepos()])],
     what,
+    quitting: () => ({ ...what(), merge: !!deps.loaded.value && deps.work().lost }),
     async mayForget(folders, entry) {
       const lost = onScreen().find((path) => folders.includes(path));
       const edited = () => what(folders).files;

@@ -47,7 +47,7 @@ async function screen(first: string | null = "/a") {
   const main = document.body.appendChild(document.createElement("main"));
   main.tabIndex = -1;
   const loaded = ref<string | null>(null);
-  const work = reactive({ canUndo: false, conflicted: 0, editors: [null, null] as ({ editing: boolean } | null)[] });
+  const work = reactive({ canUndo: false, conflicted: 0, lost: false, editors: [null, null] as ({ editing: boolean } | null)[] });
   /** The files edited in the File Explorer and not saved, by folder. */
   const edits: Record<string, string[]> = {};
   const active = ref(first);
@@ -382,6 +382,21 @@ describe("what would be lost, told to whoever asks", () => {
     expect(unsavedNow(["/b"])).toEqual({ files: ["y.ts"], merge: false, prText: false });
     expect(unsavedNow(["/a"])).toEqual({ files: [], merge: true, prText: false });
   });
+
+  it("quitting has its own merge: only what is really on screen alone", async () => {
+    const s = await screen();
+    const { lostOnQuit, unsavedNow } = await import("../../utils/unsavedWork");
+    // An editor just opened, one conflict of two written and staged, an old undo stack.
+    Object.assign(s.work, { canUndo: true, conflicted: 1, editors: [{ editing: true }, { editing: true }] });
+    s.edits["/b"] = ["y.ts"];
+    expect(unsavedNow().merge).toBe(true);
+    expect(lostOnQuit()).toEqual({ files: ["y.ts"], merge: false, prText: false, drafts: 0 });
+    s.work.lost = true;
+    expect(lostOnQuit().merge).toBe(true);
+    // No repository on screen: nothing of it is lost.
+    s.loaded.value = null;
+    expect(lostOnQuit().merge).toBe(false);
+  });
 });
 
 /** App.vue is too large to mount here: that it hands over the real things is read in its text. */
@@ -391,6 +406,9 @@ describe("App.vue", () => {
 
   it("gives the unsaved work, its error line, its queueing dialog and <main>", () => {
     expect(call).toMatch(/canUndo: canUndo\.value, conflicted: repoStats\.value\.conflicted, editors: \[diffViewerRef\.value, mergeEditorRef\.value\]/);
+    expect(call).toMatch(/lost: mergeLost\.value/);
+    expect(app).toMatch(/const mergeUnsaved = useMergeUnsaved\(\{[^}]*scope: activeScope, status: repoStatus, unsaved: mergeUnsavedPaths/);
+    expect(app).toMatch(/const mergeLost = computed\(\(\) => !!mergeEditorRef\.value\?\.typed \|\| mergeUnsaved\.value\)/);
     expect(call).toMatch(/ask: askConfirmLater,/);
     expect(call).toMatch(/error: repoError,/);
     expect(call).toMatch(/main: mainEl,/);

@@ -37,6 +37,7 @@ installCodeMirrorDomShims();
 
 
 import DiffViewer from "../DiffViewer.vue";
+import { typedDrafts } from "../../utils/unsavedWork";
 
 const line = (type: DiffLine["type"], content: string, o?: number, n?: number): DiffLine => ({
   type, content, oldLineNo: o, newLineNo: n,
@@ -69,6 +70,8 @@ function diff(): GitDiff {
     ],
   } as unknown as GitDiff;
 }
+
+vi.setConfig({ testTimeout: 30_000 });
 
 let app: App | null = null;
 let container: HTMLElement;
@@ -130,6 +133,8 @@ async function editorText(): Promise<string | null> {
 
 async function openHunk(n = 0) {
   pencils()[n].click();
+  // The first load of CodeMirror takes as long as the machine lets it.
+  await vi.waitFor(() => expect(container.querySelector(".diff-edit-row .cm-editor")).not.toBeNull(), { timeout: 20_000 });
   await settle();
 }
 
@@ -231,6 +236,19 @@ describe("DiffViewer — the edit row", () => {
     expect(emitted).toHaveLength(1);
     expect(emitted[0]).toEqual(["src/app.ts", 0, "alpha\nEDITED\ngamma"]);
     expect(editRow(), "the editor closes on confirm").toBeNull();
+  });
+
+  it("quitting asks about its text once it differs, indentation included, until it closes", async () => {
+    mountViewer();
+    await openFirstHunk();
+    expect(typedDrafts()).toBe(0);
+    const view = await liveView();
+    view!.dispatch({ changes: { from: 0, insert: "  " } });
+    await settle(5);
+    expect(typedDrafts()).toBe(1);
+    container.querySelector<HTMLButtonElement>(".diff-edit-btn:not(.diff-edit-btn--primary)")!.click();
+    await settle(5);
+    expect(typedDrafts()).toBe(0);
   });
 
   it("opens the hunk that was clicked, not always the first", async () => {

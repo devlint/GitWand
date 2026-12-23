@@ -86,6 +86,8 @@ export const DOMAINS = {
       "components/OpenedReposSection.vue",
       "composables/useOpenedRepos.ts",
       "utils/unsavedWork.ts",
+      // What quitting would lose, told to Rust in advance.
+      "composables/useQuitReport.ts",
       // What keeps a repository open when no more tab fits.
       "utils/enabledBots.ts",
       // The classic tab: loads a repository once its folder may be used.
@@ -403,6 +405,7 @@ export const DOMAINS = {
       "composables/useHunkExplanation.ts",
       "composables/useMergePreview.ts",
       "composables/useMergeRisk.ts",
+      "composables/useMergeUnsaved.ts",
       "composables/useResolutionMemory.ts",
       "composables/useResolutionSelection.ts",
       "composables/useSupportPrompt.ts",
@@ -414,6 +417,8 @@ export const DOMAINS = {
       "utils/hunkExplanation.ts",
       "utils/llmFallbackRc.ts",
       "utils/operationKinds.ts",
+      // Stages only the resolutions that reached the disk.
+      "utils/stageSaved.ts",
       // The "report bad resolution" issue body: its content is the resolution.
       "utils/resolutionReport.ts",
       "workers/coreEngine.worker.ts",
@@ -747,6 +752,7 @@ export const DOMAINS = {
       "composables/useAppMenu.ts",
       // The in-app updater (check + install), shared by App.vue and the workspace.
       "composables/useUpdateCheck.ts",
+      "utils/installUpdate.ts",
       // The external editor opener, shared by App.vue and the workspace's Files mode.
       "utils/openInExternalEditor.ts",
       "composables/useCollapseOnOverflow.ts",
@@ -967,7 +973,7 @@ export const DOMAINS = {
       "workspace/useWorkspaceNotices.ts",
       "workspace/workspaceMenu.ts",
     ],
-    rustModules: ["commands/network.rs"],
+    rustModules: ["commands/network.rs", "commands/quit_guard.rs"],
     tests: {
       unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useCollapsedRepos, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityChrome, activityFeedSingleton, prFeedSink, prDiff, prReads, useWorkspacePrs, homeItems, homeOpen, HomeView, WorkspaceHome, TaskSidebarHome, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability, taskNode, repoAvatar, taskStats, taskAhead, useTaskStats, useRestoreCount, TaskLauncher, WorkspaceEmpty, helpTopics, HelpPane; background runs: runReaders (claude, codex, vibe, opencode, runFixture), runState, runAgents, actionFile, actionVariables, actionTrust, actionCatalog, actionResolve, botFile, botStore, botCatalog, botCiSource, botDecide, botLaunch, useBotEngine, useBotControls, BotList, BotEnableDialog, WorkspaceBots, personalActions, useSettings-runActions, runRecords, runLaunch, useActionLaunch, actionRun, runActivity, runChrome, useRuns, RunLaunchForm, RunView, RunResumeStrip, WorkspaceRuns, useSettings-runLimits.",
       parity: "none",

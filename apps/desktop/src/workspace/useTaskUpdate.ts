@@ -13,6 +13,7 @@ import {
   type ApplyDeps,
 } from "../composables/useApplyFromPreview";
 import type { ApplyPredicate, ConflictFile } from "../composables/useGitWand";
+import type { SaveFailure } from "../utils/stageSaved";
 import { contentStamp, useResolutionSelection } from "../composables/useResolutionSelection";
 import {
   getGitStatus,
@@ -35,7 +36,7 @@ export interface ConflictSession {
   files: Ref<ConflictFile[]>;
   openPath(cwd: string): Promise<void>;
   resolveAll(opts: { shouldApply?: (path: string) => ApplyPredicate | undefined }): Promise<void>;
-  saveAllFiles(): Promise<void>;
+  saveAllFiles(): Promise<SaveFailure[]>;
 }
 
 type StatusSets = Pick<GitStatus, "branch" | "staged" | "unstaged" | "untracked" | "conflicted">;

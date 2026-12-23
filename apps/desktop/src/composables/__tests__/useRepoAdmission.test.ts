@@ -413,8 +413,8 @@ describe("a reload while the start's question is on screen", () => {
     vi.useFakeTimers();
     try {
       backend.repoAdmitListed
-        .mockRejectedValueOnce("another window about folders is already on screen")
-        .mockRejectedValueOnce("another window about folders is already on screen")
+        .mockRejectedValueOnce("another GitWand window is already on screen")
+        .mockRejectedValueOnce("another GitWand window is already on screen")
         .mockRejectedValueOnce("the folders opened before were already asked about");
       const a = useRepoAdmission();
       let ended = false;

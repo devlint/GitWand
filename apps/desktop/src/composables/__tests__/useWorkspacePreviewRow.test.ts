@@ -19,11 +19,11 @@ vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(asy
 
 import { useWorkspacePreviewRow } from "../useWorkspacePreviewRow";
 import { useTerminalSessions, __resetForTests } from "../useTerminalSessions";
-import { offerUnsavedWork, type Unsaved } from "../../utils/unsavedWork";
+import { offerUnsavedWork, type UnsavedIn } from "../../utils/unsavedWork";
 import { switchInterface } from "../../utils/interfaceSwitchAction";
 import { tw } from "../../utils/workspaceStrings";
 
-const lost = reactive<Unsaved>({ files: [], merge: false, prText: false });
+const lost = reactive<UnsavedIn>({ files: [], merge: false, prText: false });
 
 function setup(stored: unknown = false) {
   const settings = ref({ workspacePreview: stored as boolean });

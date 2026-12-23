@@ -113,6 +113,7 @@ function engineSession(): ConflictSession {
     },
     async saveAllFiles() {
       for (const f of files.value) writeFileSync(join(cwd, f.path), f.content);
+      return [];
     },
   };
 }

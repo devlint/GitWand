@@ -11,6 +11,7 @@ import { useSettings, type PersonalRunAction } from "../composables/useSettings"
 import type { RunAgentId, RunLevel } from "../utils/backend-runs";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { NAME_MAX } from "./actionFile";
 import { personalRefusal, type PersonalDraft, type PersonalRefusal } from "./personalActions";
 import RunAgentPicker from "./RunAgentPicker.vue";
@@ -41,6 +42,7 @@ const form = reactive({
   maxBudgetUsd: (a?.maxBudgetUsd ?? "") as number | string,
   startWithoutAsking: a?.startWithoutAsking ?? false,
 });
+useTypedDraft(() => isTyped(form.instruction, a?.instruction));
 const attempted = ref(false);
 /** What the limits and hints show for the agent: an unknown one shows Claude's, and is named in its own line. */
 const knownAgent = computed<RunAgentId>(() => (isRunAgent(form.agent) ? form.agent : "claude"));

@@ -56,6 +56,10 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   ai_api_key_set: { route: "/api/ai-api-key" },
   ai_http_request: { route: "/api/ai-http-request" },
   ai_revoke_endpoint: { route: "/api/ai-revoke-endpoint" },
+  app_menu_add_quit: {
+    desktopOnly:
+      "Adds Quit to the native macOS menu, which dev:web does not have.",
+  },
   antigravity_cli_prompt: { route: "/api/antigravity-cli-prompt" },
   antigravity_list_models: { route: "/api/antigravity-models" },
   claude_cli_login: { route: "/api/claude-cli-login" },
@@ -347,6 +351,19 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
     desktopOnly:
       "Sends an analytics event; dev:web sends no telemetry, so the wrapper returns before any call and there is nothing for a route to stand in for.",
   },
+  quit_confirm_update: {
+    desktopOnly: "The native question before an update is installed; dev:web has no updater.",
+  },
+  quit_update_failed: {
+    desktopOnly: "Restarts the Windows app after an install that failed; dev:web has no updater.",
+  },
+  quit_update_installing: {
+    desktopOnly: "Stops the sessions before the Windows installer ends the app; dev:web has no updater.",
+  },
+  quit_unsaved_set: {
+    desktopOnly:
+      "Tells Rust what the native question asked on quit must list; dev:web has no window to quit, and closing its tab is the browser's own question.",
+  },
   // `packagedOnly`: the native windows. Without them the page is the trust
   // root in dev:web, and its picker's answer is taken as the user's.
   repo_admission_check: { route: "/api/repo-admission-check" },
@@ -486,13 +503,9 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
     desktopOnly:
       "GAP: reads MCP client config files by absolute path. Possible from Node, simply not implemented.",
   },
-  mcp_read_config: {
-    desktopOnly:
-      "GAP: reads MCP client config files by absolute path. Possible from Node, simply not implemented.",
-  },
   mcp_install_server: {
     desktopOnly:
-      "GAP: writes MCP client config files by absolute path. Possible from Node, simply not implemented.",
+      "Asks in a native window before it writes the MCP clients' config files: a browser page has none to ask with.",
   },
   mcp_uninstall_server: {
     desktopOnly:

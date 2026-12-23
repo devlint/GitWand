@@ -24,6 +24,13 @@ const known = [...useRepoTabs().tabs.value, ...useFolderHistory().history.value]
 void useRepoAdmission().migrateOnce(known);
 Promise.resolve(root).then((r) => {
   createGitWandApp(r).mount("#app");
+  // What typed text quitting would lose, told to Rust as it changes (lazy).
+  // Without it Rust would think there is none: loaded once more, then said.
+  const report = () => import("./composables/useQuitReport");
+  void report()
+    .catch(() => new Promise((r) => setTimeout(r, 1000)).then(report))
+    .then((m) => m.useQuitReport())
+    .catch((e) => console.error("[quit] typed text is not reported:", e));
   // GitWand 4 rollout: which interface this window opened in (lazy, opt-out honoured in Rust).
   void import("./utils/uiTelemetry").then((m) => m.trackUiOpened(r === App ? "classic" : "workspace"));
 });

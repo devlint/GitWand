@@ -21,7 +21,7 @@
 import { shallowReactive } from "vue";
 import { useI18n } from "../composables/useI18n";
 import type { TerminalTab } from "../composables/useTerminalSessions";
-import type { Unsaved } from "./unsavedWork";
+import type { UnsavedIn } from "./unsavedWork";
 import en, { type WorkspaceKey } from "../locales/workspace/en";
 
 type Dictionary = Record<WorkspaceKey, string>;
@@ -106,14 +106,14 @@ export function unsavedLine(n: number): string {
 }
 
 /** What is on screen only, in sentences; "" for nothing. */
-export function unsavedSentences({ files, merge, prText }: Unsaved): string {
+export function unsavedSentences({ files, merge, prText }: UnsavedIn): string {
   return [files.length > 0 ? unsavedLine(files.length) : "", merge ? tw("unsaved.merge") : "", prText ? tw("unsaved.prText") : ""]
     .filter(Boolean)
     .join(" ");
 }
 
 /** What leaving for the other interface costs (the reload closes every terminal session and drops what is not saved); "" for nothing. */
-export function leaveWarning(sessions: number, unsaved: Unsaved): string {
+export function leaveWarning(sessions: number, unsaved: UnsavedIn): string {
   return [sessions > 0 ? sessionsLine(sessions) : "", unsavedSentences(unsaved)].filter(Boolean).join(" ");
 }
 

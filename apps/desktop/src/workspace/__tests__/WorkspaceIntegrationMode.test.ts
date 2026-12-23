@@ -55,6 +55,7 @@ vi.mock("../IntegrationMode.vue", async () => {
           catchUp: () => fakeIntegration.catchUps.push(props.taskPath),
           unsavedFiles: () => fakeIntegration.unsaved[props.taskPath] ?? [],
           writingPr: () => fakeIntegration.writing[props.taskPath] ?? false,
+          lost: () => ({ files: [], prText: fakeIntegration.writing[props.taskPath] ?? false }),
         });
         return () =>
           h("div", {
@@ -93,16 +94,20 @@ import {
   type Mode,
 } from "./workspaceShellHarness";
 import { useTasks } from "../useTasks";
+import { setTaskDraftMessage, useTaskCommit } from "../useTaskCommit";
 import { useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions, simulateChunkForTab } from "../../composables/useTerminalSessions";
-import { openInEditor, watchRepoStart } from "../../utils/backend";
+import { gitWorktreeList, openInEditor, watchRepoStart } from "../../utils/backend";
 import { worktreeAgentLock } from "../../utils/backend-tasks";
 import { useSettings } from "../../composables/useSettings";
 import { tw } from "../../utils/workspaceStrings";
 import { t } from "../../composables/useI18n";
 import { useFileExplorer, type FileTab } from "../../composables/useFileExplorer";
 import { switchInterface } from "../../utils/interfaceSwitchAction";
-import { unsavedWork } from "../../utils/unsavedWork";
+import { lostOnQuit, typedDrafts, unsavedWork } from "../../utils/unsavedWork";
+import { computed, effectScope, ref } from "vue";
+
+const draftOf = (path: string) => useTaskCommit(ref(path), { refresh: () => {}, confirm: async () => true, onError: () => {} });
 
 useShellHarness();
 beforeEach(() => {
@@ -469,6 +474,45 @@ describe("WorkspaceShell — Integration mode", () => {
     expect(dialog()!.textContent).toContain(tw("unsaved.one"));
     expect(dialog()!.textContent).not.toContain(tw("unsaved.prText"));
     await no();
+  });
+
+  it("a mode mounted after the quit report started is in it", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    const scope = effectScope();
+    const seen = scope.run(() => computed(() => lostOnQuit()))!;
+    expect(seen.value.prText).toBe(false);
+    fakeIntegration.writing = { [X]: true };
+    await choose("integration");
+    expect(seen.value.prText).toBe(true);
+    scope.stop();
+  });
+
+  it("the commit message of a worktree gone from the list no longer counts, and comes back with it; a list that fails or comes back empty tells nothing", async () => {
+    await mountShell();
+    setTaskDraftMessage(X, "", "");
+    draftOf(X).summary.value = "half written";
+    expect(typedDrafts()).toBe(1);
+    const relist = async () => {
+      await useTasks().refresh("/r1");
+      await settle();
+    };
+    const all = world.listings["/r1"];
+    world.listings["/r1"] = [];
+    await relist();
+    expect(typedDrafts()).toBe(1);
+    vi.mocked(gitWorktreeList).mockRejectedValueOnce(new Error("locked"));
+    await relist();
+    expect(typedDrafts()).toBe(1);
+    world.listings["/r1"] = [all[0]];
+    await relist();
+    expect(typedDrafts()).toBe(0);
+    // The disk is plugged back in.
+    world.listings["/r1"] = all;
+    await relist();
+    expect(typedDrafts()).toBe(1);
+    expect(draftOf(X).summary.value).toBe("half written");
   });
 
   it("changing interface, reloading and archiving ask about the conflicts and the pull request text too", async () => {

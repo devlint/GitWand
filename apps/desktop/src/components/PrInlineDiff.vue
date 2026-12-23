@@ -12,6 +12,7 @@
  */
 import { ref, computed, watch, inject, nextTick } from "vue";
 import { CREATE_ISSUE_KEY, useSelectionPublisher } from "../composables/useCreateIssue";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { useLineRange, preventShiftSelect } from "../composables/useLineRange";
 import { findBlock, githubRangeStart, lineNoOf, sideOf } from "../utils/diffRange";
 import type { DiffSelection } from "../utils/issuePrefill";
@@ -218,6 +219,7 @@ interface ComposeLine {
 
 const composeLine = ref<ComposeLine | null>(null);
 const composeText = ref("");
+useTypedDraft(() => composeLine.value !== null && isTyped(composeText.value));
 
 // ─── Code suggestion editor (v2.13) ──────────────────────
 /**
@@ -229,6 +231,10 @@ const composeText = ref("");
  */
 const suggestLine = ref<ComposeLine | null>(null);
 const suggestText = ref("");
+/** The line as it is, which the box opens with. */
+const suggestStart = ref("");
+// Compared as is: indentation is part of a line.
+useTypedDraft(() => suggestLine.value !== null && suggestText.value !== suggestStart.value);
 
 function openSuggest(hunkIdx: number, lineIdx: number, dl: DiffLine) {
   // Suggestions only make sense on the new-file side.
@@ -236,7 +242,7 @@ function openSuggest(hunkIdx: number, lineIdx: number, dl: DiffLine) {
   const line = dl.newLineNo ?? 0;
   suggestLine.value = { hunkIdx, lineIdx, line, side: "RIGHT" };
   // Pre-fill with the existing line content (strip leading marker spaces).
-  suggestText.value = dl.content.replace(/^\+?/, "");
+  suggestText.value = suggestStart.value = dl.content.replace(/^\+?/, "");
   closeCompose(); // close regular compose (and its range) if open
 }
 

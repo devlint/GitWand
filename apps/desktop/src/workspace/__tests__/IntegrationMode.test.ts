@@ -985,7 +985,7 @@ describe("IntegrationMode — the PR follows the local HEAD", () => {
 
 describe("IntegrationMode — lifecycle", () => {
   it("catchUp forwards to the state, unsavedFiles names the files decided on screen only; unmount disposes the update", async () => {
-    let inst: { catchUp(): void; unsavedFiles(): string[] } | null = null;
+    let inst: { catchUp(): void; unsavedFiles(): string[]; lost(): { files: string[]; prText: boolean } } | null = null;
     hostProps = reactive({ shown: true, agentState: null }) as typeof hostProps;
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -1005,6 +1005,7 @@ describe("IntegrationMode — lifecycle", () => {
     expect(inst!.unsavedFiles()).toEqual([]);
     fakes.residual!.unsaved.value = ["a.txt", "b.txt"];
     expect(inst!.unsavedFiles()).toEqual(["a.txt", "b.txt"]);
+    expect(inst!.lost()).toEqual({ files: ["a.txt", "b.txt"], prText: false });
     const updater = fakes.updater!;
     app.unmount();
     app = null;

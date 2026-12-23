@@ -21,6 +21,7 @@
  */
 
 // ─── Infrastructure (shared with sub-modules via backend-core.ts) ────────────
+import type { Update } from "@tauri-apps/plugin-updater";
 import { dispatchTerminalEvent, type TerminalEvent } from "./terminalEvents";
 import { isTauri, tauriInvoke, devFetch, devGet, DEV_SERVER, IPC_TIMEOUT, devTerminalOpen, devTerminalAttach, devPtyStream, devWatchRepoOpen, devWatchRepoClose, devGitClone, devGitFetch } from './backend-core';
 export { isTauri };
@@ -5174,10 +5175,12 @@ export async function fetchBetaUpdate(currentVersion: string): Promise<UpdateInf
   }
 }
 
-// Keep a reference to the Update object so installUpdate() can use it.
-// The @tauri-apps/plugin-updater `Update` object carries the download handle.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let _pendingUpdate: any = null;
+// The update found by the last check, with its download once it is made.
+let _pendingUpdate: Update | null = null;
+/** The install in progress. */
+let _installing: Promise<boolean> | null = null;
+
+const updateInfo = (u: Update): UpdateInfo => ({ version: u.version, body: u.body ?? "", installMethod: "auto" });
 
 /**
  * Check for app updates via the Tauri updater plugin.
@@ -5192,78 +5195,98 @@ let _pendingUpdate: any = null;
  */
 export async function checkForUpdates(): Promise<UpdateInfo | null> {
   if (!isTauri()) return null;
+  if (_installing && _pendingUpdate) return updateInfo(_pendingUpdate);
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const update = await check();
-    if (update?.available) {
-      _pendingUpdate = update;
-      return {
-        version: update.version,
-        body: update.body ?? "",
-        installMethod: "auto",
-      };
-    }
-    return null;
+    if (!update?.available) return null;
+    const known = _pendingUpdate;
+    // Being installed, or the same version, perhaps downloaded already: kept.
+    const kept = known && (_installing || known.version === update.version) ? known : update;
+    void (kept === known ? update : known)?.close().catch(() => {});
+    return updateInfo((_pendingUpdate = kept));
   } catch {
     // Silently ignore — updater errors shouldn't affect the app UX.
     return null;
   }
 }
 
-/**
- * Download the pending update, install it, then relaunch the app.
- * Must only be called after `checkForUpdates()` returned a non-null value.
- *
- * Progress callback receives fraction 0–1 as bytes are downloaded.
- *
- * Note: `downloadAndInstall()` replaces the binary on disk but does NOT
- * automatically relaunch — we call `relaunch()` from plugin-process ourselves
- * so the user sees the new version without having to quit manually.
- */
-export async function installUpdate(
-  onProgress?: (fraction: number) => void
-): Promise<void> {
-  if (!isTauri() || !_pendingUpdate) return;
-  let downloaded = 0;
-  let contentLength = 0;
-  await _pendingUpdate.downloadAndInstall((event: { event: string; data?: { contentLength?: number; chunkLength?: number } }) => {
-    if (event.event === "Started") {
-      contentLength = event.data?.contentLength ?? 0;
-    } else if (event.event === "Progress") {
-      downloaded += event.data?.chunkLength ?? 0;
-      if (contentLength > 0 && onProgress) {
-        onProgress(downloaded / contentLength);
-      }
-    } else if (event.event === "Finished") {
-      // Ensure bar reaches 100% even when server omits Content-Length.
-      onProgress?.(1);
-    }
-  });
-
-  // On macOS, give Gatekeeper up to 3 s to finish its signature/quarantine
-  // check on the newly-written binary before we relaunch. Without this delay,
-  // relaunch() can throw "operation not permitted".
-  //
-  // On Windows the updater uses the NSIS installer which kills and restarts
-  // the process itself — our relaunch() below is a no-op safety net only.
-  // On Linux the binary is replaced in-place like macOS but without Gatekeeper.
-  const isMac = navigator.userAgent.toLowerCase().includes("macos") ||
-                (navigator as any).userAgentData?.platform?.toLowerCase() === "macos";
-  if (isMac) {
-    await new Promise<void>(resolve => setTimeout(resolve, 3000));
-  }
-
+async function installPending(onProgress?: (fraction: number) => void): Promise<boolean> {
+  // None after a failed install: it is looked for again.
+  if (!_pendingUpdate) await checkForUpdates();
+  const update = _pendingUpdate;
+  if (!update) throw Object.assign(new Error("update: not found"), { step: "download" });
   try {
-    const { relaunch } = await import("@tauri-apps/plugin-process");
-    await relaunch();
+    return await (await import("./installUpdate")).installUpdate(update, onProgress);
   } catch (err) {
-    // relaunch() failed — surface the error so the caller can show it
-    // rather than leaving the modal stuck on a spinner forever.
-    throw new Error(
-      `Update downloaded successfully but automatic relaunch failed: ${err}.\n` +
-      `Please quit and reopen GitWand to apply the update.`
-    );
+    // On Windows the updater has dropped it on its side: never offered again.
+    if ((err as { step?: string }).step === "install") {
+      _pendingUpdate = null;
+      void update.close().catch(() => {});
+    }
+    throw err;
   }
+}
+
+/**
+ * Installs the update `checkForUpdates()` found, after a question if something
+ * would be lost, and relaunches: see `utils/installUpdate.ts`. False: "Later".
+ * A second call joins the first. `onProgress` receives a fraction, 0 to 1.
+ */
+export function installUpdate(onProgress?: (fraction: number) => void): Promise<boolean> {
+  if (!isTauri()) return Promise.resolve(true);
+  return (_installing ??= installPending(onProgress).finally(() => (_installing = null)));
+}
+
+// ─── Quitting ────────────────────────────────────────────────────────────
+
+/** Text saved nowhere: counts and flags, never the text itself. */
+export interface UnsavedText {
+  files: number;
+  merge: boolean;
+  prText: boolean;
+  drafts: number;
+}
+
+/**
+ * Tells Rust, in advance, what the question asked on quit must list, and in
+ * which language. Quitting never waits for the page. Nothing in `dev:web`.
+ */
+export async function quitUnsavedSet(unsaved: UnsavedText, locale: string): Promise<void> {
+  if (isTauri()) await tauriInvoke<void>("quit_unsaved_set", { unsaved, locale });
+}
+
+/**
+ * Asks before an update stops what runs. True: install, also when nothing
+ * would be lost or when Rust could not show the question. Rejects when the call
+ * itself fails: Rust then knows of no yes, and would refuse the install.
+ */
+export async function quitConfirmUpdate(): Promise<boolean> {
+  // No time limit: the question stays open as long as the user likes.
+  return tauriInvoke<boolean>("quit_confirm_update", {}, IPC_TIMEOUT.NONE);
+}
+
+/**
+ * Just before the install, after a yes: on Windows, stops what runs. Rejects
+ * without a recent yes.
+ */
+export async function quitUpdateInstalling(): Promise<void> {
+  await tauriInvoke<void>("quit_update_installing");
+}
+
+/** The install failed. On Windows, GitWand says so and restarts; elsewhere, nothing. */
+export async function quitUpdateFailed(): Promise<void> {
+  // No time limit: the message waits for the user. Never hides the first error.
+  await tauriInvoke<void>("quit_update_failed", {}, IPC_TIMEOUT.NONE).catch(() => {});
+}
+
+/**
+ * Ends a submenu of the native menu being built with Quit, which Rust makes
+ * and handles: choosing it does not need the page (its shortcut does, except
+ * on macOS). Before `setAsAppMenu`, so that no menu without it is ever installed.
+ */
+export async function appMenuAddQuit(submenu: { rid: number }, locale: string): Promise<void> {
+  if (isTauri()) await tauriInvoke<void>("app_menu_add_quit", { submenu: submenu.rid, locale });
 }
 
 // ─── Clipboard ───────────────────────────────────────────────────────────
@@ -5320,28 +5343,25 @@ export async function mcpDetectConfigs(): Promise<McpConfigFile[]> {
 }
 
 /**
- * Read the `mcpServers` map from a config file.
- * Returns `{}` when the file doesn't exist or has no mcpServers key.
- */
-export async function mcpReadConfig(path: string): Promise<Record<string, unknown>> {
-  if (!isTauri()) return {};
-  const json = await tauriInvoke<string>("mcp_read_config", { path });
-  try { return JSON.parse(json) as Record<string, unknown>; } catch { return {}; }
-}
-
-/**
- * Merge a server entry into the specified config files.
+ * Ask the user in a native window, then add a server to the specified config
+ * files. False when they declined. No time limit: a question waits for them.
  * @param serverKey   - key under `mcpServers`, e.g. `"gitwand"`
  * @param serverJson  - JSON string of the server descriptor
  * @param configPaths - list of absolute paths to write to
+ * @param locale      - the language of the question
  */
 export async function mcpInstallServer(
   serverKey: string,
   serverJson: string,
   configPaths: string[],
-): Promise<void> {
+  locale?: string,
+): Promise<boolean> {
   if (!isTauri()) throw new Error("mcpInstallServer requires Tauri");
-  return tauriInvoke<void>("mcp_install_server", { serverKey, serverJson, configPaths });
+  return tauriInvoke<boolean>(
+    "mcp_install_server",
+    { serverKey, serverJson, configPaths, locale },
+    IPC_TIMEOUT.NONE,
+  );
 }
 
 /**

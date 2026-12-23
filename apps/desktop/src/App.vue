@@ -117,6 +117,7 @@ import { useProjectSessions } from "./composables/useProjectSessions";
 import { setTabRules, useRepoTabs } from "./composables/useRepoTabs";
 import { useRepoAdmission } from "./composables/useRepoAdmission";
 import { useRepoScreen } from "./composables/useRepoScreen";
+import { isTyped, useTypedDraft } from "./utils/unsavedWork";
 import { useConfirmDialog } from "./workspace/useConfirmDialog";
 import { useBrowserFolderPicker } from "./composables/useBrowserFolderPicker";
 import { useAiTasks } from "./composables/useAiTasks";
@@ -127,6 +128,7 @@ import { computeCheckoutPrompt, isUpdatePromptSkipped, isUpstreamRewriteOnly, sk
 import { useGitRepo, type ViewMode, type RepoFileEntry } from "./composables/useGitRepo";
 import { useHeaderAlign } from "./composables/useHeaderAlign";
 import { useWorkspaceScope } from "./composables/useWorkspaceScope";
+import { useMergeUnsaved } from "./composables/useMergeUnsaved";
 import { useTheme } from "./composables/useTheme";
 import { useI18n } from "./composables/useI18n";
 import { useSettings, normalizeDockOrder, isDockEntryHidden } from "./composables/useSettings";
@@ -216,6 +218,7 @@ import { resolveDirtySwitchAction, type DirtyFile } from "./utils/branchSwitchDe
 import { resolveDirtyPullAction } from "./utils/pullDirtyDecision";
 import { planDiscard, selectDiscardEntries, summarizeDiscard } from "./utils/discardPlan";
 import { requireOnline } from "./utils/networkGuard";
+import { stageSaved, type SaveFailure } from "./utils/stageSaved";
 // UpdateModal moved above (lazy-loaded); its state lives in useUpdateCheck.
 
 const { theme, toggle: toggleTheme } = useTheme();
@@ -231,6 +234,8 @@ const {
   canUndo,
   canRedo,
   openPath: mergeOpenPath,
+  folderPath: mergeFolderPath,
+  unsavedPaths: mergeUnsavedPaths,
   resolveAll,
   resolveFile,
   resolveHunkManual,
@@ -286,6 +291,7 @@ const {
   stagedFingerprint,
   commitSummary,
   commitDescription,
+  setGeneratedMessage,
   canCommit,
   isCommitting,
   canPush,
@@ -431,7 +437,7 @@ const commitReviewShortcutActive = computed(
 );
 
 // Monorepo scope (v2.21.0) — restore persisted scope on repo open.
-const { loadScope } = useWorkspaceScope();
+const { loadScope, activeScope } = useWorkspaceScope();
 
 // Applying / popping a stash selects the WIP on the Git Tree: the right rail
 // shows the Changes pane, but no file is auto-opened over the graph.
@@ -612,10 +618,9 @@ provide(OPEN_SETTINGS_KEY, (tab, section) => {
   settingsInitialSection.value = section;
   showSettings.value = true;
 });
-provide(COMMIT_MESSAGE_SINK_KEY, (cwd, summary, description) => {
+provide(COMMIT_MESSAGE_SINK_KEY, (cwd, summary, description, translated) => {
   if (cwd !== (repoFolderPath.value ?? "")) return;
-  commitSummary.value = summary;
-  commitDescription.value = description;
+  setGeneratedMessage(summary, description, translated);
 });
 provide("askConfirm", askConfirm);
 provide(SHOW_REPO_KEY, async (path) => {
@@ -702,7 +707,10 @@ async function loadProjectWorktrees(projectPath: string) {
 // active worktree in place — via the submenu — reloads the right checkout
 // without opening a new tab.
 const { isUsable, enter, confirmClone, pickRepo } = useRepoAdmission();
-const mergeEditorRef = ref<{ editing: boolean } | null>(null);
+const mergeEditorRef = ref<{ editing: boolean; typed: boolean } | null>(null);
+/** Of the merge, what is on screen only: a file git still has in conflict, or text typed in the editor. */
+const mergeUnsaved = useMergeUnsaved({ cwd: repoFolderPath, mergeCwd: mergeFolderPath, scope: activeScope, status: repoStatus, unsaved: mergeUnsavedPaths });
+const mergeLost = computed(() => !!mergeEditorRef.value?.typed || mergeUnsaved.value);
 const mainEl = ref<HTMLElement | null>(null);
 const { opening: repoOpening, blocked, notice: repoNotice, openRepo, liveFolder, blockedText, openBlocked, retryBlocked } = useRepoScreen({
   active: activeRepoPath,
@@ -721,7 +729,7 @@ const { opening: repoOpening, blocked, notice: repoNotice, openRepo, liveFolder,
   async resume() {
     await Promise.all([repoRefresh(), refreshRepoState(), loadStashes()]);
   },
-  work: () => ({ canUndo: canUndo.value, conflicted: repoStats.value.conflicted, editors: [diffViewerRef.value, mergeEditorRef.value] }),
+  work: () => ({ canUndo: canUndo.value, conflicted: repoStats.value.conflicted, editors: [diffViewerRef.value, mergeEditorRef.value], lost: mergeLost.value }),
   files: useFileExplorer(),
   ask: askConfirmLater,
   error: repoError,
@@ -951,6 +959,9 @@ async function advanceToNextConflictOrFinalize() {
   // Continue button is the only way forward, for every operation (design §6).
 }
 
+const saveFailedText = (failed: SaveFailure[]) =>
+  t("diff.saveFailed", failed.map((f) => `${f.path} (${f.message})`).join(", "));
+
 async function checkAndSaveIfResolved(filePath: string) {
   const file = mergeFiles.value.find((f) => f.path === filePath);
   if (!file) return;
@@ -962,8 +973,12 @@ async function checkAndSaveIfResolved(filePath: string) {
   if (!repoFolderPath.value) return;
 
   try {
-    await saveFile(filePath);
-    await stageFiles([filePath]);
+    const failed = await stageSaved([filePath], () => saveFile(filePath), stageFiles);
+    if (failed.length > 0) {
+      // Still in conflict for git, its resolution on screen only.
+      repoError.value = saveFailedText(failed);
+      return;
+    }
     await advanceToNextConflictOrFinalize();
   } catch (err: any) {
     repoError.value = `save: ${err?.message || String(err)}`;
@@ -3106,12 +3121,15 @@ async function onRebaseBannerAutoResolve() {
       // Resolve this step.
       await mergeOpenPath(cwd);
       await resolveAll({ shouldApply: applyPredicateFor });
-      await saveAllFiles();
       const resolved = mergeFiles.value
         .filter((f) => f.result.stats.totalConflicts === 0)
         .map((f) => f.path);
-      if (resolved.length) await stageFiles(resolved);
+      const failed = await stageSaved(resolved, saveAllFiles, stageFiles);
       await repoRefresh();
+      if (failed.length > 0) {
+        repoError.value = saveFailedText(failed);
+        return;
+      }
       // Couldn't fully resolve this step → stop and hand back to the user.
       if (repoStatus.value && repoStatus.value.conflicted.length > 0) break;
       // Step clear → advance the rebase and loop.
@@ -3367,6 +3385,8 @@ async function openLaunchpadAutoMergePr(pr: PullRequest & { repoPath?: string })
  * modal (editable text field + Cancel/Confirm footer).
  */
 const nudgeConfirm = ref<{ pr: PullRequest & { repoPath?: string }; comment: string; busy: boolean } | null>(null);
+
+useTypedDraft(() => isTyped(nudgeConfirm.value?.comment ?? "", t("launchpad.nudge.comment")));
 
 function openLaunchpadNudgePr(pr: PullRequest & { repoPath?: string; forge?: ForgeName }) {
   if (pr.forge && pr.forge !== "github") {
@@ -3687,6 +3707,9 @@ const pendingDirtySwitchFiles = computed<DirtyFile[]>(() => {
 // ─── Stash-and-switch modal (Phase 1.3.3) ──────────────
 const pendingSwitchBranch = ref<string | null>(null);
 const switchStashMessage = ref("");
+/** As the AI wrote it. */
+const switchStashSuggested = ref("");
+useTypedDraft(() => pendingSwitchBranch.value !== null && isTyped(switchStashMessage.value, switchStashSuggested.value));
 const {
   isGenerating: isGeneratingSwitchStashMessage,
   generate: generateSwitchStashMessage,
@@ -3748,7 +3771,7 @@ async function suggestSwitchStashMessage() {
     const suggestion = await generateSwitchStashMessage(repoFolderPath.value, {
       locale: uiLocale.value,
     });
-    if (suggestion) switchStashMessage.value = suggestion;
+    if (suggestion) switchStashMessage.value = switchStashSuggested.value = suggestion;
   } catch {
     // Error already captured on the composable — surfaced via switchStashAiError
   }
@@ -3966,7 +3989,7 @@ function onKeyDown(e: KeyboardEvent) {
     void repoRedo();
   } else if (mod && e.key === "s") {
     e.preventDefault();
-    if (showingMergeEditor.value) saveAllFiles();
+    if (showingMergeEditor.value) void saveAllFiles().then((failed) => { if (failed.length > 0) repoError.value = saveFailedText(failed); });
   } else if (mod && e.shiftKey && e.key === "N") {
     // Cmd/Ctrl+Shift+N — quick-create worktree
     if (hasRepo.value) {

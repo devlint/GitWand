@@ -4,7 +4,7 @@ import { t } from "../composables/useI18n";
 import { useRepoTabs } from "../composables/useRepoTabs";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
 import { switchInterface } from "../utils/interfaceSwitchAction";
-import { holdsUnsaved, offerUnsavedWork, unsavedNow, type Unsaved } from "../utils/unsavedWork";
+import { holdsUnsaved, offerUnsavedWork, reloadAgreed, unsavedNow, type UnsavedIn } from "../utils/unsavedWork";
 import { leaveLabel, leaveWarning, sessionsLine, tw, unsavedSentences } from "../utils/workspaceStrings";
 import type { ConfirmOptions } from "./useConfirmDialog";
 import type { TaskGroup } from "./useTasks";
@@ -16,6 +16,8 @@ export interface IntegrationWork {
   unsavedFiles(): string[];
   /** A pull request's title or description. */
   writingPr(): boolean;
+  /** Of these, what the user decided or typed: a box just opened, or what the AI wrote, is not. */
+  lost(): { files: string[]; prText: boolean };
 }
 
 /**
@@ -39,16 +41,25 @@ export function useLeaving(deps: {
   /** Tasks whose unsaved tabs the user already confirmed losing (archive, close repository). */
   const discarding = new Set<string>();
 
-  const what = (paths: readonly string[] = deps.taskPaths.value): Unsaved => ({
+  const what = (paths: readonly string[] = deps.taskPaths.value): UnsavedIn => ({
     files: paths.flatMap((p) => [...files.unsavedPaths(p), ...(deps.integrationOf(p)?.unsavedFiles() ?? [])]),
     merge: false,
     prText: paths.some((p) => deps.integrationOf(p)?.writingPr()),
   });
+  const quitting = (): UnsavedIn => {
+    const lost = deps.taskPaths.value.map((p) => ({ path: p, ...deps.integrationOf(p)?.lost() }));
+    return {
+      files: lost.flatMap((l) => [...files.unsavedPaths(l.path), ...(l.files ?? [])]),
+      merge: false,
+      prText: lost.some((l) => l.prText),
+    };
+  };
   // Asked before Settings forgets a repository: nothing is lost at once, as its
   // tasks keep their modes, but nothing can be saved there any more.
   offerUnsavedWork({
     folders: () => deps.taskPaths.value.filter((p) => holdsUnsaved(what([p]))),
     what,
+    quitting,
     async mayForget(folders, entry) {
       const ok = await deps.confirmLater({
         title: t("files.unsavedTitle"),
@@ -88,7 +99,7 @@ export function useLeaving(deps: {
   const reloadWindow = createReloadWindow({
     unsaved: () => unsavedSentences(unsavedNow()),
     confirm: deps.confirm,
-    reload: () => window.location.reload(),
+    reload: reloadAgreed,
   });
 
   async function backToClassic() {

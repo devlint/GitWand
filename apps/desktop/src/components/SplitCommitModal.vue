@@ -19,6 +19,7 @@
 import { ref, computed, watch } from "vue";
 import DiffViewer from "./DiffViewer.vue";
 import { useI18n } from "../composables/useI18n";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { useSplitCommit, type FileSelections } from "../composables/useSplitCommit";
 import type { LineSelection } from "../utils/patchBuilder";
 import type { DiffMode } from "../utils/diffMode";
@@ -63,6 +64,8 @@ watch(
     firstMessage.value = "";
   },
 );
+
+useTypedDraft(() => isTyped(firstMessage.value) || isTyped(secondMessage.value, split.originalMessage.value));
 
 // ─── Per-DiffViewer diff mode ───────────────────────────────
 const diffModes = ref<Map<string, DiffMode>>(new Map());

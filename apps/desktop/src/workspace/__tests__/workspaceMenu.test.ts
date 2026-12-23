@@ -7,11 +7,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createApp, defineComponent, h as el, nextTick, type App } from "vue";
 
-const h = vi.hoisted(() => ({ tauri: true, mac: true, installed: [] as unknown[] }));
+const h = vi.hoisted(() => ({
+  tauri: true,
+  mac: true,
+  installed: [] as unknown[],
+  addQuit: vi.fn(async (_submenu: { rid: number }, _locale: string) => {}),
+}));
 
 vi.mock("../../utils/backend", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/backend")>()),
   isTauri: () => h.tauri,
+  appMenuAddQuit: h.addQuit,
 }));
 vi.mock("../../utils/platform", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/platform")>()),
@@ -95,10 +101,19 @@ describe("workspaceMenuSpec", () => {
     expect(a.checkForUpdates).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the standard edit items and Quit, and only the workspace's own entries", () => {
+  it("keeps the standard edit items, and only the workspace's own entries", () => {
     const a = actions();
-    expect(predefined(a)).toEqual(expect.arrayContaining(["Cut", "Copy", "Paste", "SelectAll", "Quit", "Hide"]));
+    expect(predefined(a)).toEqual(expect.arrayContaining(["Cut", "Copy", "Paste", "SelectAll", "Hide"]));
     expect(custom(a).map((e) => e.id).sort()).toEqual(["app-check-updates", "app-settings", "close-tab", "open-repository", "reload-window"]);
+  });
+});
+
+describe("Quit", () => {
+  it("is Rust's item, last of the first submenu, never the system's", () => {
+    const spec = workspaceMenuSpec(t, actions());
+    expect(predefined(actions())).not.toContain("Quit");
+    expect(spec.map((s) => s.quit ?? false)).toEqual([true, false, false, false, false]);
+    expect(spec[0].items[spec[0].items.length - 1]).toEqual({ predefined: "Separator" });
   });
 });
 
@@ -132,6 +147,8 @@ describe("useWorkspaceMenu", () => {
     h.tauri = true;
     h.mac = true;
     h.installed.length = 0;
+    h.addQuit.mockReset();
+    h.addQuit.mockResolvedValue(undefined);
   });
   afterEach(() => {
     app?.unmount();
@@ -151,6 +168,29 @@ describe("useWorkspaceMenu", () => {
       return last.items[1].opts.text;
     };
     await vi.waitFor(() => expect(fileMenu()).toBe(fr.menu.file));
+  });
+
+  it("adds Quit to the first submenu before the menu is installed, in the app's language", async () => {
+    const seen: number[] = [];
+    h.addQuit.mockImplementation(async () => {
+      seen.push(h.installed.length);
+    });
+    mount();
+    await vi.waitFor(() => expect(h.installed).toHaveLength(1));
+    const { items } = h.installed[0] as { items: Array<{ opts: { text: string } }> };
+    expect(h.addQuit.mock.calls).toEqual([[items[0], "en"]]);
+    expect(seen).toEqual([0]);
+    useI18n().setLocale("fr");
+    await vi.waitFor(() => expect(h.addQuit.mock.lastCall?.[1]).toBe("fr"));
+  });
+
+  it("keeps the menu before it when Quit cannot be added", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    h.addQuit.mockRejectedValue("no");
+    mount();
+    await vi.waitFor(() => expect(error).toHaveBeenCalled());
+    expect(h.installed).toHaveLength(0);
+    error.mockRestore();
   });
 
   it("is rebuilt with the new language's labels once its strings have loaded", async () => {

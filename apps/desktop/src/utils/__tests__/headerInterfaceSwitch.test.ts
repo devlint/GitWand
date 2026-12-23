@@ -6,11 +6,11 @@ const switchInterface = vi.fn(async (..._a: unknown[]) => {});
 vi.mock("../interfaceSwitchAction", () => ({ switchInterface: (...a: unknown[]) => switchInterface(...a) }));
 
 import { confirmHeaderSwitch, startHeaderSwitch } from "../headerInterfaceSwitch";
-import { offerUnsavedWork, type Unsaved } from "../unsavedWork";
+import { offerUnsavedWork, type UnsavedIn } from "../unsavedWork";
 import { leaveLabel, tw } from "../workspaceStrings";
 
-let lost: Unsaved;
-const NOTHING: Unsaved = { files: [], merge: false, prText: false };
+let lost: UnsavedIn;
+const NOTHING: UnsavedIn = { files: [], merge: false, prText: false };
 
 describe("header V4 beta switch", () => {
   beforeEach(() => {

@@ -1,4 +1,4 @@
-import { ref, computed, toRaw } from "vue";
+import { ref, computed, shallowReactive, toRaw } from "vue";
 import { parseGitwandrc, type MergeResult, type ConflictHunk, type GitWandOptions, type MergePolicy, type LlmFallbackConfig, type MergeContext } from "@gitwand/core";
 // `resolve`, `resolveAsync` and `parseConflictMarkers` are loaded lazily via
 // `engine()` (see ../utils/coreEngine.ts) — they pull in the classifier +
@@ -29,6 +29,7 @@ import { createSemaphore } from "../utils/concurrentMap";
 import { parseLlmFallbackFromRc } from "../utils/llmFallbackRc";
 import { makeGitRunner, readHeadSha, effectiveHistoryConfig } from "./useConflictHistory";
 import { loadSettings } from "./useSettings";
+import type { SaveFailure } from "../utils/stageSaved";
 
 /**
  * Reads the index via `git show` ×3 + runs `git merge-file` per call — up to 4
@@ -343,6 +344,19 @@ export function useGitWand(
   const files = ref<ConflictFile[]>([]);
   const selectedPath = ref<string | null>(null);
   const folderPath = ref<string | null>(null);
+
+  /** Each file's content as loaded or last saved. */
+  const kept = shallowReactive(new Map<string, string>());
+  /** A conflict rebuilt from git's index, until its file is written: nothing is decided in it. */
+  const rebuilt = shallowReactive(new Map<string, string>());
+  function wrote(path: string, content: string) {
+    kept.set(path, content);
+    rebuilt.delete(path);
+  }
+  /** The files decided on screen only, whatever there is to undo. */
+  const unsavedPaths = computed(() =>
+    files.value.filter((f) => kept.has(f.path) && kept.get(f.path) !== f.content && rebuilt.get(f.path) !== f.content).map((f) => f.path),
+  );
 
   // Phase 7.4 — Options de résolution issues du .gitwandrc du repo courant
   const resolveOptions = ref<GitWandOptions>({});
@@ -757,6 +771,9 @@ export function useGitWand(
     }
 
     files.value = loaded;
+    kept.clear();
+    rebuilt.clear();
+    for (const f of loaded) kept.set(f.path, f.content);
     if (loaded.length > 0) {
       selectedPath.value = loaded[0].path;
     }
@@ -1023,6 +1040,7 @@ export function useGitWand(
       const file = files.value.find((f) => f.path === path);
       if (!file?.markerless) return;
       const newContent = file.markerless.reconstructed;
+      rebuilt.set(path, newContent);
       pushUndo();
       // Builds a fresh entry rather than spreading `file`: the reconstructed
       // file is no longer markerless, so `markerless` must not survive.
@@ -1079,16 +1097,22 @@ export function useGitWand(
   }
 
   /**
-   * Save a resolved file back to disk.
+   * Save a resolved file back to disk. Never throws: what could not be written
+   * is returned (and in `error`), and must not be staged (utils/stageSaved.ts).
    */
-  async function saveFile(path: string) {
+  async function saveFile(path: string): Promise<SaveFailure[]> {
     const file = files.value.find((f) => f.path === path);
-    if (!file || !folderPath.value) return;
+    if (!file || !folderPath.value) return [{ path, message: "not open" }];
 
     try {
-      await writeFile(folderPath.value, path, file.content);
+      const { content } = file;
+      await writeFile(folderPath.value, path, content);
+      wrote(path, content);
+      return [];
     } catch (err: any) {
-      error.value = `Erreur sauvegarde: ${err.message}`;
+      const message = err?.message ?? String(err);
+      error.value = `Erreur sauvegarde: ${message}`;
+      return [{ path, message }];
     }
   }
 
@@ -1107,9 +1131,12 @@ export function useGitWand(
    * bien sur disque. Comportement antérieur : bail-on-first, laissait les
    * fichiers restants non sauvés — perte de travail lors d'un simple
    * permission error isolé.
+   *
+   * Renvoie les fichiers non écrits : ils ne doivent pas être indexés
+   * (utils/stageSaved.ts).
    */
-  async function saveAllFiles() {
-    if (!folderPath.value) return;
+  async function saveAllFiles(): Promise<SaveFailure[]> {
+    if (!folderPath.value) return files.value.map(({ path }) => ({ path, message: "not open" }));
 
     // v3.8 Time Machine: writing every resolved file back is exactly the
     // "more auto-apply" the snapshot safety net exists for, and unlike the
@@ -1132,7 +1159,9 @@ export function useGitWand(
     await Promise.all(
       files.value.map(async (file, index) => {
         try {
-          await writeFile(folderPath.value!, file.path, file.content);
+          const { content } = file;
+          await writeFile(folderPath.value!, file.path, content);
+          wrote(file.path, content);
         } catch (err) {
           failures.push({ index, path: file.path, err });
         }
@@ -1143,13 +1172,13 @@ export function useGitWand(
       // Rapport stable : premier échec selon l'ordre d'origine, pas selon
       // l'ordre dans lequel les promesses se résolvent.
       failures.sort((a, b) => a.index - b.index);
-      const first = failures[0];
-      const msg = first.err instanceof Error ? first.err.message : String(first.err);
-      error.value = `Erreur sauvegarde ${first.path}: ${msg}`;
-      return;
+      const failed = failures.map(({ path, err }) => ({ path, message: err instanceof Error ? err.message : String(err) }));
+      error.value = `Erreur sauvegarde ${failed[0].path}: ${failed[0].message}`;
+      return failed;
     }
 
     error.value = null;
+    return [];
   }
 
   function selectFile(path: string) {
@@ -1186,6 +1215,7 @@ export function useGitWand(
     folderPath,
     loading,
     error,
+    unsavedPaths,
     canUndo,
     canRedo,
     resolveAll,

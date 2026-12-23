@@ -13,6 +13,7 @@ import {
 import { useStashMessage } from "../composables/useStashMessage";
 import { useAIProvider } from "../composables/useAIProvider";
 import { useI18n } from "../composables/useI18n";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import BaseModal from "./BaseModal.vue";
 import AiSparkle from "./AiSparkle.vue";
 
@@ -33,6 +34,9 @@ const expandedDiff = ref<string>("");
 
 const composerOpen = ref(false);
 const stashMessage = ref("");
+/** As the AI wrote it. */
+const suggested = ref("");
+useTypedDraft(() => composerOpen.value && isTyped(stashMessage.value, suggested.value));
 const { isGenerating: isGeneratingMessage, generate: generateStashMessage } =
   useStashMessage();
 const ai = useAIProvider();
@@ -76,7 +80,7 @@ async function suggestMessage() {
     const suggestion = await generateStashMessage(props.cwd, {
       locale: locale.value,
     });
-    if (suggestion) stashMessage.value = suggestion;
+    if (suggestion) stashMessage.value = suggested.value = suggestion;
   } catch (err: any) {
     error.value = err.message;
   }

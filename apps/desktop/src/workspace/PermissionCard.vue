@@ -16,6 +16,7 @@ import AgentIcon from "../components/AgentIcon.vue";
 import type { AgentType } from "../composables/useTerminalSessions";
 import { notificationLine, showControls } from "../utils/agentPermissions";
 import { tw, twCount } from "../utils/workspaceStrings";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { ALLOW_ARM_MS, firstAnnouncement } from "./permissionAnswers";
 import type { PendingRequest } from "./usePermissionRequests";
 
@@ -74,6 +75,7 @@ const lines = computed(() => {
 
 const denying = ref(false);
 const reason = ref("");
+useTypedDraft(() => denying.value && !props.stale && isTyped(reason.value));
 
 // Layout-shift guard: a card that just appeared, or moved because one above it
 // went, ignores Allow for ALLOW_ARM_MS. A click meant for the card that went

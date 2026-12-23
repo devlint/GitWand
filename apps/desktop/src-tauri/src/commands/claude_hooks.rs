@@ -276,7 +276,11 @@ const BOM: &[u8] = b"\xEF\xBB\xBF";
 
 /// Creates `path` fresh (a symlink or file already there is removed, never
 /// written through) with the owner-only mode, fills it, then gives it `mode`.
-fn write_private(path: &Path, bytes: &[u8], mode_of: Option<&Path>) -> std::io::Result<()> {
+pub(crate) fn write_private(
+    path: &Path,
+    bytes: &[u8],
+    mode_of: Option<&Path>,
+) -> std::io::Result<()> {
     use std::io::Write;
     if std::fs::symlink_metadata(path).is_ok() {
         std::fs::remove_file(path)?;
@@ -298,7 +302,7 @@ fn write_private(path: &Path, bytes: &[u8], mode_of: Option<&Path>) -> std::io::
 
 /// Whether the target still holds exactly the bytes we loaded (`None`: still
 /// absent). Checked right before the rename so a concurrent edit is not lost.
-fn unchanged_since(target: &Path, previous: Option<&[u8]>) -> bool {
+pub(crate) fn unchanged_since(target: &Path, previous: Option<&[u8]>) -> bool {
     match (std::fs::read(target), previous) {
         (Ok(now), Some(before)) => now == before,
         (Err(e), None) => e.kind() == std::io::ErrorKind::NotFound,

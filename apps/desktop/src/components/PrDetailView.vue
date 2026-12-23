@@ -12,6 +12,7 @@
  * - Polished tabs with animation + count badges
  */
 import { originalImageUrl, proxyImageUrl } from "../utils/imageProxy";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { computed, inject, nextTick, provide, ref, onMounted, onUnmounted, watch } from "vue";
 import { PR_PANEL_KEY, isMergeConflict, type PrPanelState } from "../composables/usePrPanel";
 import { renderMarkdown, onMarkdownLinkClick, hasBlockedRemoteImages } from "../composables/useSafeHtml";
@@ -113,6 +114,8 @@ const isAiUpdating = computed(() => {
 const editingBody = ref<string | null>(null);
 /** Manual title edit in progress; null when not editing. */
 const editingTitle = ref<string | null>(null);
+useTypedDraft(() => isTyped(editingBody.value ?? "", p.prDetail.value?.body));
+useTypedDraft(() => isTyped(editingTitle.value ?? "", p.prDetail.value?.title));
 const titleInput = ref<HTMLInputElement | null>(null);
 const savingTitle = ref(false);
 const savingBody = ref(false);
@@ -582,11 +585,14 @@ function copyCommentLink(c: { url: string; id: number }) {
 
 const editingCommentId = ref<number | null>(null);
 const editDraft = ref("");
+/** The comment as it was. */
+const editStart = ref("");
+useTypedDraft(() => isTyped(editDraft.value, editStart.value));
 const editSaving = ref(false);
 function startCommentEdit(c: { id: number; body: string }) {
   confirmingDeleteId.value = null;
   editingCommentId.value = c.id;
-  editDraft.value = c.body;
+  editDraft.value = editStart.value = c.body;
 }
 function cancelCommentEdit() {
   editingCommentId.value = null;
@@ -629,6 +635,7 @@ function isCommentBusy(id: number): boolean {
 // One box open at a time, keyed by the id of the comment that opened the thread.
 const replyingTo = ref<number | null>(null);
 const replyDraft = ref("");
+useTypedDraft(() => isTyped(replyDraft.value));
 const replySending = ref(false);
 let replyBox: HTMLTextAreaElement | null = null;
 function setReplyBox(el: unknown) {

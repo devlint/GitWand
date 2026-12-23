@@ -414,6 +414,7 @@ const fr: Locale = {
     editHunk: "Modifier ce hunk",
     editBusy: "Terminez d'abord le hunk en cours d'\u00e9dition",
     editStale: "Le fichier a chang\u00e9 depuis le calcul de ce diff. Rafra\u00eechissez et r\u00e9essayez.",
+    saveFailed: "Impossible d'enregistrer {0}. Non indexé, toujours en conflit.",
     newFolder: "Nouveau dossier",
     newFolderCount: "{0} fichier(s)",
     nestedRepo: "D\u00e9p\u00f4t Git imbriqu\u00e9",
@@ -2876,6 +2877,9 @@ const fr: Locale = {
     tagline: "Découvrez les nouveautés, améliorations et correctifs de cette version.",
     viewChangelog: "Voir le changelog complet",
     relaunchErrorHint: "Mise à jour installée — le redémarrage automatique a échoué. Quittez et rouvrez GitWand pour appliquer la nouvelle version.",
+    downloadFailed: "La mise à jour n'a pas pu être téléchargée. Vérifiez votre connexion et réessayez.",
+    askFailed: "GitWand n'a pas pu poser sa question avant d'installer la mise à jour. Rien n'a été installé. Réessayez.",
+    installFailed: "La mise à jour n'a pas pu être installée. Réessayez.",
   },
 
   // ─── Barre de menu native macOS (v2.0)

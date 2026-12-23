@@ -2,7 +2,8 @@
 
 Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: **slices S2 (D1 to D9) and
 S5 are built** (`v4-ipc-registry`, then `v4-ipc-every-command`, not merged); what differs is in "As
-built (S2)" and "As built (S5)" below. From S1, only `list_repo_tree` (D14) is gone. S3 and S4 are not
+built (S2)" and "As built (S5)" below. The native questions for MCP servers and quitting, from the
+decisions of 2026-12-23, are built too (`v4-native-questions`, not merged). From S1, only `list_repo_tree` (D14) is gone. S3 and S4 are not
 started. Decisions 1 to 4 taken by the maintainer on 2026-12-22 (see the end); the rest of what is
 not built is still the author's draft.
 
@@ -65,8 +66,13 @@ the design below disagree, this section describes the code.
 - **A run checks its folder again at each turn**: the next process of a Codex or Vibe run is a new start.
 
 **Limits, besides the terminal**
-- The page can add an MCP server entry to the configuration files `mcp_detect_configs` returns. The
-  program it names runs, outside GitWand, the next time that tool starts.
+- The configuration files `mcp_detect_configs` returns take an MCP server only after a native question
+  that shows its command (`docs/superpowers/plans/2026-12-23-v4-native-questions.md`). But `write_file`,
+  which the editor uses, can write `.mcp.json`, `.cursor/mcp.json` or `.claude/settings.json` in an opened
+  repository, a home-level or dotfiles one included, without a question. The program they name runs,
+  outside GitWand, the next time that tool starts there.
+- Removing an MCP server does not ask. A page that removes one, then adds another of the same name, gets
+  a question that shows the new command but does not say "replaces".
 - In a home-level repository the raw file commands accept only tracked files, but `git add` makes a
   file tracked: `git add`, then a read, gets round the rule.
 - With `protocol.file.allow=always`, or git before 2.38.1, a `.gitmodules` the page edited can make a

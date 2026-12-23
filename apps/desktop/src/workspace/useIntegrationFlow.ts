@@ -7,11 +7,12 @@
 // about stays the same. After each action both standings are read again (`refresh`),
 // whoever acted meanwhile. Git, the forge, the AI and the dialog are injected.
 
-import { computed, nextTick, ref, shallowRef, watch, type Ref } from "vue";
+import { computed, nextTick, reactive, ref, shallowRef, watch, type Ref } from "vue";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
 import { isDetached, mergeRefusal, pushRefusal, type AgentState, type Refusal } from "./integrationRefusal";
 import { baseMismatch, mergeBlock, mergeBlockSentence } from "./mergeBlock";
+import { isTyped } from "../utils/unsavedWork";
 import { createPrForms, formAvailability, mergeConfirmMessage, prBaseOf, prefill, type PrFormState } from "./prDraft";
 import { pushStanding } from "./pushStanding";
 import type { IntegrationSnapshot } from "./useIntegrationState";
@@ -106,6 +107,13 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
     const f = form.value;
     const p = d.standing.value;
     return f.edited && `${f.title}${f.body}`.trim() !== "" && !(p.kind === "pr" && p.state !== "closed");
+  });
+  /** What Generate wrote, by task. */
+  const generated = reactive(new Map<string, { title: string; body: string }>());
+  /** `writing`, in the user's own words. */
+  const typed = computed(() => {
+    const start = generated.get(d.taskPath());
+    return writing.value && (isTyped(form.value.title, start?.title) || isTyped(form.value.body, start?.body));
   });
   const method = ref<MergeMethod>(rememberedMethod(d.repoPath(), d.storage));
 
@@ -252,6 +260,8 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
       if ((edits.get(path) ?? 0) !== before) return;
       if (r.title) f.title = r.title;
       if (r.body) f.body = r.body;
+      const last = generated.get(path);
+      generated.set(path, { title: r.title || last?.title || "", body: r.body || last?.body || "" });
       f.edited = true;
     } catch (e) {
       sayPublish("error", tw("integration.generateFailed", e instanceof Error ? e.message : String(e)));
@@ -314,6 +324,7 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
     formOffer,
     writing,
     method,
+    typed,
     generating,
     pushRefused,
     mergeRefused,

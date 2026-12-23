@@ -421,6 +421,7 @@ const en = {
     editHunk: "Edit this hunk",
     editBusy: "Finish the hunk you are editing first",
     editStale: "The file changed since this diff was computed. Refresh and try again.",
+    saveFailed: "Could not save {0}. Not staged, still in conflict.",
     newFolder: "New folder",
     newFolderCount: "{0} file(s)",
     nestedRepo: "Nested Git repository",
@@ -2899,6 +2900,9 @@ const en = {
     tagline: "Discover the new features, refinements, and fixes in this release.",
     viewChangelog: "Read the full changelog",
     relaunchErrorHint: "Update installed — automatic restart failed. Please quit and reopen GitWand to apply the new version.",
+    downloadFailed: "The update could not be downloaded. Check your connection and try again.",
+    askFailed: "GitWand could not ask before installing the update. Nothing was installed. Try again.",
+    installFailed: "The update could not be installed. Try again.",
   },
 
   // ─── Native macOS menu bar (v2.0) ───────────────────────

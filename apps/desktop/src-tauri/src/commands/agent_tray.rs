@@ -262,16 +262,6 @@ mod native {
         }
     }
 
-    /// Quit GitWand: as Cmd+Q does today, no confirmation, with the cleanup
-    /// of the window's `Destroyed` handler (lib.rs) before the exit.
-    fn quit(app: &AppHandle) {
-        crate::commands::terminal::terminal_close_all();
-        for label in app.webview_windows().keys() {
-            crate::commands::watcher::stop_all_for_webview(label);
-        }
-        app.exit(0);
-    }
-
     /// App-wide: receives every menu event, acts on the tray's only.
     fn on_menu_event(app: &AppHandle, event: MenuEvent) {
         let Some(action) = route(event.id().as_ref()) else {
@@ -307,7 +297,7 @@ mod native {
                 show_window(app);
                 let _ = app.emit("tray-action", ActionPayload { action: "settings" });
             }
-            TrayAction::Quit => quit(app),
+            TrayAction::Quit => crate::commands::quit_guard::request_quit(app),
         }
     }
 

@@ -47,6 +47,7 @@ import { repoNotOpenedPath } from "../utils/repoRefusal";
 import {
   isCheckRunning, isCheckBlocking, checkIcon, checksIcon, rollupFromDetailStatus, checksCommitMismatch,
 } from "../utils/ciChecks";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { t } from "./useI18n";
 import { useRepoAdmission, type BlockedState } from "./useRepoAdmission";
 import { useReviewIntelligence } from "./useReviewIntelligence";
@@ -267,6 +268,10 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
   const showCreateForm = ref(false);
   const newPrTitle = ref("");
   const newPrBody = ref("");
+  /** What the form filled in by itself: the title from the branch, a template, what the AI wrote. */
+  const newPrPrefill = ref({ title: "", body: "" });
+  // The text outlives its form: it is there again when the form reopens.
+  useTypedDraft(() => isTyped(newPrTitle.value, newPrPrefill.value.title) || isTyped(newPrBody.value, newPrPrefill.value.body));
   const newPrBase = ref("");
   const newPrDraft = ref(false);
   const newPrReviewers = ref<string[]>([]);
@@ -1611,11 +1616,13 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
   });
 
   // ─── PR actions ─────────────────────────────────────────
-  async function createPr() {
-    if (!cwd.value || !newPrTitle.value.trim()) return;
+  /** True once the pull request exists, whatever reading the list again says. */
+  async function createPr(): Promise<boolean> {
+    let created = false;
+    if (!cwd.value || !newPrTitle.value.trim()) return false;
     if (!(await requireOnline("gh pr create"))) {
       error.value = t("connectivity.offline.disabledOp");
-      return;
+      return false;
     }
     isCreating.value = true;
     error.value = null;
@@ -1631,6 +1638,7 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
         draft: newPrDraft.value,
         reviewers: newPrReviewers.value.slice(),
       });
+      created = true;
       success.value = t("pr.success.prCreated", pr.number);
       showCreateForm.value = false;
       newPrTitle.value = ""; newPrBody.value = ""; newPrDraft.value = false;
@@ -1641,6 +1649,7 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
       await loadPrs();
     } catch (err: any) { error.value = err.message; }
     finally { isCreating.value = false; }
+    return created;
   }
 
   async function checkoutPr(pr: PullRequest) {
@@ -2264,7 +2273,7 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
     cwd,
     remote, prs, loading, refreshing, error, errorAction, forgeWebUrl, prSupported, success, filterState, filterMode,
     currentUser, currentUserLoading, currentUserError,
-    showCreateForm, newPrTitle, newPrBody, newPrBase, newPrDraft, newPrReviewers, isCreating,
+    showCreateForm, newPrTitle, newPrBody, newPrPrefill, newPrBase, newPrDraft, newPrReviewers, isCreating,
     forkInfo, newPrBaseRepo,
     mergingPr, mergeMethod,
     selectedPr, prDetail, prChecks, checksLoaded, checksWithConflict, checksError, checksOtherCommit, setDetailVisible, prDiffFiles, permalinkHeadSha, prComments, prIssueComments, prReviews,

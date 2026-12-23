@@ -145,6 +145,7 @@ afterEach(() => {
   (globalThis as { ResizeObserver: unknown }).ResizeObserver = originalRO;
 });
 
+let editor: { editing: boolean; typed: boolean } | null = null;
 function mountEditor() {
   const state = reactive({ file: conflictFile() });
   const record = (name: string) => (...args: unknown[]) => {
@@ -154,6 +155,7 @@ function mountEditor() {
     setup() {
       return () =>
         h(MergeEditor, {
+          ref: (r: unknown) => void (editor = r as typeof editor),
           file: state.file,
           onResolveHunkCustom: record("resolveHunkCustom"),
           onResolve: record("resolve"),
@@ -268,6 +270,17 @@ describe("MergeEditor — custom edit uses CodeEditor", () => {
     expect(path).toBe(PATH);
     expect(index).toBe(0);
     expect(content).toBe("MY MANUAL RESOLUTION");
+  });
+
+  it("tells an open box from a text changed in it", async () => {
+    mountEditor();
+    expect([editor!.editing, editor!.typed]).toEqual([false, false]);
+    await openEditor(0);
+    expect([editor!.editing, editor!.typed]).toEqual([true, false]);
+    const view = await liveView();
+    view!.dispatch({ changes: { from: 0, insert: "mine" } });
+    await settle(5);
+    expect(editor!.typed).toBe(true);
   });
 
   it("cancelling emits nothing and closes the editor", async () => {

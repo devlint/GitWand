@@ -21,6 +21,7 @@ import { ref, computed } from "vue";
 import BaseModal from "./BaseModal.vue";
 import AiSparkle from "./AiSparkle.vue";
 import type { UpdateInfo } from "../utils/backend";
+import type { UpdateStep } from "../utils/installUpdate";
 import { useI18n } from "../composables/useI18n";
 
 const { t } = useI18n();
@@ -36,22 +37,34 @@ const emit = defineEmits<{
 
 const installing = ref(false);
 const progress = ref(0); // 0–1
-const relaunchError = ref<string | null>(null);
+const failed = ref<UpdateStep | null>(null);
 
 /** Expose progress setter so App.vue can relay onProgress callbacks */
 function setProgress(fraction: number) {
   progress.value = fraction;
 }
 
-/** Called by App.vue when relaunch() throws after a successful download.
- *  Resets the spinner and shows a manual-reopen notice instead of
- *  leaving the modal stuck on an infinite "Installation…" spinner. */
-function setRelaunchError(msg: string) {
+/** Nothing in progress any more: "Later" was the answer, or a step failed. */
+function setIdle() {
   installing.value = false;
-  relaunchError.value = msg;
+  progress.value = 0;
 }
 
-defineExpose({ setProgress, setRelaunchError });
+/** Says what failed, instead of an endless "Installing…". */
+function setError(step: UpdateStep) {
+  setIdle();
+  failed.value = step;
+}
+
+defineExpose({ setProgress, setIdle, setError });
+
+const ERRORS = {
+  download: "update.downloadFailed",
+  ask: "update.askFailed",
+  install: "update.installFailed",
+  relaunch: "update.relaunchErrorHint",
+} as const;
+const errorText = computed(() => failed.value && t(ERRORS[failed.value]));
 
 const progressPct = computed(() => Math.round(progress.value * 100));
 
@@ -77,6 +90,7 @@ function onInstall() {
   // Manual path closes the modal immediately after opening the browser
   // (App.vue handles the window.open + state reset). Don't lock the UI
   // into the "installing" state since there's no in-app progress to show.
+  failed.value = null;
   if (!isManual.value) installing.value = true;
   emit("install");
 }
@@ -120,10 +134,10 @@ function onInstall() {
          on the manifest body being well-written. -->
     <p class="um-tagline">{{ t('update.tagline') }}</p>
 
-    <!-- Relaunch error — shown when download succeeded but restart failed -->
-    <div v-if="relaunchError" class="um-relaunch-error">
+    <!-- The step that failed -->
+    <div v-if="errorText" role="alert" class="um-relaunch-error">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.4"/><path d="M8 5v3.5M8 11h.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-      {{ t('update.relaunchErrorHint') }}
+      {{ errorText }}
     </div>
 
     <!-- Beta channel hint — explains why the button opens a browser -->
@@ -272,7 +286,7 @@ function onInstall() {
   flex-shrink: 0;
 }
 
-/* Relaunch error — update downloaded but restart failed */
+/* The step of the update that failed */
 .um-relaunch-error {
   display: flex;
   align-items: flex-start;

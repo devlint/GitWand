@@ -31,8 +31,9 @@
 //!   compromised webview can do with these two commands; it does not make the
 //!   webview trusted (see the IPC scoping follow-up in ROADMAP.md).
 
+use super::native_prompt::{prompt, reply, Prompt, Reply};
 use std::path::PathBuf;
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, TryLockError};
 
 use crate::commands::curl_util::{curl_transport_check, quote_config, run_curl, RequestBody};
 
@@ -385,7 +386,7 @@ pub(crate) async fn ai_revoke_endpoint(origin: String) -> Result<(), String> {
 enum Answer {
     Allowed,
     Refused,
-    /// No answer: the dialog failed (its window closed, the plugin panicked).
+    /// No answer: the question could not be shown, or its window went away.
     Aborted,
 }
 
@@ -393,8 +394,8 @@ enum Answer {
 /// this lock: an OS unlock prompt there would stall every other request.
 struct GateState {
     /// Origins whose question is on screen: a second request to one of them
-    /// waits for that answer instead of asking again. Requests to other
-    /// origins do not wait.
+    /// waits for that answer instead of asking again (`MAX_WAITING`).
+    /// Requests to other origins do not wait, nor ask (`ask_alone`).
     asking: Vec<String>,
     /// The answer of the last question per origin, read by the requests that
     /// waited on it. Cleared when a new question for that origin opens.
@@ -420,16 +421,19 @@ static GATE: Mutex<GateState> = Mutex::new(GateState {
     session: Vec::new(),
     refused: Vec::new(),
 });
+/// The most requests that wait on one question, each on a thread: a script may
+/// send any number.
+const MAX_WAITING: usize = 16;
+
 static GATE_ANSWERED: Condvar = Condvar::new();
 
 fn lock_gate() -> std::sync::MutexGuard<'static, GateState> {
     GATE.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Ends a question however `ask` returns, a panic included (the dialog
-/// plugin unwraps a channel that can close while a window goes away): the
-/// origin leaves `asking`, its answer is recorded (`Aborted` unless set), and
-/// the waiting requests wake up rather than wait forever.
+/// Ends a question however `ask` returns, a panic included: the origin leaves
+/// `asking`, its answer is recorded (`Aborted` unless set), and the waiting
+/// requests wake up rather than wait forever.
 struct QuestionOpen<'a> {
     origin: &'a str,
     answer: Answer,
@@ -458,8 +462,9 @@ impl Drop for QuestionOpen<'_> {
     }
 }
 
-/// Error for a request the gate stops: `probe` when no question was shown
-/// (a background load), so the message says how to get one.
+/// Error for a request the gate stops: `probe` when the user refused nothing (a
+/// background load, a question that could not be shown), so the message says how
+/// to get one.
 fn not_allowed(locale: Option<&str>, origin: &str, probe: bool) -> String {
     let p = open_endpoint_prompt(locale);
     let text = if probe { p.not_yet } else { p.refused };
@@ -496,7 +501,7 @@ impl AskMode {
 fn check_open_endpoint(
     target: &tauri::Url,
     store: &dyn OriginStore,
-    ask: Option<&dyn Fn(&str) -> bool>,
+    ask: Option<&dyn Fn(&str) -> Answer>,
     locale: Option<&str>,
 ) -> Result<(), String> {
     check_open_endpoint_with(target, store, ask, true, locale)
@@ -507,18 +512,18 @@ fn check_open_endpoint(
 /// it, and keys bound before this gate existed were never asked about):
 /// loopback and the known providers pass; any other origin must have been
 /// allowed by the user. When it has not, `ask` shows the question (it gets
-/// the origin and answers whether the user allowed it), or, with `ask` =
-/// `None` (a background probe), the request is refused at once, without one
-/// and without waiting on a question already on screen. A refusal is kept for
-/// the run, not stored: the requests that waited on that question share it,
-/// later ones are refused without a question unless `ask_again_if_refused`
-/// (an explicit Test or Refresh). A question that got no answer (the dialog
-/// failed) is asked again by the next waiting request. `locale` is the
+/// the origin and gives the answer), or, with `ask` = `None` (a background
+/// probe), the request is refused at once, without one and without waiting on a
+/// question already on screen. A refusal is kept for the run, not stored: the
+/// requests that waited on that question share it, later ones are refused
+/// without a question unless `ask_again_if_refused` (an explicit Test or
+/// Refresh). A question that could not be shown is no refusal: this request
+/// fails, and the next one asks, also when it was waiting. `locale` is the
 /// language of the refusal message.
 fn check_open_endpoint_with(
     target: &tauri::Url,
     store: &dyn OriginStore,
-    ask: Option<&dyn Fn(&str) -> bool>,
+    ask: Option<&dyn Fn(&str) -> Answer>,
     ask_again_if_refused: bool,
     locale: Option<&str>,
 ) -> Result<(), String> {
@@ -547,6 +552,9 @@ fn check_open_endpoint_with(
             // A background load never waits on someone else's question.
             let refused = state.refused.contains(&origin);
             return Err(not_allowed(locale, &origin, !refused));
+        }
+        if state.waiting.iter().filter(|o| **o == origin).count() >= MAX_WAITING {
+            return Err(not_allowed(locale, &origin, true));
         }
         state.waiting.push(origin.clone());
         state = GATE_ANSWERED.wait(state).unwrap_or_else(|p| p.into_inner());
@@ -584,23 +592,20 @@ fn check_open_endpoint_with(
         origin: &origin,
         answer: Answer::Aborted,
     };
-    let allowed = ask(&origin);
-    if allowed {
+    let answer = ask(&origin);
+    if answer == Answer::Allowed {
         // Outside the lock, like every keychain access.
         if let Err(e) = store.allow(&origin) {
             eprintln!("[gitwand] {origin} allowed for this session only: {e}");
         }
     }
-    open.answer = if allowed {
-        Answer::Allowed
-    } else {
-        Answer::Refused
-    };
+    open.answer = answer;
     drop(open);
-    if allowed {
-        Ok(())
-    } else {
-        Err(not_allowed(locale, &origin, false))
+    match answer {
+        Answer::Allowed => Ok(()),
+        Answer::Refused => Err(not_allowed(locale, &origin, false)),
+        // Nobody refused it: "not allowed yet".
+        Answer::Aborted => Err(not_allowed(locale, &origin, true)),
     }
 }
 
@@ -662,24 +667,44 @@ fn open_endpoint_prompt(locale: Option<&str>) -> OpenEndpointPrompt {
     }
 }
 
+fn endpoint_question(locale: Option<&str>, origin: &str) -> Prompt {
+    let p = open_endpoint_prompt(locale);
+    prompt(p.title, p.body.replace("{origin}", origin), p.allow, p.deny)
+}
+
 /// Ask in a native dialog, which the webview can neither draw nor answer,
 /// attached to the window the request came from so that it opens in front of
 /// it (on Windows a dialog without a parent can open behind the app). Runs on
-/// a blocking thread (`ai_http_request` is in `spawn_blocking`).
-fn ask_open_endpoint(window: &tauri::WebviewWindow, locale: Option<&str>, origin: &str) -> bool {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    let p = open_endpoint_prompt(locale);
-    window
-        .dialog()
-        .message(p.body.replace("{origin}", origin))
-        .parent(window)
-        .title(p.title)
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            p.allow.to_string(),
-            p.deny.to_string(),
-        ))
-        .blocking_show()
+/// a blocking thread (`ai_http_request` is in `spawn_blocking`). Enter refuses.
+fn ask_open_endpoint(window: &tauri::WebviewWindow, locale: Option<&str>, origin: &str) -> Answer {
+    ask_alone(&QUESTION_ON_SCREEN, || {
+        answer_of(reply(window, &endpoint_question(locale, origin)))
+    })
+}
+
+/// Held while the question about one origin is on screen: a script naming many
+/// origins does not stack windows, each with a thread that waits.
+static QUESTION_ON_SCREEN: Mutex<()> = Mutex::new(());
+
+/// `Aborted` at once when another question is on screen: nobody refused this
+/// origin, and its next request asks.
+fn ask_alone(on_screen: &Mutex<()>, ask: impl FnOnce() -> Answer) -> Answer {
+    let _alone = match on_screen.try_lock() {
+        Ok(alone) => alone,
+        Err(TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(TryLockError::WouldBlock) => return Answer::Aborted,
+    };
+    ask()
+}
+
+fn answer_of(reply: Reply) -> Answer {
+    match reply {
+        Reply::Accepted => Answer::Allowed,
+        // On Windows a failure may be one of the unclear ones: refused, as
+        // Escape is.
+        Reply::Declined | Reply::Unclear => Answer::Refused,
+        Reply::NotShown => Answer::Aborted,
+    }
 }
 
 /// Masked form shown in Settings: enough to recognise which key is stored,
@@ -808,7 +833,7 @@ pub(crate) async fn ai_http_request(
     tauri::async_runtime::spawn_blocking(move || {
         let mode = AskMode::parse(ask.as_deref());
         let question = |o: &str| ask_open_endpoint(&window, locale.as_deref(), o);
-        let ask: Option<&dyn Fn(&str) -> bool> = match mode {
+        let ask: Option<&dyn Fn(&str) -> Answer> = match mode {
             AskMode::Never => None,
             _ => Some(&question),
         };
@@ -1074,7 +1099,7 @@ mod tests {
         let asked = std::sync::atomic::AtomicBool::new(false);
         let ask = |_: &str| {
             asked.store(true, std::sync::atomic::Ordering::SeqCst);
-            false
+            Answer::Refused
         };
         assert!(check_open_endpoint_with(&target, &store, Some(&ask), false, None).is_err());
         assert!(asked.load(std::sync::atomic::Ordering::SeqCst));
@@ -1126,13 +1151,13 @@ mod tests {
         d.join("ai-open-endpoints.json")
     }
 
-    fn yes(_: &str) -> bool {
-        true
+    fn yes(_: &str) -> Answer {
+        Answer::Allowed
     }
-    fn no(_: &str) -> bool {
-        false
+    fn no(_: &str) -> Answer {
+        Answer::Refused
     }
-    fn never(o: &str) -> bool {
+    fn never(o: &str) -> Answer {
         panic!("asked for {o}")
     }
 
@@ -1173,7 +1198,7 @@ mod tests {
         let asked = std::cell::RefCell::new(Vec::new());
         let ask = |o: &str| {
             asked.borrow_mut().push(o.to_string());
-            true
+            Answer::Allowed
         };
         check_open_endpoint(
             &url("http://10.0.0.1:11434/api/chat"),
@@ -1211,7 +1236,7 @@ mod tests {
         let asked = std::cell::Cell::new(false);
         let ask = |_: &str| {
             asked.set(true);
-            true
+            Answer::Allowed
         };
         check_open_endpoint(&target, &store, Some(&ask), None).unwrap();
         assert!(asked.get(), "asked again next time");
@@ -1259,7 +1284,7 @@ mod tests {
         use std::sync::mpsc;
         let store = scratch_store("probe-wait");
         let (opened_tx, opened_rx) = mpsc::channel::<()>();
-        let (answer_tx, answer_rx) = mpsc::channel::<bool>();
+        let (answer_tx, answer_rx) = mpsc::channel::<Answer>();
         let s1 = store.clone();
         let first = std::thread::spawn(move || {
             let ask = move |_: &str| {
@@ -1272,7 +1297,7 @@ mod tests {
         let err =
             check_open_endpoint(&url("http://10.0.0.11:11434"), &store, None, None).unwrap_err();
         assert!(err.contains("is not allowed yet"), "{err}");
-        answer_tx.send(true).unwrap();
+        answer_tx.send(Answer::Allowed).unwrap();
         first.join().unwrap().unwrap();
     }
 
@@ -1317,7 +1342,7 @@ mod tests {
         use std::sync::mpsc;
         let store = scratch_store("concurrent");
         let (opened_tx, opened_rx) = mpsc::channel::<()>();
-        let (answer_tx, answer_rx) = mpsc::channel::<bool>();
+        let (answer_tx, answer_rx) = mpsc::channel::<Answer>();
         let s1 = store.clone();
         let first = std::thread::spawn(move || {
             let ask = move |_: &str| {
@@ -1340,7 +1365,7 @@ mod tests {
             )
         });
         wait_until_waiting("http://10.0.0.5:11434");
-        answer_tx.send(false).unwrap();
+        answer_tx.send(Answer::Refused).unwrap();
         assert!(first.join().unwrap().is_err());
         assert!(second.join().unwrap().is_err(), "shares the refusal");
     }
@@ -1353,7 +1378,7 @@ mod tests {
         let (go_tx, go_rx) = mpsc::channel::<()>();
         let s1 = store.clone();
         let first = std::thread::spawn(move || {
-            let ask = move |_: &str| -> bool {
+            let ask = move |_: &str| -> Answer {
                 opened_tx.send(()).unwrap();
                 go_rx.recv().unwrap();
                 panic!("dialog channel closed")
@@ -1367,7 +1392,7 @@ mod tests {
         let second = std::thread::spawn(move || {
             let ask = move |_: &str| {
                 asked2.store(true, std::sync::atomic::Ordering::SeqCst);
-                true
+                Answer::Allowed
             };
             check_open_endpoint(
                 &url("http://10.0.0.9:11434/api/chat"),
@@ -1387,7 +1412,7 @@ mod tests {
     fn a_question_that_panics_does_not_block_the_next_request() {
         let store = scratch_store("panic");
         let target = url("http://10.0.0.7:11434");
-        let boom = |_: &str| -> bool { panic!("dialog channel closed") };
+        let boom = |_: &str| -> Answer { panic!("dialog channel closed") };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             check_open_endpoint(&target, &store, Some(&boom), None)
         }));
@@ -1461,6 +1486,90 @@ mod tests {
             assert!(p.not_yet.contains("{origin}"), "{l:?}");
             assert!(!p.allow.is_empty() && !p.deny.is_empty() && !p.title.is_empty());
         }
+    }
+
+    /// A page can start this question: Enter must refuse, as in the others.
+    #[test]
+    fn the_question_is_asked_like_the_others_a_page_can_start() {
+        for l in ["en", "fr", "es", "pt-BR", "zh-CN"] {
+            let (p, q) = (
+                open_endpoint_prompt(Some(l)),
+                endpoint_question(Some(l), "http://a:1"),
+            );
+            assert_eq!(
+                (q.title.as_str(), q.accept.as_str(), q.decline.as_str()),
+                (p.title, p.allow, p.deny)
+            );
+            assert_eq!(q.body, p.body.replace("{origin}", "http://a:1"));
+        }
+        let here = include_str!("ai_http.rs");
+        let (_, asks) = here.split_once("fn ask_open_endpoint(").unwrap();
+        let (asks, _) = asks.split_once("\n}\n").unwrap();
+        assert!(asks.contains("reply(") && !asks.contains(".dialog()"));
+    }
+
+    #[test]
+    fn one_question_about_a_server_at_a_time() {
+        let on_screen = Mutex::new(());
+        let second = || ask_alone(&on_screen, || unreachable!("a second window"));
+        assert_eq!(
+            ask_alone(&on_screen, || {
+                assert_eq!(second(), Answer::Aborted);
+                Answer::Refused
+            }),
+            Answer::Refused
+        );
+        // Closed, or its thread panicked: the next one asks.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ask_alone(&on_screen, || panic!("on purpose"))
+        }));
+        assert_eq!(ask_alone(&on_screen, || Answer::Allowed), Answer::Allowed);
+        let here = include_str!("ai_http.rs");
+        assert_eq!(here.matches("ask_alone(&QUESTION_ON_SCREEN, ||").count(), 2);
+    }
+
+    #[test]
+    fn only_so_many_requests_wait_on_one_question() {
+        let store = scratch_store("crowd");
+        let target = url("https://crowd.example/v1");
+        let origin = target.origin().ascii_serialization();
+        lock_gate().asking.push(origin.clone());
+        lock_gate()
+            .waiting
+            .extend(vec![origin.clone(); MAX_WAITING]);
+        let asked = |_: &str| -> Answer { unreachable!("asked") };
+        let (done, over) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(check_open_endpoint(&target, &store, Some(&asked), None));
+        });
+        let got = over.recv_timeout(std::time::Duration::from_secs(5));
+        let mut gate = lock_gate();
+        gate.asking.retain(|o| o != &origin);
+        gate.waiting.retain(|o| o != &origin);
+        assert!(!gate.refused.contains(&origin));
+        drop(gate);
+        assert!(got
+            .expect("it waited")
+            .unwrap_err()
+            .contains("is not allowed yet"));
+    }
+
+    #[test]
+    fn a_question_that_was_not_shown_is_no_refusal() {
+        assert_eq!(answer_of(Reply::Accepted), Answer::Allowed);
+        assert_eq!(answer_of(Reply::Declined), Answer::Refused);
+        // Escape on Windows says no more than this.
+        assert_eq!(answer_of(Reply::Unclear), Answer::Refused);
+        assert_eq!(answer_of(Reply::NotShown), Answer::Aborted);
+
+        let store = scratch_store("not-shown");
+        let target = url("http://10.0.0.21:11434");
+        let failed = |_: &str| Answer::Aborted;
+        let err =
+            check_open_endpoint_with(&target, &store, Some(&failed), false, None).unwrap_err();
+        assert!(err.contains("is not allowed yet"), "{err}");
+        // Not kept: the next action asks.
+        check_open_endpoint_with(&target, &store, Some(&yes), false, None).unwrap();
     }
 
     #[test]
