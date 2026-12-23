@@ -5339,7 +5339,8 @@ const FORGE_AUTH_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_
 /// `hidden_cmd` means this picks up the same `GH_TOKEN`/`GITLAB_TOKEN`
 /// ambient-env fallback the rest of the app already relies on (#149), so it
 /// works even when the CLI's own keychain lookup would hang.
-fn detect_provider_via_cli_auth(cwd: &str, host: &str) -> &'static str {
+/// `glab` and `gh` are the programs to run, stand-ins in the tests.
+fn detect_provider_via_cli_auth(cwd: &str, host: &str, [glab, gh]: [&str; 2]) -> &'static str {
     let authenticated_for_host = |bin: &str| -> bool {
         let mut cmd = hidden_cmd(bin);
         cmd.args(["auth", "status", "--hostname", host])
@@ -5360,9 +5361,9 @@ fn detect_provider_via_cli_auth(cwd: &str, host: &str) -> &'static str {
         combined.contains(host)
     };
 
-    if authenticated_for_host("glab") {
+    if authenticated_for_host(glab) {
         "gitlab"
-    } else if authenticated_for_host("gh") {
+    } else if authenticated_for_host(gh) {
         "github"
     } else {
         "unknown"
@@ -5371,63 +5372,65 @@ fn detect_provider_via_cli_auth(cwd: &str, host: &str) -> &'static str {
 
 #[tauri::command]
 pub(crate) async fn git_remote_info(cwd: RepoDir) -> Result<RemoteInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let output = git_cmd()
-            .args(["remote", "-v"])
-            .current_dir(cwd.as_str())
-            .output()
-            .map_err(|e| format!("Failed to get remote info: {}", e))?;
+    tauri::async_runtime::spawn_blocking(move || remote_info(cwd.as_str(), ["glab", "gh"]))
+        .await
+        .map_err(|e| e.to_string())?
+}
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        // Prefer `origin` (the canonical remote) over whatever sorts first.
-        // `git remote -v` lists remotes alphabetically, so a `fork` remote
-        // would otherwise shadow `origin` and make every origin-targeted
-        // operation (unpushed-tag detection, PR lookups, connectivity probe…)
-        // point at the wrong repository.
-        let mut first: Option<(String, String)> = None;
-        let mut origin: Option<(String, String)> = None;
-        for line in stdout.lines() {
-            if !line.contains("(fetch)") {
-                continue;
-            }
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() < 2 {
-                continue;
-            }
-            let name = parts[0].to_string();
-            let url = parts[1].to_string();
-            if name == "origin" {
-                origin = Some((name, url));
-                break;
-            }
-            if first.is_none() {
-                first = Some((name, url));
+fn remote_info(cwd: &str, clis: [&str; 2]) -> Result<RemoteInfo, String> {
+    let output = git_cmd()
+        .args(["remote", "-v"])
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("Failed to get remote info: {}", e))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // Prefer `origin` (the canonical remote) over whatever sorts first.
+    // `git remote -v` lists remotes alphabetically, so a `fork` remote
+    // would otherwise shadow `origin` and make every origin-targeted
+    // operation (unpushed-tag detection, PR lookups, connectivity probe…)
+    // point at the wrong repository.
+    let mut first: Option<(String, String)> = None;
+    let mut origin: Option<(String, String)> = None;
+    for line in stdout.lines() {
+        if !line.contains("(fetch)") {
+            continue;
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let name = parts[0].to_string();
+        let url = parts[1].to_string();
+        if name == "origin" {
+            origin = Some((name, url));
+            break;
+        }
+        if first.is_none() {
+            first = Some((name, url));
+        }
+    }
+
+    if let Some((name, url)) = origin.or(first) {
+        let mut provider = detect_provider(&url);
+        if provider == "unknown" {
+            if let Some(host) = extract_remote_host(&url) {
+                provider = detect_provider_via_cli_auth(cwd, &host, clis);
             }
         }
 
-        if let Some((name, url)) = origin.or(first) {
-            let mut provider = detect_provider(&url);
-            if provider == "unknown" {
-                if let Some(host) = extract_remote_host(&url) {
-                    provider = detect_provider_via_cli_auth(cwd.as_str(), &host);
-                }
-            }
+        let (owner, repo) = parse_remote_owner_repo(&url);
 
-            let (owner, repo) = parse_remote_owner_repo(&url);
+        return Ok(RemoteInfo {
+            name,
+            url,
+            provider: provider.to_string(),
+            owner,
+            repo,
+        });
+    }
 
-            return Ok(RemoteInfo {
-                name,
-                url,
-                provider: provider.to_string(),
-                owner,
-                repo,
-            });
-        }
-
-        Err("No remote found".to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    Err("No remote found".to_string())
 }
 
 // ─── Git user ────────────────────────────────────────────────
@@ -6386,27 +6389,43 @@ mod tree_conflict_tests {
         assert_eq!(info.name, "upstream", "the only remote is the answer");
     }
 
+    // Self-hosted GitLab issue #168: a remote host with no recognizable
+    // substring (unlike "gitlab.example.com") falls through `detect_provider`
+    // and is asked to `glab`/`gh auth status --hostname`. Stand-ins answer
+    // here: the real ones would read the user's accounts.
     #[test]
-    fn git_remote_info_degrades_to_unknown_when_cli_auth_probe_finds_nothing() {
-        // Self-hosted GitLab issue #168: a remote host with no recognizable
-        // substring (unlike "gitlab.example.com") falls through
-        // `detect_provider` and hits the `glab`/`gh auth status --hostname`
-        // fallback. In this sandboxed test env neither CLI is authenticated
-        // for the made-up host below, so the fallback must degrade to
-        // "unknown" rather than erroring, hanging, or silently claiming a
-        // provider it never confirmed.
+    #[cfg(unix)]
+    fn git_remote_info_asks_the_forge_clis_about_an_unknown_host() {
+        use std::os::unix::fs::PermissionsExt;
         let repo = TempRepo::new();
-        repo.git_ok(&[
-            "remote",
-            "add",
-            "origin",
-            "git@definitely-not-a-real-forge-host.invalid:acme/checkout.git",
-        ]);
+        let host = "definitely-not-a-real-forge-host.invalid";
+        let url = format!("git@{host}:acme/checkout.git");
+        repo.git_ok(&["remote", "add", "origin", &url]);
+        let log = repo.path.join("asked");
+        let cli = |name: &str, last: &str| {
+            let path = repo.path.join(name);
+            let script = format!("#!/bin/sh\necho {name} $* >> '{}'\n{last}\n", log.display());
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path.to_str().unwrap().to_string()
+        };
+        let no = cli("no", "exit 1");
+        // Ignores the host and answers for its default one.
+        let other = cli("other", "echo Logged in to github.com");
+        let yes = cli("yes", "echo Logged in to $4");
+        let cwd = repo.path.to_str().unwrap();
+        let ask = |glab: &str, gh: &str| remote_info(cwd, [glab, gh]).unwrap().provider;
 
-        let info =
-            tauri::async_runtime::block_on(git_remote_info(RepoDir::opened_for_test(&repo.path)))
-                .expect("git_remote_info failed");
-        assert_eq!(info.provider, "unknown");
+        // Neither knows it, nor when they are not installed: no error, and no
+        // provider claimed.
+        assert_eq!(ask(&no, &other), "unknown");
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            format!("no auth status --hostname {host}\nother auth status --hostname {host}\n")
+        );
+        assert_eq!(ask("/nowhere/glab", "/nowhere/gh"), "unknown");
+        assert_eq!(ask(&yes, &yes), "gitlab");
+        assert_eq!(ask(&no, &yes), "github");
     }
 
     #[test]

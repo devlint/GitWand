@@ -157,10 +157,7 @@ la commande testée.
 Relancer la suite ne résout PAS ce blocage : le timeout de 10 s de la suite
 est plus court que le délai d'autorisation OS, donc chaque run de la suite
 tue le probe avant que macOS ait fini de répondre, et la décision n'est
-jamais mémorisée. `tests/parity/auto-merge-refusal.test.mjs` détecte cette
-forme de timeout (`looksLikeProbeTimeout`) et lève une erreur explicite
-plutôt que de laisser le test échouer avec un message qui ressemble à une
-divergence Rust/Node ordinaire.
+jamais mémorisée.
 
 Le vrai remède : lancer le probe UNE FOIS, directement, sans timeout, et
 laisser macOS répondre jusqu'au bout, ce qui peut prendre plusieurs minutes
@@ -176,8 +173,8 @@ echo '{"cwd":"/tmp/anyrepo","number":1,"method":"squash"}' \
 Une fois cet appel direct terminé, la suite `pnpm test:parity` passe
 normalement (la décision est mémorisée pour ce binaire).
 
-Une suite qui appelle ces commandes sans vouloir du trousseau (ex.
-`repo-gate.test.mjs`) passe `GITWAND_PROBE_NO_KEYCHAIN=1` au probe, qui lit
+Une suite qui appelle ces commandes sans vouloir du trousseau
+(`repo-gate.test.mjs`, `auto-merge-refusal.test.mjs`) passe `GITWAND_PROBE_NO_KEYCHAIN=1` au probe, qui lit
 alors un trousseau vide. Elle met aussi de faux `gh`, `glab`, `az` et `curl` en
 tête du `PATH`, et les donne au dev-server par `GITWAND_GH_BIN` et
 `GITWAND_GLAB_BIN` : il préfère sinon ceux de Homebrew.
