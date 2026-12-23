@@ -405,6 +405,7 @@ const ptBR: Locale = {
     editHunk: "Editar este hunk",
     editBusy: "Conclua primeiro o hunk em edi\u00e7\u00e3o",
     editStale: "O arquivo mudou desde que este diff foi calculado. Atualize e tente novamente.",
+    saveFailed: "Não foi possível salvar {0}. Não preparado, ainda em conflito.",
     newFolder: "Nova pasta",
     newFolderCount: "{0} arquivo(s)",
     nestedRepo: "Reposit\u00f3rio Git aninhado",

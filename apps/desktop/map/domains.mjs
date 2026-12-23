@@ -393,6 +393,8 @@ export const DOMAINS = {
       "utils/hunkExplanation.ts",
       "utils/llmFallbackRc.ts",
       "utils/operationKinds.ts",
+      // Stages only the resolutions that reached the disk.
+      "utils/stageSaved.ts",
       // The "report bad resolution" issue body: its content is the resolution.
       "utils/resolutionReport.ts",
       "workers/coreEngine.worker.ts",

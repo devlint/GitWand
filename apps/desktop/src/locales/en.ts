@@ -416,6 +416,7 @@ const en = {
     editHunk: "Edit this hunk",
     editBusy: "Finish the hunk you are editing first",
     editStale: "The file changed since this diff was computed. Refresh and try again.",
+    saveFailed: "Could not save {0}. Not staged, still in conflict.",
     newFolder: "New folder",
     newFolderCount: "{0} file(s)",
     nestedRepo: "Nested Git repository",
