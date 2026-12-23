@@ -165,7 +165,12 @@ describe("Forget", () => {
     button(i).click();
     await flush();
     expect(rows()).toHaveLength(2);
-    expect(document.activeElement?.getAttribute("aria-label")).toBe(t("openedRepos.forgetNamed", next));
+    expect(document.activeElement?.getAttribute("aria-label")).toBeNull();
+    // The row, not its button: a second Enter must not forget it too.
+    expect(document.activeElement).toBe(rows().find((r) => r.textContent!.includes(next)));
+    (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flush();
+    expect(rows()).toHaveLength(2);
     expect(host.querySelector("[role=status]")!.textContent).toContain(["/a", "/b", "/c"][i]);
   });
 

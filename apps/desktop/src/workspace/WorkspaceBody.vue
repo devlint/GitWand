@@ -3264,7 +3264,6 @@ useWorkspaceMenu({
   border-radius: var(--ws-radius-frame);
 }
 .ws-confirm__message {
-  overflow-wrap: anywhere;
   margin: 0;
   overflow-wrap: anywhere;
   /* One path per line; the modal body scrolls a long list (the panel caps at 85vh). */

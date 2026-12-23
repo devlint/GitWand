@@ -993,6 +993,8 @@ const en = {
     remove: "Remove from history",
     gitRepo: "Git repository",
     selectThis: "Select this folder",
+    noSubfolder: "No subfolder",
+    homeDir: "Home folder",
   },
 
   // ─── Conflict Alert ─────────────────────────────────────
@@ -1936,6 +1938,7 @@ const en = {
     git: {
       inactiveDays: "Inactive branch threshold",
       inactiveDaysOff: "Off",
+      inactiveDaysValue: "{0} d",
       inactiveDaysHint: "Branches without commits for this many days will show an “Inactive” badge.",
       identities: "Committer identities",
       identitiesEmpty: "No identities configured yet. Add one to override the git global config.",
@@ -2639,6 +2642,7 @@ const en = {
     closeSessions: "The terminals and agents running there will be stopped.",
     tooMany: "{0} repositories are open, and each one is on screen, has a Bot turned on, or has something running or unsaved. Close one before opening another.",
     closedForRoom: "{0} was closed to make room.",
+    clonedNotOpen: "“{0}” is on your disk, but no tab opened for it.",
     close: "Close",
     cancel: "Cancel",
   },
@@ -2847,7 +2851,7 @@ const en = {
     noAnswer: "This folder did not answer. Its disk may be slow, or on a network that cannot be reached.",
     tryAgain: "Try again",
     trying: "Trying again…",
-    loseEdits: "GitWand may no longer use “{0}”. Closing it discards the conflict resolutions and edits you have not saved.",
+    loseEdits: "GitWand no longer has access to “{0}”. Closing it discards the conflict resolutions and edits you have not saved.",
     open: "Open…",
     stillRunning: "Terminals or agents are still running here. Closing the tab stops them.",
     showTerminals: "Show terminals",
@@ -2857,7 +2861,7 @@ const en = {
   // The opened folders, in Settings.
   openedRepos: {
     title: "Opened repositories",
-    hint: "The folders GitWand may use on this machine: the ones you opened or cloned. Forget one, and GitWand asks you to open it again before it uses it.",
+    hint: "The folders GitWand has access to on this machine: the ones you opened or cloned. Forget one, and GitWand no longer has access to it until you open it again.",
     forgetHint: "Forget deletes nothing on disk. Terminals and agents already running there go on: stop them one by one, or close the repository to stop them all.",
     empty: "No folder is opened. The ones you open or clone will be listed here.",
     failed: "The list of opened folders could not be read. {0}",

@@ -981,6 +981,8 @@ const es: Locale = {
     remove: "Quitar del historial",
     gitRepo: "Repositorio Git",
     selectThis: "Seleccionar esta carpeta",
+    noSubfolder: "Ninguna subcarpeta",
+    homeDir: "Carpeta personal",
   },
 
   // ─── Conflict Alert ─────────────────────────────────────
@@ -1906,6 +1908,7 @@ const es: Locale = {
     git: {
       inactiveDays: "Umbral de inactividad",
       inactiveDaysOff: "Desactivado",
+      inactiveDaysValue: "{0} d",
       inactiveDaysHint: "Las ramas sin commits durante este número de días mostrarán la insignia “Inactiva”.",
       identities: "Identidades de commit",
       identitiesEmpty: "Sin identidades configuradas.",
@@ -2596,6 +2599,7 @@ const es: Locale = {
     closeSessions: "Se detendrán las terminales y los agentes que se ejecutan ahí.",
     tooMany: "Hay {0} repositorios abiertos y cada uno está en pantalla, tiene un Bot activado o tiene algo en ejecución o sin guardar. Cierra uno antes de abrir otro.",
     closedForRoom: "Se ha cerrado {0} para hacer sitio.",
+    clonedNotOpen: "«{0}» está en tu disco, pero no se abrió ninguna pestaña.",
     close: "Cerrar",
     cancel: "Cancelar",
   },

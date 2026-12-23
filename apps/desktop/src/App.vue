@@ -202,6 +202,7 @@ const { isOffline: navIsOffline } = useNetworkStatus();
 const { isOnline: probedOnline, probeConnectivity } = useConnectivity();
 const isOffline = computed(() => navIsOffline.value || !probedOnline.value);
 import { repoNotOpenedPath } from "./utils/repoRefusal";
+import { tooManyLine } from "./utils/repoBlock";
 import { applyGitPath, onGitPathRefused } from "./utils/gitPath";
 import { onSessionOnly } from "./utils/sessionOnly";
 import { isTauri, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
@@ -2534,7 +2535,7 @@ async function onCommitReviewFixWithAgent(payload: { tool: TerminalTabType }) {
 
 setTabRules({
   onScreen: () => [activeRepoPath.value, repoFolderPath.value],
-  full: (open) => { repoError.value = t("project.tooMany", open); },
+  full: (open) => { repoError.value = tooManyLine(open, cloning); },
   closed: (name) => showDetailToast(t("project.closedForRoom", name), null, 8000),
 });
 
@@ -2957,9 +2958,17 @@ function onSidebarMouseDown(e: MouseEvent) {
 const showCloneModal = ref(false);
 const showForkModal = ref(false);
 
+/** The folder a clone or a fork made, while its tab opens. */
+let cloning: string | null = null;
+
 /** After a clone or a fork (whose upstream remote the backend configured). */
 async function onCloned(path: string) {
-  await handleOpenPath(path);
+  cloning = path;
+  try {
+    await handleOpenPath(path);
+  } finally {
+    cloning = null;
+  }
   // Not opened after all: the tab says so.
   await confirmClone(path);
 }

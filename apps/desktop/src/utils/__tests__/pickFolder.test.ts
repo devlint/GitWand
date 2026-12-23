@@ -130,7 +130,7 @@ describe("the sources", () => {
 
   it("the classic interface reads the folder's state after a clone and a fork", () => {
     const app = files.find((f) => f.name === "App.vue")!.text;
-    expect(app).toMatch(/async function onCloned\(path: string\) \{[^}]*await handleOpenPath\(path\);[^}]*await confirmClone\(path\);/);
+    expect(app).toMatch(/async function onCloned\(path: string\) \{[^}]*await handleOpenPath\(path\);[^}]*\} finally \{[^}]*\}[^}]*await confirmClone\(path\);/);
     expect(app).toMatch(/<CloneModal [^>]*@cloned="onCloned"/);
     expect(app).toMatch(/<ForkModal [^>]*@forked="onCloned"/);
   });

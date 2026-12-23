@@ -239,7 +239,9 @@ const BUDGETS = {
   // saved terminal, 1 string; measured, same authorisation.
   // 2026-12-22: 1046, what keeps a repository open (Bots) and the name of the one
   // closed to make room; measured, same authorisation.
-  main_max_kb: 1046,
+  // 2026-12-22: 1048, the classic interface asks before typed text is lost, a
+  // refused Git path is said, a clone left without a tab; measured, same authorisation.
+  main_max_kb: 1048,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -427,7 +429,9 @@ const BUDGETS = {
   // measured, same authorisation.
   // 2026-12-22: 5856, the same, Files and Integration of a repository that is not
   // available, 2 strings in 5 languages; measured, same authorisation.
-  total_max_kb: 5_856,
+  // 2026-12-22: 5860, the 2 KB of main above, the unsaved-work sentences and 7
+  // strings in 5 languages; measured, same authorisation.
+  total_max_kb: 5_860,
 };
 
 if (!safeStatDir(DIST)) {

@@ -982,6 +982,8 @@ const ptBR: Locale = {
     remove: "Remover do histórico",
     gitRepo: "Repositório Git",
     selectThis: "Selecionar esta pasta",
+    noSubfolder: "Nenhuma subpasta",
+    homeDir: "Pasta pessoal",
   },
 
   // ─── Conflict Alert ─────────────────────────────────────
@@ -1906,6 +1908,7 @@ const ptBR: Locale = {
     git: {
       inactiveDays: "Limite de inatividade",
       inactiveDaysOff: "Desativado",
+      inactiveDaysValue: "{0} d",
       inactiveDaysHint: "Ramos sem commits por este número de dias exibem o selo “Inativa”.",
       identities: "Identidades de commit",
       identitiesEmpty: "Nenhuma identidade configurada.",
@@ -2596,6 +2599,7 @@ const ptBR: Locale = {
     closeSessions: "Os terminais e agentes em execução ali serão interrompidos.",
     tooMany: "{0} repositórios estão abertos, e cada um está na tela, tem um Bot ativado ou tem algo em execução ou não salvo. Feche um antes de abrir outro.",
     closedForRoom: "{0} foi fechado para abrir espaço.",
+    clonedNotOpen: "“{0}” está no seu disco, mas nenhuma aba foi aberta.",
     close: "Fechar",
     cancel: "Cancelar",
   },

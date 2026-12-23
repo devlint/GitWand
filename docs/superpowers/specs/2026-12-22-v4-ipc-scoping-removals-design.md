@@ -44,7 +44,9 @@ the design below disagree, this section describes the code.
 
 **The native windows**
 - The migration asks several numbered questions when the list is long (12 lines each), all in one call;
-  the answer is recorded once. What is registered is checked again against what the question showed.
+  the answer is recorded once. Each listed folder has 5 s to answer, all at the same time; one that
+  does not is in no question, is returned in `noAnswer` and is never added late. What is registered is checked again against what
+  the question showed.
 - `repo_open_dialog` takes a `purpose`: `repo`, `workspace-dir` or `scope` (registers nothing).
 - A new clone, fork or worktree is also refused in a git folder and in the home folder's `.config`.
   A worktree may still go anywhere else, after the question of 3.15.5; a native picker for its parent
@@ -59,11 +61,16 @@ the design below disagree, this section describes the code.
 - **A run checks its folder again at each turn**: the next process of a Codex or Vibe run is a new start.
 
 **Limits, besides the terminal**
-- The page can add an MCP server entry to the configuration files `mcp_detect_configs` returns.
+- The page can add an MCP server entry to the configuration files `mcp_detect_configs` returns. The
+  program it names runs, outside GitWand, the next time that tool starts.
 - In a home-level repository the raw file commands accept only tracked files, but `git add` takes a
   plain folder and makes a file tracked: `git add`, then a read, gets round the rule.
-- A forgotten or never opened folder can still be read through the commands left for S5, `git_status`
-  among them. The interface shows it as blocked; the backend does not refuse.
+- The commands left for S5 still take any folder. In a forgotten or never opened repository, the page
+  can read (`git_status`), write and delete (stage a patch, discard, commit, delete a branch), and so
+  run the repository's hooks. The interface shows it as blocked; the backend does not refuse.
+- `set_git_config` takes only the full path of an existing file named `git` (or `git.exe`) that
+  answers `--version` as git within 5 s; anything else falls back to the default git, in words. An
+  executable the page could have placed under that name would pass: the rest is S4.
 
 **Notes for S5**
 - `forgeForRepo` is awaited outside the per-repository `try` in `useLaunchpadPrs.ts` and

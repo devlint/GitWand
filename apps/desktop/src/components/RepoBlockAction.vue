@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * What can be done about a folder GitWand may not use: open it, or look at it
- * again when it did not answer; nothing for the other states. The look is the
+ * again when it did not answer; nothing when it holds no repository. A missing
+ * one may have moved: Open finds it where it is now. The look is the
  * parent's to start, which then places the focus.
  */
 import { computed } from "vue";
@@ -16,7 +17,7 @@ const looking = computed(() => isLooking(props.path));
 </script>
 
 <template>
-  <button v-if="state === 'not-opened'" type="button" @click="emit('open')">{{ t("repoAccess.open") }}</button>
+  <button v-if="state === 'not-opened' || state === 'missing'" type="button" @click="emit('open')">{{ t("repoAccess.open") }}</button>
   <!-- Not `disabled` while it looks: the button would lose the focus. -->
   <button v-else-if="state === 'no-answer'" type="button" :aria-disabled="looking || undefined" @click="looking || emit('retry')">
     {{ looking ? t("repoAccess.trying") : t("repoAccess.tryAgain") }}

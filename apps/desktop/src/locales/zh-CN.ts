@@ -990,6 +990,8 @@ const zhCN: Locale = {
     remove: "从历史中移除",
     gitRepo: "Git 仓库",
     selectThis: "选择此文件夹",
+    noSubfolder: "没有子文件夹",
+    homeDir: "主文件夹",
   },
 
   conflict: {
@@ -1917,6 +1919,7 @@ const zhCN: Locale = {
     git: {
       inactiveDays: "不活跃阈值（天）",
       inactiveDaysOff: "关闭",
+      inactiveDaysValue: "{0} 天",
       inactiveDaysHint: "超过此天数无提交的分支将显示「不活跃」标签。",
       identities: "提交身份",
       identitiesEmpty: "尚未配置身份。",
@@ -2605,6 +2608,7 @@ const zhCN: Locale = {
     closeSessions: "在其中运行的终端和代理将被停止。",
     tooMany: "已打开 {0} 个仓库，每个仓库都正在显示、开启了 Bot、有内容正在运行或有未保存的更改。请先关闭一个，再打开另一个。",
     closedForRoom: "已关闭 {0}，以腾出位置。",
+    clonedNotOpen: "“{0}”已在磁盘上，但没有为它打开标签页。",
     close: "关闭",
     cancel: "取消",
   },

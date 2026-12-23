@@ -2498,7 +2498,7 @@ function openAiTemplateKind(kind: AiTemplateKind) {
                 @input="updateSetting('inactiveBranchDays', Number(($event.target as HTMLInputElement).value))" />
               <span class="sp-range-value mono">
                 {{ settings.inactiveBranchDays === 0 ? t('settings.git.inactiveDaysOff') :
-                  `${settings.inactiveBranchDays}j` }}
+                  t('settings.git.inactiveDaysValue', settings.inactiveBranchDays) }}
               </span>
             </div>
             <span class="sp-hint">{{ t('settings.git.inactiveDaysHint') }}</span>

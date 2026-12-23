@@ -632,12 +632,12 @@ fn migration_prompt(locale: Option<&str>, paths: &[String], part: (usize, usize)
     let (one, many, numbered, accept, decline) = match locale.unwrap_or("en") {
         "fr" => (
             [
-                "Garder l'accès à ce dossier ?",
-                "GitWand gardera l'accès à ce dossier :\n\n{paths}\n\nDésormais, il ne travaille que dans les dossiers que vous ouvrez.",
+                "Garder l'accès à ce dossier\u{a0}?",
+                "GitWand gardera l'accès à ce dossier\u{a0}:\n\n{paths}\n\nDésormais, il ne travaille que dans les dossiers que vous ouvrez. Vous pourrez aussi ouvrir celui-ci plus tard.",
             ],
             [
-                "Garder l'accès à ces dossiers ?",
-                "GitWand gardera l'accès à ces {n} dossiers :\n\n{paths}\n\nDésormais, il ne travaille que dans les dossiers que vous ouvrez.",
+                "Garder l'accès à ces dossiers\u{a0}?",
+                "GitWand gardera l'accès à ces {n} dossiers\u{a0}:\n\n{paths}\n\nDésormais, il ne travaille que dans les dossiers que vous ouvrez. Vous pourrez aussi ouvrir chacun d'eux plus tard.",
             ],
             "Question {i} sur {count}.",
             "Garder",
@@ -646,11 +646,11 @@ fn migration_prompt(locale: Option<&str>, paths: &[String], part: (usize, usize)
         "es" => (
             [
                 "¿Mantener el acceso a esta carpeta?",
-                "GitWand mantendrá el acceso a esta carpeta:\n\n{paths}\n\nA partir de ahora solo trabaja en las carpetas que abras.",
+                "GitWand mantendrá el acceso a esta carpeta:\n\n{paths}\n\nA partir de ahora solo trabaja en las carpetas que abras. También podrás abrir esta más tarde.",
             ],
             [
                 "¿Mantener el acceso a estas carpetas?",
-                "GitWand mantendrá el acceso a estas {n} carpetas:\n\n{paths}\n\nA partir de ahora solo trabaja en las carpetas que abras.",
+                "GitWand mantendrá el acceso a estas {n} carpetas:\n\n{paths}\n\nA partir de ahora solo trabaja en las carpetas que abras. También podrás abrir cada una más tarde.",
             ],
             "Pregunta {i} de {count}.",
             "Mantener",
@@ -659,11 +659,11 @@ fn migration_prompt(locale: Option<&str>, paths: &[String], part: (usize, usize)
         "pt-BR" => (
             [
                 "Manter o acesso a esta pasta?",
-                "O GitWand manterá o acesso a esta pasta:\n\n{paths}\n\nA partir de agora, ele só trabalha nas pastas que você abrir.",
+                "O GitWand manterá o acesso a esta pasta:\n\n{paths}\n\nA partir de agora, ele só trabalha nas pastas que você abrir. Você também poderá abrir esta mais tarde.",
             ],
             [
                 "Manter o acesso a estas pastas?",
-                "O GitWand manterá o acesso a estas {n} pastas:\n\n{paths}\n\nA partir de agora, ele só trabalha nas pastas que você abrir.",
+                "O GitWand manterá o acesso a estas {n} pastas:\n\n{paths}\n\nA partir de agora, ele só trabalha nas pastas que você abrir. Você também poderá abrir cada uma mais tarde.",
             ],
             "Pergunta {i} de {count}.",
             "Manter",
@@ -672,11 +672,11 @@ fn migration_prompt(locale: Option<&str>, paths: &[String], part: (usize, usize)
         "zh-CN" => (
             [
                 "保留对此文件夹的访问权限？",
-                "GitWand 将保留对此文件夹的访问权限：\n\n{paths}\n\n从现在起，它只在你打开的文件夹中工作。",
+                "GitWand 将保留对此文件夹的访问权限：\n\n{paths}\n\n从现在起，它只在你打开的文件夹中工作。你也可以稍后再打开此文件夹。",
             ],
             [
                 "保留对这些文件夹的访问权限？",
-                "GitWand 将保留对以下 {n} 个文件夹的访问权限：\n\n{paths}\n\n从现在起，它只在你打开的文件夹中工作。",
+                "GitWand 将保留对以下 {n} 个文件夹的访问权限：\n\n{paths}\n\n从现在起，它只在你打开的文件夹中工作。你也可以稍后再逐个打开它们。",
             ],
             "第 {i} 个问题，共 {count} 个。",
             "保留",
@@ -685,11 +685,11 @@ fn migration_prompt(locale: Option<&str>, paths: &[String], part: (usize, usize)
         _ => (
             [
                 "Keep access to this folder?",
-                "GitWand will keep access to this folder:\n\n{paths}\n\nFrom now on it works only in folders you open.",
+                "GitWand will keep access to this folder:\n\n{paths}\n\nFrom now on it works only in folders you open. You can also open this one later.",
             ],
             [
                 "Keep access to these folders?",
-                "GitWand will keep access to these {n} folders:\n\n{paths}\n\nFrom now on it works only in folders you open.",
+                "GitWand will keep access to these {n} folders:\n\n{paths}\n\nFrom now on it works only in folders you open. You can also open each of them later.",
             ],
             "Question {i} of {count}.",
             "Keep",
@@ -713,15 +713,15 @@ fn workspace_prompt(locale: Option<&str>, paths: &[String], more: usize) -> Prom
     let (one, many, intro, rest, accept, decline) = match locale.unwrap_or("en") {
         "fr" => (
             [
-                "Ouvrir le dépôt de cet espace de travail ?",
+                "Ouvrir le dépôt de cet espace de travail\u{a0}?",
                 "Ouvrez-le seulement si vous le reconnaissez.",
             ],
             [
-                "Ouvrir les dépôts de cet espace de travail ?",
+                "Ouvrir les dépôts de cet espace de travail\u{a0}?",
                 "Ouvrez-les seulement si vous les reconnaissez.",
             ],
-            "Pas encore ouverts dans cet espace de travail ({n}) :",
-            "Non listés ici, et pas ouverts par cette réponse : {n}",
+            "Pas encore ouverts dans cet espace de travail ({n})\u{a0}:",
+            "Non listés ici, et pas ouverts par cette réponse\u{a0}: {n}",
             "Ouvrir",
             "Pas maintenant",
         ),
@@ -789,7 +789,7 @@ fn workspace_prompt(locale: Option<&str>, paths: &[String], more: usize) -> Prom
 fn broad_prompt(locale: Option<&str>, path: &str) -> Prompt {
     let (title, body, accept, decline) = match locale.unwrap_or("en") {
         "fr" => (
-            "Ouvrir votre dossier personnel comme dépôt ?",
+            "Ouvrir votre dossier personnel comme dépôt\u{a0}?",
             "{path}\n\nCe dépôt couvre vos fichiers personnels. GitWand n'y lira et n'y écrira que les fichiers suivis par git. Un terminal ouvert à cet endroit n'est pas limité.",
             "Ouvrir",
             "Annuler",
@@ -1701,7 +1701,7 @@ mod tests {
         let two = ["/a".to_string(), "/b".to_string()];
         let p = migration_prompt(None, &one, (1, 1));
         assert_eq!(p.title, "Keep access to this folder?");
-        assert_eq!(p.body, "GitWand will keep access to this folder:\n\n/a\n\nFrom now on it works only in folders you open.");
+        assert_eq!(p.body, "GitWand will keep access to this folder:\n\n/a\n\nFrom now on it works only in folders you open. You can also open this one later.");
         let p = workspace_prompt(None, &one, 0);
         assert_eq!(p.title, "Open the repository of this workspace?");
         assert_eq!(
@@ -1778,7 +1778,7 @@ mod tests {
     fn english_texts_are_the_approved_ones() {
         let paths = ["/a".to_string(), "/b".to_string()];
         let p = migration_prompt(None, &paths, (1, 1));
-        assert_eq!(p.body, "GitWand will keep access to these 2 folders:\n\n/a\n/b\n\nFrom now on it works only in folders you open.");
+        assert_eq!(p.body, "GitWand will keep access to these 2 folders:\n\n/a\n/b\n\nFrom now on it works only in folders you open. You can also open each of them later.");
         let p = workspace_prompt(None, &paths, 0);
         assert_eq!(p.body, "Not opened yet from this workspace (2):\n\n/a\n/b\n\nOpen them only if you recognise them.");
         let p = broad_prompt(None, "/h");

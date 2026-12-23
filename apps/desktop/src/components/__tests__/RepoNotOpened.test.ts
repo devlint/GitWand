@@ -42,12 +42,19 @@ describe.each([
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    ["missing", "This folder is not there any more, or its disk is not connected."],
-    ["not-a-repository", t("repoAccess.notARepository")],
-  ])("%s: its own sentence, no button", (state, line) => {
-    const { host } = mount(component, { ...props, state });
-    expect(host.textContent).toContain(line);
+  it("missing: it may have moved, so Open is there too", () => {
+    const { host, onOpen } = mount(component, { ...props, state: "missing" });
+    expect(host.textContent).toContain("This folder is not there any more, or its disk is not connected.");
+    expect(host.textContent).toContain("/code/app");
+    const button = host.querySelector("button")!;
+    expect(button.textContent!.trim()).toBe("Open…");
+    button.click();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("not-a-repository: its own sentence, no button", () => {
+    const { host } = mount(component, { ...props, state: "not-a-repository" });
+    expect(host.textContent).toContain(t("repoAccess.notARepository"));
     expect(host.textContent).toContain("/code/app");
     expect(host.querySelector("button")).toBeNull();
   });

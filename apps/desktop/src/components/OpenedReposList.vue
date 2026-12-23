@@ -20,7 +20,6 @@ const hintId = useId();
 /** What the last Forget did, for a screen reader: the row is gone. */
 const said = ref("");
 
-
 /** Why it is there: what it was opened for when not as a repository, then how. */
 const metaOf = (repo: OpenedFolder) =>
   [...(repo.workspace ? [t("openedRepos.workspaceDir")] : []), ...repo.vias.map(viaText)].join(" · ");
@@ -38,12 +37,16 @@ function viaText(via: RegistryRow["via"]): string {
   }
 }
 
-/** The button that had the focus is gone: the row now at `index`, the last one, or the sentence of an empty list. */
+/**
+ * The button that had the focus is gone: the row now at `index`, the last one,
+ * or the sentence of an empty list. The row, not its button: a second Enter
+ * must not forget the next repository.
+ */
 async function placeFocus(index: number) {
   await nextTick();
   if (!focusIsNowhere()) return;
-  const buttons = root.value?.querySelectorAll<HTMLElement>("li button");
-  const to = buttons?.length ? buttons[Math.min(index, buttons.length - 1)] : empty.value;
+  const items = root.value?.querySelectorAll<HTMLElement>("li");
+  const to = items?.length ? items[Math.min(index, items.length - 1)] : empty.value;
   to?.focus();
 }
 
@@ -85,7 +88,7 @@ async function onRetry() {
     </div>
 
     <ul v-if="rows.length > 0" class="opened-repos__rows" :aria-describedby="hintId">
-      <li v-for="(repo, i) in rows" :key="repo.path" class="opened-repos__row">
+      <li v-for="(repo, i) in rows" :key="repo.path" class="opened-repos__row" tabindex="-1">
         <div class="opened-repos__info">
           <span class="opened-repos__name">{{ nameFromPath(repo.path) }}</span>
           <code class="opened-repos__path mono">{{ repo.path }}</code>
@@ -162,6 +165,12 @@ async function onRetry() {
   gap: var(--space-4);
   padding: var(--space-4) var(--space-5);
   background: var(--color-bg);
+}
+
+/* The list clips an outline drawn outside the row. */
+.opened-repos__row:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
 }
 
 .opened-repos__row + .opened-repos__row {

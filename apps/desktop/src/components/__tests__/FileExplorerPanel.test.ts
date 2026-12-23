@@ -314,6 +314,23 @@ async function typeIntoEditor(text: string) {
   await settle(5);
 }
 
+describe("FileExplorerPanel — default size", () => {
+  const panel = () => container.querySelector<HTMLElement>(".fe")!;
+
+  it("mounted where nothing can be measured: half the width and the whole height, then measured once shown", async () => {
+    const { state } = mountPanel([], { keepAlive: true });
+    await nextTick();
+    expect([panel().style.width, panel().style.height]).toEqual(["50%", "100%"]);
+    Object.defineProperty(container, "offsetWidth", { value: 1000 });
+    Object.defineProperty(container, "offsetHeight", { value: 700 });
+    state.shown = false;
+    await nextTick();
+    state.shown = true;
+    await nextTick();
+    expect([panel().style.width, panel().style.height]).toEqual(["500px", "700px"]);
+  });
+});
+
 describe("FileExplorerPanel — editor wiring", () => {
   it("mounts an editor holding the file's content", async () => {
     mountPanel();

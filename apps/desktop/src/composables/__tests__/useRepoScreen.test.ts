@@ -16,6 +16,7 @@ let scope: EffectScope;
 let backend: typeof import("../../utils/backend");
 let useRepoScreen: typeof import("../useRepoScreen").useRepoScreen;
 let t: typeof import("../useI18n").t;
+let tooManyLine: typeof import("../../utils/repoBlock").tooManyLine;
 let disk: Record<string, string>;
 
 beforeEach(async () => {
@@ -29,6 +30,7 @@ beforeEach(async () => {
   vi.mocked(backend.repoOpenDialog).mockReset().mockResolvedValue(null);
   ({ useRepoScreen } = await import("../useRepoScreen"));
   ({ t } = await import("../useI18n"));
+  ({ tooManyLine } = await import("../../utils/repoBlock"));
   scope = effectScope();
 });
 afterEach(() => {
@@ -375,6 +377,12 @@ describe("App.vue", () => {
     expect(app).toMatch(/<main ref="mainEl" class="main" tabindex="-1">/);
     expect(app).toMatch(/<DiffViewer\b[^>]*\bref="diffViewerRef"/);
     expect(app).toMatch(/<MergeEditor\b[^>]*\bref="mergeEditorRef"/);
+  });
+
+  it("no tab left after a clone or a fork: says where it is on disk, then why", () => {
+    expect(tooManyLine(10, null)).toBe(t("project.tooMany", 10));
+    expect(tooManyLine(10, "/code/new")).toBe(`${t("project.clonedNotOpen", "/code/new")} ${t("project.tooMany", 10)}`);
+    expect(app).toMatch(/full: \(open\) => \{ repoError\.value = tooManyLine\(open, cloning\); \}/);
   });
 
   it("both the empty tab and the notice open and try again", () => {
