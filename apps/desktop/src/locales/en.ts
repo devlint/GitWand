@@ -1547,6 +1547,7 @@ const en = {
         noRepo: {
           message: "Open a repository to configure its LLM fallback. Settings are saved per-repo in .gitwandrc.",
         },
+        unread: "The repository's .gitwandrc could not be read, so nothing can be saved over it: {0}",
         policyConflict: {
           warning: "Active policy (prefer-safety / strict) will skip the LLM fallback even when enabled. Relax the policy in .gitwandrc to use it.",
         },
