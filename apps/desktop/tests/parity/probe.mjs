@@ -17,7 +17,8 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,6 +33,15 @@ const DEFAULT_PROBE_PATH = join(
   "examples",
   "parity-probe",
 );
+
+/**
+ * What both backends treat as opened by the user, unless a suite sets
+ * `GITWAND_DEV_OPEN_REPOS` itself (`""`: nothing): the temporary folder, where
+ * every fixture lives.
+ */
+export const OPENED_FOR_TESTS = Object.freeze({
+  GITWAND_DEV_OPEN_REPOS: realpathSync.native(tmpdir()),
+});
 
 /** Résout le chemin effectif du binaire probe (env override > default). */
 export function probePath() {
@@ -74,7 +84,7 @@ export function runProbe(command, args, env, { inherit = true } = {}) {
 
   const result = spawnSync(bin, [command], {
     input: JSON.stringify(args || {}),
-    ...(env ? { env: inherit ? { ...process.env, ...env } : env } : {}),
+    env: { ...(inherit ? process.env : {}), ...OPENED_FOR_TESTS, ...env },
     encoding: "utf-8",
     timeout: 10_000,
     // A combined diff over thousands of files answers several MB of JSON

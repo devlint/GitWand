@@ -1,6 +1,6 @@
 [package]
 name = "gitwand-desktop"
-version = "3.15.4"
+version = "3.15.5"
 description = "GitWand Desktop — standalone merge conflict resolution"
 authors = ["Laurent Guitton <lb.guitton@gmail.com>"]
 license = "MIT"
@@ -153,6 +153,10 @@ tauri = { version = "2", features = ["tray-icon"] }
 # known worker count and prove the AI commands never occupy it (issue #196).
 # Dev-only: nothing here reaches the shipped binary or the release profile.
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time"] }
+# The mock runtime (`tauri::test`), to send a real `invoke` to a command whose
+# argument is a `RepoDir` (repo_registry.rs). A feature of the crate already
+# used, which pulls nothing; dev-only like the entry above.
+tauri = { version = "2", features = ["test"] }
 
 # ─── Release profile (P2.4) ──────────────────────────────────
 #

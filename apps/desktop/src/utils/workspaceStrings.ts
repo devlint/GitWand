@@ -21,6 +21,7 @@
 import { shallowReactive } from "vue";
 import { useI18n } from "../composables/useI18n";
 import type { TerminalTab } from "../composables/useTerminalSessions";
+import type { Unsaved } from "./unsavedWork";
 import en, { type WorkspaceKey } from "../locales/workspace/en";
 
 type Dictionary = Record<WorkspaceKey, string>;
@@ -94,21 +95,26 @@ export function twJoin(parts: readonly string[]): string {
   return parts.filter(Boolean).join(tw("status.sep"));
 }
 
-/**
- * What leaving for the other interface costs (the reload closes every terminal
- * session and drops every file tab): the sessions sentence, the unsaved tabs
- * sentence, whichever applies. Empty when neither does.
- */
-export function leaveWarning(sessions: number, unsaved: number): string {
-  const parts: string[] = [];
-  if (sessions > 0) parts.push(sessions === 1 ? tw("preview.sessionsWarningOne") : tw("preview.sessionsWarningOther", sessions));
-  if (unsaved > 0) parts.push(unsaved === 1 ? tw("leave.unsavedOne") : tw("leave.unsavedOther", unsaved));
-  return parts.join(" ");
+/** Live sessions that end, in a sentence. */
+export function sessionsLine(n: number): string {
+  return n === 1 ? tw("preview.sessionsWarningOne") : tw("preview.sessionsWarningOther", n);
 }
 
-/** "1 file has unsaved changes." / "{0} files have unsaved changes." (a task or repository going away). */
+/** "1 file has unsaved changes." / "{0} files have unsaved changes.". */
 export function unsavedLine(n: number): string {
   return n === 1 ? tw("unsaved.one") : tw("unsaved.other", n);
+}
+
+/** What is on screen only, in sentences; "" for nothing. */
+export function unsavedSentences({ files, merge, prText }: Unsaved): string {
+  return [files.length > 0 ? unsavedLine(files.length) : "", merge ? tw("unsaved.merge") : "", prText ? tw("unsaved.prText") : ""]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** What leaving for the other interface costs (the reload closes every terminal session and drops what is not saved); "" for nothing. */
+export function leaveWarning(sessions: number, unsaved: Unsaved): string {
+  return [sessions > 0 ? sessionsLine(sessions) : "", unsavedSentences(unsaved)].filter(Boolean).join(" ");
 }
 
 /** The confirm button of that question: "Close sessions and reload" only when sessions are lost. */

@@ -207,7 +207,41 @@ const BUDGETS = {
   // 3.15.3 brought into v4: 1,030 KB (2026-12-22, raised without asking by the
   // same authorisation), measured at 1,055,032 bytes: what main added in 3.15.2 and
   // 3.15.3 (dompurify 3.5.x, support invitation, line endings in patches).
-  main_max_kb: 1030,
+  // v4 opened repositories: 1,031 KB (2026-12-22, raised without asking by the
+  // same authorisation), measured at 1,055,532 bytes. The registry's wrappers
+  // in backend.ts had reached 1,032 (1,056,303 bytes); the interface side adds
+  // useRepoAdmission, the start question (main.ts, before mount) and pickFolder
+  // by purpose, and removes useGitWand's sample files, which nothing used.
+  // The not-opened state: 1,034 KB (2026-12-22, raised without asking by the
+  // same authorisation), measured at 1,058,788 bytes (+3,256 B): the states of
+  // each folder (useRepoAdmission), the gate before a repository loads
+  // (useRepoGate), the refusal worded at the transport, 3 more strings. The
+  // panel itself (RepoNotOpened) is lazy.
+  // Its review: 1,036 KB (2026-12-22, same authorisation), measured at 1,060,955
+  // bytes (+2,167 B): a repository kept on screen while its folder is missing,
+  // the question before unsaved edits are dropped, checks asked in one batch.
+  // 3.15.5 brought into v4: 1,037 KB (2026-12-22, same authorisation), measured
+  // at 1,061,907 bytes (+952 B): the confirmed folder of a creation, its 3
+  // strings, the names checked before git reads them, and the refused rows of
+  // the views over several repositories. The question itself is lazy.
+  // Folders that do not answer: 1,039 KB (2026-12-22, same authorisation),
+  // measured at 1,063,780 bytes (+1,873 B): one check per folder and its retry,
+  // useRepoScreen (App.vue's wiring of the gate, moved there to be tested), the
+  // confirmation dialog shared with the workspace and its queue, 4 strings.
+  // The list of opened repositories: 1,041 KB (2026-12-22, same authorisation),
+  // measured at 1,065,851 bytes (+2,071 B): its English strings, the question
+  // before a repository with unsaved edits is forgotten, Escape for the topmost
+  // window only. The list itself and its logic are lazy.
+  // Forgetting loses nothing: 1,044 KB (2026-12-22, same authorisation),
+  // measured at 1,068,883 bytes (+3,032 B): what a project's tab still holds
+  // (useProjectSessions), the shared Escape stack and their strings.
+  // 2026-12-22: 1045, which tab makes room for one more, the repository of each
+  // saved terminal, 1 string; measured, same authorisation.
+  // 2026-12-22: 1046, what keeps a repository open (Bots) and the name of the one
+  // closed to make room; measured, same authorisation.
+  // 2026-12-22: 1048, the classic interface asks before typed text is lost, a
+  // refused Git path is said, a clone left without a tab; measured, same authorisation.
+  main_max_kb: 1048,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -368,7 +402,36 @@ const BUDGETS = {
   // support modal and the engine's stricter merges.
   // 3.15.4 brought into v4: 5,803 KB (2026-12-22), cloneName.ts and one string
   // in the five main locale files.
-  total_max_kb: 5_803,
+  // v4 opened repositories: 5,804 KB (2026-12-22), same causes, plus the
+  // picker-only folder fields (lazy) and their strings; 5,803 before them.
+  // 3.15.4 merged with them: 5,806 KB (2026-12-22), measured; no other cause.
+  //   2026-12-22 (v4 not-opened state) 5814 KB — the classic panel, the
+  //   sidebar row and the centre's panels, their strings in the 5 languages,
+  //   and the 3 KB of main above; raised to the measured figure by the same
+  //   authorisation.
+  //   2026-12-22 (its review) 5819 KB — the same 2 KB of main, the notice, the
+  //   recheck of missing folders, 1 string in the 5 languages; measured, same
+  //   authorisation.
+  // 3.15.5 brought into v4: 5,822 KB (2026-12-22), same causes, plus the lazy
+  // worktreeDirConsent, 3 strings in the 5 languages and Today's unread rows;
+  // measured, same authorisation.
+  // Folders that do not answer: 5,826 KB (2026-12-22), the 2 KB of main above,
+  // the lazy Open / Try again button, 5 strings in the 5 languages; measured,
+  // same authorisation.
+  // Last points of the repository states: 5,827 KB (2026-12-22), under 1 KB of
+  // code in the chunks that were there; measured, same authorisation.
+  // The list of opened repositories: 5,840 KB (2026-12-22), the 2 KB of main
+  // above, the lazy list (5 KB of code and its style), 17 strings in the 5
+  // languages and 1 of the workspace; measured, same authorisation.
+  // 2026-12-22: 5852, the same change, its strings in 5 languages included;
+  // measured, same authorisation.
+  // 2026-12-22: 5854, the same change and 1 string of the home, in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-22: 5856, the same, Files and Integration of a repository that is not
+  // available, 2 strings in 5 languages; measured, same authorisation.
+  // 2026-12-22: 5860, the 2 KB of main above, the unsaved-work sentences and 7
+  // strings in 5 languages; measured, same authorisation.
+  total_max_kb: 5_860,
 };
 
 if (!safeStatDir(DIST)) {

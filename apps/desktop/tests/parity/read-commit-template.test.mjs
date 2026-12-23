@@ -14,7 +14,7 @@ import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { resolveBin } from "../../dev-bin.mjs";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { isolatedEnv, runProbe } from "./probe.mjs";
@@ -39,15 +39,22 @@ let home = "";
 
 /** The Rust side, with the dev-server's HOME. */
 function probe(cwd) {
-  return runProbe("read-commit-template", { cwd }, isolatedEnv({ HOME: home }), { inherit: false });
+  return runProbe("read-commit-template", { cwd }, env(), { inherit: false });
 }
+
+/**
+ * Where this file makes its repositories, opened on both sides: the harness
+ * opens the temporary folder, home-level here since it contains HOME.
+ */
+let box = "";
+const env = () => isolatedEnv({ HOME: home, GITWAND_DEV_OPEN_REPOS: box });
 
 /** Repos made by this file, removed in `afterAll`. */
 const repos = [];
 
 /** A repo whose local `commit.template` is `value`. */
 function repoWithTemplate(value) {
-  const cwd = mkTempRepo("gw-commit-template-");
+  const cwd = mkTempRepo(`${basename(box)}/repo-`);
   repos.push(cwd);
   execFileSync("git", ["-C", cwd, "config", "commit.template", value]);
   return cwd;
@@ -59,13 +66,14 @@ describe("parity: read-commit-template", () => {
 
   beforeAll(async () => {
     home = realpathSync(mkdtempSync(join(tmpdir(), "gw-commit-template-home-")));
-    dev = await startDevServer({ env: isolatedEnv({ HOME: home }), inherit: false });
+    box = realpathSync(mkdtempSync(join(tmpdir(), "gw-commit-template-")));
+    dev = await startDevServer({ env: env(), inherit: false });
   }, 15_000);
 
   afterAll(async () => {
     await dev?.stop();
     for (const cwd of repos.splice(0)) rmSync(cwd, { recursive: true, force: true });
-    if (home) rmSync(home, { recursive: true, force: true });
+    for (const dir of [box, home]) if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
   it("an empty commit.template answers null on both sides", async () => {

@@ -17,6 +17,8 @@ const fakeIntegration = vi.hoisted(() => ({
   /** The props of every mounted IntegrationMode, live. */
   props: {} as Record<string, { repoPath: string; branch: string; shown: boolean; watcher: unknown; agentState: unknown }>,
   catchUps: [] as string[],
+  unsaved: {} as Record<string, string[]>,
+  writing: {} as Record<string, boolean>,
 }));
 
 vi.mock("../../utils/backend", async (importOriginal) =>
@@ -30,6 +32,7 @@ vi.mock("../workspaceMenu", async (importOriginal) =>
 vi.mock("../../utils/backend-agent", async (importOriginal) =>
   (await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
 );
+vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 vi.mock("../IntegrationMode.vue", async () => {
   const { defineComponent, h, onBeforeUnmount } = await import("vue");
   return {
@@ -48,7 +51,11 @@ vi.mock("../IntegrationMode.vue", async () => {
         fakeIntegration.mounts.push(props.taskPath);
         fakeIntegration.props[props.taskPath] = props;
         onBeforeUnmount(() => fakeIntegration.unmounts.push(props.taskPath));
-        expose({ catchUp: () => fakeIntegration.catchUps.push(props.taskPath) });
+        expose({
+          catchUp: () => fakeIntegration.catchUps.push(props.taskPath),
+          unsavedFiles: () => fakeIntegration.unsaved[props.taskPath] ?? [],
+          writingPr: () => fakeIntegration.writing[props.taskPath] ?? false,
+        });
         return () =>
           h("div", {
             class: "im-stub",
@@ -67,6 +74,8 @@ vi.mock("../IntegrationMode.vue", async () => {
 import { fakeFiles, menu, perm } from "./workspaceShellMocks";
 import {
   X,
+  blockRepo,
+  centreText,
   choose,
   closeKey,
   container,
@@ -74,6 +83,7 @@ import {
   key,
   modeChord,
   mountShell,
+  openButton,
   radio,
   row,
   settle,
@@ -90,6 +100,9 @@ import { worktreeAgentLock } from "../../utils/backend-tasks";
 import { useSettings } from "../../composables/useSettings";
 import { tw } from "../../utils/workspaceStrings";
 import { t } from "../../composables/useI18n";
+import { useFileExplorer, type FileTab } from "../../composables/useFileExplorer";
+import { switchInterface } from "../../utils/interfaceSwitchAction";
+import { unsavedWork } from "../../utils/unsavedWork";
 
 useShellHarness();
 beforeEach(() => {
@@ -97,6 +110,8 @@ beforeEach(() => {
   fakeIntegration.unmounts = [];
   fakeIntegration.props = {};
   fakeIntegration.catchUps = [];
+  fakeIntegration.unsaved = {};
+  fakeIntegration.writing = {};
 });
 
 const MODES_SHOWN: Mode[] = ["session", "files", "integration"];
@@ -394,6 +409,122 @@ describe("WorkspaceShell — Integration mode", () => {
     expect(worktreeAgentLock).toHaveBeenCalledTimes(1);
     // ...and the removal it started is that task's: the dialog names its worktree.
     await vi.waitFor(() => expect(removeDialog()).not.toBeNull(), { timeout: 5000 });
+  });
+
+  it("decisions on screen only count in the question asked before Settings forgets the repository", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    const work = unsavedWork()!;
+    expect(work.folders()).toEqual([]);
+    fakeIntegration.unsaved = { [X]: ["b.txt", "c.txt"] };
+    expect(work.folders()).toEqual([X]);
+    const explorer = useFileExplorer();
+    explorer.tabsFor(X).push({ id: 9001, path: "a.txt", content: "mine", originalContent: "a" } as FileTab);
+    try {
+      const answer = work.mayForget([X], "/r1");
+      const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+      await vi.waitFor(() => expect(dialog()).not.toBeNull());
+      // The two decided conflicts and the open tab.
+      expect(dialog()!.textContent).toContain(tw("unsaved.other", 3));
+      dialog()!.querySelector<HTMLElement>(".bm-btn--ghost")!.click();
+      expect(await answer).toBeNull();
+    } finally {
+      explorer.disposeRepo(X);
+    }
+  });
+
+  it("a pull request being written: Forget and closing the repository ask about it, decisions on screen too", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    fakeIntegration.writing = { [X]: true };
+    const work = unsavedWork()!;
+    expect(work.folders()).toEqual([X]);
+    const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+    const no = async () => {
+      dialog()!.querySelector<HTMLElement>(".bm-btn--ghost")!.click();
+      await vi.waitFor(() => expect(dialog()).toBeNull());
+    };
+    const answer = work.mayForget([X], "/r1");
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    expect(dialog()!.textContent).toContain(tw("unsaved.prText"));
+    expect(dialog()!.textContent).not.toContain(tw("unsaved.other", 0));
+    await no();
+    expect(await answer).toBeNull();
+
+    const close = () => container.querySelector<HTMLElement>(`[aria-label="${tw("closeRepoNamed", "r1")}"]`)!.click();
+    close();
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    expect(dialog()!.textContent).toContain(tw("unsaved.prText"));
+    await no();
+    expect(useRepoTabs().tabs.value.map((r) => r.path)).toContain("/r1");
+
+    fakeIntegration.writing = {};
+    fakeIntegration.unsaved = { [X]: ["b.txt"] };
+    close();
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    expect(dialog()!.textContent).toContain(tw("unsaved.one"));
+    expect(dialog()!.textContent).not.toContain(tw("unsaved.prText"));
+    await no();
+  });
+
+  it("changing interface, reloading and archiving ask about the conflicts and the pull request text too", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    fakeIntegration.unsaved = { [X]: ["b.txt"] };
+    fakeIntegration.writing = { [X]: true };
+    const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+    const ways: [string, () => void][] = [
+      ["classic", () => container.querySelector<HTMLElement>(".ws-sidebar__classic")!.click()],
+      ["reload", () => menu.actions!.reloadWindow()],
+      ["archive", () => container.querySelector<HTMLElement>(`.im-stub[data-scope="${X}"] .im-stub__archive`)!.click()],
+    ];
+    for (const [name, go] of ways) {
+      go();
+      await vi.waitFor(() => expect(dialog(), name).not.toBeNull());
+      expect(dialog()!.textContent, name).toContain(tw("unsaved.one"));
+      expect(dialog()!.textContent, name).toContain(tw("unsaved.prText"));
+      dialog()!.querySelector<HTMLElement>(".bm-btn--ghost")!.click();
+      await vi.waitFor(() => expect(dialog(), name).toBeNull());
+    }
+    expect(switchInterface).not.toHaveBeenCalled();
+    expect(worktreeAgentLock).not.toHaveBeenCalled();
+  });
+
+  it("the repository not available: the reason and Open… take the mode's place, and it is shown again once opened", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    await blockRepo("/r1", true);
+    expect(stubShown(X)).toBe("false");
+    expect(centreText()).toContain(t("repoAccess.notOpened"));
+    expect(openButton()).not.toBeNull();
+    await blockRepo("/r1", false);
+    expect(stubShown(X)).toBe("true");
+    expect(openButton()).toBeNull();
+    expect(fakeIntegration.mounts).toEqual([X]);
+  });
+
+  it("the same with a text being written: it stays on screen under the reason, and is read again once opened", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    fakeIntegration.writing = { [X]: true };
+    await blockRepo("/r1", true);
+    expect(stubShown(X)).toBe("true");
+    expect(centreText()).toContain(t("repoAccess.notOpened"));
+    expect(openButton()).not.toBeNull();
+    fakeIntegration.catchUps = [];
+    await blockRepo("/r1", false);
+    expect(openButton()).toBeNull();
+    expect(fakeIntegration.catchUps).toEqual([X]);
   });
 
   it("a task leaving the list unmounts its IntegrationMode", async () => {

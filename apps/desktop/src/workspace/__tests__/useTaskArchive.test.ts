@@ -3,7 +3,7 @@ import { ref } from "vue";
 import { createTaskArchive, type TaskArchiveDeps } from "../useTaskArchive";
 import type { ArchivedTask, Task, TaskGroup } from "../useTasks";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
-import { tw } from "../../utils/workspaceStrings";
+import { tw, unsavedLine } from "../../utils/workspaceStrings";
 
 function task(over: Partial<Task> = {}): Task {
   return {
@@ -81,7 +81,7 @@ function setup(opts: { groups?: TaskGroup[]; tabs?: Record<string, TerminalTab[]
     restoreSnapshot: vi.fn(),
     runSetup: vi.fn(async () => {}),
     report: vi.fn((m: string) => void calls.push(`report ${m}`)),
-    unsavedOf: (p) => opts.unsaved?.[p] ?? 0,
+    unsavedOf: (p) => (opts.unsaved?.[p] ? unsavedLine(opts.unsaved[p]) : ""),
     discarding: vi.fn(),
     selectedPath: () => (opts.selected === undefined ? "/r.worktrees/fix" : opts.selected),
     homeShown: () => opts.home ?? false,

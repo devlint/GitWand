@@ -328,6 +328,18 @@ button:focus-visible,
   user-select: none;
 }
 .btn:active:not(:disabled) { transform: translateY(1px); }
+/* Read by a screen reader only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
 .btn:disabled,
 .btn--disabled {
   opacity: 0.4;

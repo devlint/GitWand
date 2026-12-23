@@ -136,15 +136,22 @@ describe("dev-server parallelism", () => {
 
   it("git-exec gives a command that reads stdin an end of file instead of hanging", async () => {
     const repo = tmpDir("gitwand-exec-");
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
+    git("init", "-q");
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    git("add", "a.txt");
+    writeFileSync(join(repo, "a.txt"), "b\n");
+    // An external diff reads the standard input git was given.
+    git("config", "diff.external", "cat; echo done #");
     const r = await server.fetch("/api/git-exec", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd: repo, args: ["hash-object", "--stdin"] }),
+      body: JSON.stringify({ cwd: repo, args: ["diff"] }),
     });
     expect(r.status).toBe(200);
     const body = await r.json();
     expect(body.exitCode).toBe(0);
-    expect(body.stdout.trim()).toBe("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"); // the empty blob
+    expect(body.stdout).toBe("done\n");
   }, 20000);
 
   it("ghSpawn kills a child past its timeout", async () => {

@@ -35,8 +35,9 @@ describe("clone destination", () => {
     expect((await once.json()).error).toContain("reserved by Git");
     const q = new URLSearchParams({ url: "/no/such/repo", dest });
     const stream = await server.fetch(`/api/git-clone-stream?${q}`);
-    expect(stream.status).toBe(400);
-    expect((await stream.json()).error).toContain("reserved by Git");
+    // An `EventSource` client cannot read a failing status: a message says it.
+    expect(stream.status).toBe(200);
+    expect(await stream.text()).toMatch(/^data: \{"error":"[^"]*reserved by Git/);
     expect(existsSync(join(parent, ".git"))).toBe(false);
   });
 

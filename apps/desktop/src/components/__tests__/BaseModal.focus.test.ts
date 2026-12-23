@@ -8,7 +8,7 @@
  * `SecretsFindingsModal.test.ts`.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { createApp, h, type App } from "vue";
+import { createApp, h, nextTick, ref, type App } from "vue";
 import BaseModal from "../BaseModal.vue";
 
 let app: App | null = null;
@@ -165,5 +165,29 @@ describe("BaseModal, focus trap (finding #11)", () => {
     await new Promise((r) => setTimeout(r, 0));
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(onCloseNonClosable).not.toHaveBeenCalled();
+  });
+});
+
+describe("BaseModal, Escape with one modal over another", () => {
+  it("closes the one on top only", async () => {
+    const closed: string[] = [];
+    container = document.body.appendChild(document.createElement("div"));
+    const top = ref(false);
+    app = createApp({
+      render: () => [
+        h(BaseModal, { title: "Settings", onClose: () => closed.push("settings") }),
+        top.value ? h(BaseModal, { title: "Sure?", onClose: () => closed.push("question") }) : null,
+      ],
+    });
+    app.mount(container);
+    top.value = true;
+    await nextTick();
+    const escape = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    escape();
+    expect(closed).toEqual(["question"]);
+    top.value = false;
+    await nextTick();
+    escape();
+    expect(closed).toEqual(["question", "settings"]);
   });
 });

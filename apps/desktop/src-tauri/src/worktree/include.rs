@@ -150,6 +150,16 @@ fn copy_dir(
     Ok(())
 }
 
+/// Whether `dir`, which may not exist yet, is in the worktree once links are
+/// followed: the checked out commit may have one on the way.
+fn leads_inside(worktree: &Path, dir: &Path) -> bool {
+    let nearest = dir.ancestors().find(|a| a.symlink_metadata().is_ok());
+    match (worktree.canonicalize(), nearest.map(|a| a.canonicalize())) {
+        (Ok(root), Some(Ok(real))) => real.starts_with(root),
+        _ => false, // a link that leads nowhere
+    }
+}
+
 fn bring(
     main_canon: &Path,
     worktree: &Path,
@@ -185,8 +195,17 @@ fn bring(
         return;
     }
     if let Some(parent) = dst.parent() {
+        // Before any folder is created, and again once they are.
+        if !leads_inside(worktree, parent) {
+            warnings.push(warn(rel, "outside", None));
+            return;
+        }
         if let Err(e) = std::fs::create_dir_all(parent) {
             warnings.push(warn(rel, "error", Some(e.to_string())));
+            return;
+        }
+        if !leads_inside(worktree, parent) {
+            warnings.push(warn(rel, "outside", None));
             return;
         }
     }
@@ -329,6 +348,51 @@ mod tests {
             ]
         );
         assert!(std::fs::read_dir(&wt).unwrap().next().is_none());
+    }
+
+    /// The checked out commit may have a link where the main worktree has a
+    /// folder of ignored files.
+    #[cfg(unix)]
+    #[test]
+    fn include_never_goes_through_a_link_out_of_the_worktree() {
+        use std::os::unix::fs::symlink;
+        let (repo, wt) = setup();
+        let outside = repo.sandbox.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        for (link, target) in [
+            ("cache", outside.clone()),
+            ("deep", outside.clone()),
+            ("dead", outside.join("nowhere")),
+            ("inside", wt.join("real")),
+        ] {
+            symlink(target, wt.join(link)).unwrap();
+        }
+        std::fs::create_dir_all(wt.join("real")).unwrap();
+        repo.write("cache/b.txt", "b");
+        repo.write("deep/x/y/c.local", "c");
+        repo.write("dead/d.local", "d");
+        repo.write("inside/z/e.local", "e");
+        for mode in [IncludeMode::Copy, IncludeMode::Symlink] {
+            let entries =
+                ["cache/b.txt", "deep/x/y/c.local", "dead/d.local"].map(|p| IncludeEntry {
+                    path: p.into(),
+                    mode,
+                });
+            let w = apply_include(&repo.path, &wt, &entries);
+            assert_eq!(
+                std::fs::read_dir(&outside).unwrap().count(),
+                0,
+                "written outside: {w:?}"
+            );
+            assert_eq!(
+                w,
+                entries.map(|e| warn(&e.path, "outside", None)),
+                "{mode:?}"
+            );
+        }
+        let w = apply_include(&repo.path, &wt, &[copy("inside/z/e.local")]);
+        assert!(w.is_empty(), "{w:?}");
+        assert!(wt.join("real/z/e.local").is_file());
     }
 
     /// Windows without Developer Mode cannot create links: a link inside an

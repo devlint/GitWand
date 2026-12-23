@@ -5,7 +5,7 @@ import {
   gitHookToggle,
   gitHookCreate,
   gitHookDelete,
-  readFile,
+  gitHookReadPreCommit,
   type HookEntry,
 } from "../utils/backend";
 import { useI18n } from "../composables/useI18n";
@@ -42,6 +42,8 @@ const error = ref<string | null>(null);
 const hookState = ref<PreCommitHookState>({ kind: "none", sections: { secrets: false, review: false } });
 const hookSections = computed<HookSections>(() => hookState.value.sections);
 const isForeignHook = computed(() => hookState.value.kind === "foreign");
+/** Why the pre-commit hook could not be read, which is not "no hook". */
+const hookReadError = ref<string | null>(null);
 const secretsHookBusy = ref(false);
 const reviewHookBusy = ref(false);
 // Verifier finding (PR3) — both sections' install/remove handlers
@@ -151,7 +153,7 @@ async function deleteHook() {
   try {
     await gitHookDelete(props.cwd, confirmDeleteName.value);
     confirmDeleteName.value = null;
-    await loadHooks();
+    await reload();
   } catch (err: any) {
     error.value = t("hooks.errorDelete").replace("{0}", String(err?.message ?? err));
   } finally {
@@ -161,12 +163,17 @@ async function deleteHook() {
 
 async function checkGitwandHook() {
   try {
-    const content = await readFile(props.cwd, ".git/hooks/pre-commit");
-    hookState.value = classifyPreCommitHook(content);
-  } catch {
-    // No pre-commit hook on disk (or unreadable).
+    hookState.value = classifyPreCommitHook(await gitHookReadPreCommit(props.cwd));
+    hookReadError.value = null;
+  } catch (err: any) {
+    // There may be a hook: installing a section would replace it unseen.
     hookState.value = classifyPreCommitHook(null);
+    hookReadError.value = t("hooks.errorReadPreCommit").replace("{0}", String(err?.message ?? err));
   }
+}
+
+async function reload() {
+  await Promise.all([loadHooks(), checkGitwandHook()]);
 }
 
 /**
@@ -180,8 +187,7 @@ async function writeGitwandHook(next: HookSections): Promise<void> {
   } else {
     await gitHookCreate(props.cwd, "pre-commit", buildGitwandHookScript(next));
   }
-  await loadHooks();
-  await checkGitwandHook();
+  await reload();
 }
 
 async function installSecretsHook() {
@@ -274,17 +280,14 @@ async function removeReviewHook() {
   }
 }
 
-onMounted(() => {
-  loadHooks();
-  checkGitwandHook();
-});
+onMounted(reload);
 </script>
 
 <template>
   <div class="hooks-panel">
     <!-- Actions (the Settings page header already names the tab) -->
     <div class="hp-header">
-      <button class="bm-btn bm-btn--ghost" @click="loadHooks" :disabled="loading">
+      <button class="bm-btn bm-btn--ghost" @click="reload" :disabled="loading">
         {{ t("hooks.reload") }}
       </button>
       <button class="bm-btn bm-btn--primary" @click="showForm = true">
@@ -294,6 +297,7 @@ onMounted(() => {
 
     <!-- Error -->
     <div v-if="error" class="hp-error">{{ error }}</div>
+    <div v-if="hookReadError" class="hp-error">{{ hookReadError }}</div>
 
     <!-- v3.7.0 review-round fix (finding #7): a foreign (non-GitWand) pre-commit hook is
          already installed: warn distinctly, since Install below would OVERWRITE it. -->
@@ -316,13 +320,13 @@ onMounted(() => {
         <span class="hp-hookrow-desc">{{ t("hooks.secretsDescription") }}</span>
       </div>
       <div class="hp-hookrow-actions">
-        <span class="hp-badge" :class="hookSections.secrets ? 'hp-badge--on' : 'hp-badge--off'">
+        <span v-if="!hookReadError" class="hp-badge" :class="hookSections.secrets ? 'hp-badge--on' : 'hp-badge--off'">
           {{ hookSections.secrets ? t("hooks.secretsInstalled") : t("hooks.secretsNotInstalled") }}
         </span>
         <button
           v-if="!hookSections.secrets"
           class="bm-btn bm-btn--primary hp-btn-sm"
-          :disabled="hookWriteBusy"
+          :disabled="hookWriteBusy || hookReadError !== null"
           @click="installSecretsHook"
         >
           {{ t("hooks.secretsInstall") }}
@@ -344,13 +348,13 @@ onMounted(() => {
         <span class="hp-hookrow-desc">{{ t("hooks.reviewDescription") }}</span>
       </div>
       <div class="hp-hookrow-actions">
-        <span class="hp-badge" :class="hookSections.review ? 'hp-badge--on' : 'hp-badge--off'">
+        <span v-if="!hookReadError" class="hp-badge" :class="hookSections.review ? 'hp-badge--on' : 'hp-badge--off'">
           {{ hookSections.review ? t("hooks.reviewInstalled") : t("hooks.reviewNotInstalled") }}
         </span>
         <button
           v-if="!hookSections.review"
           class="bm-btn bm-btn--primary hp-btn-sm"
-          :disabled="hookWriteBusy"
+          :disabled="hookWriteBusy || hookReadError !== null"
           @click="installReviewHook"
         >
           {{ t("hooks.reviewInstall") }}

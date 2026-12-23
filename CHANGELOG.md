@@ -84,6 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A terminal tab whose program exits cleanly closes itself.** An agent that quits (`/exit` in Claude Code) or a shell that ends with code 0 no longer leaves an empty tab to close by hand; its end is still in the activity feed. The tab stays until you have seen it and leave it (another tab, task or repository): its last lines, such as the `claude --resume` command, stay readable until then. A tab counts as seen after a second in view with GitWand's window in front. A program that fails or is killed keeps its tab, to read the error and the code; so does one that exits within 3 seconds of starting (a wrapper that prints why and quits), and a hook's tab. Nothing still running is stopped: the session had already ended.
+- **At most 10 repositories open, and none closes with work in it.** Opening an eleventh closes the oldest one that is not on screen and has no terminal, agent, Bot turned on, unsaved change or pull request being written, its worktrees included; GitWand names the one it closed. When each one holds something, nothing opens or closes and GitWand says so. The classic interface used to close the oldest one whatever it held; the workspace preview refused at 10.
+- **Today and Team name the repositories they could not read**, instead of leaving them out or saying that nothing needs your action.
 
 ### Fixed
 
@@ -91,6 +93,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The Settings switch to the workspace asks before dropping unsaved file tabs.** Turning *Start in the workspace* on or off reloaded the window and dropped file tabs with unsaved changes without a word; it now asks first, with their count, as it already did for terminal sessions.
 - **The file explorer no longer marks keystrokes typed during a save as saved.** A save recorded the buffer as it was after the write, so text typed while the write was in flight looked saved and could be lost; it now stays unsaved.
 - **A failed save is reported.** It was an unhandled rejection with no message. Files mode logs it in the workspace log; the classic file explorer only writes it to the console.
+- **Escape closes one window at a time.** With a question over Settings, one Escape closed both.
+
+- **No typed text is dropped without a question.** Text typed in an open conflict, and a pull request being written, count as unsaved when a repository closes, is forgotten or archived, when the window reloads and when you change interface. In the classic interface, closing a project names the merge being edited, and going to another tab or worktree asks first.
+- **The Files panel of the classic interface could open with no size**, when nothing on screen could be measured yet.
+- **French words in the other languages**: the empty folder of the browser version's folder window, and the days of *Inactive branch threshold*.
+
+### Security
+
+- **GitWand works in the repositories you opened, and a page cannot open one.** Until now, code running in GitWand's window could name any folder of the machine. A folder is now opened by a window of the system only, one that GitWand's own page can neither draw nor answer, and GitWand keeps the list on this machine, outside any repository. The commands that read and write files, start a terminal, an agent or a background run, create or remove worktrees, restore snapshots or change a repository's hooks refuse any other folder.
+  - **At the first launch, one question** lists the repositories of your tabs and your recent folders, each with its full path: **Keep** or **Not now**. A long list is asked in several numbered questions. It is asked once. Not listed, so to be opened by hand: a folder that is missing, one that is not in a repository, one whose name could not be shown faithfully, and your home folder or one above it. A folder whose disk does not answer within a few seconds is left out too, and holds up no other.
+  - **Opening, cloning and forking go through the system's folder window.** The destination of a clone or a fork is chosen with Browse and no longer typed. Opening a repository also opens the folders inside it and its worktrees, wherever they are.
+  - **A folder GitWand may not use keeps its tab, or its place in the workspace's sidebar.** It says why (never opened, missing, no repository in it, no answer from its disk) and offers **Open…** (also for one that moved) or **Try again**. Terminals still running there can be shown and stopped, and unsaved text is kept. The workspace's Files and Integration say it too, and load again by themselves once the folder is opened. Forgetting or closing a repository also asks about a pull request being written.
+  - **Settings › Git › Opened repositories** lists them, how each was added, and **Forget**. Forget deletes nothing on disk and asks first when something is unsaved. Terminals and agents already running there go on until you stop them; new ones are refused.
+  - **A repository on your home folder, or above it** (dotfiles), asks a second question. In it, GitWand's file commands read and write only the files git tracks, and the other repositories below it are not opened with it.
+  - **What this does not stop.** Code running in GitWand's window can still open a terminal in a repository you opened, and a terminal is not confined to its folder. It can still add an entry to the MCP configuration files GitWand manages: the program named there runs the next time that tool (Claude, Cursor…) starts. In a home-level repository, a file added with `git add` counts as tracked. About 240 git and pull request commands do not check the folder yet. Through them, that code can still read a repository you never opened or that you forgot, but also change it (stage a patch, discard changes, commit, delete a branch) and run its hooks. Checking the folder in these too is planned after 4.0.
+- **The Git path of Settings must be a git.** It could name any program, which then ran in place of git. GitWand now takes only the full path of a file named `git` that answers as git does; with any other, it says so and uses the default git. An executable made to look like git still passes.
+
+## [3.15.5] - 2026-12-23
+
+### Security
+
+Names chosen by a repository or its remote could reach git as options. Where git then runs a program, it runs on your machine only if the remote is a local path, `file://` or a mounted share: over ssh the command goes to the server, and over https git ignores it.
+
+- **Submodules.** The `branch` of a `.gitmodules` file is checked before the fetch that looks for new commits when a repository is opened. A crafted one could overwrite a local branch of an initialised submodule, or name a program to run; git refuses by default to clone the local submodule this last case needs (3.2.0 to 3.15.4).
+- **New worktrees and tasks.** The name of the remote's default branch is checked before it is fetched as their base; it could name a program to run (3.13.0 to 3.15.4).
+- **Branches and tags named like an option.** One called `--output=<file>` could create or overwrite a file when it was used for release notes or an AI pull request description (1.4.0 to 3.15.4), an AI tag suggestion (1.9.0) or an AI pull request summary (3.5.0). Pushing a single tag (1.9.0), deleting a remote branch (2.15.0), and Azure DevOps (2.19.0) and Bitbucket (2.10.0) pull requests now check these names too.
+- **A remote branch named `-f`.** Choosing it in the branch list ran `git checkout -f` and dropped uncommitted changes to tracked files (1.0.1 to 3.15.4). Since 3.8.0 a snapshot is taken first, unless snapshots are turned off, so they can be restored from the Time Machine.
+- **Where new worktrees go.** The `worktree.dir` of a repository's `.gitwandrc` could place them in any folder you can write to. GitWand now asks before using a folder that is neither inside the repository nor directly beside it, remembers your answer for that repository and that folder, and never uses a git folder (3.13.0 to 3.15.4).
+- **Files copied into a new worktree** (`worktree.include`) no longer follow a link of the repository out of it: a copy of an ignored file such as `.env` could land elsewhere (3.13.0 to 3.15.4).
 
 ## [3.15.4] - 2026-12-22
 
@@ -1999,7 +2030,8 @@ Design-system foundations — the app header and every overlay now ride on a sha
 - CI pipeline via GitHub Actions (Node 18, 20, 22)
 - 28 tests covering all patterns + real-world scenarios (package.json, Laravel routes, Vue SFC, CSS, .env files)
 
-[Unreleased]: https://github.com/devlint/GitWand/compare/v3.15.4...HEAD
+[Unreleased]: https://github.com/devlint/GitWand/compare/v3.15.5...HEAD
+[3.15.5]: https://github.com/devlint/GitWand/compare/v3.15.4...v3.15.5
 [3.15.4]: https://github.com/devlint/GitWand/compare/v3.15.3...v3.15.4
 [3.15.3]: https://github.com/devlint/GitWand/compare/v3.15.2...v3.15.3
 [3.15.2]: https://github.com/devlint/GitWand/compare/v3.15.1...v3.15.2

@@ -36,6 +36,7 @@ const fakes = vi.hoisted(() => ({
   },
   residualHost: null as null | { refresh(): Promise<void>; refreshSnapshot(): Promise<void> },
   editorEmit: null as null | ((event: string, ...args: unknown[]) => void),
+  editing: null as null | { value: boolean },
   sessionOpts: null as null | Record<string, unknown>,
   session: null as null | { files: { value: unknown[] }; selectFile: ReturnType<typeof import("vitest").vi.fn> },
   aiOn: false,
@@ -116,16 +117,21 @@ vi.mock("../../composables/useGitWand", async () => {
   };
 });
 vi.mock("../../components/MergeEditor.vue", async () => {
-  const { defineComponent, h } = await import("vue");
+  const { defineComponent, h, ref } = await import("vue");
   return {
     // A module namespace for defineAsyncComponent, which reads `__esModule` off it.
     __esModule: true,
     default: defineComponent({
       props: { file: Object, cwd: String },
       emits: ["applyFileMemory", "resolve", "openExternally"],
-      setup: (p, { emit }) => () => {
-        fakes.editorEmit = emit as (event: string, ...args: unknown[]) => void;
-        return h("div", { class: "stub-merge-editor", "data-path": (p.file as { path: string }).path });
+      setup: (p, { emit, expose }) => {
+        const editing = ref(false);
+        fakes.editing = editing;
+        expose({ editing });
+        return () => {
+          fakes.editorEmit = emit as (event: string, ...args: unknown[]) => void;
+          return h("div", { class: "stub-merge-editor", "data-path": (p.file as { path: string }).path });
+        };
       },
     }),
   };
@@ -976,8 +982,8 @@ describe("IntegrationMode — the PR follows the local HEAD", () => {
 });
 
 describe("IntegrationMode — lifecycle", () => {
-  it("catchUp forwards to the state; unmount disposes the update", async () => {
-    let inst: { catchUp(): void } | null = null;
+  it("catchUp forwards to the state, unsavedFiles names the files decided on screen only; unmount disposes the update", async () => {
+    let inst: { catchUp(): void; unsavedFiles(): string[] } | null = null;
     hostProps = reactive({ shown: true, agentState: null }) as typeof hostProps;
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -994,6 +1000,9 @@ describe("IntegrationMode — lifecycle", () => {
     await settle();
     inst!.catchUp();
     expect(fakes.state!.catchUp).toHaveBeenCalled();
+    expect(inst!.unsavedFiles()).toEqual([]);
+    fakes.residual!.unsaved.value = ["a.txt", "b.txt"];
+    expect(inst!.unsavedFiles()).toEqual(["a.txt", "b.txt"]);
     const updater = fakes.updater!;
     app.unmount();
     app = null;
@@ -1637,6 +1646,23 @@ describe("IntegrationMode — give the rest to the agent, and the residual lock"
     await settle();
     expect(confirmAsked).toEqual([expect.objectContaining({ message: tw("integration.giveUnsavedOne") })]);
     expect(run.runByKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("text typed in an open conflict counts as a decision, once for a file that has one already", async () => {
+    const { run } = provide();
+    confirmAnswer = false;
+    await mountMerging();
+    fakes.editing!.value = true;
+    give()!.click();
+    await settle();
+    fakes.residual!.unsaved.value = ["a.txt", "b.txt"];
+    give()!.click();
+    await settle();
+    expect(confirmAsked.map((q) => (q as { message: string }).message)).toEqual([
+      tw("integration.giveUnsavedOne"),
+      tw("integration.giveUnsavedOther", 2),
+    ]);
+    expect(run.runByKey).not.toHaveBeenCalled();
   });
 
   it("unsaved decisions but no way to ask: nothing launched, and the refusal line says why", async () => {

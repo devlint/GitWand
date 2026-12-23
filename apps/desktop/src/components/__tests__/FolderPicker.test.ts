@@ -53,10 +53,31 @@ afterEach(() => {
   container?.remove();
 });
 
+it("is in the language of the interface", async () => {
+  mount();
+  await flush();
+  expect(container.querySelector(".fp-empty")!.textContent).toBe("No subfolder");
+  expect(container.querySelector('[aria-label="Home folder"]')).not.toBeNull();
+});
+
 async function flush() {
   await new Promise((r) => setTimeout(r, 0));
   await new Promise((r) => setTimeout(r, 0));
 }
+
+describe("the start folder", () => {
+  it("is shown first, and the home folder when it cannot be read", async () => {
+    mount({ start: "/code/app" });
+    await flush();
+    expect(listDirMock.mock.calls).toEqual([["/code/app"]]);
+    app!.unmount();
+    listDirMock.mockReset().mockRejectedValueOnce(new Error("gone")).mockResolvedValue(dirResult("/home/user"));
+    mount({ start: "/gone" });
+    await flush();
+    expect(listDirMock.mock.calls).toEqual([["/gone"], [undefined]]);
+    expect(container.textContent).not.toContain("gone");
+  });
+});
 
 describe("FolderPicker, select the typed path without requiring Enter (finding #12)", () => {
   it("typing a path and clicking Select (no Enter) resolves it via listDir and emits the resolved path", async () => {

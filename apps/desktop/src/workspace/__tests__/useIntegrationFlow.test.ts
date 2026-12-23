@@ -338,6 +338,32 @@ describe("useIntegrationFlow — the form", () => {
     expect(t.flow.form.value).toEqual(expect.objectContaining({ title: "Task label", body: "- one\n- two", edited: false }));
   });
 
+  it("a text typed or generated counts as being written; the prefill, an emptied form and one whose PR is open do not", async () => {
+    const t = formSetup();
+    await settle();
+    expect(t.flow.writing.value).toBe(false);
+    t.flow.setForm({ draft: true });
+    expect(t.flow.writing.value).toBe(false);
+    t.flow.setForm({ body: "why" });
+    expect(t.flow.writing.value).toBe(true);
+    t.standing.value = OPEN;
+    expect(t.flow.writing.value).toBe(false);
+    t.standing.value = { ...OPEN, state: "closed" } as PrStanding;
+    expect(t.flow.writing.value).toBe(true);
+    t.flow.setForm({ title: " ", body: "" });
+    expect(t.flow.writing.value).toBe(false);
+  });
+
+  it("once the pull request is created, nothing is being written", async () => {
+    const t = formSetup();
+    await settle();
+    t.flow.setForm({ title: "Mine" });
+    expect(t.flow.writing.value).toBe(true);
+    await t.flow.onCreate();
+    expect(t.actions.createPr).toHaveBeenCalled();
+    expect(t.flow.writing.value).toBe(false);
+  });
+
   it("an unreadable log gives the label and an empty body", async () => {
     const t = formSetup({ readSubjects: vi.fn(async () => Promise.reject(new Error("bad"))) });
     await settle();

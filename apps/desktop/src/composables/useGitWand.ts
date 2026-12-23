@@ -10,7 +10,6 @@ import { engine } from "../utils/coreEngine";
 import * as Comlink from "comlink";
 import { useSnapshots } from "./useSnapshots";
 import {
-  pickFolder,
   getConflictedFiles,
   readFile,
   writeFile,
@@ -477,31 +476,6 @@ export function useGitWand(
   const error = ref<string | null>(null);
 
   /**
-   * Open a folder and scan for conflicted files.
-   * Works in both Tauri (native dialog) and browser (prompt + dev server).
-   */
-  async function openFolder() {
-    error.value = null;
-    loading.value = true;
-
-    try {
-      const folder = await pickFolder(folderPath.value ?? undefined);
-      if (!folder) { loading.value = false; return; }
-
-      folderPath.value = folder;
-      addToHistory(folder);
-      await loadRealFiles(folder);
-    } catch (err: any) {
-      console.error("openFolder error:", err);
-      error.value = err.message ?? "Erreur inconnue";
-      // Fallback to demo data if dev server is not running
-      await loadDemoData();
-    } finally {
-      loading.value = false;
-    }
-  }
-
-  /**
    * Open a specific folder path directly (e.g. from history/favorites).
    */
   async function openPath(path: string) {
@@ -515,10 +489,9 @@ export function useGitWand(
     } catch (err: any) {
       console.error("openPath error:", err);
       error.value = err.message ?? "Erreur inconnue";
-      // Deliberately NOT loadDemoData() here. The demo set is a first-run
-      // affordance; using it as an error handler silently replaced a real
-      // repo's conflicts with fabricated paths (src/components/Header.tsx et
-      // al), so the failure surfaced as "the merge editor shows files I have
+      // Never sample data here: it once silently replaced a real repo's
+      // conflicts with fabricated paths (src/components/Header.tsx et al),
+      // so the failure surfaced as "the merge editor shows files I have
       // never seen" or, worse, as nothing at all. An empty list plus `error`
       // is honest, and lets the caller show why.
       files.value = [];
@@ -793,113 +766,6 @@ export function useGitWand(
     const { recordFile } = useTierStats();
     for (const f of loaded) {
       recordFile(cwd, f.path, f.result.stats);
-    }
-  }
-
-  /**
-   * Load demo conflicted files for development/preview.
-   */
-  async function loadDemoData() {
-    const demoFiles: Array<{ path: string; content: string }> = [
-      {
-        path: "src/components/Header.tsx",
-        content: `import React from "react";
-<<<<<<< ours
-import { useState, useEffect } from "react";
-import { Logo } from "./Logo";
-||||||| base
-import { useState } from "react";
-import { Logo } from "./Logo";
-=======
-import { useState } from "react";
-import { Logo } from "./Logo";
-import { ThemeToggle } from "./ThemeToggle";
->>>>>>> theirs
-
-export function Header() {
-<<<<<<< ours
-  const [menuOpen, setMenuOpen] = useState(false);
-  useEffect(() => {
-    document.title = "GitWand App";
-  }, []);
-||||||| base
-  const [menuOpen, setMenuOpen] = useState(false);
-=======
-  const [menuOpen, setMenuOpen] = useState(false);
->>>>>>> theirs
-
-  return (
-    <header>
-      <Logo />
-      <nav>{menuOpen && <Menu />}</nav>
-    </header>
-  );
-}`,
-      },
-      {
-        path: "src/utils/config.ts",
-        content: `<<<<<<< ours
-export const API_URL = "https://api.staging.example.com";
-export const TIMEOUT = 5000;
-export const RETRIES = 3;
-export const DEBUG = true;
-||||||| base
-export const API_URL = "https://api.example.com";
-export const TIMEOUT = 5000;
-export const RETRIES = 3;
-=======
-export const API_URL = "https://api.production.com";
-export const TIMEOUT = 5000;
-export const RETRIES = 3;
->>>>>>> theirs`,
-      },
-      {
-        path: "src/services/api.ts",
-        content: `import axios from "axios";
-import { API_URL } from "../utils/config";
-
-<<<<<<< ours
-export async function fetchUsers() {
-  const response = await axios.get(\`\${API_URL}/users\`, {
-    timeout: 5000,
-    headers: { "X-Client": "gitwand" },
-  });
-  return response.data;
-}
-=======
-export async function fetchUsers() {
-  const { data } = await fetch(\`\${API_URL}/users\`).then(r => r.json());
-  return data;
-}
->>>>>>> theirs`,
-      },
-      {
-        path: "package.json",
-        content: `{
-  "name": "my-app",
-<<<<<<< ours
-  "version": "2.1.0",
-||||||| base
-  "version": "2.0.0",
-=======
-  "version": "2.1.0",
->>>>>>> theirs
-  "license": "MIT"
-}`,
-      },
-    ];
-
-    const core = await engine();
-    files.value = await Promise.all(
-      demoFiles.map(async ({ path, content }) => ({
-        path,
-        content,
-        result: await core.resolve(content, path, toRaw(resolveOptions.value)),
-      })),
-    );
-
-    if (files.value.length > 0) {
-      selectedPath.value = files.value[0].path;
     }
   }
 
@@ -1322,7 +1188,6 @@ export async function fetchUsers() {
     error,
     canUndo,
     canRedo,
-    openFolder,
     resolveAll,
     resolveFile,
     resolveHunkManual,

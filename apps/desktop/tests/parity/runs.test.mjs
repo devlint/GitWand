@@ -265,6 +265,19 @@ describe.skipIf(!posix)("runs: dev-server routes", () => {
     expect((await start(task, { maxTurns: 0 })).status).toBe(400);
   });
 
+  it("lists a run under the path the page sent", async () => {
+    symlinkSync(root, `${root}-link`);
+    try {
+      const sent = join(`${root}-link`, "task");
+      const { id } = await (await start(sent)).json();
+      expect((await list()).find((s) => s.id === id)?.cwd).toBe(sent);
+      expect((await post("/api/run-stop", { id })).status).toBe(200);
+      await until(async () => !(await list()).some((s) => s.id === id && s.alive), "the end");
+    } finally {
+      unlinkSync(`${root}-link`);
+    }
+  });
+
   it("runs in a worktree: attach replays, follow-ups, write refused, stop, then ended once", async () => {
     const res = await start(task);
     expect(res.status).toBe(200);
@@ -577,6 +590,32 @@ describe.skipIf(!posix)("runs: dev-server Codex routes", () => {
     } finally {
       git(main, "remote", "remove", "pushy");
       await post("/api/run-stop", { id });
+    }
+  });
+
+  it("a follow-up starts nothing once the folder was forgotten, and goes on when it is opened again", async () => {
+    // A server of its own: the other tests keep their folders.
+    const own = await startDevServer({ env: { GITWAND_DEV_OPEN_REPOS: main, PATH: `${join(root, "bin")}:${process.env.PATH}`, FAKE_CODEX_ARGV: argvFile, FAKE_CODEX_ENV: envFile } });
+    const shared = dev;
+    dev = own;
+    try {
+      const { id } = await (await start(task)).json();
+      const a = sse(`/api/terminal-attach?id=${id}`);
+      const ends = (n) => until(() => lines(a.events).filter((l) => l.type === "gitwand/turn-exit").length === n, `turn ${n}`);
+      await ends(1);
+      const turns = argvTurns().length;
+      expect(await (await post("/api/repo-registry-forget", { path: main })).json()).toBe(true);
+      const refused = await post("/api/run-send", { id, text: "again" });
+      expect([refused.status, (await refused.json()).error]).toEqual([400, `repo-not-opened: ${task}`]);
+      expect(argvTurns()).toHaveLength(turns);
+      expect(lines(a.events).at(-1).type).toBe("gitwand/turn-exit");
+      await post("/api/repo-open", { purpose: "repo", path: main });
+      expect((await post("/api/run-send", { id, text: "again" })).status).toBe(200);
+      await ends(2);
+      await post("/api/run-stop", { id });
+    } finally {
+      dev = shared;
+      await own.stop();
     }
   });
 

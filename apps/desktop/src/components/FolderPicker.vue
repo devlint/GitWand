@@ -4,6 +4,7 @@ import { listDir as backendListDir, type DirEntry } from "../utils/backend";
 import { useFolderHistory } from "../composables/useFolderHistory";
 import { useI18n } from "../composables/useI18n";
 import { MODAL_SCOPE_KEY } from "../utils/modalScope";
+import { ESC_Z, useEscapeLayer } from "../utils/escapeStack";
 
 const { history, togglePin, removeFromHistory } = useFolderHistory();
 const { t } = useI18n();
@@ -11,6 +12,8 @@ const { t } = useI18n();
 /** Opened inside the workspace (any scope): the workspace frame. Never embedded. */
 const inWorkspace = inject(MODAL_SCOPE_KEY, null) !== null;
 
+/** `start`: the folder shown first, else the home folder. */
+const props = defineProps<{ start?: string }>();
 const emit = defineEmits<{
   (e: "select", path: string): void;
   (e: "cancel"): void;
@@ -80,20 +83,13 @@ function confirmEntry(entry: DirEntry) {
   emit("select", entry.path);
 }
 
-function onKeyDown(e: KeyboardEvent) {
-  if (e.key === "Escape") emit("cancel");
-}
+useEscapeLayer(() => true, () => emit("cancel"), ESC_Z.folderPicker);
 
-onMounted(() => {
-  fetchDir();
-  window.addEventListener("keydown", onKeyDown);
+onMounted(async () => {
   nextTick(() => inputEl.value?.focus());
-});
-
-// Cleanup
-import { onUnmounted } from "vue";
-onUnmounted(() => {
-  window.removeEventListener("keydown", onKeyDown);
+  await fetchDir(props.start);
+  // Gone, or not readable: from the home folder.
+  if (props.start && errorMsg.value) await fetchDir();
 });
 </script>
 
@@ -126,8 +122,8 @@ onUnmounted(() => {
         <button
           class="fp-nav-btn"
           @click="goHome"
-          title="Dossier personnel"
-          aria-label="Dossier personnel"
+          :title="t('folderPicker.homeDir')"
+          :aria-label="t('folderPicker.homeDir')"
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
             <path d="M8 2L1 8h2v5h4V10h2v3h4V8h2L8 2z"/>
@@ -198,7 +194,7 @@ onUnmounted(() => {
       <div class="fp-list-container">
         <div v-if="loadingDir" class="fp-loading">{{ t('common.loading') }}</div>
         <div v-else-if="errorMsg" class="fp-error">{{ errorMsg }}</div>
-        <div v-else-if="dirs.length === 0" class="fp-empty">Aucun sous-dossier</div>
+        <div v-else-if="dirs.length === 0" class="fp-empty">{{ t('folderPicker.noSubfolder') }}</div>
         <ul v-else class="fp-list" role="listbox">
           <li
             v-for="entry in dirs"

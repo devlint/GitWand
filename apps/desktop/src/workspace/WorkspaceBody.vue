@@ -25,7 +25,15 @@ import {
 import BaseModal from "../components/BaseModal.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
-import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
+import { setTabRules, useRepoTabs } from "../composables/useRepoTabs";
+import { useBrowserFolderPicker } from "../composables/useBrowserFolderPicker";
+import { useRepoAdmission } from "../composables/useRepoAdmission";
+import { blockedLine } from "../utils/repoBlock";
+import RepoBlockAction from "../components/RepoBlockAction.vue";
+import { useBlockedRecheck } from "../composables/useBlockedRecheck";
+import { repoNotOpenedPath } from "../utils/repoRefusal";
+import { applyGitPath, onGitPathRefused } from "../utils/gitPath";
+import { onSessionOnly } from "../utils/sessionOnly";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
 import { useUpdateCheck } from "../composables/useUpdateCheck";
 import { useLaunchpadPins } from "../composables/useLaunchpadPins";
@@ -48,7 +56,7 @@ import {
 import { useFileExplorer } from "../composables/useFileExplorer";
 import { openSession, runHookTab } from "../composables/terminalOutput";
 import { adoptUnclaimed, attachUnclaimed } from "../composables/terminalRestore";
-import { registerSetupRunner, useWorktreeCreation } from "../composables/useWorktreeCreation";
+import { registerCreationConfirm, registerSetupRunner, useWorktreeCreation } from "../composables/useWorktreeCreation";
 import { registerRemovalHost } from "../composables/useWorktreeRemoval";
 import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
 import {
@@ -59,9 +67,6 @@ import {
   gitSubmoduleCheckUpdates,
   isTauri,
   openExternalUrl,
-  pickFolder,
-  registerBrowserFolderPicker,
-  setGitConfig,
   terminalClose,
 } from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
@@ -70,9 +75,9 @@ import { ghBranchPr, ghCurrentUser } from "../utils/backend-pr";
 import { IS_MAC, platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { MODAL_SCOPE_KEY } from "../utils/modalScope";
-import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
+import { onBeforeInterfaceSwitch } from "../utils/interfaceSwitchAction";
 import { focusIsNowhere } from "../utils/focusVisible";
-import { tw, twCount, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
+import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import UnclaimedSessions from "./UnclaimedSessions.vue";
@@ -86,6 +91,7 @@ import { trayTasks } from "./agentAttention";
 import { startAgentNotifications } from "./useAgentAttention";
 import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
+import { useLeaving, type IntegrationWork } from "./useLeaving";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
 import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "./sessionChrome";
@@ -109,7 +115,7 @@ import { createAfterCreation } from "./afterCreation";
 import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
 import { joinTaskPath, samePath } from "./paths";
-import { useTasks, setTasksReport, taskGroup, type Task, type TaskGroup } from "./useTasks";
+import { newTaskRepoOf, useTasks, setTasksReport, taskGroup, type Task, type TaskGroup } from "./useTasks";
 import { useRuns } from "./useRuns";
 import { endSentence, exitText } from "./runChrome";
 import { exitOutcome } from "./runState";
@@ -130,7 +136,7 @@ import { createBotEngine, hostBotEngine } from "./useBotEngine";
 import { createBotControls } from "./useBotControls";
 import { runAgentInfo } from "../utils/backend-runs";
 import { waitFor } from "../utils/waitFor";
-import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
+import { adjacentTask, createCloseTab, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
 import { agentStateOf } from "./integrationRefusal";
 import { useWorkspaceMenu } from "./workspaceMenu";
@@ -225,15 +231,11 @@ const tasks = useTasks();
 const { width: sidebarWidth, startDrag, onKeydown: onResizerKeydown } = useSidebarWidth();
 
 // ─── Confirmation (also what Settings → Hooks asks through) ──────────
-const { pending: pendingConfirm, confirm, settle: settleConfirm } = useConfirmDialog();
+const { pending: pendingConfirm, confirm, confirmLater, settle: settleConfirm } = useConfirmDialog();
 provide("askConfirm", confirm);
 provide("askConfirmBusy", () => pendingConfirm.value !== null);
 // Every dialog opened below the workspace takes its frame (BaseModal, FolderPicker).
 provide(MODAL_SCOPE_KEY, "modal");
-
-function sessionsWarning(n: number): string {
-  return n === 1 ? tw("preview.sessionsWarningOne") : tw("preview.sessionsWarningOther", n);
-}
 
 // ─── Tasks, sessions and what the sidebar shows ──────────────────────
 const groups = tasks.groups;
@@ -254,6 +256,18 @@ const sidebarGroups = computed<TaskGroup[]>(() =>
 );
 const loadingRepos = computed(() =>
   repoTabs.tabs.value.filter((r) => !groups.value.some((g) => g.repoPath === r.path)).map((r) => r.path),
+);
+
+/** A repository whose folder may not be used, for the centre. */
+function blockedGroup(repoPath?: string) {
+  const g = groups.value.find((x) => x.blocked && (repoPath === undefined || x.repoPath === repoPath));
+  return g?.blocked ? { repoPath: g.repoPath, blocked: g.blocked } : null;
+}
+/** The selected task's, when it is one. */
+const selectedBlocked = computed(() => (selected.value ? blockedGroup(selected.value.repoPath) : null));
+/** Every repository is listed, and none has a task to show. */
+const centreBlocked = computed(() =>
+  selected.value || tasks.home.value || loadingRepos.value.length > 0 ? null : blockedGroup(),
 );
 
 const NO_TABS: readonly TerminalTab[] = [];
@@ -312,8 +326,6 @@ function onModeKeydown(e: KeyboardEvent) {
  */
 const filesSeen = ref<ReadonlySet<string>>(new Set());
 const fileExplorer = useFileExplorer();
-/** Tasks whose unsaved tabs the user already confirmed losing (archive, close repository). */
-const discarding = new Set<string>();
 /**
  * A dialog of the shell is open, by its state: true before its lazy chunk has
  * rendered (when `dialogOpen()`, which reads the DOM, cannot see it yet).
@@ -378,9 +390,17 @@ async function openInTaskEditor(taskPath: string, file: string) {
  * then kept (hidden, it reads and polls nothing), as Files mode.
  */
 const integrationSeen = ref<ReadonlySet<string>>(new Set());
+/**
+ * The selected task's repository is not available: Files and Integration give
+ * their place to the reason, unless they hold work that is on screen only.
+ */
+const modeKept = ref(false);
+const modeReplaced = computed(() => selectedBlocked.value !== null && !sessionShown.value && !modeKept.value);
 watch(
-  [selectedPath, selectedMode],
-  ([path, mode]) => {
+  [selectedPath, selectedMode, modeReplaced],
+  ([path, mode, replaced]) => {
+    // Nothing is read there: mounted once the repository is available.
+    if (replaced) return;
     if (path !== null && mode === "files" && !filesSeen.value.has(path)) filesSeen.value = new Set([...filesSeen.value, path]);
     if (path !== null && mode === "integration" && !integrationSeen.value.has(path))
       integrationSeen.value = new Set([...integrationSeen.value, path]);
@@ -448,7 +468,6 @@ watch(titlesByPath, (_titles, beforeTitles) => {
 });
 type FilesModeHandle = {
   closeActiveTab(): boolean;
-  dirtyCount(): number;
   forceCloseTab(tabId: number): void;
   tabPath(tabId: number): string;
   catchUp(): void;
@@ -459,12 +478,33 @@ function setFilesRef(path: string, el: unknown) {
   if (el) filesModes.set(path, el as FilesModeHandle);
   else filesModes.delete(path);
 }
-type IntegrationModeHandle = { catchUp(): void };
+type IntegrationModeHandle = IntegrationWork & { catchUp(): void };
 const integrationModes = new Map<string, IntegrationModeHandle>();
 function setIntegrationRef(path: string, el: unknown) {
   if (el) integrationModes.set(path, el as IntegrationModeHandle);
   else integrationModes.delete(path);
 }
+
+const { discarding, unsavedIn, closeRepo, reloadWindow, backToClassic } = useLeaving({
+  groups,
+  taskPaths,
+  integrationOf: (path) => integrationModes.get(path),
+  confirm,
+  confirmLater,
+  // A request to select it once listed ends with it.
+  closing: (repoPath) => void (selectWhenListed.value === repoPath && (selectWhenListed.value = null)),
+});
+
+// Settled when the repository is blocked, or on arriving there: a view does not
+// go from under the user as they save or clear the last of it. Kept on screen,
+// it is not shown again when the repository is back: told to read, then.
+watch([() => selectedBlocked.value !== null, selectedPath, selectedMode], ([blocked, path, mode], [, before]) => {
+  const view = path === null ? undefined : mode === "files" ? filesModes.get(path) : mode === "integration" ? integrationModes.get(path) : undefined;
+  if (!blocked && modeKept.value && path === before) view?.catchUp();
+  modeKept.value =
+    blocked && path !== null && view !== undefined &&
+    (mode === "files" ? fileExplorer.unsavedPaths(path).length > 0 : integrationModes.get(path)!.unsavedFiles().length > 0 || integrationModes.get(path)!.writingPr());
+});
 
 // ─── Claude Code hooks: asked once, in a shell tab where claude runs ──
 const hooksConsent = useClaudeHooksConsent();
@@ -522,6 +562,9 @@ function dismissError(text: string) {
   errorLines.value = errorLines.value.filter((e) => e !== text);
 }
 setTasksReport(reportError);
+// A folder access that could not be saved (a pick, or the start's question).
+onSessionOnly((reason) => reportError(t("repoAccess.sessionOnly", reason)));
+onGitPathRefused((path, why) => reportError(`${t("settings.gitPathRefused", path)} ${why}`));
 onBeforeUnmount(() => setTasksReport(null));
 /** Informational lines beside the errors (an issue created), each gone after 8 s. */
 const { notices, push: pushNotice, dismiss: dismissNotice, pause: pauseNotice, resume: resumeNotice } = useWorkspaceNotices();
@@ -604,7 +647,8 @@ function activeTabAgent(path: string) {
 function reportLaunchError(type: TerminalTabType, err: unknown) {
   console.error("Launch failed:", err);
   const name = AGENT_NAMES[type];
-  reportError(name ? t("terminal.agentOpenFailed", name()) : errorText(err));
+  // A refused folder is not a missing agent: the error says what it is.
+  reportError(name && repoNotOpenedPath(err) === null ? t("terminal.agentOpenFailed", name()) : errorText(err));
 }
 
 // Sessions from before a window reload that no tab record claimed: a live one
@@ -646,7 +690,8 @@ function firstListing(): Promise<void> {
  * listed: the permission cards wait for it, so a card for a session it adopts
  * is never listed unlocated.
  */
-const firstAdoption = Promise.all([sessions.whenRestored(), firstListing()]).then(adoptByTask);
+const listedOnce = firstListing();
+const firstAdoption = Promise.all([sessions.whenRestored(), listedOnce]).then(adoptByTask);
 // Again whenever the task list or the unclaimed list changes (a repository
 // opened later). A session is taken at once, so overlapping passes adopt it once.
 watch([taskPaths, () => sessions.unclaimed.value], () => {
@@ -782,7 +827,7 @@ function showRunForm(task: Task, resumeOf: RunRecord | null, preset: ActionPrese
 function openRunForm(resumeOf?: RunRecord | null) {
   const task = selected.value;
   // A run works in a task's own worktree, never in the main checkout.
-  if (!task || task.isMain) return;
+  if (!task || task.isMain || task.error !== null) return;
   showRunForm(task, resumeOf ?? null, null, false);
 }
 /** Starts a run on `task`. Throws when it cannot start: the form reports it, an Action's direct start falls back to the form. */
@@ -857,14 +902,6 @@ function openActionPicker(task: Task | null | undefined) {
 }
 function closeActionEditor() {
   actionEditor.value = null;
-}
-/**
- * Escape reaches every open modal's window listener at once: while a dialog sits over the picker
- * (trust, editor, delete confirmation), its own Escape must not also close the picker.
- */
-function cancelPicker() {
-  if (trustAsk.value !== null || actionEditor.value !== null || pendingConfirm.value !== null || botEnableAsk.value !== null) return;
-  actionLaunch.close();
 }
 function runActionFromRow(task: Task) {
   tasks.select(task.path, { repoPath: task.repoPath });
@@ -1135,7 +1172,7 @@ const freshnessView = computed<FreshnessView | null>(() =>
     : null,
 );
 /** Session's status bar has something to show (under the launcher, or in the terminal frame). */
-const barShown = computed(() => selectedChips.value !== null || freshnessView.value !== null);
+const barShown = computed(() => !selectedBlocked.value && (selectedChips.value !== null || freshnessView.value !== null));
 /** The target chip: Integration's step 1 updates from the target. */
 function openIntegrationFromBar() {
   const path = freshnessTask.value?.path;
@@ -1301,7 +1338,7 @@ const offWatcher = repoWatcher.on(["refs", "head"], () => {
   taskStats.onRefs();
   restoreCount.onRefs();
   const task = selected.value;
-  if (task) void tasks.refresh(task.repoPath);
+  if (task) void tasks.refreshAnswering(task.repoPath);
   refreshPane({ kind: "watcher" });
 });
 
@@ -1341,7 +1378,7 @@ watch(repoWatcher.restarting, (now, before) => {
 sessions.setMutationHandler((scope) => {
   taskStats.onOutput(scope);
   for (const g of groups.value) {
-    if (g.tasks.some((t) => t.path === scope)) void tasks.refresh(g.repoPath);
+    if (g.tasks.some((t) => t.path === scope)) void tasks.refreshAnswering(g.repoPath);
   }
   // The pane's task too: an agent's commit in a linked worktree moves no ref
   // the watcher sees. Output comes in bursts: one reload once it pauses.
@@ -1392,18 +1429,6 @@ async function onRequestCloseTab(path: string, tabId: number) {
   });
   if (ok) filesModes.get(path)?.forceCloseTab(tabId);
 }
-
-// Sessions survive a reload (they detach and re-attach): no disposeAll(), and
-// a confirm only for unsaved file tabs, counted as backToClassic does.
-const reloadWindow = createReloadWindow({
-  unsaved: () => {
-    let n = 0;
-    for (const files of filesModes.values()) n += files.dirtyCount();
-    return n;
-  },
-  confirm,
-  reload: () => window.location.reload(),
-});
 
 useWorkspaceKeymap({
   task(dir) {
@@ -1458,25 +1483,8 @@ onBeforeUnmount(() => {
 });
 
 // ─── Repositories ────────────────────────────────────────────────────
-const showFolderPicker = ref(false);
-let folderPickerResolve: ((path: string | null) => void) | null = null;
-
-if (!isTauri()) {
-  registerBrowserFolderPicker(
-    () =>
-      new Promise<string | null>((resolve) => {
-        folderPickerResolve?.(null);
-        folderPickerResolve = resolve;
-        showFolderPicker.value = true;
-      }),
-  );
-}
-
-function onFolderPicked(path: string | null) {
-  showFolderPicker.value = false;
-  folderPickerResolve?.(path);
-  folderPickerResolve = null;
-}
+const access = useRepoAdmission();
+const { showFolderPicker, pickerStart, onFolderPicked } = useBrowserFolderPicker();
 
 /** A repository just opened whose main task is selected once its listing is in. */
 const selectWhenListed = ref<string | null>(null);
@@ -1497,42 +1505,68 @@ watch(
   },
 );
 
-/** A folder picker is open: a second request (button, Cmd+O, Cmd+Shift+G) starts none. */
-let picking = false;
-
 async function openRepo() {
-  if (picking) return;
-  let path: string | null;
-  picking = true;
   try {
-    path = await pickFolder();
+    const path = await access.pickRepo();
+    if (path) openRepoAt(path);
   } catch (err) {
     reportError(errorText(err));
-    return;
-  } finally {
-    picking = false;
   }
-  if (path) openRepoAt(path);
 }
+
+/** "Open…" on a repository whose folder was not opened: it is listed in place, another folder opens beside it. */
+async function openBlocked(repoPath: string) {
+  try {
+    const path = await access.pickRepo(repoPath);
+    if (path && path !== repoPath && access.blockOf(repoPath)) openRepoAt(path);
+    if (path) await listUnblocked(repoPath);
+  } catch (err) {
+    reportError(errorText(err));
+  }
+}
+/** "Try again" on a repository whose folder did not answer. */
+async function retryBlocked(repoPath: string) {
+  await access.recheck([repoPath]);
+  if (!access.blockOf(repoPath)) await listUnblocked(repoPath);
+}
+/** The button that had the focus is gone: its repository's row takes it. */
+async function listUnblocked(repoPath: string) {
+  await tasks.refresh(repoPath);
+  await nextTick();
+  if (focusIsNowhere()) groupToggle(repoPath)?.focus();
+}
+function groupToggle(repoPath: string) {
+  const groupEls = [...document.querySelectorAll<HTMLElement>(".ws-group")];
+  return groupEls.find((el) => el.dataset.repo === repoPath)?.querySelector<HTMLElement>(".ws-group__toggle");
+}
+
+const blockedGroups = computed(() => groups.value.flatMap((g) => (g.blocked ? [{ path: g.repoPath, name: g.name, state: g.blocked }] : [])));
+useBlockedRecheck(() => blockedGroups.value);
+/** For the live region, filled only once it is on the page. */
+const blockedStatus = ref("");
+onMounted(() =>
+  watchEffect(() => (blockedStatus.value = blockedGroups.value.map((b) => `${b.name}: ${blockedLine(b.state)}`).join(" ")), { flush: "post" }),
+);
 
 /**
  * Opens `path` as a repository (picked, or a submodule from its panel) and
  * selects its main task. On the home nothing is selected: the user asked for
  * the repository, not for a task, and the home stays.
  */
+setTabRules({
+  onScreen: () => [tasks.selected.value?.repoPath ?? null],
+  full: (open) => reportError(t("project.tooMany", open)),
+  closed: (name) => pushNotice({ text: t("project.closedForRoom", name) }),
+  mainOf: (path) => groups.value.find((g) => g.repoPath === path)?.tasks.find((x) => x.isMain)?.path ?? null,
+});
 function openRepoAt(path: string) {
   // Already open under another spelling (a trailing separator, `\` for `/`,
   // a drive letter's case): reuse that tab rather than open a second one.
   const existing = repoTabs.tabs.value.find((t) => samePath(t.path, path));
   const wasOpen = existing !== undefined;
-  // At the cap, `openTab` would close another repository (and its sessions)
-  // without asking: the workspace never evicts, it says so instead.
-  if (!wasOpen && repoTabs.tabs.value.length >= MAX_TABS) {
-    reportError(tw("tooManyRepos", MAX_TABS));
-    return;
-  }
   // A new repository is listed by `useTasks` as it opens: no second listing here.
   const tab = repoTabs.openTab(existing?.path ?? path);
+  if (!tab) return;
   const group = groups.value.find((g) => g.repoPath === tab.path);
   if (wasOpen && group) {
     // Already there: keep the selection when it is one of its tasks.
@@ -1542,37 +1576,6 @@ function openRepoAt(path: string) {
     return;
   }
   if (!tasks.home.value) selectWhenListed.value = tab.path;
-}
-
-async function closeRepo(repoPath: string) {
-  const group = groups.value.find((g) => g.repoPath === repoPath);
-  // Sessions of a worktree another open repository also lists are kept (useTasks).
-  const elsewhere = new Set(
-    groups.value.filter((g) => g.repoPath !== repoPath).flatMap((g) => g.tasks.map((t) => t.path)),
-  );
-  const leaving = (group?.tasks ?? []).filter((t) => !elsewhere.has(t.path));
-  const live = leaving.reduce((n, t) => n + summarizeSessions(sessions.tabsFor(t.path)).live, 0);
-  const unsaved = leaving.reduce((n, t) => n + fileExplorer.unsavedPaths(t.path).length, 0);
-  if (live > 0 || unsaved > 0) {
-    const ok = await confirm({
-      title: tw("closeRepoConfirm", group?.name ?? repoPath),
-      message: [live > 0 ? sessionsWarning(live) : "", unsaved > 0 ? unsavedLine(unsaved) : ""].filter(Boolean).join(" "),
-      confirmLabel: tw("closeRepo"),
-      danger: true,
-    });
-    if (!ok) return;
-  }
-  // A request to select it once listed ends with it.
-  if (selectWhenListed.value === repoPath) selectWhenListed.value = null;
-  const tab = repoTabs.tabs.value.find((t) => t.path === repoPath);
-  if (tab) {
-    const marked = leaving.filter((t) => fileExplorer.unsavedPaths(t.path).length > 0).map((t) => t.path);
-    for (const p of marked) discarding.add(p);
-    repoTabs.closeTab(tab.id);
-    // The list has changed (the watcher consumed the marks) or nothing left.
-    await nextTick();
-    for (const p of marked) discarding.delete(p);
-  }
 }
 
 // ─── Cmd+Shift+G from anywhere (Tauri) ───────────────────────────────
@@ -1623,6 +1626,7 @@ const hookTrust = useWorktreeHookTrust();
 
 // A new task's setup runs in a read-only tab of its own surface. Only one
 // shell is mounted at a time: this replaces the classic interface's runner.
+registerCreationConfirm(confirmLater);
 registerSetupRunner(async (scope, cwd, path, name, hash) => {
   try {
     return await runHookTab("setup", scope, cwd, path, name, hash);
@@ -1644,7 +1648,7 @@ const archiver = createTaskArchive({
   restoreSnapshot: (cwd, id, name) => creation.restore(cwd, id, name),
   runSetup: (scope, cwd, created, decision) => creation.runSetup(scope, cwd, created, decision),
   report: reportError,
-  unsavedOf: (path) => fileExplorer.unsavedPaths(path).length,
+  unsavedOf: unsavedIn,
   discarding: (path, on) => void (on ? discarding.add(path) : discarding.delete(path)),
   selectedPath: () => selectedPath.value,
   homeShown: () => tasks.home.value,
@@ -1860,7 +1864,11 @@ async function selectTaskAt(path: string, mode?: TaskMode, tabHint?: "setup", ta
   let task = findTask(path);
   // A worktree the listing has not seen yet (just created): list again first.
   if (!task) {
-    await tasks.refreshAll();
+    // The first listing that has it is enough: a folder may never answer.
+    let stop = () => {};
+    const found = new Promise<void>((r) => (stop = watch(() => findTask(path), (t) => t && r())));
+    await Promise.race([tasks.refreshAll(), found]);
+    stop();
     task = findTask(path);
   }
   if (!task) return;
@@ -2042,7 +2050,7 @@ function paletteLabel(id: WsPaletteId): string {
   }
 }
 /** The repository a new task goes in: the selected task's, else the first listed. */
-const newTaskRepo = computed(() => selected.value?.repoPath ?? groups.value[0]?.repoPath ?? null);
+const newTaskRepo = computed(() => newTaskRepoOf(groups.value, selected.value?.repoPath ?? null));
 const paletteActions = computed(() =>
   workspacePaletteActions({
     rail: railState.value,
@@ -2084,12 +2092,8 @@ async function onSettingsClose() {
   settingsInitialTab.value = undefined;
   refreshSettings();
   aiAvailability.reread();
-  try {
-    // A git path changed in Settings applies now, as in the classic interface.
-    await setGitConfig(settings.value.gitPath);
-  } catch {
-    // Non-fatal: falls back to the system "git".
-  }
+  // A git path changed in Settings applies now, as in the classic interface.
+  await applyGitPath(settings.value.gitPath);
 }
 
 // ─── Updates: as the classic interface, a check 5 s after start ──────
@@ -2123,7 +2127,7 @@ const { entries: logEntries, log } = useLogs();
 const launchpadPrs = useLaunchpadPrs();
 const { isSnoozed } = useLaunchpadPins();
 const workspacePrs = createWorkspacePrs({
-  repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
+  repos: () => repoTabs.tabs.value.filter((r) => access.isUsable(r.path)).map((r) => ({ path: r.path, name: r.name })),
   taskRepos: () => new Set(groups.value.filter((g) => g.tasks.some((t) => !t.isMain)).map((g) => g.repoPath)),
   online: () => !isOffline.value,
   // The unfiltered list: a snoozed PR is still a task's PR.
@@ -2143,7 +2147,8 @@ const workspacePrs = createWorkspacePrs({
   },
   now: Date.now,
 });
-onMounted(() => workspacePrs.start());
+// Once the repositories are listed: one read, which knows their tasks.
+onMounted(() => void listedOnce.then(() => bodyGone || workspacePrs.start()));
 onBeforeUnmount(() => workspacePrs.stop());
 
 // ─── Bots: started by a failing CI on a task's PR, beside the runs they start (D13) ──
@@ -2412,26 +2417,6 @@ useWorkspaceMenu({
   reloadWindow: () => void reloadWindow(),
 });
 
-async function backToClassic() {
-  const live = sessions.liveCount();
-  // Every task's mounted Files mode: tabs with unsaved edits are lost in the
-  // reload. Counted here, not through `useFileExplorer().unsavedCount()` as the
-  // Settings row does: that one spans the whole store (the classic interface
-  // shares it), the workspace's file tabs are exactly the mounted Files modes'.
-  let unsaved = 0;
-  for (const files of filesModes.values()) unsaved += files.dirtyCount();
-  if (live > 0 || unsaved > 0) {
-    const ok = await confirm({
-      title: tw("backToClassicConfirm"),
-      message: leaveWarning(live, unsaved),
-      confirmLabel: leaveLabel(live),
-      danger: true,
-    });
-    if (!ok) return;
-  }
-  // Our agent locks come off in the switch itself (onBeforeInterfaceSwitch).
-  await switchInterface(false, "workspace");
-}
 </script>
 
 <template>
@@ -2468,6 +2453,8 @@ async function backToClassic() {
       @new-task="newTask.open"
       @close-repo="(path) => void thenFocusHome(closeRepo(path))"
       @open-repo="openRepo"
+      @open-blocked="openBlocked"
+      @retry-blocked="retryBlocked"
       @settings="showSettings = true"
       @classic="backToClassic"
       @rename="(task, name) => tasks.rename(task, name)"
@@ -2507,6 +2494,7 @@ async function backToClassic() {
         </button>
       </div>
 
+      <p class="ws-mode__sr" role="status" data-blocked-status>{{ blockedStatus }}</p>
       <!-- One live region, always there: a region inserted with its text is not announced. -->
       <div class="ws-notices" role="status" aria-live="polite">
         <div
@@ -2532,7 +2520,12 @@ async function backToClassic() {
         <button type="button" class="btn ws-btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
       </WorkspaceEmpty>
       <template v-else>
-        <div v-if="!selected && !tasks.home.value" class="ws-centre__empty ws-centre__loading" role="status">
+        <!-- Off the home with nothing to select: a repository that is not available is why. -->
+        <WorkspaceEmpty v-if="centreBlocked" class="ws-centre__empty" icon="folder" :line="blockedLine(centreBlocked.blocked)">
+          <template #detail><p class="ws-centre__blockedpath">{{ centreBlocked.repoPath }}</p></template>
+          <RepoBlockAction class="btn ws-btn--primary" :path="centreBlocked.repoPath" :state="centreBlocked.blocked" @open="openBlocked(centreBlocked.repoPath)" @retry="retryBlocked(centreBlocked.repoPath)" />
+        </WorkspaceEmpty>
+        <div v-else-if="!selected && !tasks.home.value" class="ws-centre__empty ws-centre__loading" role="status">
           {{ tw("loadingTasks") }}
         </div>
         <!-- No task is selected, everything below stays mounted, hidden. Shown while a repository
@@ -2620,10 +2613,20 @@ async function backToClassic() {
               @shape="(shape) => onCardShape(r, shape)"
             />
           </div>
+          <!-- Over a view that keeps unsaved work on screen. -->
+          <div v-if="selectedBlocked && modeKept" class="ws-error ws-notice">
+            <span class="ws-error__text">{{ blockedLine(selectedBlocked.blocked) }}</span>
+            <RepoBlockAction class="btn ws-btn--secondary ws-btn--sm" :path="selectedBlocked.repoPath" :state="selectedBlocked.blocked" @open="openBlocked(selectedBlocked.repoPath)" @retry="retryBlocked(selectedBlocked.repoPath)" />
+          </div>
           <!-- No tab yet: the launcher, and under it the bar, so the branch's freshness reads
-               before an agent starts. With tabs, the one bar sits in the terminal frame. -->
-          <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
-            <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" />
+               before an agent starts. With tabs, the one bar sits in the terminal frame.
+               Or why the repository is not available, in any mode. -->
+          <div v-if="modeReplaced || (sessionShown && !selectedHasTabs)" class="ws-centre__main ws-launch">
+            <WorkspaceEmpty v-if="selectedBlocked" class="ws-launch__launcher" icon="folder" :line="blockedLine(selectedBlocked.blocked)">
+              <template #detail><p class="ws-centre__blockedpath">{{ selectedBlocked.repoPath }}</p></template>
+              <RepoBlockAction class="btn ws-btn--primary" :path="selectedBlocked.repoPath" :state="selectedBlocked.blocked" @open="openBlocked(selectedBlocked.repoPath)" @retry="retryBlocked(selectedBlocked.repoPath)" />
+            </WorkspaceEmpty>
+            <TaskLauncher v-else class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" />
             <SessionStatusBar
               v-if="barShown"
               class="ws-launch__bar"
@@ -2687,6 +2690,7 @@ async function backToClassic() {
             :cwd="path"
             :shown="path === selectedPath && sessionShown"
             keep-focus
+            :no-new="!!access.blockOf(taskAt(path)?.repoPath ?? path)"
             :runs="taskAt(path)?.isMain === false"
             @launch-error="reportLaunchError"
             @new-run="openRunForm()"
@@ -2714,7 +2718,7 @@ async function backToClassic() {
           :ref="(el: unknown) => setFilesRef(path, el)"
           class="ws-centre__main ws-files"
           :task-path="path"
-          :shown="path === selectedPath && selectedMode === 'files'"
+          :shown="path === selectedPath && selectedMode === 'files' && !modeReplaced"
           :watcher="repoWatcher"
           :agent-working="tabsOf(path).some((tab) => tab.alive && tab.status === 'working')"
           :take-focus="openedFocusAsk === path"
@@ -2732,7 +2736,7 @@ async function backToClassic() {
           :task-path="path"
           :repo-path="taskRepoOf(path)"
           :branch="taskBranchOf(path)"
-          :shown="path === selectedPath && selectedMode === 'integration'"
+          :shown="path === selectedPath && selectedMode === 'integration' && !modeReplaced"
           :watcher="repoWatcher"
           :agent-state="agentStateOf(tabsOf(path))"
           :label="titlesByPath.get(path) ?? taskBranchOf(path)"
@@ -2863,7 +2867,7 @@ async function backToClassic() {
       @close="closePalette"
       @run-action="onPaletteAction"
     />
-    <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
+    <FolderPicker v-if="showFolderPicker" :start="pickerStart" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
     <SettingsPanel
       v-if="showSettings"
       :error-log="logEntries"
@@ -2915,7 +2919,7 @@ async function backToClassic() {
       @edit="actionLaunch.openEditor"
       @delete="actionLaunch.deleteAction"
       @blank="actionLaunch.blank"
-      @cancel="cancelPicker"
+      @cancel="actionLaunch.close()"
       :bots="botControls.state.value"
       @enable-bot="(file) => void botControls.askEnable(file)"
       @disable-bot="botControls.disable"
@@ -3219,6 +3223,14 @@ async function backToClassic() {
   clip: rect(0 0 0 0);
   white-space: nowrap;
   border: 0;
+}
+.ws-centre__blockedpath {
+  margin: 0;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--ws-text-muted);
+  overflow-wrap: anywhere;
 }
 .ws-centre__loading {
   color: var(--ws-text-muted);

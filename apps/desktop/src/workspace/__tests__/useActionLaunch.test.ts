@@ -469,6 +469,15 @@ describe("runByKey", () => {
     expect(deps.openForm).toHaveBeenCalledTimes(1);
   });
 
+  it("a task whose repository is not available is refused with the reason", async () => {
+    const { launch, deps } = setup();
+    deps.task.mockReturnValue({ ...TASK, error: "not opened" });
+    expect(launch.run.disabledReason(TASK.path)).toBe("not opened");
+    expect(await launch.run.runByKey(TASK.path, "fix-ci")).toBe("not opened");
+    expect(deps.openForm).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+  });
+
   it("the main task is refused with action.mainTask", async () => {
     const { launch, deps } = setup();
     expect(launch.run.disabledReason(MAIN.path)).toBe(en["action.mainTask"]);

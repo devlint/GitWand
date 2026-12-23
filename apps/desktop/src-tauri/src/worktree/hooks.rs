@@ -181,6 +181,14 @@ pub(crate) fn strip_verbatim(p: &str) -> String {
     }
 }
 
+/// Whether Windows would name another folder once `\\?\` is gone: it drops
+/// the dots and spaces that end a name.
+pub(crate) fn renamed_without_verbatim(path: &str) -> bool {
+    strip_verbatim(path)
+        .split(['\\', '/'])
+        .any(|name| name.ends_with(['.', ' ']))
+}
+
 /// A path as hooks, records and the frontend see it.
 pub(crate) fn display_path(p: &Path) -> String {
     let s = p.to_string_lossy().to_string();
@@ -251,6 +259,7 @@ pub(crate) fn hook_spec(
     let vars = vars_for(cwd, worktree)?;
     Ok(SpawnSpec {
         cwd: PathBuf::from(&vars.path),
+        shown: None,
         kind: SpawnKind::Command {
             command: expand(&command, &vars),
             shell,
@@ -459,6 +468,21 @@ mod tests {
         assert_eq!(strip_verbatim(r"\\?\C:\a\b"), r"C:\a\b");
         assert_eq!(strip_verbatim(r"\\?\UNC\srv\share\x"), r"\\srv\share\x");
         assert_eq!(strip_verbatim("/tmp/a"), "/tmp/a");
+    }
+
+    #[test]
+    fn windows_names_that_end_with_a_dot_or_a_space() {
+        for p in [
+            r"C:\r\app.",
+            r"C:\r\app \src",
+            r"\\?\C:\r\app.",
+            r"\\srv\share\a \b",
+        ] {
+            assert!(renamed_without_verbatim(p), "{p}");
+        }
+        for p in [r"C:\", r"\\?\C:\r\.app\a b", r"\\?\UNC\srv\share\x.y"] {
+            assert!(!renamed_without_verbatim(p), "{p}");
+        }
     }
 
     /// A repo with `rc` as `.gitwandrc`, a task worktree, and a store that

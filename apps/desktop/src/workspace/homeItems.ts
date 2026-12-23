@@ -55,6 +55,8 @@ export interface UnownedItem {
 }
 
 export type HomeNotice =
+  /** None of the open repositories can be used: no pull request is read. */
+  | { kind: "blocked" }
   | { kind: "reading" }
   | { kind: "offline" }
   | { kind: "failed"; repoPath: string; repoName: string };
@@ -249,7 +251,8 @@ export function homeModel(input: HomeInput): HomeModel {
     unowned.sort((a, b) => b.at - a.at);
   }
 
-  const notices: HomeNotice[] = input.prRead === "ready" ? [] : [{ kind: input.prRead }];
+  const allBlocked = input.groups.length > 0 && input.groups.every((g) => g.blocked);
+  const notices: HomeNotice[] = input.prRead === "ready" ? [] : [{ kind: allBlocked ? "blocked" : input.prRead }];
   for (const { repoPath, repoName, ok } of input.prRepos) {
     if (!ok && open.has(repoPath)) notices.push({ kind: "failed", repoPath, repoName });
   }

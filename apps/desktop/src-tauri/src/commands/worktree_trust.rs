@@ -7,6 +7,7 @@
 //! hashes them, and remembers which hash the user trusted for which repo in
 //! `{data_local_dir}/gitwand/hook-trust.json`, outside any repository.
 
+use crate::repo_registry::RepoDir;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -62,15 +63,61 @@ pub(crate) fn load_store(path: &Path) -> HashMap<String, String> {
 }
 
 /// Writes the store atomically (temp file, then rename).
-pub(crate) fn save_store(path: &Path, store: &HashMap<String, String>) -> Result<(), String> {
+pub(crate) fn save_store<T: Serialize>(path: &Path, store: &T) -> Result<(), String> {
+    write_store(path, store).map(|_| ())
+}
+
+/// `save_store`, returning the metadata of the file it wrote: once renamed,
+/// `path` may already be another process's. The temp file's name is its own,
+/// so that two writers never share one.
+pub(crate) fn write_store<T: Serialize>(
+    path: &Path,
+    store: &T,
+) -> Result<std::fs::Metadata, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
     let text = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{}-{n}.tmp", std::process::id()));
+    let written = std::fs::write(&tmp, text)
+        .and_then(|()| tmp.metadata())
+        .and_then(|meta| std::fs::rename(&tmp, path).map(|()| meta));
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot write {}: {e}", path.display())
+    })
+}
+
+/// Removes the temp files that writers of the store at `path` left behind (a
+/// crash before the rename), once older than `age`: a younger one may still
+/// be in use. Only names `write_store` gives.
+pub(crate) fn remove_stale_temps(path: &Path, age: std::time::Duration) {
+    let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) else {
+        return;
+    };
+    let prefix = format!("{}.json.", stem.to_string_lossy());
+    let is_temp = |name: &str| {
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        name.strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(".tmp"))
+            .and_then(|rest| rest.split_once('-'))
+            .is_some_and(|(pid, n)| digits(pid) && digits(n))
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        // Of the entry itself: a symlink is not followed, and not a file.
+        let old = entry.metadata().is_ok_and(|m| {
+            let elapsed = m.modified().ok().and_then(|t| t.elapsed().ok());
+            m.is_file() && elapsed.is_some_and(|e| e > age)
+        });
+        if old && entry.file_name().to_str().is_some_and(is_temp) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 pub(crate) fn store_path() -> PathBuf {
@@ -185,9 +232,9 @@ pub(crate) async fn worktree_hooks_trust(cwd: String) -> Result<HookTrustStatus,
 }
 
 #[tauri::command]
-pub(crate) async fn worktree_hooks_trust_set(cwd: String, hash: String) -> Result<(), String> {
+pub(crate) async fn worktree_hooks_trust_set(cwd: RepoDir, hash: String) -> Result<(), String> {
     let canon =
-        crate::git::safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
+        crate::git::safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
     trust_set_at(&canon.to_string_lossy(), &hash, &store_path())
 }
 
@@ -200,6 +247,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn the_sweep_removes_only_old_temps_of_the_hook_trust_file() {
+        let dir = scratch_dir("sweep");
+        let hour = std::time::Duration::from_secs(3600);
+        let file = |name: &str, age: u32| {
+            let f = std::fs::File::create(dir.join(name)).unwrap();
+            f.set_modified(std::time::SystemTime::now() - hour * age)
+                .unwrap();
+        };
+        let name = store_path();
+        let name = name.file_name().unwrap().to_str().unwrap();
+        let old = format!("{name}.12-0.tmp");
+        let kept = [
+            name.to_string(),
+            format!("{name}.12-1.tmp"),
+            "opened-repos.json.12-0.tmp".to_string(),
+        ];
+        file(&old, 2);
+        for (name, age) in kept.iter().zip([2, 0, 2]) {
+            file(name, age);
+        }
+        remove_stale_temps(&dir.join(name), hour);
+        assert!(!dir.join(&old).exists());
+        for name in &kept {
+            assert!(dir.join(name).exists(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -248,6 +324,26 @@ mod tests {
         s.insert("/r".to_string(), "h".to_string());
         save_store(&p, &s).unwrap();
         assert_eq!(load_store(&p), s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_saves_do_not_share_a_temp_file() {
+        let dir = scratch_dir("concurrent");
+        let p = dir.join("store.json");
+        std::thread::scope(|t| {
+            for n in 0..8 {
+                let p = &p;
+                t.spawn(move || {
+                    for _ in 0..50 {
+                        save_store(p, &vec![n; 1000 * (n + 1)]).unwrap();
+                    }
+                });
+            }
+        });
+        let last: Vec<usize> = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert!(last.iter().all(|n| *n == last[0]));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

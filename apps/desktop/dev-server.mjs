@@ -11,7 +11,7 @@
 import { createServer } from "node:http";
 import { execSync, execFileSync, spawnSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, existsSync, unlinkSync, realpathSync, renameSync, mkdirSync, mkdtempSync, rmSync, rmdirSync, copyFileSync, utimesSync, chmodSync, watch, openSync, fstatSync, readSync, closeSync, constants as fsConstants } from "node:fs";
-import { resolve, join, dirname, basename, sep, isAbsolute, relative } from "node:path";
+import { resolve, join, dirname, basename, delimiter, sep, isAbsolute, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { Socket } from "node:net";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -31,10 +31,12 @@ import { spawnCapture } from "./dev-spawn.mjs";
 import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
 import { devHitsByRepo, devMyPrsRow, devParseGhPrList, devParseGhSearchPrs } from "./dev-gh-my-prs.mjs";
 import { devPrNumber, devPrTaskSource } from "./dev-pr-repo.mjs";
-import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devValidateBranchName } from "./dev-stack-service.mjs";
+import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devIsBranchName, devValidateBranchName } from "./dev-stack-service.mjs";
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
-import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
+import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devRequestedPlace, devResolveBase, devSetupSpawn, devShownDir, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
+import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, newFolder, newFolderNameError, openedFile } from "./devRepoRegistry.mjs";
+import { checkGitExec, checkRebaseStep, checkRemote, checkRevision } from "./dev-git-exec.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
@@ -51,22 +53,171 @@ process.on("unhandledRejection", (reason) => {
   console.error("[dev-server] unhandledRejection — server kept alive:", reason);
 });
 
+// The parity runner holds the other end: when it is killed, nothing else ends
+// this process.
+if (process.env.GITWAND_DEV_EXIT_WITH_STDIN) process.stdin.on("close", () => process.exit(0)).resume();
+// For this process only: nothing it starts inherits the order.
+delete process.env.GITWAND_DEV_EXIT_WITH_STDIN;
+
+/** The repositories opened in this run: see `devRepoRegistry.mjs`. */
+const repoRegistry = createRepoRegistry({
+  seed: (process.env.GITWAND_DEV_OPEN_REPOS ?? "").split(delimiter).filter(Boolean),
+  home: homedir(),
+});
+
 /**
- * Throw unless `cwd` lies inside a git working tree (it or an ancestor holds a
- * `.git` entry). Mirrors `require_git_worktree` in `src-tauri/src/git/cmd.rs`,
- * messages included: `/api/read-file` and `/api/write-file` refuse any other
- * cwd, so `read-file { cwd: "/" }` no longer reads arbitrary files.
+ * What `find` returns, or null once a 400 said why not. The refusals of a
+ * command's folder, which Tauri gives before the command runs.
  */
-function requireGitWorktree(cwd) {
-  let dir;
-  try { dir = realpathSync.native(cwd); }
-  catch (e) { throw new Error(`cwd does not resolve: ${e.message}`); }
-  for (;;) {
-    if (existsSync(join(dir, ".git"))) return;
-    const up = dirname(dir);
-    if (up === dir) throw new Error(`cwd is not inside a git working tree: ${cwd}`);
-    dir = up;
+function orRefuse(req, res, find) {
+  try {
+    return find();
+  } catch (e) {
+    jsonResponse(req, res, { error: e.message }, 400);
+    return null;
   }
+}
+
+/** Whether one of `revs` was refused: see `checkRevision`. */
+const refusedRef = (req, res, ...revs) =>
+  orRefuse(req, res, () => revs.map((rev) => checkRevision(String(rev)))) === null;
+
+/** Whether `remote` was refused: see `checkRemote`. */
+const refusedRemote = (req, res, remote) => orRefuse(req, res, () => checkRemote(String(remote))) === null;
+
+/**
+ * Refuses a worktree at `path`, or in the default folder, that would not be
+ * opened with its repository. Mirrors `create::check_place`.
+ */
+function checkWorktreePlace(cwd, req) {
+  const main = mainWorktreeRoot(cwd);
+  const settings = devReadSettings(main);
+  const given = String(req.path ?? "").trim();
+  repoRegistry.checkNewWorktree(cwd, given || join(devShownDir(main, settings), "task"));
+  devRequestedPlace(main, settings, req);
+}
+
+/** What git said of a command that failed, or why it could not run. */
+const gitSaid = (e) => e.stderr?.toString().trim() || e.message;
+
+/** The current branch: empty before the first commit, `HEAD` when detached. */
+function currentBranch(git) {
+  try {
+    return git("rev-parse", "--abbrev-ref", "HEAD");
+  } catch (e) {
+    // A branch without a commit has a name; an unreadable HEAD has none.
+    try { git("symbolic-ref", "-q", "HEAD"); } catch { throw e; }
+    return "";
+  }
+}
+
+/**
+ * Whether the checked-out branch has no upstream in the configuration, a
+ * detached HEAD included. Mirrors `has_no_upstream` in `commands/workspace.rs`.
+ */
+function hasNoUpstream(git) {
+  try {
+    git("config", "--get", `branch.${git("symbolic-ref", "-q", "--short", "HEAD")}.merge`);
+    return false;
+  } catch (e) {
+    // Git's "no such value", as opposed to a failure.
+    return e.status === 1;
+  }
+}
+
+/**
+ * Whether a plain `git fetch` would end well and fetch nothing. Mirrors
+ * `has_no_default_remote` in `commands/workspace.rs`.
+ */
+function hasNoDefaultRemote(git) {
+  const names = git("remote").split("\n");
+  return names.length > 1 && !names.includes("origin");
+}
+
+/**
+ * The status rows of `workspace_status_all`, after `git <first(git)>` in each
+ * repository when given. One that is not opened says so in its row; nothing
+ * runs in it. A failure of `first` is said too, beside what could be read.
+ */
+async function workspaceStatuses(req, res, first = null) {
+  try {
+    const { repos } = await readBody(req);
+    const rows = repos.map((repo) => ({ path: repo.path, name: repo.name, branch: "", ahead: 0, behind: 0, modified: 0, error: null }));
+    const inOpened = (row, run) => {
+      try {
+        const cwd = repoRegistry.requireOpened(row.path).path;
+        run((...args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim());
+      } catch (e) {
+        row.error ??= gitSaid(e);
+      }
+    };
+    if (first) for (const row of rows) inOpened(row, (git) => git(...first(git)));
+    for (const row of rows) {
+      inOpened(row, (git) => {
+        const branch = currentBranch(git);
+        row.modified = git("status", "--porcelain", "--untracked-files=no").split("\n").filter(Boolean).length;
+        // Named once the status could be read, as in Rust.
+        row.branch = branch;
+        try {
+          const ab = git("rev-list", "--left-right", "--count", "HEAD...@{upstream}").split(/\s+/);
+          row.ahead = parseInt(ab[0]) || 0;
+          row.behind = parseInt(ab[1]) || 0;
+        } catch { /* no upstream */ }
+      });
+    }
+    return jsonResponse(req, res, rows);
+  } catch (err) {
+    return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+  }
+}
+
+/** The opened folder of a route's `cwd` (`RepoDir`), or null once refused. */
+const openedDir = (req, res, cwd) => orRefuse(req, res, () => repoRegistry.requireOpened(cwd));
+
+/** A file of that folder (`RepoDir::file`), or null once refused. */
+const openedFileOf = (req, res, cwd, path) =>
+  orRefuse(req, res, () => openedFile(repoRegistry.requireOpened(cwd), path, { safeRepoPath, git: GIT }));
+
+/** `openedDir` for an event stream: the refusal is its first message. */
+function openedDirOfStream(req, res, cwd) {
+  try {
+    return repoRegistry.requireOpened(cwd);
+  } catch (e) {
+    res.writeHead(200, devSseHeaders(req));
+    res.write(`data: ${JSON.stringify({ error: e.message })}\n\n`);
+    res.end();
+    return null;
+  }
+}
+
+/**
+ * `full`, resolved by `safeRepoPath`, for a write. That resolves a symlink
+ * that leads somewhere real, so `full` is only still a symlink when it dangles
+ * (or loops). Writing through it would create its target, wherever that is.
+ * Mirrors `writable` in `git/cmd.rs`.
+ */
+function writable(full, path) {
+  let isLink = false;
+  try { isLink = lstatSync(full).isSymbolicLink(); } catch { /* absent */ }
+  if (isLink) throw new Error(`refusing to write through a symlink that does not resolve: ${path}`);
+  return full;
+}
+
+/** `openedFileOf` for a write. Mirrors `RepoDir::file_to_write`. */
+function openedFileToWrite(req, res, cwd, path) {
+  const full = openedFileOf(req, res, cwd, path);
+  return full === null ? null : orRefuse(req, res, () => writable(full, path));
+}
+
+const WORKSPACE_FILE = ".gitwand-workspace.json";
+
+/** The workspace file of an opened folder. Mirrors `RepoOrWorkspaceDir::file`. */
+function workspaceFileOf(path) {
+  const dir = repoRegistry.requireOpenedOrWorkspace(path);
+  if (dir.entry) return openedFile(dir, WORKSPACE_FILE, { safeRepoPath, git: GIT });
+  const full = safeRepoPath(dir.path, WORKSPACE_FILE);
+  if (inGitFolder(full)) throw new Error(`inside the git folder: ${WORKSPACE_FILE}`);
+  return full;
 }
 
 /**
@@ -2452,7 +2603,7 @@ async function devCombinedDiff(cwdIn, hashesIn, pathsIn) {
  */
 function resolveDefaultBranchName(resolvedCwd, configured) {
   const verify = (name) => {
-    if (!name) return false;
+    if (!name || name.startsWith("-")) return false;
     const r = spawnSync(GIT, ["rev-parse", "--verify", name], { cwd: resolvedCwd, encoding: "utf-8" });
     return r.status === 0;
   };
@@ -2479,7 +2630,7 @@ function resolveDefaultBranchName(resolvedCwd, configured) {
   const currentRef = spawnSync(GIT, ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: resolvedCwd, encoding: "utf-8" });
   if (currentRef.status === 0) {
     const current = currentRef.stdout.trim();
-    if (current && current !== "HEAD") return current;
+    if (current && current !== "HEAD" && !current.startsWith("-")) return current;
   }
 
   return "main";
@@ -2728,9 +2879,12 @@ function devPtyArmIdle(id, entry) {
  * buffer, then to the sink if any. An exit with a sink ends the session there;
  * without one it moves to `devEndedPtys` for a later attach. A session removed
  * by close or teardown before its exit is not kept.
+ *
+ * `cwd` is the real folder, `shown` the one the page sent: `/api/terminal-list`
+ * answers that one, for the page to compare with its own paths.
  */
-function devPtyTrack(id, proc, { cwd, kind, cols, rows }, req, res) {
-  const entry = { proc, cwd, kind, cols, rows, buffer: { text: "", bytes: 0 }, sink: null, idleTimer: null };
+function devPtyTrack(id, proc, { cwd, shown, kind, cols, rows }, req, res) {
+  const entry = { proc, cwd, shown, kind, cols, rows, buffer: { text: "", bytes: 0 }, sink: null, idleTimer: null };
   devPtys.set(id, entry);
   // A background run has no stream until its page attaches (`req`/`res` null).
   if (res) devPtyAttachSink(id, entry, req, res);
@@ -2748,8 +2902,8 @@ function devPtyTrack(id, proc, { cwd, kind, cols, rows }, req, res) {
     if (sink) {
       devPtySend(sink, { eof: true, code });
     } else if (tracked) {
-      const { cwd: c, kind: k, cols: w, rows: h, buffer } = entry;
-      devEndedPtys.set(id, { cwd: c, kind: k, cols: w, rows: h, buffer, code, endedAt: Date.now() });
+      const { shown: c, kind: k, cols: w, rows: h, buffer } = entry;
+      devEndedPtys.set(id, { shown: c, kind: k, cols: w, rows: h, buffer, code, endedAt: Date.now() });
       devPruneEndedPtys();
     }
     // Its permission requests can no longer be answered in its terminal.
@@ -3163,15 +3317,13 @@ function corsHeaders(req) {
 }
 
 /**
- * Reject a side-effecting request that a foreign page triggered. Returns true
- * when the request was refused (the caller must stop).
+ * Reject a request that a foreign page triggered: asked once, before every
+ * route (`handleRequest`). Returns true when it was refused (the caller must stop).
  *
  * `corsHeaders` above only *echoes* an allow-listed origin, it never refuses
  * a request, so the browser blocks the attacker's view of the *response*
- * while this server still executes it. For the JSON `POST` routes that is
- * enough: `Content-Type: application/json` forces a preflight no foreign page
- * can satisfy. The SSE routes are plain `GET`s with real side effects (clone,
- * fetch, PTY spawn, watcher), and a `GET` needs no preflight: any page the
+ * while this server still executes it. Neither a `GET` (clone, fetch, PTY
+ * spawn, watcher) nor a `text/plain` `POST` needs a preflight: any page the
  * developer visits while `pnpm dev:web` runs could otherwise fire
  * `<img src="http://localhost:PORT/api/git-clone-stream?url=...&dest=...">`
  * and have it run, response-blocked but executed.
@@ -3193,28 +3345,6 @@ function rejectCrossOrigin(req, res) {
   res.writeHead(403, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ error: "Cross-origin request refused" }));
   return true;
-}
-
-/** Mirror of Rust `is_git_folder_name` (commands/ops.rs). */
-function isGitFolderName(name) {
-  const base = name
-    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "")
-    .split(":")[0]
-    .replace(/[. ]+$/, "")
-    .toLowerCase();
-  return base === ".git" || base === "git~1";
-}
-
-/** Mirror of Rust `check_clone_destination`: the refusal, or null. */
-function cloneDestinationError(dest) {
-  return dest.split(process.platform === "win32" ? /[\\/]/ : "/").some(isGitFolderName)
-    ? `This folder name is reserved by Git: ${dest}`
-    : null;
-}
-
-/** Mirror of Rust `check_new_folder_name`, for submodules and worktrees. */
-function newFolderNameError(path) {
-  return isGitFolderName(basename(path)) ? `This folder name is reserved by Git: ${path}` : null;
 }
 
 /** Mirror of Rust `repo_name_from_url` (git/parse.rs). */
@@ -3512,7 +3642,7 @@ async function devMyPrsDetail(row, cwd, nwo) {
 async function devGhMyPrs(repos, taskRepos) {
   const bases = await Promise.all(repos.map(async (repo) => {
     try {
-      const nwo = await devGhBaseNwo(resolve(repo));
+      const nwo = await devGhBaseNwo(repoRegistry.requireOpened(repo).path);
       return nwo ? { nwo } : { error: "No GitHub origin" };
     } catch (e) {
       return { error: e.message };
@@ -4602,15 +4732,8 @@ function spawnFailureDetail(result, generic) {
 
 /** Shared handler of the two `.gitwand/<dir>` listing routes: same checks, same responses. */
 function serveRunDirListing(req, res, url, lister) {
-  if (rejectCrossOrigin(req, res)) return;
   try {
-    let cwd;
-    try {
-      cwd = safeRepoPath((url.searchParams.get("taskPath") ?? "").trim(), ".");
-    } catch (e) {
-      throw new Error(`invalid task path: ${e.message}`);
-    }
-    if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
+    const cwd = repoRegistry.requireOpened(url.searchParams.get("taskPath")).path;
     if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
     return jsonResponse(req, res, lister(cwd, { safeRepoPath, mainWorktreeRoot }));
   } catch (e) {
@@ -4621,6 +4744,19 @@ function serveRunDirListing(req, res, url, lister) {
 function jsonResponse(req, res, data, status = 200) {
   res.writeHead(status, corsHeaders(req));
   res.end(JSON.stringify(data));
+}
+
+/**
+ * One route of the repository registry: answers what `handler` returns, or
+ * its error.
+ */
+async function serveRegistry(req, res, handler) {
+  try {
+    const body = req.method === "POST" ? await readBody(req) : {};
+    return jsonResponse(req, res, handler(body));
+  } catch (e) {
+    return jsonResponse(req, res, { error: e.message }, 400);
+  }
 }
 
 function readBody(req) {
@@ -5272,6 +5408,10 @@ async function handleRequest(req, res) {
   // The hook endpoint sits outside /api: curl, no Origin, bearer token only.
   if (url.pathname === "/hook") return handleAgentHook(req, res, url);
 
+  // Every other route: a page of another site reads and starts nothing. The
+  // image route has its own check: an <img> of the dev page sends no Origin.
+  if (url.pathname !== "/api/image-proxy" && rejectCrossOrigin(req, res)) return;
+
   try {
     // GET /api/conflicted-files?cwd=/path/to/repo
     if (url.pathname === "/api/conflicted-files" && req.method === "GET") {
@@ -5399,6 +5539,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/preview-merge" && req.method === "POST") {
       const { cwd, sourceBranch } = await readBody(req);
       if (!cwd || !sourceBranch) return jsonResponse(req, res, { error: "Missing cwd or sourceBranch" }, 400);
+      if (refusedRef(req, res, sourceBranch)) return;
       const resolvedCwd = resolve(cwd);
       // A git that cannot start (missing cwd) is a refused merge-base (400), as
       // spawnSync's null status was.
@@ -5418,6 +5559,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/preview-rebase" && req.method === "POST") {
       const { cwd, onto } = await readBody(req);
       if (!cwd || !onto) return jsonResponse(req, res, { error: "Missing cwd or onto" }, 400);
+      if (refusedRef(req, res, onto)) return;
       const resolvedCwd = resolve(cwd);
       try {
         const ontoSha = await devRevParseVerify(resolvedCwd, onto);
@@ -5464,6 +5606,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/preview-cherry-pick" && req.method === "POST") {
       const { cwd, commit } = await readBody(req);
       if (!cwd || !commit) return jsonResponse(req, res, { error: "Missing cwd or commit" }, 400);
+      if (refusedRef(req, res, commit)) return;
       const resolvedCwd = resolve(cwd);
       try {
         const commitSha = await devRevParseVerify(resolvedCwd, commit);
@@ -5485,9 +5628,8 @@ async function handleRequest(req, res) {
     // POST /api/read-file  { cwd, path }
     if (url.pathname === "/api/read-file" && req.method === "POST") {
       const { cwd, path } = await readBody(req);
-      let fullPath;
-      try { fullPath = safeRepoPath(cwd, path); requireGitWorktree(cwd); }
-      catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
+      const fullPath = openedFileOf(req, res, cwd, path);
+      if (fullPath === null) return;
       // Read bytes and decode strictly, mirroring the Rust `read_file`, which is
       // `std::fs::read_to_string` and rejects anything that is not valid UTF-8.
       // `readFileSync(..., "utf-8")` instead substitutes U+FFFD and succeeds, and
@@ -5512,17 +5654,8 @@ async function handleRequest(req, res) {
     // POST /api/write-file  { cwd, path, content }
     if (url.pathname === "/api/write-file" && req.method === "POST") {
       const { cwd, path, content } = await readBody(req);
-      let fullPath;
-      try { fullPath = safeRepoPath(cwd, path); requireGitWorktree(cwd); }
-      catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
-      // The guard resolves a symlink that leads somewhere real, so `fullPath`
-      // is only still a symlink when it dangles (or loops). Writing through it
-      // would create its target, wherever that is. Mirrors Rust's write_file.
-      let isLink = false;
-      try { isLink = lstatSync(fullPath).isSymbolicLink(); } catch { /* absent */ }
-      if (isLink) {
-        return jsonResponse(req, res, { error: `refusing to write through a symlink that does not resolve: ${path}` }, 400);
-      }
+      const fullPath = openedFileToWrite(req, res, cwd, path);
+      if (fullPath === null) return;
       try { writeFileSync(fullPath, content, "utf-8"); }
       catch (e) { return jsonResponse(req, res, { error: `Failed to write ${path}: ${e.message}` }, 500); }
       return jsonResponse(req, res, { ok: true });
@@ -5537,15 +5670,15 @@ async function handleRequest(req, res) {
     // Response: { bytesBase64, byteLength, mime, absent }.
     if (url.pathname === "/api/read-file-at-revision" && req.method === "POST") {
       const { cwd, rev, path } = await readBody(req);
-      if (!cwd || !cwd.trim()) return jsonResponse(req, res, { error: "cwd must not be empty" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
       if (!path || !path.trim()) return jsonResponse(req, res, { error: "path must not be empty" }, 400);
 
       const mime = guessMimeFromExt(path);
 
       if (!rev || !rev.trim()) {
-        let fullPath;
-        try { fullPath = safeRepoPath(cwd, path); }
-        catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
+        const fullPath = openedFileOf(req, res, cwd, path);
+        if (fullPath === null) return;
         try {
           const bytes = readFileSync(fullPath);
           return jsonResponse(req, res, {
@@ -5563,9 +5696,10 @@ async function handleRequest(req, res) {
       }
 
       // git show <rev>:<path> — bytes
+      if (orRefuse(req, res, () => checkRevision(rev)) === null) return;
       const spec = `${rev}:${path}`;
       try {
-        const bytes = execFileSync(GIT, ["show", spec], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+        const bytes = execFileSync(GIT, ["show", "--end-of-options", spec], { cwd: dir.path, stdio: ["ignore", "pipe", "pipe"] });
         return jsonResponse(req, res, {
           bytesBase64: bytes.toString("base64"),
           byteLength: bytes.length,
@@ -5602,7 +5736,8 @@ async function handleRequest(req, res) {
     // Tauri struct's `rename_all = "camelCase"` serialization.
     if (url.pathname === "/api/folder-diff" && req.method === "POST") {
       const { cwd, refA, refB } = await readBody(req);
-      if (!cwd || !cwd.trim()) return jsonResponse(req, res, { error: "cwd must not be empty" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
 
       const refs = [];
       const a = (refA || "").trim();
@@ -5610,11 +5745,12 @@ async function handleRequest(req, res) {
       if (!a && !b) refs.push("HEAD");
       else if (!b) refs.push(a);
       else { refs.push(a); refs.push(b); }
+      if (orRefuse(req, res, () => refs.map(checkRevision)) === null) return;
 
       const runDiff = (kind) => {
-        const args = ["diff", "-z", kind, "--find-renames", ...refs];
+        const args = ["diff", "-z", kind, "--find-renames", "--end-of-options", ...refs, "--"];
         try {
-          return execFileSync(GIT, args, { cwd, stdio: ["ignore", "pipe", "pipe"] }).toString("utf8");
+          return execFileSync(GIT, args, { cwd: dir.path, stdio: ["ignore", "pipe", "pipe"] }).toString("utf8");
         } catch (e) {
           const stderr = e.stderr ? e.stderr.toString() : e.message;
           throw new Error(`git diff ${kind} failed: ${stderr.trim()}`);
@@ -5811,7 +5947,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/list-repo-dir" && req.method === "POST") {
       const { cwd, dir = "", includeIgnored = false } = await readBody(req);
       try {
-        return jsonResponse(req, res, await devListRepoDir(cwd, dir, includeIgnored === true));
+        const opened = repoRegistry.requireOpened(cwd).path;
+        if (inGitFolder(opened)) throw new Error(`inside the git folder: ${opened}`);
+        return jsonResponse(req, res, await devListRepoDir(opened, dir, includeIgnored === true));
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -5822,13 +5960,12 @@ async function handleRequest(req, res) {
     // Stands in for the Tauri `reveal_in_file_manager` (v3.11.2), which opens
     // the OS file manager: only the packaged app on the user's desktop session
     // can do that. The route validates the path exactly as the Rust command
-    // does (safe_repo_path, then existence), so a bad path fails the same way
+    // does (opened folder, then existence), so a bad path fails the same way
     // under `pnpm dev:web`, and then it only logs.
     if (url.pathname === "/api/reveal-in-file-manager" && req.method === "POST") {
       const { cwd, path } = await readBody(req);
-      let full;
-      try { full = safeRepoPath(cwd, path); }
-      catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
+      const full = openedFileOf(req, res, cwd, path);
+      if (full === null) return;
       if (!existsSync(full)) return jsonResponse(req, res, { error: `Path not found: ${path}` }, 400);
       console.info(`[dev] revealInFileManager: ${full}`);
       return jsonResponse(req, res, { ok: true });
@@ -6144,6 +6281,8 @@ async function handleRequest(req, res) {
       const staged = url.searchParams.get("staged") === "true";
 
       if (!cwd || !path) return jsonResponse(req, res, { error: "Missing cwd or path param" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
 
       // Every branch below hands `path` to git, and the untracked fallback
       // runs `git diff --no-index`, which reads whatever file it names. Refuse
@@ -6153,13 +6292,14 @@ async function handleRequest(req, res) {
         const guarded = safeRepoPath(cwd, path);
         const root = realpathSync.native(cwd);
         if (guarded === root) throw new Error("path must not be the repository root");
+        if (inGitFolder(guarded)) throw new Error(`inside the git folder: ${path}`);
         gitPath = repoRelativePath(cwd, root, path, guarded);
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
 
       try {
-        const resolvedCwd = resolve(cwd);
+        const resolvedCwd = dir.path;
 
         // ── Directory: list new files inside instead of diffing ──────────
         if (path.endsWith("/")) {
@@ -6213,7 +6353,11 @@ async function handleRequest(req, res) {
               cwd: resolvedCwd,
               encoding: "utf-8",
             }).status === 0;
-          if (!tracked && existsSync(absFile) && !statSync(absFile).isDirectory()) {
+          // `--no-index` reads the file itself: the rules of `read_file`.
+          if (!tracked && openedFileOf(req, res, cwd, path) === null) return;
+          // The link itself, not what it leads to: that may be nothing.
+          const found = lstatSync(absFile, { throwIfNoEntry: false });
+          if (!tracked && found && !found.isDirectory()) {
             // Raw bytes, no maxBuffer cap: like the Rust side, read it all,
             // then truncate the same way as the plain diff. The repo-relative
             // path (as in Rust) keeps the header, hence the byte count and the
@@ -6362,9 +6506,11 @@ async function handleRequest(req, res) {
       const since = url.searchParams.get("since") || "";
 
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd param" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir || refusedRef(req, res, branch)) return;
 
       try {
-        const resolvedCwd = resolve(cwd);
+        const resolvedCwd = dir.path;
         const format = "%h%x1f%H%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b%x1f%P%x1f%D%x1e";
         const args = ["log"];
         // `--exclude` before `--all`: keep v3.8 snapshot refs out of history.
@@ -6423,6 +6569,7 @@ async function handleRequest(req, res) {
       const pathspec = url.searchParams.get("pathspec") || "";
 
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd param" }, 400);
+      if (refusedRef(req, res, branch)) return;
 
       try {
         const resolvedCwd = resolve(cwd);
@@ -6510,12 +6657,8 @@ async function handleRequest(req, res) {
         const resolvedCwd = resolve(cwd);
         // Remove stale index.lock if present (can happen after a crash)
         const lockFile = `${resolvedCwd}/.git/index.lock`;
-        try { execSync(`rm -f "${lockFile}"`, { shell: true }); } catch { /* ignore */ }
-        execSync(`git add -- ${paths.map((p) => `"${p}"`).join(" ")}`, {
-          cwd: resolvedCwd,
-          encoding: "utf-8",
-          shell: true,
-        });
+        try { rmSync(lockFile, { force: true }); } catch { /* ignore */ }
+        execFileSync(GIT, ["add", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         const detail = err.stderr?.toString().trim() || err.stdout?.toString().trim() || err.message;
@@ -6529,11 +6672,7 @@ async function handleRequest(req, res) {
       if (!cwd || !paths) return jsonResponse(req, res, { error: "Missing cwd or paths" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        execSync(`git reset HEAD -- ${paths.map((p) => `"${p}"`).join(" ")}`, {
-          cwd: resolvedCwd,
-          encoding: "utf-8",
-          shell: true,
-        });
+        execFileSync(GIT, ["reset", "HEAD", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         const detail = err.stderr?.toString().trim() || err.stdout?.toString().trim() || err.message;
@@ -6915,8 +7054,6 @@ async function handleRequest(req, res) {
     // `{result: GitPushPullResult}`. Reuses the clone parser — `git fetch
     // --progress` emits the same vocabulary.
     if (url.pathname === "/api/git-fetch-stream" && req.method === "GET") {
-      // Side-effecting GET: refuse anything a foreign page triggered.
-      if (rejectCrossOrigin(req, res)) return;
       const cwd = url.searchParams.get("cwd");
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
       // `git_fetch`'s `remote`: one remote instead of the default.
@@ -6988,6 +7125,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-merge" && req.method === "POST") {
       const { cwd, branch, noFf } = await readBody(req);
       if (!cwd || !branch) return jsonResponse(req, res, { success: false, message: "Missing cwd or branch" }, 400);
+      if (refusedRef(req, res, branch)) return;
       try {
         const resolvedCwd = resolve(cwd);
         // --no-ff always creates a merge commit, which otherwise opens an
@@ -7021,6 +7159,7 @@ async function handleRequest(req, res) {
       const { cwd, hashes, noCommit } = await readBody(req);
       if (!cwd || !Array.isArray(hashes) || hashes.length === 0)
         return jsonResponse(req, res, { success: false, message: "Missing cwd or hashes" }, 400);
+      if (refusedRef(req, res, ...hashes)) return;
       try {
         const resolvedCwd = resolve(cwd);
         const { spawnSync } = await import("child_process");
@@ -7776,18 +7915,10 @@ async function handleRequest(req, res) {
         const snapshot = snapshotBefore(resolvedCwd, snapshotsEnabled, "discard", `Discard ${paths.length} file(s)`);
         if (untracked) {
           // Fichiers non-suivis → git clean -f
-          execSync(`git clean -f -- ${paths.map((p) => `"${p}"`).join(" ")}`, {
-            cwd: resolvedCwd,
-            encoding: "utf-8",
-            shell: true,
-          });
+          execFileSync(GIT, ["clean", "-f", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
         } else {
           // Fichiers suivis modifiés → git restore
-          execSync(`git restore -- ${paths.map((p) => `"${p}"`).join(" ")}`, {
-            cwd: resolvedCwd,
-            encoding: "utf-8",
-            shell: true,
-          });
+          execFileSync(GIT, ["restore", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
           // A submodule pointer change is not reset by `git restore`; reset the
           // submodule's working HEAD to the index SHA for any declared submodule.
           let subPaths = new Set();
@@ -7833,9 +7964,11 @@ async function handleRequest(req, res) {
       if (/[\r\n]/.test(filePath)) {
         return jsonResponse(req, res, { error: "gitignore entry must be a single line" }, 400);
       }
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
+      const gitignorePath = orRefuse(req, res, () => writable(safeRepoPath(dir.path, ".gitignore"), ".gitignore"));
+      if (gitignorePath === null) return;
       try {
-        const resolvedCwd = resolve(cwd);
-        const gitignorePath = join(resolvedCwd, ".gitignore");
         // Lire le .gitignore existant (ou créer vide)
         // latin1 maps each byte to one character and back: a file that is not
         // UTF-8 keeps its bytes. Mirrors the Rust side.
@@ -8019,6 +8152,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-create-branch" && req.method === "POST") {
       const { cwd, name, checkout, startPoint } = await readBody(req);
       if (!cwd || !name) return jsonResponse(req, res, { error: "Missing cwd or name" }, 400);
+      if (refusedRef(req, res, name, startPoint ?? "")) return;
       try {
         const resolvedCwd = resolve(cwd);
         const sp = startPoint ? [startPoint] : [];
@@ -8037,10 +8171,12 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-switch-branch" && req.method === "POST") {
       const { cwd, name, snapshotsEnabled } = await readBody(req);
       if (!cwd || !name) return jsonResponse(req, res, { error: "Missing cwd or name" }, 400);
+      if (refusedRef(req, res, name)) return;
       try {
         const resolvedCwd = resolve(cwd);
+        // `origin/-f` is listed as `-f`, which drops uncommitted changes.
         const snapshot = snapshotBefore(resolvedCwd, snapshotsEnabled, "checkout", `Switch to ${name}`);
-        execSync(`git checkout "${name}"`, { cwd: resolvedCwd, encoding: "utf-8", shell: true });
+        execFileSync(GIT, ["checkout", name], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true, snapshot });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -8051,10 +8187,11 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-delete-branch" && req.method === "POST") {
       const { cwd, name, force } = await readBody(req);
       if (!cwd || !name) return jsonResponse(req, res, { error: "Missing cwd or name" }, 400);
+      if (refusedRef(req, res, name)) return;
       try {
         const resolvedCwd = resolve(cwd);
         const flag = force ? "-D" : "-d";
-        execSync(`git branch ${flag} "${name}"`, { cwd: resolvedCwd, encoding: "utf-8", shell: true });
+        execFileSync(GIT, ["branch", flag, name], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -8065,9 +8202,13 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-delete-remote-branch" && req.method === "POST") {
       const { cwd, remote, name } = await readBody(req);
       if (!cwd || !remote || !name) return jsonResponse(req, res, { error: "Missing cwd, remote, or name" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir || refusedRemote(req, res, remote) || refusedRef(req, res, name)) return;
       try {
-        const resolvedCwd = resolve(cwd);
-        execFileSync("git", ["push", remote, "--delete", name], { cwd: resolvedCwd, encoding: "utf-8" });
+        const resolvedCwd = dir.path;
+        // The remote chose this name.
+        devValidateBranchName(name);
+        execFileSync("git", ["push", remote, "--delete", `refs/heads/${name}`], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -8078,9 +8219,10 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-rename-branch" && req.method === "POST") {
       const { cwd, oldName, newName } = await readBody(req);
       if (!cwd || !oldName || !newName) return jsonResponse(req, res, { error: "Missing cwd, oldName or newName" }, 400);
+      if (refusedRef(req, res, oldName, newName)) return;
       try {
         const resolvedCwd = resolve(cwd);
-        execSync(`git branch -m "${oldName}" "${newName}"`, { cwd: resolvedCwd, encoding: "utf-8", shell: true });
+        execFileSync(GIT, ["branch", "-m", oldName, newName], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -9092,7 +9234,6 @@ async function handleRequest(req, res) {
     // GET /api/gh-job-log-tail?cwd=<path>&jobId=<n>  — mirrors `gh_job_log_tail`:
     // the last 64 KiB of a GitHub Actions job log, from the first full line.
     if (url.pathname === "/api/gh-job-log-tail" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
       const cwd = url.searchParams.get("cwd");
       const rawId = url.searchParams.get("jobId");
       if (!cwd || !rawId) return jsonResponse(req, res, { error: "Missing cwd or jobId" }, 400);
@@ -9690,8 +9831,10 @@ async function handleRequest(req, res) {
         const prResp = await githubFetch(`/repos/${nwo}/pulls/${prNumber}`, token);
         if (!prResp.ok) return jsonResponse(req, res, { error: `GitHub API ${prResp.status}` }, 500);
         const pr = await prResp.json();
+        // Names from GitHub's answer.
         const baseBranch = pr.base.ref;
-        const headSha = pr.head.sha;
+        devValidateBranchName(baseBranch);
+        const headSha = checkRevision(pr.head.sha);
         const absPath = resolve(cwd);
 
         // The PR's head and base come from the repo it lives in: for a fork,
@@ -9720,7 +9863,7 @@ async function handleRequest(req, res) {
         // Fetch base branch too (may already be current)
         let baseRef = `origin/${baseBranch}`;
         if (remote === "origin") {
-          spawnSync(GIT, ["fetch", "--quiet", "origin", baseBranch], { cwd: absPath, encoding: "utf-8" });
+          spawnSync(GIT, ["fetch", "--quiet", "origin", `refs/heads/${baseBranch}`], { cwd: absPath, encoding: "utf-8" });
         } else {
           // The parent's base branch, never origin's same-named one (another
           // history); its fetch failing is the answer.
@@ -11084,8 +11227,12 @@ async function handleRequest(req, res) {
         if (!cwd || !base || !todoLines) {
           return jsonResponse(req, res, { error: "Missing cwd, base, or todoLines" }, 400);
         }
-        const resolvedCwd = resolve(cwd);
-        const todoContent = todoLines.join("\n") + "\n";
+        const dir = openedDir(req, res, cwd);
+        if (!dir || refusedRef(req, res, base)) return;
+        const lines = orRefuse(req, res, () => todoLines.map((line) => (checkRebaseStep(line), line)));
+        if (lines === null) return;
+        const resolvedCwd = dir.path;
+        const todoContent = lines.join("\n") + "\n";
         const tmpFile = join(tmpdir(), `gitwand-rebase-todo-${Date.now()}.txt`);
         writeFileSync(tmpFile, todoContent, "utf-8");
 
@@ -11161,8 +11308,16 @@ async function handleRequest(req, res) {
         if (!args || !Array.isArray(args) || args.length === 0) {
           return jsonResponse(req, res, { error: "No arguments provided" }, 400);
         }
+        const dir = openedDir(req, res, execCwd);
+        if (!dir) return;
+        const remotes = () => execFileSync(GIT, ["remote"], { cwd: dir.path, encoding: "utf-8" }).split("\n").filter(Boolean);
+        if (orRefuse(req, res, () => checkGitExec(args, remotes) ?? true) === null) return;
+        // Without a repository `git diff` compares any two files it is given.
+        if (args.includes("diff") && !isInRepository(dir.path)) {
+          return jsonResponse(req, res, { error: `not a git repository: ${dir.path}` }, 400);
+        }
         // 20 MiB per stream, as before: past it the answer is exitCode -1.
-        return jsonResponse(req, res, await gitSpawnCapped(args, resolve(execCwd), 20 * 1024 * 1024));
+        return jsonResponse(req, res, await gitSpawnCapped(args, dir.path, 20 * 1024 * 1024));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11182,7 +11337,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-hooks-trust-set" && req.method === "POST") {
       try {
         const { cwd, hash } = await readBody(req);
-        devTrustSet(resolve(cwd), String(hash ?? ""));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        devTrustSet(dir.path, String(hash ?? ""));
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, err.stale ? 409 : 500);
@@ -11194,7 +11351,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-stop-processes" && req.method === "POST") {
       try {
         const { cwd, path, killForeign } = await readBody(req);
-        const left = await devStopProcessesIn(resolve(cwd), resolve(String(path ?? "")), killForeign === true, devPtys);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const left = await devStopProcessesIn(dir.path, resolve(String(path ?? "")), killForeign === true, devPtys);
         return jsonResponse(req, res, left);
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11205,23 +11364,28 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-resolve-base" && req.method === "POST") {
       try {
         const { cwd } = await readBody(req);
-        const main = mainWorktreeRoot(resolve(cwd));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const main = mainWorktreeRoot(dir.path);
         return jsonResponse(req, res, {
           base: devResolveBase(main),
-          dir: devWorktreesDir(main, devReadSettings(main)),
+          dir: devShownDir(main, devReadSettings(main)),
         });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
     }
 
-    // POST /api/worktree-create  { cwd, name, base?, branch?, path?, kind } — mirrors worktree_create
+    // POST /api/worktree-create  { cwd, name, base?, branch?, path?, kind, confirmedDir?, pathFromSettings? } — mirrors worktree_create
     if (url.pathname === "/api/worktree-create" && req.method === "POST") {
       try {
-        const { cwd, name, base, branch, path, kind, source } = await readBody(req);
+        const { cwd, name, base, branch, path, kind, source, confirmedDir, pathFromSettings } = await readBody(req);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        checkWorktreePlace(dir.path, { path, confirmedDir, pathFromSettings });
         // A PR is resolved here, where the forge is (as `worktree_create` does).
-        const resolved = source?.kind === "pr" ? await devResolvePrSource(resolve(cwd), source.number) : source ?? null;
-        return jsonResponse(req, res, devCreateWorktree(resolve(cwd), { name, base, branch, path, kind, source: resolved }));
+        const resolved = source?.kind === "pr" ? await devResolvePrSource(dir.path, source.number) : source ?? null;
+        return jsonResponse(req, res, devCreateWorktree(dir.path, { name, base, branch, path, kind, source: resolved, confirmedDir, pathFromSettings }));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11231,7 +11395,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-url" && req.method === "POST") {
       try {
         const { cwd, path, hash } = await readBody(req);
-        const value = devWorktreeUrl(resolve(cwd), resolve(String(path ?? "")), String(hash ?? ""), { baseEnv: claudeSpawnEnv });
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const value = devWorktreeUrl(dir.path, resolve(String(path ?? "")), String(hash ?? ""), { baseEnv: claudeSpawnEnv });
         return jsonResponse(req, res, value);
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11242,7 +11408,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-guard" && req.method === "POST") {
       try {
         const { cwd, path } = await readBody(req);
-        return jsonResponse(req, res, devWorktreeGuardWithIgnored(resolve(cwd), resolve(String(path ?? ""))));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        return jsonResponse(req, res, devWorktreeGuardWithIgnored(dir.path, resolve(String(path ?? ""))));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11252,7 +11420,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-remove-prepare" && req.method === "POST") {
       try {
         const { cwd, path, killForeign } = await readBody(req);
-        const repo = resolve(cwd);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const repo = dir.path;
         const value = await devRemovePrepare(repo, resolve(String(path ?? "")), {
           createSnapshot,
           stop: (wt) => devStopProcessesIn(repo, wt, killForeign === true, devPtys),
@@ -11267,7 +11437,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-remove" && req.method === "POST") {
       try {
         const { cwd, path, opts } = await readBody(req);
-        return jsonResponse(req, res, devRemoveWorktree(resolve(cwd), resolve(String(path ?? "")), opts ?? {}));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        return jsonResponse(req, res, devRemoveWorktree(dir.path, resolve(String(path ?? "")), opts ?? {}));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11277,7 +11449,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-merge-back-check" && req.method === "POST") {
       try {
         const { cwd, path, target } = await readBody(req);
-        return jsonResponse(req, res, devMergeBackCheck(resolve(cwd), resolve(String(path ?? "")), target ?? null));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        return jsonResponse(req, res, devMergeBackCheck(dir.path, resolve(String(path ?? "")), target ?? null));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11287,7 +11461,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-merge-back-prepare" && req.method === "POST") {
       try {
         const { cwd, path, target } = await readBody(req);
-        const repo = resolve(cwd);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const repo = dir.path;
         const value = await devMergeBackPrepare(repo, resolve(String(path ?? "")), String(target ?? ""), {
           createSnapshot,
           stop: (wt) => devStopProcessesIn(repo, wt, false, devPtys),
@@ -11302,7 +11478,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-merge-back-squash" && req.method === "POST") {
       try {
         const { cwd, path, target } = await readBody(req);
-        return jsonResponse(req, res, devMergeBackSquash(resolve(cwd), resolve(String(path ?? "")), String(target ?? "")));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        return jsonResponse(req, res, devMergeBackSquash(dir.path, resolve(String(path ?? "")), String(target ?? "")));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11312,17 +11490,22 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-merge-back-fast-forward" && req.method === "POST") {
       try {
         const { cwd, path, target } = await readBody(req);
-        return jsonResponse(req, res, devMergeBackFastForward(resolve(cwd), resolve(String(path ?? "")), String(target ?? "")));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        return jsonResponse(req, res, devMergeBackFastForward(dir.path, resolve(String(path ?? "")), String(target ?? "")));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
     }
 
-    // POST /api/snapshot-restore-as-worktree  { cwd, id, name? } — mirrors snapshot_restore_as_worktree
+    // POST /api/snapshot-restore-as-worktree  { cwd, id, name?, confirmedDir? } — mirrors snapshot_restore_as_worktree
     if (url.pathname === "/api/snapshot-restore-as-worktree" && req.method === "POST") {
       try {
-        const { cwd, id, name } = await readBody(req);
-        return jsonResponse(req, res, devRestoreAsWorktree(resolve(cwd), String(id ?? ""), name ?? null, { listSnapshots, applySnapshotState }));
+        const { cwd, id, name, confirmedDir } = await readBody(req);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        checkWorktreePlace(dir.path, { confirmedDir });
+        return jsonResponse(req, res, devRestoreAsWorktree(dir.path, String(id ?? ""), name ?? null, { listSnapshots, applySnapshotState }, confirmedDir));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11332,7 +11515,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/worktree-unlock" && req.method === "POST") {
       try {
         const { cwd, path } = await readBody(req);
-        devUnlockWorktree(resolve(cwd), resolve(String(path ?? "")));
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        devUnlockWorktree(dir.path, resolve(String(path ?? "")));
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11349,9 +11534,9 @@ async function handleRequest(req, res) {
     if (req.method === "POST" && /^\/api\/(tasks-sync|task-rename|task-archive|task-restore|task-forget|task-dismiss-pr|worktree-agent-lock)$/.test(url.pathname)) {
       try {
         const b = await readBody(req);
-        // `cwd` goes in raw: the mirror resolves it and rejects an empty one,
-        // where `resolve("")` would silently become the dev-server's own cwd.
-        const cwd = b.cwd;
+        const dir = openedDir(req, res, b.cwd);
+        if (!dir) return;
+        const cwd = dir.path;
         let value = {};
         switch (url.pathname) {
           case "/api/tasks-sync": value = devTasksSync(cwd, Array.isArray(b.listed) ? b.listed : []); break;
@@ -11413,9 +11598,8 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/write-gitwandrc" && req.method === "POST") {
       try {
         const { cwd, content } = await readBody(req);
-        if (!cwd || typeof cwd !== "string") {
-          return jsonResponse(req, res, { error: "cwd must be a non-empty string" }, 400);
-        }
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
         if (typeof content !== "string") {
           return jsonResponse(req, res, { error: "content must be a string" }, 400);
         }
@@ -11425,10 +11609,9 @@ async function handleRequest(req, res) {
         } catch (e) {
           return jsonResponse(req, res, { error: `Invalid JSON for .gitwandrc: ${e.message}` }, 400);
         }
-        const base = resolve(cwd);
-        const rcJsonPath = join(base, ".gitwandrc.json");
-        const rcPath = join(base, ".gitwandrc");
-        const target = existsSync(rcJsonPath) ? rcJsonPath : rcPath;
+        const name = existsSync(join(dir.path, ".gitwandrc.json")) ? ".gitwandrc.json" : ".gitwandrc";
+        const target = openedFileToWrite(req, res, cwd, name);
+        if (target === null) return;
         writeFileSync(target, content, "utf-8");
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
@@ -11448,8 +11631,10 @@ async function handleRequest(req, res) {
     // GET /api/git-hook-list?cwd=<path>
     if (url.pathname === "/api/git-hook-list" && req.method === "GET") {
       try {
-        const cwd = resolve(url.searchParams.get("cwd") || "");
-        const hooksDir = join(cwd, ".git", "hooks");
+        const dir = openedDir(req, res, url.searchParams.get("cwd"));
+        if (!dir) return;
+        const hooksDir = orRefuse(req, res, () => safeRepoPath(dir.path, ".git/hooks"));
+        if (hooksDir === null) return;
         if (!existsSync(hooksDir)) return jsonResponse(req, res, []);
         const files = readdirSync(hooksDir).filter(f => !f.endsWith(".sample"));
         const seen = new Set();
@@ -11460,9 +11645,10 @@ async function handleRequest(req, res) {
           if (seen.has(name)) continue;
           seen.add(name);
           const fpath = join(hooksDir, fname);
-          const stat = statSync(fpath);
-          const executable = (stat.mode & 0o111) !== 0;
-          const content = readFileSync(fpath, "utf-8");
+          const executable = ((statSync(fpath, { throwIfNoEntry: false })?.mode ?? 0) & 0o111) !== 0;
+          // A link out of the repository is listed, but what it holds is not shown.
+          let content = "";
+          try { content = readFileSync(safeRepoPath(dir.path, `.git/hooks/${fname}`), "utf-8"); } catch { /* no preview */ }
           const preview = content.split("\n").find(l => l.trim()) || "";
           entries.push({ name, enabled: !isDisabled, executable, preview: preview.slice(0, 80) });
         }
@@ -11480,14 +11666,30 @@ async function handleRequest(req, res) {
       }
     }
 
+    // POST /api/git-hook-read-pre-commit  { cwd } — mirrors git_hook_read_pre_commit
+    if (url.pathname === "/api/git-hook-read-pre-commit" && req.method === "POST") {
+      const dir = openedDir(req, res, (await readBody(req)).cwd);
+      if (!dir) return;
+      try {
+        const hook = safeRepoPath(dir.path, ".git/hooks/pre-commit");
+        const isFile = statSync(hook, { throwIfNoEntry: false })?.isFile() ?? false;
+        return jsonResponse(req, res, isFile ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(hook)) : null);
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.message }, 400);
+      }
+    }
+
     // POST /api/git-hook-toggle  { cwd, name, enabled }
     if (url.pathname === "/api/git-hook-toggle" && req.method === "POST") {
       try {
         const { cwd, name, enabled } = await readBody(req);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
         if (!name || name.includes("/") || name.includes("\\") || name.includes(".")) {
-          return jsonResponse(req, res, { error: "Invalid hook name" }, 400);
+          return jsonResponse(req, res, { error: `Invalid hook name: ${name}` }, 400);
         }
-        const hooksDir = join(resolve(cwd), ".git", "hooks");
+        const hooksDir = orRefuse(req, res, () => safeRepoPath(dir.path, ".git/hooks"));
+        if (hooksDir === null) return;
         const enabledPath = join(hooksDir, name);
         const disabledPath = join(hooksDir, `${name}.disabled`);
         if (enabled && existsSync(disabledPath)) renameSync(disabledPath, enabledPath);
@@ -11502,13 +11704,18 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-hook-create" && req.method === "POST") {
       try {
         const { cwd, name, content } = await readBody(req);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
         if (!name || name.includes("/") || name.includes("\\") || name.includes(".")) {
-          return jsonResponse(req, res, { error: "Invalid hook name" }, 400);
+          return jsonResponse(req, res, { error: `Invalid hook name: ${name}` }, 400);
         }
-        const hooksDir = join(resolve(cwd), ".git", "hooks");
+        const hooksDir = orRefuse(req, res, () => safeRepoPath(dir.path, ".git/hooks"));
+        if (hooksDir === null) return;
         mkdirSync(hooksDir, { recursive: true });
         const script = content.startsWith("#!") ? content : `#!/usr/bin/env bash\n${content}`;
-        writeFileSync(join(hooksDir, name), script, { mode: 0o755 });
+        const hook = orRefuse(req, res, () => writable(safeRepoPath(dir.path, `.git/hooks/${name}`), name));
+        if (hook === null) return;
+        writeFileSync(hook, script, { mode: 0o755 });
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11519,10 +11726,13 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-hook-delete" && req.method === "POST") {
       try {
         const { cwd, name } = await readBody(req);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
         if (!name || name.includes("/") || name.includes("\\") || name.includes(".")) {
-          return jsonResponse(req, res, { error: "Invalid hook name" }, 400);
+          return jsonResponse(req, res, { error: `Invalid hook name: ${name}` }, 400);
         }
-        const hooksDir = join(resolve(cwd), ".git", "hooks");
+        const hooksDir = orRefuse(req, res, () => safeRepoPath(dir.path, ".git/hooks"));
+        if (hooksDir === null) return;
         const enabledPath = join(hooksDir, name);
         const disabledPath = join(hooksDir, `${name}.disabled`);
         if (existsSync(enabledPath)) unlinkSync(enabledPath);
@@ -11533,13 +11743,47 @@ async function handleRequest(req, res) {
       }
     }
 
+    // ─── Opened repositories ────────────────────────────────────
+    // `commands/repo_registry.rs`. No dialog here: the page passes the folder
+    // its own picker returned.
+
+    // POST /api/repo-open  { purpose, path }
+    if (url.pathname === "/api/repo-open" && req.method === "POST") {
+      return serveRegistry(req, res, (b) => repoRegistry.open(b.purpose, b.path));
+    }
+
+    // POST /api/repo-pick-parent  { path }
+    if (url.pathname === "/api/repo-pick-parent" && req.method === "POST") {
+      return serveRegistry(req, res, (b) => repoRegistry.pickParent(b.path));
+    }
+
+    // POST /api/repo-admit-listed  { reason, paths | dir }
+    if (url.pathname === "/api/repo-admit-listed" && req.method === "POST") {
+      return serveRegistry(req, res, (b) => repoRegistry.admitListed(b.reason, b));
+    }
+
+    // POST /api/repo-admission-check  { paths, without? }
+    if (url.pathname === "/api/repo-admission-check" && req.method === "POST") {
+      return serveRegistry(req, res, (b) => repoRegistry.check(b.paths, b.without));
+    }
+
+    // GET /api/repo-registry
+    if (url.pathname === "/api/repo-registry" && req.method === "GET") {
+      return serveRegistry(req, res, () => ({ repos: repoRegistry.list(), setAside: null }));
+    }
+
+    // POST /api/repo-registry-forget  { path }
+    if (url.pathname === "/api/repo-registry-forget" && req.method === "POST") {
+      return serveRegistry(req, res, (b) => repoRegistry.forget(b.path));
+    }
+
     // ─── Workspaces ─────────────────────────────────────────────
 
     // GET /api/workspace-read?path=<dir>
     if (url.pathname === "/api/workspace-read" && req.method === "GET") {
       try {
-        const dir = resolve(url.searchParams.get("path") || "");
-        const file = join(dir, ".gitwand-workspace.json");
+        const file = orRefuse(req, res, () => workspaceFileOf(url.searchParams.get("path")));
+        if (file === null) return;
         if (!existsSync(file)) return jsonResponse(req, res, { error: "No workspace file found" }, 404);
         return jsonResponse(req, res, JSON.parse(readFileSync(file, "utf-8")));
       } catch (err) {
@@ -11550,8 +11794,9 @@ async function handleRequest(req, res) {
     // POST /api/workspace-write  { path, workspace }
     if (url.pathname === "/api/workspace-write" && req.method === "POST") {
       try {
-        const { path: dir, workspace } = await readBody(req);
-        const file = join(resolve(dir), ".gitwand-workspace.json");
+        const { path, workspace } = await readBody(req);
+        const file = orRefuse(req, res, () => writable(workspaceFileOf(path), WORKSPACE_FILE));
+        if (file === null) return;
         writeFileSync(file, JSON.stringify(workspace, null, 2));
         return jsonResponse(req, res, {});
       } catch (err) {
@@ -11561,81 +11806,20 @@ async function handleRequest(req, res) {
 
     // POST /api/workspace-status-all  { repos: [{ path, name }] }
     if (url.pathname === "/api/workspace-status-all" && req.method === "POST") {
-      try {
-        const { repos } = await readBody(req);
-        const statuses = repos.map(repo => {
-          try {
-            const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: repo.path, encoding: "utf-8" }).trim();
-            let ahead = 0, behind = 0;
-            try {
-              const ab = execSync("git rev-list --left-right --count HEAD...@{upstream}", { cwd: repo.path, encoding: "utf-8" }).trim().split(/\s+/);
-              ahead = parseInt(ab[0]) || 0; behind = parseInt(ab[1]) || 0;
-            } catch {}
-            const modified = execSync("git status --porcelain --untracked-files=no", { cwd: repo.path, encoding: "utf-8" }).trim().split("\n").filter(Boolean).length;
-            return { path: repo.path, name: repo.name, branch, ahead, behind, modified, error: null };
-          } catch (e) {
-            return { path: repo.path, name: repo.name, branch: "", ahead: 0, behind: 0, modified: 0, error: e.message };
-          }
-        });
-        return jsonResponse(req, res, statuses);
-      } catch (err) {
-        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
-      }
+      return workspaceStatuses(req, res);
     }
 
     // POST /api/workspace-fetch-all  { repos }
     if (url.pathname === "/api/workspace-fetch-all" && req.method === "POST") {
-      try {
-        const { repos } = await readBody(req);
-        for (const repo of repos) {
-          try { execSync("git fetch --all --prune", { cwd: repo.path, encoding: "utf-8" }); } catch {}
-        }
-        // Return updated statuses
-        const statuses = repos.map(repo => {
-          try {
-            const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: repo.path, encoding: "utf-8" }).trim();
-            let ahead = 0, behind = 0;
-            try {
-              const ab = execSync("git rev-list --left-right --count HEAD...@{upstream}", { cwd: repo.path, encoding: "utf-8" }).trim().split(/\s+/);
-              ahead = parseInt(ab[0]) || 0; behind = parseInt(ab[1]) || 0;
-            } catch {}
-            const modified = execSync("git status --porcelain --untracked-files=no", { cwd: repo.path, encoding: "utf-8" }).trim().split("\n").filter(Boolean).length;
-            return { path: repo.path, name: repo.name, branch, ahead, behind, modified, error: null };
-          } catch (e) {
-            return { path: repo.path, name: repo.name, branch: "", ahead: 0, behind: 0, modified: 0, error: e.message };
-          }
-        });
-        return jsonResponse(req, res, statuses);
-      } catch (err) {
-        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
-      }
+      return workspaceStatuses(req, res, () => ["fetch", "--all", "--prune"]);
     }
 
     // POST /api/workspace-pull-all  { repos }
     if (url.pathname === "/api/workspace-pull-all" && req.method === "POST") {
-      try {
-        const { repos } = await readBody(req);
-        for (const repo of repos) {
-          try { execSync("git pull --ff-only", { cwd: repo.path, encoding: "utf-8" }); } catch {}
-        }
-        const statuses = repos.map(repo => {
-          try {
-            const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: repo.path, encoding: "utf-8" }).trim();
-            let ahead = 0, behind = 0;
-            try {
-              const ab = execSync("git rev-list --left-right --count HEAD...@{upstream}", { cwd: repo.path, encoding: "utf-8" }).trim().split(/\s+/);
-              ahead = parseInt(ab[0]) || 0; behind = parseInt(ab[1]) || 0;
-            } catch {}
-            const modified = execSync("git status --porcelain --untracked-files=no", { cwd: repo.path, encoding: "utf-8" }).trim().split("\n").filter(Boolean).length;
-            return { path: repo.path, name: repo.name, branch, ahead, behind, modified, error: null };
-          } catch (e) {
-            return { path: repo.path, name: repo.name, branch: "", ahead: 0, behind: 0, modified: 0, error: e.message };
-          }
-        });
-        return jsonResponse(req, res, statuses);
-      } catch (err) {
-        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
-      }
+      return workspaceStatuses(req, res, (git) => {
+        if (!hasNoUpstream(git)) return ["pull", "--ff-only"];
+        return hasNoDefaultRemote(git) ? ["fetch", "--all"] : ["fetch"];
+      });
     }
 
     // POST /api/workspace-wip-all  { repos: [{ path, name }] }
@@ -11644,18 +11828,20 @@ async function handleRequest(req, res) {
         const { repos } = await readBody(req);
         const items = repos.map(repo => {
           try {
-            const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: repo.path, encoding: "utf-8" }).trim();
+            const cwd = repoRegistry.requireOpened(repo.path).path;
+            const branch = currentBranch((...args) =>
+              execFileSync(GIT, args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim());
 
             let ahead = 0, behind = 0, has_no_upstream = false;
             try {
-              const ab = execSync("git rev-list --left-right --count HEAD...@{upstream}", { cwd: repo.path, encoding: "utf-8" }).trim().split(/\s+/);
+              const ab = execSync("git rev-list --left-right --count HEAD...@{upstream}", { cwd, encoding: "utf-8" }).trim().split(/\s+/);
               ahead = parseInt(ab[0]) || 0;
               behind = parseInt(ab[1]) || 0;
             } catch {
               has_no_upstream = true;
             }
 
-            const statusOut = execSync("git status --porcelain", { cwd: repo.path, encoding: "utf-8" });
+            const statusOut = execSync("git status --porcelain", { cwd, encoding: "utf-8" });
             let staged_count = 0, unstaged_count = 0, untracked_count = 0;
             for (const line of statusOut.split("\n").filter(l => l.length >= 2)) {
               const x = line[0], y = line[1];
@@ -11669,7 +11855,7 @@ async function handleRequest(req, res) {
 
             let last_commit_at = "";
             try {
-              last_commit_at = execSync("git log -1 --format=%cI", { cwd: repo.path, encoding: "utf-8" }).trim();
+              last_commit_at = execSync("git log -1 --format=%cI", { cwd, encoding: "utf-8" }).trim();
             } catch {}
 
             const changed_files = [];
@@ -11705,7 +11891,7 @@ async function handleRequest(req, res) {
               staged_count: 0, unstaged_count: 0, untracked_count: 0,
               last_commit_at: "", has_no_upstream: false,
               changed_files: [],
-              error: e.message,
+              error: gitSaid(e),
             };
           }
         });
@@ -11721,6 +11907,7 @@ async function handleRequest(req, res) {
         const { repos } = await readBody(req);
         const results = await Promise.all(repos.map(async (repo) => {
           try {
+            const cwd = repoRegistry.requireOpened(repo.path).path;
             // v2.16: re-enriched with CI / review / comment fields so the
             // Launchpad notification diff (useLaunchpadNotifications) can detect
             // CI flips, review requests and new comments. Mirror of the Rust
@@ -11735,7 +11922,7 @@ async function handleRequest(req, res) {
                 "--json", "number,title,state,author,headRefName,baseRefName,isDraft,createdAt,updatedAt,url,labels,assignees,reviewRequests,reviewDecision,mergeStateStatus,statusCheckRollup,comments",
                 "--limit", "10",
               ],
-              { cwd: repo.path, encoding: "utf-8", env: ghRepoEnv(await devGhBaseNwo(repo.path)) },
+              { cwd, encoding: "utf-8", env: ghRepoEnv(await devGhBaseNwo(cwd)) },
             );
             if (r.error) throw r.error;
             if (r.status !== 0) throw new Error((r.stderr || "gh pr list failed").trim());
@@ -11787,13 +11974,14 @@ async function handleRequest(req, res) {
         const { repos, filter = "" } = await readBody(req);
         const results = repos.map(repo => {
           try {
+            const cwd = repoRegistry.requireOpened(repo.path).path;
             // Build gh args dynamically based on filter (mirrors Rust workspace_issues_all)
             let cmd = "gh issue list --state open --json number,title,state,author,assignees,labels,url,createdAt,updatedAt,milestone --limit 100";
             if (filter === "assigned") cmd += " --assignee @me";
             else if (filter === "created") cmd += " --author @me";
             else if (filter === "mentioned") cmd += " --search mentions:@me";
 
-            const raw = execSync(cmd, { cwd: repo.path, encoding: "utf-8" });
+            const raw = execSync(cmd, { cwd, encoding: "utf-8" });
             const ghIssues = JSON.parse(raw || "[]");
             // Emit camelCase directly to match Tauri's Issue#[serde(rename_all = "camelCase")] output
             const issues = ghIssues.map(issue => ({
@@ -11875,7 +12063,9 @@ async function handleRequest(req, res) {
     // GET /api/git-worktree-status-all?cwd=<path>
     if (url.pathname === "/api/git-worktree-status-all" && req.method === "GET") {
       try {
-        const cwd = resolve(url.searchParams.get("cwd") || "");
+        const dir = openedDir(req, res, url.searchParams.get("cwd"));
+        if (!dir) return;
+        const cwd = dir.path;
         const raw = execSync("git worktree list --porcelain", { cwd, encoding: "utf-8" });
         const worktrees = [];
         let cur = null;
@@ -11920,7 +12110,9 @@ async function handleRequest(req, res) {
     // GET /api/git-worktree-list?cwd=<path>
     if (url.pathname === "/api/git-worktree-list" && req.method === "GET") {
       try {
-        const cwd = resolve(url.searchParams.get("cwd") || "");
+        const dir = openedDir(req, res, url.searchParams.get("cwd"));
+        if (!dir) return;
+        const cwd = dir.path;
         const listRun = await gitSpawnInput(["worktree", "list", "--porcelain"], cwd);
         if (listRun.code !== 0) {
           return jsonResponse(req, res, { error: listRun.stderr || `git worktree list exited with ${listRun.code}` }, 500);
@@ -11963,20 +12155,22 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-worktree-add" && req.method === "POST") {
       try {
         const { cwd, path: wtPath, branch, new_branch } = await readBody(req);
-        const resolvedCwd = resolve(cwd);
-        const reserved = newFolderNameError(wtPath);
-        if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
-
-        // Ensure parent directories exist
-        const parentDir = dirname(wtPath);
-        if (!existsSync(parentDir)) {
-          mkdirSync(parentDir, { recursive: true });
-        }
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const resolvedCwd = dir.path;
+        const target = orRefuse(req, res, () => {
+          for (const rev of [branch, new_branch]) if (rev) checkRevision(rev);
+          const target = newFolder(wtPath, { worktree: true });
+          repoRegistry.checkNewWorktree(dir.path, target);
+          return target;
+        });
+        if (target === null) return;
+        mkdirSync(dirname(target), { recursive: true });
 
         // Argument array, like the Rust command: no shell, no interpolation.
-        const args = ["worktree", "add", wtPath];
-        if (new_branch) args.push("-b", new_branch, branch);
-        else args.push(branch);
+        const args = ["worktree", "add"];
+        if (new_branch) args.push("-b", new_branch);
+        args.push("--", target, branch);
         execFileSync("git", args, { cwd: resolvedCwd, encoding: "utf-8" });
         const resolvedBranch = new_branch || branch;
         let head = "";
@@ -11991,8 +12185,13 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-worktree-remove" && req.method === "POST") {
       try {
         const { cwd, path: wtPath, force } = await readBody(req);
-        const resolvedCwd = resolve(cwd);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        const resolvedCwd = dir.path;
         // Mirrors git_worktree_remove_impl: an untouchable worktree is refused.
+        if (!isAbsolute(String(wtPath))) {
+          return jsonResponse(req, res, { error: `the worktree path must be absolute: ${wtPath}` }, 400);
+        }
         try {
           const report = devWorktreeGuard(resolvedCwd, resolve(String(wtPath)));
           if (report.untouchable) {
@@ -12001,7 +12200,7 @@ async function handleRequest(req, res) {
         } catch { /* not a linked worktree: git answers below */ }
         const args = ["worktree", "remove"];
         if (force) args.push("--force");
-        args.push(wtPath);
+        args.push("--", wtPath);
         execFileSync("git", args, { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
@@ -12013,7 +12212,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-worktree-prune" && req.method === "POST") {
       try {
         const { cwd } = await readBody(req);
-        execSync("git worktree prune", { cwd: resolve(cwd), encoding: "utf-8" });
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        execSync("git worktree prune", { cwd: dir.path, encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -12024,7 +12225,18 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-worktree-repair" && req.method === "POST") {
       try {
         const { cwd, paths = [] } = await readBody(req);
-        execFileSync("git", ["worktree", "repair", ...paths.map(String)], { cwd: resolve(cwd), encoding: "utf-8" });
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
+        // Mirrors git_worktree_repair: a folder inside may hold files that look
+        // like a repository, whose links git would write.
+        if (!isCheckoutOfEntry(dir)) {
+          return jsonResponse(req, res, { error: `worktrees are repaired from the repository or one of its worktrees, not from a folder in it: ${dir.path}` }, 400);
+        }
+        const relativePath = paths.find((p) => !isAbsolute(String(p)));
+        if (relativePath !== undefined) {
+          return jsonResponse(req, res, { error: `the worktree path must be absolute: ${relativePath}` }, 400);
+        }
+        execFileSync("git", ["worktree", "repair", "--", ...paths.map(String)], { cwd: dir.path, encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -12087,8 +12299,10 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/agent-session-launch" && req.method === "POST") {
       try {
         const { cwd, tool } = await readBody(req);
+        const dir = openedDir(req, res, cwd);
+        if (!dir) return;
         const binary = tool === "cursor" ? "cursor" : tool === "windsurf" ? "windsurf" : "claude";
-        spawn(binary, [], { cwd: resolve(cwd), detached: true, stdio: "ignore" }).unref();
+        spawn(binary, [], { cwd: dir.path, detached: true, stdio: "ignore" }).unref();
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -12187,7 +12401,9 @@ async function handleRequest(req, res) {
           try {
             let upstream;
             if (branch) {
-              spawnSync(GIT, ["fetch", "--quiet", "origin", branch], { cwd: subDir, encoding: "utf-8" });
+              // `.gitmodules` comes with the clone.
+              if (!devIsBranchName(branch)) continue;
+              spawnSync(GIT, ["fetch", "--quiet", "origin", `refs/heads/${branch}`], { cwd: subDir, encoding: "utf-8" });
               upstream = `origin/${branch}`;
             } else {
               spawnSync(GIT, ["fetch", "--quiet", "origin"], { cwd: subDir, encoding: "utf-8" });
@@ -12258,6 +12474,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-submodule-add" && req.method === "POST") {
       try {
         const { cwd, url: smUrl, path: smPath } = await readBody(req);
+        for (const [what, arg] of [["url", smUrl], ["path", smPath]]) {
+          if (String(arg).startsWith("-")) return jsonResponse(req, res, { error: `invalid submodule ${what}: ${arg}` }, 400);
+        }
         const reserved = newFolderNameError(smPath);
         if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
         // Argument array, like the Rust command: no shell, no interpolation.
@@ -12317,9 +12536,9 @@ async function handleRequest(req, res) {
         }
         if (subPaths.length === 0) return jsonResponse(req, res, {});
 
-        const pathArgs = subPaths.map((p) => `"${p}"`).join(" ");
-        const raw = execSync(
-          `git log --format=GWCOMMIT:%H --raw --no-abbrev --no-renames -- ${pathArgs}`,
+        const raw = execFileSync(
+          GIT,
+          ["log", "--format=GWCOMMIT:%H", "--raw", "--no-abbrev", "--no-renames", "--", ...subPaths],
           { cwd, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 },
         );
         const map = {};
@@ -12457,6 +12676,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-checkout-commit" && req.method === "POST") {
       const { cwd, sha, snapshotsEnabled } = await readBody(req);
       if (!cwd || !sha) return jsonResponse(req, res, { error: "Missing cwd or sha" }, 400);
+      if (refusedRef(req, res, sha)) return;
       try {
         const snapshot = snapshotBefore(resolve(cwd), snapshotsEnabled, "checkout", `Checkout ${sha}`);
         execFileSync(GIT, ["checkout", sha], { cwd: resolve(cwd) });
@@ -12470,6 +12690,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-reset-to-commit" && req.method === "POST") {
       const { cwd, sha, mode, snapshotsEnabled } = await readBody(req);
       if (!cwd || !sha) return jsonResponse(req, res, { error: "Missing cwd or sha" }, 400);
+      if (refusedRef(req, res, sha)) return;
       const RESET_FLAGS = { soft: "--soft", mixed: "--mixed", hard: "--hard", keep: "--keep" };
       const flag = RESET_FLAGS[mode];
       if (!flag) return jsonResponse(req, res, { error: `Unknown reset mode: ${mode}` }, 400);
@@ -12497,10 +12718,10 @@ async function handleRequest(req, res) {
 
     // GET /api/snapshot-list?cwd=…
     if (url.pathname === "/api/snapshot-list" && req.method === "GET") {
-      const cwd = url.searchParams.get("cwd");
-      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const dir = openedDir(req, res, url.searchParams.get("cwd"));
+      if (!dir) return;
       try {
-        return jsonResponse(req, res, listSnapshots(resolve(cwd)));
+        return jsonResponse(req, res, listSnapshots(dir.path));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -12509,9 +12730,10 @@ async function handleRequest(req, res) {
     // POST /api/snapshot-create  { cwd, kind, label }
     if (url.pathname === "/api/snapshot-create" && req.method === "POST") {
       const { cwd, kind, label } = await readBody(req);
-      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
       try {
-        return jsonResponse(req, res, createSnapshot(resolve(cwd), kind ?? "manual", label ?? ""));
+        return jsonResponse(req, res, createSnapshot(dir.path, kind ?? "manual", label ?? ""));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -12520,9 +12742,11 @@ async function handleRequest(req, res) {
     // POST /api/snapshot-restore  { cwd, id }
     if (url.pathname === "/api/snapshot-restore" && req.method === "POST") {
       const { cwd, id } = await readBody(req);
-      if (!cwd || !id) return jsonResponse(req, res, { error: "Missing cwd or id" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
+      if (!id) return jsonResponse(req, res, { error: "Missing id" }, 400);
       try {
-        return jsonResponse(req, res, restoreSnapshot(resolve(cwd), id));
+        return jsonResponse(req, res, restoreSnapshot(dir.path, id));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -12531,11 +12755,12 @@ async function handleRequest(req, res) {
     // POST /api/snapshot-prune  { cwd, maxAgeDays, maxCount, maxTurnsPerWorktree? }
     if (url.pathname === "/api/snapshot-prune" && req.method === "POST") {
       const { cwd, maxAgeDays, maxCount, maxTurnsPerWorktree } = await readBody(req);
-      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
       try {
         return jsonResponse(req, res, {
           deleted: pruneSnapshots(
-            resolve(cwd),
+            dir.path,
             maxAgeDays ?? 14,
             maxCount ?? 200,
             maxTurnsPerWorktree ?? DEFAULT_TURNS_PER_WORKTREE,
@@ -12549,7 +12774,8 @@ async function handleRequest(req, res) {
     // POST /api/snapshot-capture-turn  { cwd, worktree, session, label } — mirrors snapshot_capture_turn
     if (url.pathname === "/api/snapshot-capture-turn" && req.method === "POST") {
       const { cwd, worktree, session, label } = await readBody(req);
-      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
       // The Tauri command refuses a payload it cannot deserialise into
       // `SnapshotWorktree` / `SnapshotSession`; so does this. Options may be
       // null or absent; `startedAtMs` is a u64, `turn` a u32, `ptySession` an i64.
@@ -12566,7 +12792,7 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, { error: "Missing or invalid worktree, session or label" }, 400);
       }
       try {
-        return jsonResponse(req, res, captureAgentTurn(resolve(cwd), worktree, session, label));
+        return jsonResponse(req, res, captureAgentTurn(dir.path, worktree, session, label));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -12576,9 +12802,11 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/snapshot-compare" && req.method === "GET") {
       const cwd = url.searchParams.get("cwd");
       const id = url.searchParams.get("id");
-      if (!cwd || !id) return jsonResponse(req, res, { error: "Missing cwd or id" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
+      if (!id) return jsonResponse(req, res, { error: "Missing id" }, 400);
       try {
-        return jsonResponse(req, res, compareSnapshot(resolve(cwd), id));
+        return jsonResponse(req, res, compareSnapshot(dir.path, id));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -12589,11 +12817,13 @@ async function handleRequest(req, res) {
       const { cwd, ids } = await readBody(req);
       // The Tauri command refuses a payload it cannot deserialise into a
       // `Vec<String>`; so does this.
-      if (!cwd || !Array.isArray(ids) || !ids.every((v) => typeof v === "string")) {
-        return jsonResponse(req, res, { error: "Missing cwd or invalid ids" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
+      if (!Array.isArray(ids) || !ids.every((v) => typeof v === "string")) {
+        return jsonResponse(req, res, { error: "Invalid ids" }, 400);
       }
       try {
-        return jsonResponse(req, res, compareSnapshots(resolve(cwd), ids));
+        return jsonResponse(req, res, compareSnapshots(dir.path, ids));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -12603,6 +12833,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-revert-commit" && req.method === "POST") {
       const { cwd, sha, mainline } = await readBody(req);
       if (!cwd || !sha) return jsonResponse(req, res, { error: "Missing cwd or sha" }, 400);
+      if (refusedRef(req, res, sha)) return;
       try {
         const args = ["revert", "--no-edit"];
         if (mainline != null) { args.push("-m", String(mainline)); }
@@ -12623,6 +12854,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-create-tag" && req.method === "POST") {
       const { cwd, name, sha, message } = await readBody(req);
       if (!cwd || !name || !sha) return jsonResponse(req, res, { error: "Missing cwd, name, or sha" }, 400);
+      if (refusedRef(req, res, name, sha)) return;
       try {
         const args = message?.trim()
           ? ["tag", "-a", name, sha, "-m", message.trim()]
@@ -12679,8 +12911,10 @@ async function handleRequest(req, res) {
       const cwd = url.searchParams.get("cwd");
       const remote = url.searchParams.get("remote") || "origin";
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir || refusedRemote(req, res, remote)) return;
       try {
-        const repoCwd = resolve(cwd);
+        const repoCwd = dir.path;
         // local tags
         const localR = spawnSync(GIT, ["tag", "-l"], { cwd: repoCwd, encoding: "utf-8" });
         const localTags = new Set(
@@ -12706,6 +12940,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-delete-tag" && req.method === "POST") {
       const { cwd, name } = await readBody(req);
       if (!cwd || !name) return jsonResponse(req, res, { error: "Missing cwd or name" }, 400);
+      if (refusedRef(req, res, name)) return;
       try {
         execFileSync(GIT, ["tag", "-d", name], { cwd: resolve(cwd) });
         return jsonResponse(req, res, { ok: true });
@@ -12718,12 +12953,14 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-push-tags" && req.method === "POST") {
       const { cwd, remote, mode, tagName } = await readBody(req);
       if (!cwd || !remote) return jsonResponse(req, res, { error: "Missing cwd or remote" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir || refusedRemote(req, res, remote) || refusedRef(req, res, tagName ?? "")) return;
       try {
         const args = ["push", remote];
-        if (mode === "single" && tagName) { args.push(tagName); }
+        if (mode === "single" && tagName) { args.push(`refs/tags/${tagName}`); }
         else if (mode === "follow") { args.push("--follow-tags"); }
         else { args.push("--tags"); }
-        execFileSync(GIT, args, { cwd: resolve(cwd) });
+        execFileSync(GIT, args, { cwd: dir.path });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -12734,8 +12971,10 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-delete-remote-tag" && req.method === "POST") {
       const { cwd, remote, name } = await readBody(req);
       if (!cwd || !remote || !name) return jsonResponse(req, res, { error: "Missing cwd, remote, or name" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir || refusedRemote(req, res, remote)) return;
       try {
-        execFileSync(GIT, ["push", remote, "--delete", `refs/tags/${name}`], { cwd: resolve(cwd) });
+        execFileSync(GIT, ["push", remote, "--delete", `refs/tags/${name}`], { cwd: dir.path });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -12825,6 +13064,7 @@ async function handleRequest(req, res) {
       const base = resolveDefaultBranchName(resolvedCwd, url.searchParams.get("defaultBranch"));
       // Top author for a revspec, or null.
       const shortlogTop = (branch, revspec) => {
+        try { checkRevision(branch); } catch { return null; }
         const r = spawnSync(GIT, ["shortlog", "-sne", revspec], {
           cwd: resolvedCwd,
           encoding: "utf-8",
@@ -12864,21 +13104,22 @@ async function handleRequest(req, res) {
 
     // POST /api/git-clone  { url, dest }
     if (url.pathname === "/api/git-clone" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const { url: gitUrl, dest } = await readBody(req);
       const u = (gitUrl || "").trim();
       const d = (dest || "").trim();
       if (!u) return jsonResponse(req, res, { error: "Empty URL" }, 400);
       if (!d) return jsonResponse(req, res, { error: "Empty destination" }, 400);
       if (!isValidCloneUrl(u)) return jsonResponse(req, res, { error: "Unsupported clone URL" }, 400);
-      const reserved = cloneDestinationError(d);
-      if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
+      let target;
+      try { target = repoRegistry.cloneDestination(d); }
+      catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
       // `--`: see the git-clone-stream route below.
-      const r = spawnSync(GIT, ["clone", "--", u, d], { encoding: "utf-8" });
+      const r = spawnSync(GIT, ["clone", "--", u, target], { encoding: "utf-8" });
       if (r.status !== 0) {
         const detail = (r.stderr || r.stdout || "").trim() || "git clone failed";
         return jsonResponse(req, res, { error: detail }, 500);
       }
+      repoRegistry.registerClone(target);
       return jsonResponse(req, res, { dest: d });
     }
 
@@ -12887,8 +13128,6 @@ async function handleRequest(req, res) {
     // streams `{stage,percent,message}` progress, then `{done: dest}` or
     // `{error}`.
     if (url.pathname === "/api/git-clone-stream" && req.method === "GET") {
-      // Side-effecting GET: refuse anything a foreign page triggered.
-      if (rejectCrossOrigin(req, res)) return;
       const u = (url.searchParams.get("url") || "").trim();
       const d = (url.searchParams.get("dest") || "").trim();
       if (!u || !d) {
@@ -12897,8 +13136,6 @@ async function handleRequest(req, res) {
       if (!isValidCloneUrl(u)) {
         return jsonResponse(req, res, { error: "Unsupported clone URL" }, 400);
       }
-      const reserved = cloneDestinationError(d);
-      if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
       const sseOrigin = req.headers.origin;
       const sseAllowOrigin = sseOrigin && ALLOWED_ORIGINS.has(sseOrigin) ? sseOrigin : "";
       res.writeHead(200, {
@@ -12907,9 +13144,16 @@ async function handleRequest(req, res) {
         Connection: "keep-alive",
         ...(sseAllowOrigin ? { "Access-Control-Allow-Origin": sseAllowOrigin, Vary: "Origin" } : {}),
       });
+      let target;
+      try { target = repoRegistry.cloneDestination(d); }
+      catch (e) {
+        // An `EventSource` client cannot read a failing status: say it here.
+        res.end(`data: ${JSON.stringify({ error: e.message })}\n\n`);
+        return;
+      }
       // `--` before the positionals: without it a URL like
       // `--upload-pack=<cmd>` is parsed as an option, not as a repository.
-      const proc = spawn(GIT, ["clone", "--progress", "--", u, d], { stdio: ["ignore", "ignore", "pipe"] });
+      const proc = spawn(GIT, ["clone", "--progress", "--", u, target], { stdio: ["ignore", "ignore", "pipe"] });
       let allStderr = "";
       let carry = "";
       // See the git-fetch-stream route above for why this uses StringDecoder
@@ -12933,6 +13177,8 @@ async function handleRequest(req, res) {
         const prog = devParseCloneProgress(carry);
         if (prog) res.write(`data: ${JSON.stringify(prog)}\n\n`);
         if (code === 0) {
+          // Before "done": the page opens the folder as soon as it hears it.
+          repoRegistry.registerClone(target);
           res.write(`data: ${JSON.stringify({ done: d })}\n\n`);
         } else {
           const detail = allStderr.trim() || "git clone failed";
@@ -12946,11 +13192,11 @@ async function handleRequest(req, res) {
 
     // POST /api/gh-fork  { url, parentDir }
     if (url.pathname === "/api/gh-fork" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const { url: ghUrl, parentDir } = await readBody(req);
       const u = (ghUrl || "").trim();
       const parent = (parentDir || "").trim();
       if (!u) return jsonResponse(req, res, { error: "Empty URL" }, 400);
+      if (u.startsWith("-")) return jsonResponse(req, res, { error: "Invalid URL" }, 400);
       if (!parent) return jsonResponse(req, res, { error: "Empty destination" }, 400);
       // Mirror of Rust `repo_name_from_url`: strip trailing slash + .git, then
       // take the last segment after `/`, `\` or `:`. Lets us return the final path
@@ -12959,18 +13205,20 @@ async function handleRequest(req, res) {
       if (!repoName) {
         return jsonResponse(req, res, { error: "Could not derive repo name from URL" }, 400);
       }
-      const reserved = cloneDestinationError(`${parent.replace(/\/+$/, "")}/${repoName}`);
-      if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
+      const finalPath = `${parent.replace(/\/+$/, "")}/${repoName}`;
+      let target;
+      try { target = repoRegistry.cloneDestination(finalPath); }
+      catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
       const r = spawnSync(
         GH,
         ["repo", "fork", u, "--clone", "--remote-name=upstream"],
-        { cwd: resolve(parent), encoding: "utf-8" },
+        { cwd: dirname(target), encoding: "utf-8" },
       );
       if (r.status !== 0) {
         const detail = (r.stderr || r.stdout || "").trim() || "gh repo fork failed";
         return jsonResponse(req, res, { error: detail }, 500);
       }
-      const finalPath = `${parent.replace(/\/+$/, "")}/${repoName}`;
+      repoRegistry.registerClone(target);
       return jsonResponse(req, res, { dest: finalPath });
     }
 
@@ -13002,6 +13250,7 @@ async function handleRequest(req, res) {
       const ref1 = url.searchParams.get("ref1");
       const ref2 = url.searchParams.get("ref2");
       if (!cwd || !ref1 || !ref2) return jsonResponse(req, res, { error: "Missing cwd, ref1 or ref2" }, 400);
+      if (refusedRef(req, res, ref1, ref2)) return;
       try {
         const result = spawnSync(GIT, ["merge-base", ref1, ref2], { cwd: resolve(cwd), encoding: "utf-8" });
         if (result.status !== 0) return jsonResponse(req, res, { sha: "" });
@@ -13202,7 +13451,6 @@ async function handleRequest(req, res) {
 
     // ── Agent hooks: event stream and the Claude settings.json hooks ──────────
     if (url.pathname === "/api/agent-hook-events" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
       const sseOrigin = req.headers.origin;
       const sseAllowOrigin = sseOrigin && ALLOWED_ORIGINS.has(sseOrigin) ? sseOrigin : "";
       res.writeHead(200, {
@@ -13219,26 +13467,21 @@ async function handleRequest(req, res) {
     }
     // Permission requests (agent_permissions.rs commands).
     if (url.pathname === "/api/agent-permissions-attach" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       req.resume();
       permissionHub.attach();
       return jsonResponse(req, res, null);
     }
-    // Also the `pagehide` beacon (`navigator.sendBeacon`, no body): a beacon
-    // POST carries the page's Origin, so the check below passes for the app
-    // and refuses any other page. The body, if any, is ignored.
+    // Also the `pagehide` beacon (`navigator.sendBeacon`, no body), which
+    // carries the page's Origin as any POST. The body, if any, is ignored.
     if (url.pathname === "/api/agent-permissions-detach" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       req.resume();
       permissionHub.detach(Date.now());
       return jsonResponse(req, res, null);
     }
     if (url.pathname === "/api/agent-permissions-pending" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
       return jsonResponse(req, res, permissionHub.pending());
     }
     if (url.pathname === "/api/agent-permission-answer" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const read = await readCappedBody(req, AGENT_PERMISSION_ANSWER_MAX_BODY);
       if (read.tooLarge) return jsonResponse(req, res, { error: "Body too large" }, 413);
       let body;
@@ -13261,7 +13504,6 @@ async function handleRequest(req, res) {
       return jsonResponse(req, res, devClaudeHooksStatus(devClaudeConfigDir()));
     }
     if (url.pathname === "/api/claude-hooks-install" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       try {
         return jsonResponse(req, res, devClaudeHooksInstall(devClaudeConfigDir()));
       } catch (err) {
@@ -13269,7 +13511,6 @@ async function handleRequest(req, res) {
       }
     }
     if (url.pathname === "/api/claude-hooks-remove" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       try {
         return jsonResponse(req, res, devClaudeHooksRemove(devClaudeConfigDir()));
       } catch (err) {
@@ -13284,10 +13525,9 @@ async function handleRequest(req, res) {
 
     // ── Terminal PTY (dev echo) ───────────────────────────────────────────────
     if (url.pathname === "/api/terminal-open" && req.method === "GET") {
-      // Side-effecting GET (spawns a shell): refuse anything a foreign page
-      // triggered. Predates the v3.10.0 stream routes but is the same hole.
-      if (rejectCrossOrigin(req, res)) return;
-      const cwd = url.searchParams.get("cwd") || process.cwd();
+      const given = url.searchParams.get("cwd");
+      const dir = openedDirOfStream(req, res, given);
+      if (!dir) return;
       const shell = url.searchParams.get("shell") || process.env.SHELL || "/bin/zsh";
       // First-class agent: launch the named CLI directly rather than smuggling
       // it through `shell`. Mirrors the Rust backend's `agent` parameter.
@@ -13306,30 +13546,29 @@ async function handleRequest(req, res) {
         // dev server don't leak into the terminal and `claude` uses its OAuth
         // session — same hygiene as the Rust backend's terminal_open.
         const args = agent === "claude" ? claudeLaunchArgs() : [];
-        proc = nodePty.spawn(program, args, { name: "xterm-256color", cols, rows, cwd, env: { ...claudeSpawnEnv, ...agentHookEnv(id) } });
+        proc = nodePty.spawn(program, args, { name: "xterm-256color", cols, rows, cwd: dir.path, env: { ...claudeSpawnEnv, ...agentHookEnv(id) } });
       } catch (spawnErr) {
         res.write(`data: ${JSON.stringify({ error: String(spawnErr) })}\n\n`);
         res.end();
         return;
       }
-      let ptyCwd = null;
-      try { ptyCwd = realpathSync.native(cwd); } catch (_) {}
       // An agent dev:web does not run falls back to a shell, as an unknown agent does in Rust.
       const kind = program === agent ? agent : "shell";
-      devPtyTrack(id, proc, { cwd: ptyCwd, kind, cols, rows }, req, res);
+      devPtyTrack(id, proc, { cwd: dir.path, shown: given, kind, cols, rows }, req, res);
       return;
     }
     // GET /api/worktree-run-hook?cwd&path&hook&hash&cols&rows — mirrors
     // worktree_run_hook, same SSE protocol as /api/terminal-open.
     if (url.pathname === "/api/worktree-run-hook" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
+      const dir = openedDirOfStream(req, res, url.searchParams.get("cwd"));
+      if (!dir) return;
       const cols = Math.max(1, parseInt(url.searchParams.get("cols") || "80", 10));
       const rows = Math.max(1, parseInt(url.searchParams.get("rows") || "24", 10));
       res.writeHead(200, devSseHeaders(req));
       let spec;
       try {
         spec = devSetupSpawn(
-          resolve(url.searchParams.get("cwd") || ""),
+          dir.path,
           resolve(url.searchParams.get("path") || ""),
           url.searchParams.get("hook") || "",
           url.searchParams.get("hash") || "",
@@ -13349,7 +13588,7 @@ async function handleRequest(req, res) {
         return;
       }
       res.write(`data: ${JSON.stringify({ id })}\n\n`);
-      devPtyTrack(id, proc, { cwd: spec.cwd, kind: "command", cols, rows }, req, res);
+      devPtyTrack(id, proc, { cwd: spec.cwd, shown: url.searchParams.get("path"), kind: "command", cols, rows }, req, res);
       return;
     }
     if (url.pathname === "/api/terminal-write" && req.method === "POST") {
@@ -13396,12 +13635,10 @@ async function handleRequest(req, res) {
     }
     // GET /api/terminal-list — mirrors terminal_list: live and ended, by id.
     if (url.pathname === "/api/terminal-list" && req.method === "GET") {
-      // Names the sessions and their directories: same-origin only, as attach.
-      if (rejectCrossOrigin(req, res)) return;
       devPruneEndedPtys();
       const list = [
-        ...[...devPtys].map(([id, e]) => ({ id, cwd: e.cwd ?? "", kind: e.kind, alive: true, exitCode: null, cols: e.cols, rows: e.rows })),
-        ...[...devEndedPtys].map(([id, e]) => ({ id, cwd: e.cwd ?? "", kind: e.kind, alive: false, exitCode: e.code, cols: e.cols, rows: e.rows })),
+        ...[...devPtys].map(([id, e]) => ({ id, cwd: e.shown, kind: e.kind, alive: true, exitCode: null, cols: e.cols, rows: e.rows })),
+        ...[...devEndedPtys].map(([id, e]) => ({ id, cwd: e.shown, kind: e.kind, alive: false, exitCode: e.code, cols: e.cols, rows: e.rows })),
       ].sort((a, b) => a.id - b.id);
       return jsonResponse(req, res, list);
     }
@@ -13409,8 +13646,6 @@ async function handleRequest(req, res) {
     // protocol as /api/terminal-open: `{id}`, the buffer as one `{replay}`,
     // then live `{chunk}`s, or `{eof}` for an ended session (then forgotten).
     if (url.pathname === "/api/terminal-attach" && req.method === "GET") {
-      // Takes the stream away from the page that has it: same-origin only.
-      if (rejectCrossOrigin(req, res)) return;
       const id = Number(url.searchParams.get("id"));
       devPruneEndedPtys();
       res.writeHead(200, devSseHeaders(req));
@@ -13438,7 +13673,6 @@ async function handleRequest(req, res) {
     // ── v4 background runs (mirror of commands/agent_runs.rs) ──────────────────
     // GET /api/run-agent-info?agent=claude|codex|vibe|opencode → { installed, supported, login, platformRefused }.
     if (url.pathname === "/api/run-agent-info" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
       let agent;
       try {
         agent = parseAgent(url.searchParams.get("agent") || "");
@@ -13477,9 +13711,11 @@ async function handleRequest(req, res) {
     // POST /api/run-start { taskPath, agent, prompt, level, maxTurns, maxBudgetUsd, resume } → { id }.
     // The prompt is in the body, never in a URL, and goes to the child's stdin.
     if (url.pathname === "/api/run-start" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const body = await readBody(req);
-      let cwd, level, limits, prompt, agent, vibeBin, opencodeBin, runEnv, runBaseEnv;
+      const dir = openedDir(req, res, body.taskPath);
+      if (!dir) return;
+      const cwd = dir.path;
+      let level, limits, prompt, agent, vibeBin, opencodeBin, runEnv, runBaseEnv;
       try {
         agent = parseAgent(body.agent);
         if (agent === "codex") {
@@ -13490,8 +13726,6 @@ async function handleRequest(req, res) {
         limits = checkAgentLimits(agent, body.maxTurns, body.maxBudgetUsd ?? null);
         prompt = checkMessage(body.prompt);
         if (body.resume) checkAgentSessionId(agent, body.resume);
-        cwd = safeRepoPath(String(body.taskPath ?? "").trim(), ".");
-        if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
         if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
         if (agent === "codex") {
           const floor = await devCodexFloor();
@@ -13530,7 +13764,11 @@ async function handleRequest(req, res) {
       const id = devPtyNextId++;
       let proc;
       let vibeRunDir = null;
-      const turnEnv = () => devApplyPushBlock(runBaseEnv, cwd, { git: GIT });
+      // A new process: the folder may have been forgotten since the last one.
+      const turnEnv = () => {
+        repoRegistry.requireOpened(cwd);
+        return devApplyPushBlock(runBaseEnv, cwd, { git: GIT });
+      };
       try {
         if (agent === "opencode") {
           // This server's environment without an outer GitWand's hook
@@ -13598,14 +13836,11 @@ async function handleRequest(req, res) {
         if (vibeRunDir) rmSync(vibeRunDir, { recursive: true, force: true });
         return jsonResponse(req, res, { error: String(e.message ?? e) }, 500);
       }
-      let runCwd = cwd;
-      try { runCwd = realpathSync.native(cwd); } catch (_) {}
-      devPtyTrack(id, proc, { cwd: runCwd, kind: `run:${agent}`, cols: 0, rows: 0 }, null, null);
+      devPtyTrack(id, proc, { cwd, shown: body.taskPath, kind: `run:${agent}`, cols: 0, rows: 0 }, null, null);
       return jsonResponse(req, res, { id });
     }
     // POST /api/run-send { id, text }: a follow-up. Claude: one stream-json user message; Codex and Vibe: the next turn; OpenCode: a prompt to its server.
     if (url.pathname === "/api/run-send" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const { id, text } = await readBody(req);
       let clean;
       try {
@@ -13622,13 +13857,12 @@ async function handleRequest(req, res) {
         else if (entry.proc.turns) await entry.proc.sendTurn(clean);
         else entry.proc.send(userMessageLine(clean));
       } catch (e) {
-        return jsonResponse(req, res, { error: e.message }, 409);
+        return jsonResponse(req, res, { error: e.message }, e instanceof RepoNotOpened ? 400 : 409);
       }
       return jsonResponse(req, res, { ok: true });
     }
     // POST /api/run-stop { id }: kills the run's tree but keeps its entry, so its exit reaches the stream.
     if (url.pathname === "/api/run-stop" && req.method === "POST") {
-      if (rejectCrossOrigin(req, res)) return;
       const { id } = await readBody(req);
       const entry = devPtys.get(id);
       if (entry && !entry.proc.run) return jsonResponse(req, res, { error: "not a run" }, 409);
@@ -13639,10 +13873,9 @@ async function handleRequest(req, res) {
 
     // ── Live Repo watcher (dev equivalent of the Tauri Channel) ───────────────
     if (url.pathname === "/api/watch-repo" && req.method === "GET") {
-      // Side-effecting GET (opens a recursive fs watch): refuse anything a
-      // foreign page triggered.
-      if (rejectCrossOrigin(req, res)) return;
-      const cwd = resolve(url.searchParams.get("cwd") || process.cwd());
+      const dir = openedDirOfStream(req, res, url.searchParams.get("cwd"));
+      if (!dir) return;
+      const cwd = dir.path;
       const id = devWatchNextId++;
       const sseOrigin = req.headers.origin;
       const sseAllowOrigin = sseOrigin && ALLOWED_ORIGINS.has(sseOrigin) ? sseOrigin : "";
@@ -13727,7 +13960,9 @@ async function handleRequest(req, res) {
     // POST /api/scratch-worktree-create  { cwd, sourceBranch?, name? }
     if (url.pathname === "/api/scratch-worktree-create" && req.method === "POST") {
       const { cwd, sourceBranch, name } = await readBody(req);
-      const resolvedCwd = resolve(cwd);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
+      const resolvedCwd = dir.path;
       const ts = Date.now();
       // Mirror the Rust slug rules: lowercase, non-alphanumeric runs → "-",
       // trimmed, capped at 48 chars. Falls back to a timestamp when empty.
@@ -13744,9 +13979,16 @@ async function handleRequest(req, res) {
       const scratchPath = join(resolve(resolvedCwd, ".."), branchName);
       // Same rule as Rust: a blank source means HEAD, i.e. an AI task.
       const fromHead = !sourceBranch?.trim();
-      const ref = fromHead ? "HEAD" : sourceBranch;
+      const ref = fromHead ? "HEAD" : sourceBranch.trim();
+      const refused = orRefuse(req, res, () => {
+        if (ref.startsWith("-")) throw new Error(`source ref does not resolve: ${ref}`);
+        const target = newFolder(scratchPath, { worktree: true });
+        repoRegistry.checkNewWorktree(resolvedCwd, target);
+        return target;
+      });
+      if (refused === null) return;
       try {
-        execFileSync("git", ["worktree", "add", "-b", branchName, scratchPath, ref], { cwd: resolvedCwd, encoding: "utf-8" });
+        execFileSync("git", ["worktree", "add", "-b", branchName, scratchPath, "--", ref], { cwd: resolvedCwd, encoding: "utf-8" });
         // Mirror Rust: an AI task (no explicit source) records the commit it
         // starts from, for merge-back's base guard; `branch -D` drops it.
         if (fromHead) {

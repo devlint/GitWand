@@ -1,7 +1,9 @@
-import { describe, it, expect } from "vitest";
+// @vitest-environment jsdom
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createWorktreeCreation, type WorktreeCreationDeps } from "../useWorktreeCreation";
 import type { CreatedWorktree, HookTrustStatus } from "../../utils/backend";
 import type { HookTrustDecision } from "../useWorktreeHookTrust";
+import { t } from "../useI18n";
 
 const created: CreatedWorktree = {
   path: "/wt/x",
@@ -40,6 +42,7 @@ function deps(decision: HookTrustDecision, exitCode: number | null = 0) {
       calls.restore++;
       return created;
     },
+    confirm: () => null,
   };
   return { d, calls };
 }
@@ -109,5 +112,91 @@ describe("useWorktreeCreation", () => {
     expect(out?.created.path).toBe("/wt/x");
     expect(out?.decision.choice).toBe("run");
     expect(ok.calls.restore).toBe(1);
+  });
+});
+
+describe("a folder the repository's settings chose", () => {
+  beforeEach(() => localStorage.clear());
+
+  /** A backend that refuses until `dir()` is confirmed, as `checked_dir`. */
+  function refusing(dir: () => string, repoRoot = "/repo") {
+    const { d } = deps({ choice: "skip", status: { ...status("up"), repoRoot } });
+    const answer = (confirmedDir?: string) =>
+      // A Tauri command rejects with the string itself.
+      confirmedDir === dir() ? Promise.resolve(created) : Promise.reject(`worktree-dir-unconfirmed: ${dir()}`);
+    d.create = vi.fn((_cwd, req) => answer(req.confirmedDir));
+    d.restore = vi.fn((_cwd, _id, _name, confirmedDir) => answer(confirmedDir));
+    const ask = vi.fn(async () => true);
+    d.confirm = () => ask;
+    return { d, ask, flow: createWorktreeCreation(d) };
+  }
+
+  it("is shown in full, then used once accepted, and not asked about again", async () => {
+    const { d, ask, flow } = refusing(() => "/srv/team trees/é");
+    const req = { name: "x", kind: "task" as const };
+    expect((await flow.create("/repo", req))?.created).toEqual(created);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("/srv/team trees/é") }));
+    expect(d.create).toHaveBeenLastCalledWith("/repo", { ...req, confirmedDir: "/srv/team trees/é" });
+    // From another checkout of the same repository too, and for a restore.
+    expect(await flow.create("/repo.worktrees/a", req)).not.toBeNull();
+    expect(await flow.restore("/repo", "1-ab")).not.toBeNull();
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("is asked about again for another folder or another repository", async () => {
+    let dir = "/a";
+    const one = refusing(() => dir);
+    await one.flow.create("/repo", { name: "x", kind: "task" });
+    dir = "/b";
+    await one.flow.create("/repo", { name: "x", kind: "task" });
+    expect(one.ask).toHaveBeenCalledTimes(2);
+    const two = refusing(() => "/a", "/other");
+    await two.flow.create("/other", { name: "x", kind: "task" });
+    expect(two.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates nothing when refused, and asks the next time", async () => {
+    const { d, ask, flow } = refusing(() => "/a");
+    ask.mockResolvedValue(false);
+    expect(await flow.create("/repo", { name: "x", kind: "task" })).toBeNull();
+    expect(await flow.restore("/repo", "1-ab")).toBeNull();
+    expect(d.create).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails when nobody can be asked, and passes other errors on", async () => {
+    const { d, ask, flow } = refusing(() => "/a");
+    d.confirm = () => null;
+    await expect(flow.create("/repo", { name: "x", kind: "task" })).rejects.toThrow(t("worktree.dirRefused", "/a"));
+    d.confirm = () => ask;
+    d.create = async () => {
+      throw new Error("already exists");
+    };
+    await expect(flow.create("/repo", { name: "x", kind: "task" })).rejects.toThrow("already exists");
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("refused again once confirmed: says so in words, and asks again only for another folder", async () => {
+    const { d, ask, flow } = refusing(() => "/a");
+    d.create = vi.fn(async () => Promise.reject("worktree-dir-unconfirmed: /a"));
+    const err = await flow.create("/repo", { name: "x", kind: "task" }).catch((e) => String(e.message));
+    expect(err).toBe(t("worktree.dirRefused", "/a"));
+    expect(err).not.toContain("unconfirmed");
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(d.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("two folders that send to each other: each is asked about once, then it ends", async () => {
+    const { d, ask, flow } = refusing(() => "/a");
+    d.create = vi.fn((_cwd, req) => Promise.reject(`worktree-dir-unconfirmed: ${req.confirmedDir === "/a" ? "/b" : "/a"}`));
+    await expect(flow.create("/repo", { name: "x", kind: "task" })).rejects.toThrow(t("worktree.dirRefused", "/a"));
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the characters that could disguise it", async () => {
+    const { ask, flow } = refusing(() => "/a/\u202egnp");
+    await flow.create("/repo", { name: "x", kind: "task" });
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("/a/\\u{202e}gnp") }));
   });
 });

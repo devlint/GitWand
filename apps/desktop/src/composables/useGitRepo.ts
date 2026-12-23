@@ -566,8 +566,11 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
     try {
       // When a monorepo scope is active, scope the status to the sub-tree so
       // repoStats reflects only the scoped changes. None → libgit2 fast path.
-      status.value = await getGitStatus(cwd, activeScope.value ?? undefined);
+      const read = await getGitStatus(cwd, activeScope.value ?? undefined);
+      // Closed, or another repository opened meanwhile.
+      if (folderPath.value === cwd) status.value = read;
     } catch (err: any) {
+      if (folderPath.value !== cwd) return;
       error.value = `git status: ${err?.message ?? err}`;
     }
   }
@@ -765,16 +768,24 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
     await loadDiff(path, staged);
   }
 
+  /** The side `diff` was read from. */
+  let shownStaged = false;
+
   /**
    * Load diff for a file.
    */
   async function loadDiff(path: string, staged: boolean) {
     if (!folderPath.value) return;
     try {
-      diff.value = await getGitDiff(folderPath.value, path, staged);
+      const read = await getGitDiff(folderPath.value, path, staged);
+      diff.value = read;
+      shownStaged = staged;
     } catch (err: any) {
+      // Read again in vain (a disk that went away): a hunk may be open in it.
+      if (diff.value?.path === path && shownStaged === staged) return;
       // No diff (new file, etc.) — show empty
       diff.value = { path, hunks: [] };
+      shownStaged = staged;
     }
   }
 

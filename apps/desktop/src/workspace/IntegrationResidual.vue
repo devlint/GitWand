@@ -12,7 +12,7 @@
  * line says why. With `agentRun`, "Give the rest to the agent…" asks the host
  * to launch the built-in resolve-conflicts. MergeEditor is lazy: its chunk loads only when a residual is shown.
  */
-import { computed, defineAsyncComponent, useId, watch } from "vue";
+import { computed, defineAsyncComponent, ref, useId, watch } from "vue";
 import type { ConflictFile } from "../composables/useGitWand";
 import type { ResolutionMemoryEntry } from "../composables/useResolutionMemory";
 import { tw, twCount } from "../utils/workspaceStrings";
@@ -64,6 +64,10 @@ watch(
   { immediate: true },
 );
 
+/** The lazy merge editor, once there: text may be typed in one of its conflicts. */
+const editorRef = ref<{ editing: boolean } | null>(null);
+defineExpose({ editing: computed(() => (editorRef.value?.editing ? current.value?.path ?? null : null)) });
+
 const finishHintId = useId();
 
 const hunksLeft = (f: ConflictFile) => f.result?.stats?.totalConflicts ?? 0;
@@ -113,6 +117,7 @@ const on = {
       <fieldset v-if="current" class="ir__editor" :disabled="busy || locked">
         <legend class="ir__sr">{{ tw("integration.conflictedFiles") }}</legend>
         <MergeEditor
+          ref="editorRef"
           :file="current"
           :cwd="cwd"
           :memory-offer="false"

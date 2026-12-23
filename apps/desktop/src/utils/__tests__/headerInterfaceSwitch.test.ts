@@ -1,19 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 let live = 0;
-let unsaved = 0;
 vi.mock("../../composables/useTerminalSessions", () => ({ useTerminalSessions: () => ({ liveCount: () => live }) }));
-vi.mock("../../composables/useFileExplorer", () => ({ useFileExplorer: () => ({ unsavedCount: () => unsaved }) }));
 const switchInterface = vi.fn(async (..._a: unknown[]) => {});
 vi.mock("../interfaceSwitchAction", () => ({ switchInterface: (...a: unknown[]) => switchInterface(...a) }));
 
 import { confirmHeaderSwitch, startHeaderSwitch } from "../headerInterfaceSwitch";
-import { leaveLabel, leaveWarning, tw } from "../workspaceStrings";
+import { offerUnsavedWork, type Unsaved } from "../unsavedWork";
+import { leaveLabel, tw } from "../workspaceStrings";
+
+let lost: Unsaved;
+const NOTHING: Unsaved = { files: [], merge: false, prText: false };
 
 describe("header V4 beta switch", () => {
   beforeEach(() => {
     live = 0;
-    unsaved = 0;
+    lost = NOTHING;
+    offerUnsavedWork({ folders: () => [], what: () => lost, mayForget: async () => null });
     switchInterface.mockClear();
   });
 
@@ -22,16 +25,22 @@ describe("header V4 beta switch", () => {
     expect(switchInterface).toHaveBeenCalledWith(true, "header");
   });
 
-  it("with live sessions or unsaved tabs, asks first and does not switch", async () => {
+  it("with live sessions or unsaved files, asks first and does not switch", async () => {
     live = 2;
-    unsaved = 1;
+    lost = { ...NOTHING, files: ["a"] };
     expect(await startHeaderSwitch("en")).toEqual({
       title: tw("openWorkspaceConfirm"),
-      message: leaveWarning(2, 1),
+      message: `${tw("preview.sessionsWarningOther", 2)} ${tw("unsaved.one")}`,
       confirmLabel: leaveLabel(2),
     });
     expect(switchInterface).not.toHaveBeenCalled();
     await confirmHeaderSwitch();
     expect(switchInterface).toHaveBeenCalledWith(true, "header");
+  });
+
+  it("a merge being resolved is reason enough to ask", async () => {
+    lost = { ...NOTHING, merge: true };
+    expect(await startHeaderSwitch("en")).toMatchObject({ message: tw("unsaved.merge"), confirmLabel: tw("leave.discardReload") });
+    expect(switchInterface).not.toHaveBeenCalled();
   });
 });

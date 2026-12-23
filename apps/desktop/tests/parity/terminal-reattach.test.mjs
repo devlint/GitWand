@@ -196,11 +196,11 @@ describe.skipIf(!posix)("terminal reattach: Rust vs dev-server", () => {
     }
   }
 
-  const EXPECTED = {
-    listed: { kind: "shell", alive: true, exitCode: null, cols: 80, rows: 24 },
+  const expected = () => ({
+    listed: { cwd: dir, kind: "shell", alive: true, exitCode: null, cols: 80, rows: 24 },
     replayHasLine: true,
     events: ["replay"],
-  };
+  });
 
   /** The round trip on the dev side, in the shape the probe answers. */
   async function devReattach(line) {
@@ -227,7 +227,7 @@ describe.skipIf(!posix)("terminal reattach: Rust vs dev-server", () => {
       b.close();
       const types = b.events.flatMap((ev) => ("replay" in ev ? ["replay"] : "chunk" in ev ? ["chunk"] : "eof" in ev ? ["exit"] : []));
       return {
-        listed: e && { kind: e.kind, alive: e.alive, exitCode: e.exitCode, cols: e.cols, rows: e.rows },
+        listed: e && { cwd: e.cwd, kind: e.kind, alive: e.alive, exitCode: e.exitCode, cols: e.cols, rows: e.rows },
         replayHasLine: b.events.some((ev) => ev.replay?.includes(line)),
         events: types,
       };
@@ -239,11 +239,11 @@ describe.skipIf(!posix)("terminal reattach: Rust vs dev-server", () => {
   }
 
   it("Rust: lists a detached session and replays it on attach", () => {
-    expect(probe({ action: "reattach", cwd: dir, line: "gw-rust-line" })).toEqual(EXPECTED);
+    expect(probe({ action: "reattach", cwd: dir, line: "gw-rust-line" })).toEqual(expected());
   });
 
   it("dev: the same round trip gives the same answer", async () => {
-    expect(await devReattach("gw-dev-line")).toEqual(EXPECTED);
+    expect(await devReattach("gw-dev-line")).toEqual(expected());
   });
 
   it("dev: an unknown id is an error", async () => {

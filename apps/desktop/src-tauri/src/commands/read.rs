@@ -31,6 +31,7 @@
 //! are reached via the glob below.
 
 use crate::git::*;
+use crate::repo_registry::{in_git_folder, RepoDir};
 use crate::types::*;
 use std::path::{Component, Path};
 
@@ -772,7 +773,9 @@ pub(crate) fn truncate_diff_output(raw: &[u8]) -> (&[u8], Option<u64>) {
 }
 
 #[tauri::command]
-pub(crate) async fn git_diff(cwd: String, path: String, staged: bool) -> Result<GitDiff, String> {
+pub(crate) async fn git_diff(cwd: RepoDir, path: String, staged: bool) -> Result<GitDiff, String> {
+    let dir = cwd;
+    let cwd = dir.as_str().to_string();
     // Every mode below hands `path` to git, and the untracked fallback runs
     // `git diff --no-index`, which reads whatever file it names. Refuse
     // anything that resolves outside the repo (`..`, absolute, or through a
@@ -784,6 +787,9 @@ pub(crate) async fn git_diff(cwd: String, path: String, staged: bool) -> Result<
         .map_err(|e| format!("cwd does not resolve: {}", e))?;
     if guarded == root {
         return Err("path must not be the repository root".to_string());
+    }
+    if in_git_folder(&guarded) {
+        return Err(format!("inside the git folder: {path}"));
     }
     let _repo = repo_lock::read(&cwd);
     // A trailing slash means the sidebar handed us an untracked *directory*
@@ -851,6 +857,8 @@ pub(crate) async fn git_diff(cwd: String, path: String, staged: bool) -> Result<
             .unwrap_or(false);
 
     if is_untracked {
+        // `--no-index` reads the file itself: the rules of `read_file`.
+        dir.file(&path)?;
         if let Ok(fb) = git_cmd()
             .args(PATCH_CONFIG)
             .args(["diff", "--no-index", "--no-textconv"])
@@ -978,7 +986,7 @@ fn git_diff_directory(cwd: &str, path: String) -> Result<GitDiff, String> {
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn git_log(
-    cwd: String,
+    cwd: RepoDir,
     count: Option<i32>,
     all: Option<bool>,
     author: Option<String>,
@@ -987,7 +995,11 @@ pub(crate) async fn git_log(
     pathspec: Option<String>,
     since: Option<String>,
 ) -> Result<Vec<GitLogEntry>, String> {
-    let _repo = repo_lock::read(&cwd);
+    if let Some(branch) = &branch {
+        check_revision(branch)?;
+    }
+    let cwd = cwd.as_str();
+    let _repo = repo_lock::read(cwd);
     let limit = count.unwrap_or(100);
     let skip = offset.unwrap_or(0).max(0);
     // Default: current branch only (like `git log`). Pass `all: true` to include all refs.
@@ -1034,7 +1046,7 @@ pub(crate) async fn git_log(
     if include_all {
         if let Ok(stash_out) = git_cmd()
             .args(["stash", "list", "--format=%H"])
-            .current_dir(&cwd)
+            .current_dir(cwd)
             .output()
         {
             for hash in String::from_utf8_lossy(&stash_out.stdout).lines() {
@@ -1057,7 +1069,7 @@ pub(crate) async fn git_log(
 
     let output = git_cmd()
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to run git log: {}", e))?;
 
@@ -1123,6 +1135,9 @@ pub(crate) async fn git_rev_count(
     all: Option<bool>,
     pathspec: Option<String>,
 ) -> Result<usize, String> {
+    if let Some(branch) = &branch {
+        check_revision(branch)?;
+    }
     let include_all = all.unwrap_or(false);
 
     let mut args: Vec<String> = vec!["rev-list".to_string(), "--count".to_string()];
@@ -2039,6 +2054,7 @@ pub(crate) async fn preview_merge(
     cwd: String,
     source_branch: String,
 ) -> Result<Vec<FileMergePreview>, String> {
+    check_revision(&source_branch)?;
     let git = git_binary();
 
     // 1. Merge-base
@@ -2245,6 +2261,7 @@ pub(crate) async fn preview_rebase(
     cwd: String,
     onto: String,
 ) -> Result<Vec<FileMergePreview>, String> {
+    check_revision(&onto)?;
     let git = git_binary();
 
     // Fail fast on an unknown / invalid `onto` ref.
@@ -2395,6 +2412,7 @@ pub(crate) async fn preview_cherry_pick(
     cwd: String,
     commit: String,
 ) -> Result<Vec<FileMergePreview>, String> {
+    check_revision(&commit)?;
     let git = git_binary();
 
     // Resolve the commit and ensure HEAD exists (clear error on a fresh repo).
@@ -3941,7 +3959,7 @@ mod pathspec_tests {
         repo.commit_all("touch both");
 
         let all_entries = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             None,
             None,
             None,
@@ -3953,7 +3971,7 @@ mod pathspec_tests {
         .expect("git_log(all) failed");
 
         let scoped_a = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             None,
             None,
             None,
@@ -3965,7 +3983,7 @@ mod pathspec_tests {
         .expect("git_log(pathspec=a) failed");
 
         let scoped_b = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             None,
             None,
             None,
@@ -4001,7 +4019,7 @@ mod pathspec_tests {
         repo.commit_all("root commit");
 
         let entries = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             None,
             None,
             None,
@@ -4031,7 +4049,7 @@ mod pathspec_tests {
             .expect("git_rev_count failed");
 
         let log = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             Some(1000),
             None,
             None,
@@ -4072,7 +4090,7 @@ mod pathspec_tests {
         .expect("git_rev_count(a) failed");
 
         let log_a = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             Some(1000),
             None,
             None,
@@ -4271,9 +4289,12 @@ mod pathspec_tests {
         repo.write("newfolder/a.txt", "a");
         repo.write("newfolder/sub/b.txt", "b");
 
-        let diff =
-            tauri::async_runtime::block_on(git_diff(repo.cwd(), "newfolder/".to_string(), false))
-                .expect("git_diff on a directory failed");
+        let diff = tauri::async_runtime::block_on(git_diff(
+            RepoDir::opened_for_test(&repo.path),
+            "newfolder/".to_string(),
+            false,
+        ))
+        .expect("git_diff on a directory failed");
 
         assert_eq!(
             diff.is_directory,
@@ -4321,9 +4342,12 @@ mod pathspec_tests {
         assert!(out.status.success(), "git init (inner) failed");
         std::fs::write(inner.join("c.txt"), "c").unwrap();
 
-        let diff =
-            tauri::async_runtime::block_on(git_diff(repo.cwd(), "inner/".to_string(), false))
-                .expect("git_diff on a nested repo failed");
+        let diff = tauri::async_runtime::block_on(git_diff(
+            RepoDir::opened_for_test(&repo.path),
+            "inner/".to_string(),
+            false,
+        ))
+        .expect("git_diff on a nested repo failed");
 
         assert_eq!(
             diff.is_directory,
@@ -4352,8 +4376,12 @@ mod pathspec_tests {
         repo.commit_all("a");
         repo.write("a.txt", "two\n");
 
-        let diff = tauri::async_runtime::block_on(git_diff(repo.cwd(), "a.txt".to_string(), false))
-            .expect("git_diff on a file failed");
+        let diff = tauri::async_runtime::block_on(git_diff(
+            RepoDir::opened_for_test(&repo.path),
+            "a.txt".to_string(),
+            false,
+        ))
+        .expect("git_diff on a file failed");
 
         assert_eq!(diff.is_directory, None, "a file is not a directory");
         assert_eq!(diff.nested_repo, None);
@@ -4488,7 +4516,7 @@ mod pathspec_tests {
             .expect("expected a snapshot");
 
         let entries = tauri::async_runtime::block_on(git_log(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             None,
             Some(true), // --all
             None,
@@ -4713,7 +4741,7 @@ mod pathspec_tests {
         repo.write("a.txt", "one\nTWO\nthree\n");
 
         let d = tauri::async_runtime::block_on(git_diff(
-            repo.cwd().to_string(),
+            RepoDir::opened_for_test(&repo.path),
             "a.txt".to_string(),
             false,
         ))
@@ -4739,7 +4767,7 @@ mod pathspec_tests {
         repo.write("new.txt", "hello\nworld\n");
 
         let d = tauri::async_runtime::block_on(git_diff(
-            repo.cwd().to_string(),
+            RepoDir::opened_for_test(&repo.path),
             "new.txt".to_string(),
             false,
         ))
@@ -4759,7 +4787,7 @@ mod pathspec_tests {
         repo.write("big.txt", &"xxxxxxxxx\n".repeat(lines));
 
         let d = tauri::async_runtime::block_on(git_diff(
-            repo.cwd().to_string(),
+            RepoDir::opened_for_test(&repo.path),
             "big.txt".to_string(),
             false,
         ))
@@ -4800,7 +4828,7 @@ mod pathspec_tests {
             .expect("git add failed");
 
         let d = tauri::async_runtime::block_on(git_diff(
-            repo.cwd().to_string(),
+            RepoDir::opened_for_test(&repo.path),
             "b.txt".to_string(),
             false,
         ))
@@ -4820,7 +4848,7 @@ mod pathspec_tests {
         repo.write("é new.json", "{\"a\": 1}\n");
         let diff = || {
             tauri::async_runtime::block_on(git_diff(
-                repo.cwd().to_string(),
+                RepoDir::opened_for_test(&repo.path),
                 "é new.json".to_string(),
                 false,
             ))
@@ -4877,7 +4905,11 @@ mod pathspec_tests {
     }
 
     fn diff(repo: &TempRepo, path: &str, staged: bool) -> Result<GitDiff, String> {
-        tauri::async_runtime::block_on(git_diff(repo.cwd(), path.to_string(), staged))
+        tauri::async_runtime::block_on(git_diff(
+            RepoDir::opened_for_test(&repo.path),
+            path.to_string(),
+            staged,
+        ))
     }
 
     fn assert_refused_without_leak(res: Result<GitDiff, String>) {

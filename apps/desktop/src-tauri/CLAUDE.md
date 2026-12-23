@@ -2,7 +2,7 @@
 
 # src-tauri — Backend Rust (Tauri)
 
-Ce répertoire est le backend Rust de l'application Tauri. `src/lib.rs` (1 977 lignes, mesuré le 2026-12-01) est le bootstrap : structs de données partagées, `git_binary()`, `safe_repo_path()` et le `generate_handler!` final. La logique applicative elle-même vit dans `src/commands/` : 349 `#[tauri::command]` répartis sur 30 modules (compte à jour dans `docs/v4/app-map.md` ; 35 fichiers, 51 141 lignes au total, mesuré le 2026-12-01 ; `curl_util.rs`, `image_proxy.rs`, `mod.rs`, `ops_fast_forward_tests.rs` et `pr_edit.rs` n'en déclarent aucune) — voir le détail plus bas. `src/git/` (5 953 lignes, mesuré le 2026-12-01) porte l'exécution git bas niveau, `src/types.rs` (1 347 lignes, mesuré le 2026-12-01) les types partagés. `src/main.rs` est un entry point minimal.
+Ce répertoire est le backend Rust de l'application Tauri. `src/lib.rs` (1 977 lignes, mesuré le 2026-12-01) est le bootstrap : structs de données partagées et `generate_handler!` final (`git_binary()` et `safe_repo_path()` sont dans `src/git/cmd.rs`, le registre des dépôts ouverts dans `src/repo_registry.rs`). La logique applicative elle-même vit dans `src/commands/` : 349 `#[tauri::command]` répartis sur 30 modules (compte à jour dans `docs/v4/app-map.md` ; 35 fichiers, 51 141 lignes au total, mesuré le 2026-12-01 ; `curl_util.rs`, `image_proxy.rs`, `mod.rs`, `ops_fast_forward_tests.rs` et `pr_edit.rs` n'en déclarent aucune) — voir le détail plus bas. `src/git/` (5 953 lignes, mesuré le 2026-12-01) porte l'exécution git bas niveau, `src/types.rs` (1 347 lignes, mesuré le 2026-12-01) les types partagés. `src/main.rs` est un entry point minimal.
 
 ---
 
@@ -12,7 +12,7 @@ Ce répertoire est le backend Rust de l'application Tauri. `src/lib.rs` (1 977 l
 
 | # | Frontière | Règle |
 |---|-----------|-------|
-| 1 | **Filesystem** | Tout chemin frontend passe par `safe_repo_path()` avant toute opération |
+| 1 | **Filesystem** | Le dossier est un `RepoDir` (dépôt ouvert par l'utilisateur) ; tout chemin frontend passe par `safe_repo_path()` avant toute opération |
 | 2 | **Exécution git** | Pas de shell string interpolation — UNIQUEMENT `.arg()` par argument |
 | 3 | **Processus externes** | `gh`, `claude`, éditeurs — séparés des commandes git, permissions capabilities requises |
 | 4 | **IPC** | Frontend seul, jamais exposé réseau |
@@ -26,10 +26,10 @@ Ce répertoire est le backend Rust de l'application Tauri. `src/lib.rs` (1 977 l
 Cette fonction valide que le chemin ne contient pas de `..` ni de composants permettant de sortir du répertoire de travail. Elle DOIT être appelée sur tout chemin fourni par le frontend avant toute opération filesystem.
 
 ```rust
-// Correct
-fn read_file(cwd: String, path: String) -> Result<String> {
-    let safe = safe_repo_path(&cwd, &path)?;  // valide le chemin
-    std::fs::read_to_string(safe)
+// Correct — RepoDir refuse un dossier jamais ouvert, file() appelle safe_repo_path()
+fn read_file(cwd: RepoDir, path: String) -> Result<String, String> {
+    let safe = cwd.file(&path)?;
+    std::fs::read_to_string(safe).map_err(|e| e.to_string())
 }
 
 // JAMAIS — path traversal possible
@@ -77,9 +77,7 @@ Command::new("sh")
 `lib.rs` est organisé dans cet ordre :
 
 1. Imports et structs de données partagées (`GitStatus`, `ConflictFile`, `CommitInfo`, etc.)
-2. `git_binary()` — résolution du chemin git configurable
-3. `safe_repo_path()` — validation des chemins
-4. `run()` — `tauri::generate_handler![...]` qui enregistre les 349 commandes (compte à jour dans `docs/v4/app-map.md`)
+2. `run()` — `tauri::generate_handler![...]` qui enregistre les 349 commandes (compte à jour dans `docs/v4/app-map.md`)
 
 Les commandes elles-mêmes vivent dans `src/commands/`, un fichier par domaine
 (le nombre de `#[tauri::command]` par module est dans `docs/v4/app-map.md`).
@@ -94,7 +92,7 @@ commentaire, mais n'en déclare aucune — le lock est utilisé par les commande
 ## Checklist — Ajouter une nouvelle commande Tauri
 
 1. Implémenter la fonction avec `#[tauri::command]`
-2. Appeler `safe_repo_path()` si elle prend un chemin en paramètre
+2. Si elle prend un dossier, le déclarer `cwd: RepoDir` ; pour un fichier, `cwd.file()` / `cwd.file_to_write()` (voir `AGENTS.md`)
 3. L'enregistrer dans `.invoke_handler(tauri::generate_handler![...])` dans `run()`
 4. Ajouter le wrapper TypeScript typé dans `apps/desktop/src/utils/backend.ts`
 5. Si la commande spawne un process externe, vérifier les permissions dans `capabilities/`

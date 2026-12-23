@@ -1,0 +1,22 @@
+import type { BlockedState } from "../composables/useRepoAdmission";
+import { t } from "../composables/useI18n";
+
+/** Why no tab opened. `cloned`: the folder a clone or a fork just made, which is on disk all the same. */
+export function tooManyLine(open: number, cloned: string | null): string {
+  const why = t("project.tooMany", open);
+  return cloned ? `${t("project.clonedNotOpen", cloned)} ${why}` : why;
+}
+
+/** Why a repository is not shown, in one sentence, for both interfaces. */
+export function blockedLine(state: BlockedState): string {
+  switch (state) {
+    case "not-opened":
+      return t("repoAccess.notOpened");
+    case "missing":
+      return t("repoAccess.missing");
+    case "not-a-repository":
+      return t("repoAccess.notARepository");
+    case "no-answer":
+      return t("repoAccess.noAnswer");
+  }
+}

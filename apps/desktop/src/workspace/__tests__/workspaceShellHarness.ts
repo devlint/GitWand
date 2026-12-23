@@ -15,15 +15,17 @@ import { nextTick, type App } from "vue";
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
 import { __resetTasksForTests, __setStartOnHomeForTests } from "../useTasks";
+import { useRepoAdmission } from "../../composables/useRepoAdmission";
 import { useRepoTabs } from "../../composables/useRepoTabs";
 import { __resetForTests } from "../../composables/useTerminalSessions";
 import { __resetOutputForTests } from "../../composables/terminalOutput";
 import { useFileExplorer } from "../../composables/useFileExplorer";
-import { gitWorktreeList, terminalOpen, type WorktreeEntry } from "../../utils/backend";
+import { gitWorktreeList, repoAdmissionCheck, terminalOpen, type WorktreeEntry } from "../../utils/backend";
 import { tasksSync, type TaskEntry } from "../../utils/backend-tasks";
 import { __resetTaskModesForTests } from "../useTaskMode";
 import { IS_MAC } from "../../utils/platform";
 import { useSettings } from "../../composables/useSettings";
+import { t } from "../../composables/useI18n";
 import { resetShellFakes } from "./workspaceShellMocks";
 
 export const X = "/r1.worktrees/fix";
@@ -154,6 +156,21 @@ export async function mountShell(opts: { home?: boolean } = {}) {
   await vi.waitFor(() => expect(container.querySelector(".ws-body")).not.toBeNull(), { timeout: 5000 });
   await settle();
 }
+
+/** The backend refuses `repo` ("not-opened") from now on, or takes it again; the next listing says so. */
+export async function blockRepo(repo: string, blocked: boolean) {
+  vi.mocked(repoAdmissionCheck).mockImplementation(async (paths) =>
+    paths.map((path) => ({ path, state: blocked && path === repo ? "not-opened" : "admitted" })),
+  );
+  await useRepoAdmission().refresh([repo]);
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(container.querySelector(".ws-blocked") !== null).toBe(blocked));
+  await settle();
+}
+export const centreText = () => container.querySelector(".ws-centre")!.textContent!;
+/** The centre's "Open…" on a repository that is not available. */
+export const openButton = () =>
+  [...container.querySelectorAll<HTMLElement>(".ws-centre button")].find((b) => b.textContent!.trim() === t("repoAccess.open")) ?? null;
 
 export type Mode = "session" | "files" | "integration";
 export const row = (path: string) => container.querySelector<HTMLElement>(`.ws-row[data-path="${path}"]`);

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { ref, nextTick, watch } from "vue";
+import { ref, nextTick, shallowReactive, watch } from "vue";
+import type { BlockedState } from "../../composables/useRepoAdmission";
 import { useFileExplorer } from "../../composables/useFileExplorer";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import type { WorktreeEntry } from "../../utils/backend";
@@ -51,6 +52,7 @@ function setup(
     throw new Error("no registry");
   },
   startOnHome?: boolean,
+  access?: Parameters<typeof createTasks>[0]["access"],
 ) {
   const storage = memoryStorage();
   if (stored) storage.map.set(SELECTED_TASK_KEY, stored);
@@ -63,6 +65,9 @@ function setup(
   const disposeScope = vi.fn(async (_p: string) => {});
   const sessions = new Set(withSessions);
   const hasSessions = (p: string) => sessions.has(p);
+  /** The folders with terminals, by the repository they were opened in. */
+  const held = shallowReactive(new Map<string, string>());
+  const remember = vi.fn();
   const report = vi.fn((_text: string) => {});
   const syncSpy = vi.fn(sync);
   const registry = {
@@ -76,15 +81,18 @@ function setup(
     repos: reposRef,
     list,
     disposeScope,
-    hasSessions,
+    hasSessions: (p) => hasSessions(p) || held.has(p),
+    held: (repo) => [...held].filter(([, r]) => r === repo).map(([p]) => p),
+    remember,
     storage,
     emptyMessage: () => "EMPTY",
     sync: syncSpy,
     report,
     registry,
     startOnHome,
+    access,
   });
-  return { tasks, repos: reposRef, list, disposeScope, storage, listing, sessions, report, syncSpy, registry };
+  return { tasks, repos: reposRef, list, disposeScope, storage, listing, sessions, held, remember, report, syncSpy, registry };
 }
 
 const noRegistry = { rename: async () => {}, archive: async () => {}, restore: async () => {}, forget: async () => {}, dismissPr: async () => {} };
@@ -1097,5 +1105,119 @@ describe("the home: no task selected", () => {
     s.tasks.select("/r-x", { refresh: false, repoPath: "/r-x" });
     s.tasks.showHome();
     expect(s.tasks.resumeTask.value?.repoPath).toBe("/r-x");
+  });
+});
+
+describe("a repository whose folder may not be used", () => {
+  function gated(first: BlockedState | null, listing: Record<string, WorktreeEntry[] | Error>, sessions: string[] = []) {
+    const states = shallowReactive(new Map<string, BlockedState | null>([["/a", first]]));
+    const s = setup([{ path: "/a", name: "a" }], listing, undefined, sessions, undefined, undefined, {
+      enter: async (p) => states.get(p) ?? null,
+      blockOf: (p) => states.get(p) ?? null,
+    });
+    return { ...s, states, group: () => s.tasks.groups.value[0] };
+  }
+  const listing = () => ({ "/a": [entry("/a", { is_main: true, branch: "main" }), entry("/a-wt", { branch: "x" })] });
+
+  it.each(["not-opened", "missing", "not-a-repository"] as const)("%s: the group stays, says so, and nothing is listed", async (state) => {
+    const { tasks, group, list, syncSpy } = gated(state, listing());
+    await tasks.refreshAll();
+    expect(group()).toMatchObject({ repoPath: "/a", name: "a", blocked: state, tasks: [] });
+    expect(list).not.toHaveBeenCalled();
+    expect(syncSpy).not.toHaveBeenCalled();
+    expect(tasks.selected.value).toBeNull();
+  });
+
+  it("opened: it is listed at once", async () => {
+    const { tasks, group, states } = gated("not-opened", listing());
+    await tasks.refreshAll();
+    states.set("/a", null);
+    await vi.waitFor(() => expect(paths(group())).toEqual(["/a", "/a-wt"]));
+    expect(group().blocked).toBeNull();
+  });
+
+  it("forgotten while it is open: says so, keeps its tasks without actions, closes no session", async () => {
+    const { tasks, group, states, disposeScope, list } = gated(null, listing(), ["/a-wt"]);
+    await tasks.refreshAll();
+    list.mockClear();
+    states.set("/a", "not-opened");
+    await vi.waitFor(() => expect(group().blocked).toBe("not-opened"));
+    expect(paths(group())).toEqual(["/a", "/a-wt"]);
+    expect(group().tasks.every((t) => t.error && t.id === null)).toBe(true);
+    expect(list).not.toHaveBeenCalled();
+    expect(disposeScope).not.toHaveBeenCalled();
+    states.set("/a", null);
+    await vi.waitFor(() => expect(group().tasks.some((t) => t.error)).toBe(false));
+  });
+
+  it("refused in the middle of its listing: blocked, not a task with an error", async () => {
+    const s = gated(null, { "/a": new Error("refused") });
+    s.list.mockImplementation(async () => {
+      s.states.set("/a", "not-opened");
+      throw new Error("refused");
+    });
+    await s.tasks.refreshAll();
+    await vi.waitFor(() => expect(s.group()).toMatchObject({ blocked: "not-opened", tasks: [] }));
+  });
+
+  it("never listed since the window came back: its terminals have rows, by folder, until the last one is closed", async () => {
+    const { tasks, group, held, disposeScope } = gated("not-opened", listing());
+    held.set("/a-wt", "/a").set("/a", "/a").set("/b-wt", "/b");
+    await tasks.refreshAll();
+    expect(group().tasks).toMatchObject([
+      { path: "/a", repoPath: "/a", isMain: true, id: null },
+      { path: "/a-wt", repoPath: "/a", isMain: false, id: null, branch: "", head: "" },
+    ]);
+    expect(group().tasks.every((t) => t.error)).toBe(true);
+    held.delete("/a-wt");
+    await vi.waitFor(() => expect(paths(group())).toEqual(["/a"]));
+    expect(disposeScope).not.toHaveBeenCalled();
+  });
+
+  it("terminals put back after the check still get their row; opened again, the listing takes over", async () => {
+    const { tasks, group, held, states, disposeScope } = gated("not-opened", listing());
+    await tasks.refreshAll();
+    held.set("/a-wt", "/a").set("/a-gone", "/a");
+    await vi.waitFor(() => expect(paths(group())).toEqual(["/a-wt", "/a-gone"]));
+    states.set("/a", null);
+    // The worktree that is not there any more keeps its row: its terminal still runs.
+    await vi.waitFor(() => expect(paths(group())).toEqual(["/a", "/a-wt", "/a-gone"]));
+    expect(group().tasks[1].branch).toBe("x");
+    await tasks.refreshAll();
+    expect(paths(group())).toEqual(["/a", "/a-wt", "/a-gone"]);
+    expect(disposeScope).not.toHaveBeenCalled();
+  });
+
+  it("closed while it is blocked: the terminals of its worktrees go too", async () => {
+    const { tasks, held, repos, disposeScope } = gated("not-opened", listing());
+    held.set("/a-wt", "/a");
+    await tasks.refreshAll();
+    repos.value = [];
+    expect(disposeScope.mock.calls).toEqual([["/a-wt"]]);
+  });
+
+  it("a listing that fails shows them too", async () => {
+    const { tasks, group, held } = gated(null, { "/a": new Error("boom") });
+    held.set("/a-wt", "/a");
+    await tasks.refreshAll();
+    await vi.waitFor(() => expect(paths(group())).toEqual(["/a", "/a-wt"]));
+    await tasks.refreshAll();
+    expect(paths(group())).toEqual(["/a", "/a-wt"]);
+  });
+
+  it("each listed task is remembered with its repository, the first one when two list it", async () => {
+    const both = listing()["/a"];
+    const s = setup([{ path: "/a", name: "a" }, { path: "/a-wt", name: "wt" }], { "/a": both, "/a-wt": both });
+    await s.tasks.refreshAll();
+    const last = new Map(s.remember.mock.calls as [string, string][]);
+    expect([...last]).toEqual(expect.arrayContaining([["/a", "/a"], ["/a-wt", "/a"]]));
+  });
+
+  it("the stored task is kept while its repository is blocked", async () => {
+    const { tasks, states, storage } = gated("not-opened", listing());
+    storage.map.set(SELECTED_TASK_KEY, "/a-wt");
+    await tasks.refreshAll();
+    expect(storage.map.get(SELECTED_TASK_KEY)).toBe("/a-wt");
+    expect(states.get("/a")).toBe("not-opened");
   });
 });

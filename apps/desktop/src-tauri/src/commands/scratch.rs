@@ -13,6 +13,7 @@
 //! interpolation (see AGENTS.md).
 
 use crate::git::{git_cmd, repo_lock, safe_repo_path};
+use crate::repo_registry::RepoDir;
 use crate::types::{ScratchMergeBackOutcome, ScratchWorktree};
 use crate::worktree::record::{self, Kind, WorktreeRecord};
 use std::path::{Path, PathBuf};
@@ -149,11 +150,11 @@ fn source_config_key(branch: &str) -> String {
 /// checkout. Returns the created scratch descriptor.
 #[tauri::command]
 pub(crate) async fn scratch_worktree_create(
-    cwd: String,
+    cwd: RepoDir,
     source_branch: Option<String>,
     name: Option<String>,
 ) -> Result<ScratchWorktree, String> {
-    scratch_worktree_create_impl(cwd, source_branch, name)
+    scratch_worktree_create_impl(cwd.as_str().to_string(), source_branch, name)
 }
 
 /// Synchronous core of `scratch_worktree_create` (git work is blocking; the
@@ -170,6 +171,9 @@ fn scratch_worktree_create_impl(
     // An explicit source is "Resolve in scratch": the scratch starts from the
     // branch being merged, which merge-back is meant to bring along.
     let (base_ref, from_head) = match source_branch {
+        Some(b) if b.trim().starts_with('-') => {
+            return Err(format!("source ref does not resolve: {b}"));
+        }
         Some(b) if !b.trim().is_empty() => (b, false),
         _ => match git_in(&repo_root, &["symbolic-ref", "--short", "-q", "HEAD"]) {
             Ok(b) if !b.is_empty() => (b, true),
@@ -229,6 +233,9 @@ fn scratch_worktree_create_impl(
         }
     };
     let scratch_path = scratch_dir.to_string_lossy().to_string();
+    let registry = crate::repo_registry::global();
+    let target = registry.new_folder(&scratch_path, true)?;
+    registry.check_new_worktree(std::path::Path::new(&cwd), &target)?;
 
     // Reuse the exact git-worktree add invocation pattern from
     // commands::ops::git_worktree_add: `worktree add -b <new> <path> <base>`.
@@ -325,14 +332,14 @@ fn scratch_worktree_create_impl(
 /// the scratch afterwards is reported as `cleanup_warning`, not as an error.
 #[tauri::command]
 pub(crate) async fn scratch_worktree_merge_back(
-    cwd: String,
+    cwd: RepoDir,
     scratch_path: String,
     snapshots_enabled: Option<bool>,
     cleanup: Option<bool>,
 ) -> Result<ScratchMergeBackOutcome, String> {
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     scratch_worktree_merge_back_inner(
-        cwd,
+        cwd.as_str().to_string(),
         scratch_path,
         snapshots_enabled,
         cleanup.unwrap_or(true),
@@ -709,10 +716,10 @@ fn remove_scratch(
 /// prune`. Leaves no dangling worktree registration.
 #[tauri::command]
 pub(crate) async fn scratch_worktree_discard(
-    cwd: String,
+    cwd: RepoDir,
     scratch_path: String,
 ) -> Result<(), String> {
-    scratch_worktree_discard_impl(cwd, scratch_path)
+    scratch_worktree_discard_impl(cwd.as_str().to_string(), scratch_path)
 }
 
 pub(crate) fn scratch_worktree_discard_impl(

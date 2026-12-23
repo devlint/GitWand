@@ -14,6 +14,7 @@ import { ref } from "vue";
 import { gitListTags, gitExec } from "../utils/backend";
 import { useAIProvider } from "./useAIProvider";
 import { t } from "./useI18n";
+import { checkRevision } from "../utils/revision";
 
 export interface TagSuggestion {
   name: string;     // e.g. "v1.9.0"
@@ -96,7 +97,7 @@ export function useTagSuggestion() {
       // 2. Get commits since last tag (max 60 for context)
       let commits = "";
       try {
-        const range = lastTag !== "(none)" ? `${lastTag}..HEAD` : "HEAD";
+        const range = lastTag !== "(none)" ? checkRevision(`${lastTag}..HEAD`) : "HEAD";
         const logArgs = ["log", range, "--oneline", "--no-decorate", "--max-count=60"];
         const res = await gitExec(cwd, logArgs);
         commits = (res.stdout ?? "").trim();

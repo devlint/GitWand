@@ -25,6 +25,7 @@ import type { PaletteAction } from "./components/header/SearchPalette.vue";
 // cold-start parse/eval cost. Vite handles the chunk separation automatically.
 // ─── Main content views (lazy — rendered only when the matching viewMode/flag
 // is active; never part of the initial paint) ─────────────────────────────────
+const RepoNotOpened = defineAsyncComponent(() => import("./components/RepoNotOpened.vue"));
 const MergeEditor = defineAsyncComponent(() => import("./components/MergeEditor.vue"));
 // DiffViewer is only shown in the `v-else` of the changes pane — never at the
 // Launchpad boot view. Lazy like its siblings (Image/CommitDiffViewer) to keep
@@ -104,14 +105,20 @@ import { COMMIT_SIGNATURE, withoutSignature } from "./utils/commitSignature";
 import { invalidateIssues, sharedIssueCache } from "./composables/useIssueSuggest";
 import { getPersistedDiffMode, persistDiffMode, type DiffMode } from "./utils/diffMode";
 import { isImagePath } from "./utils/imagePath";
-import { escLayer, combinedEscAllowed } from "./utils/combinedEsc";
+import { combinedEscAllowed } from "./utils/combinedEsc";
+import { ESC_Z, useEscapeLayer } from "./utils/escapeStack";
 import { useGitWand, type ApplyPredicate } from "./composables/useGitWand";
 import { useResolutionSelection, contentStamp } from "./composables/useResolutionSelection";
 import { getPendingSplitForHash, resolvePendingSplit } from "./composables/useInteractiveRebase";
 import { spliceHunk } from "./composables/useDiffEdit";
 import { useApplyFromPreview, assertOperationSucceeded, type ApplyOutcome } from "./composables/useApplyFromPreview";
 import { useResolutionMemory, type ResolutionMemoryEntry, type ResolutionStrategy } from "./composables/useResolutionMemory";
-import { useRepoTabs } from "./composables/useRepoTabs";
+import { useProjectSessions } from "./composables/useProjectSessions";
+import { setTabRules, useRepoTabs } from "./composables/useRepoTabs";
+import { useRepoAdmission } from "./composables/useRepoAdmission";
+import { useRepoScreen } from "./composables/useRepoScreen";
+import { useConfirmDialog } from "./workspace/useConfirmDialog";
+import { useBrowserFolderPicker } from "./composables/useBrowserFolderPicker";
 import { useAiTasks } from "./composables/useAiTasks";
 import { useWorktreeHookTrust } from "./composables/useWorktreeHookTrust";
 import { usePinnedBranches } from "./composables/usePinnedBranches";
@@ -155,12 +162,13 @@ import {
   LAUNCHPAD_OPEN_REQUEST_KEY,
   TOGGLE_GIT_TREE_KEY,
   OPEN_SETTINGS_KEY,
+  SHOW_REPO_KEY,
   COMMIT_MESSAGE_SINK_KEY,
   type SettingsSectionTarget,
 } from "./composables/branchPickerBridge";
 import { openInExternalEditor } from "./utils/openInExternalEditor";
-import { gitStash, gitStashPop, gitStashList, setGitConfig, gitDiscard, gitAddToGitignore, gitDeleteBranch, gitDeleteTag, gitDeleteRemoteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
-import { useWorktreeCreation, registerSetupRunner } from "./composables/useWorktreeCreation";
+import { gitStash, gitStashPop, gitStashList, gitDiscard, gitAddToGitignore, gitDeleteBranch, gitDeleteTag, gitDeleteRemoteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
+import { useWorktreeCreation, registerCreationConfirm, registerSetupRunner } from "./composables/useWorktreeCreation";
 import { registerRemovalHost } from "./composables/useWorktreeRemoval";
 import { registerMergeBackHost } from "./composables/useWorktreeMergeBack";
 import { registerRestackHost, useStacks } from "./composables/useStacks";
@@ -194,7 +202,11 @@ const commitReview = useCommitReview();
 const { isOffline: navIsOffline } = useNetworkStatus();
 const { isOnline: probedOnline, probeConnectivity } = useConnectivity();
 const isOffline = computed(() => navIsOffline.value || !probedOnline.value);
-import { isTauri, registerBrowserFolderPicker, pickFolder, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
+import { repoNotOpenedPath } from "./utils/repoRefusal";
+import { tooManyLine } from "./utils/repoBlock";
+import { applyGitPath, onGitPathRefused } from "./utils/gitPath";
+import { onSessionOnly } from "./utils/sessionOnly";
+import { isTauri, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
 import { useCreateIssue, CREATE_ISSUE_KEY, isNewIssueShortcut, newIssueShortcutLabel } from "./composables/useCreateIssue";
 import { githubProvider } from "./composables/forge/useForge";
 import type { RepoOperationState, WorkspaceRepo, PullRequest } from "./utils/backend";
@@ -242,6 +254,9 @@ const {
 const resolutionSelection = useResolutionSelection();
 
 // ─── Repo mode (useGitRepo) — single shared instance ────
+// The generic confirmation dialog; `askConfirmLater`: for a question no click raised.
+const { pending: genericConfirm, confirm: askConfirm, confirmLater: askConfirmLater, settle: settleConfirm } = useConfirmDialog();
+
 const {
   folderPath: repoFolderPath,
   status: repoStatus,
@@ -285,7 +300,7 @@ const {
   isPulling,
   isFetching,
   fetchPercent,
-  openRepo,
+  openRepo: loadRepo,
   closeRepo,
   refresh: repoRefresh,
   refreshOnRefsEvent,
@@ -602,6 +617,10 @@ provide(COMMIT_MESSAGE_SINK_KEY, (cwd, summary, description) => {
   commitDescription.value = description;
 });
 provide("askConfirm", askConfirm);
+provide(SHOW_REPO_KEY, async (path) => {
+  await handleOpenPath(path);
+  return repoFolderPath.value === path;
+});
 
 // ─── Multi-repo tabs (lightweight — paths only) ─────────
 const {
@@ -610,6 +629,7 @@ const {
   openTab,
   closeTab,
   selectWorktree,
+  wayBack,
   forgetCheckout,
   activeRepoPath,
   switchTab,
@@ -654,6 +674,7 @@ async function refreshWorktreeCount(projectPath: string) {
  */
 async function loadProjectWorktrees(projectPath: string) {
   try {
+    if (await enter(projectPath)) return [];
     const entries = await gitWorktreeList(projectPath);
     const count = entries.filter((w) => !w.is_main && !w.is_prunable).length;
     worktreeCounts.value = { ...worktreeCounts.value, [projectPath]: count };
@@ -673,45 +694,47 @@ async function loadProjectWorktrees(projectPath: string) {
 // repo's state would linger (hasRepo stays true) and the user would still
 // see its files/log even though no tab is active.
 //
-// `immediate: true` is how tab restore ties into the app boot: `useRepoTabs`
-// hydrates `tabs` + `activeTabId` from localStorage at module load, so by
-// the time this watcher registers there's already an active id waiting.
-// Firing the callback immediately means the hydrated repo gets opened
-// automatically — without it, tabs would appear in the strip but the main
-// area would sit on EmptyState until the user clicks one. The handler is
-// idempotent (checks `tab.path !== repoFolderPath.value` before calling
-// `openRepo`, and only calls `closeRepo` when something is open), so
-// running on boot is safe.
-// We watch `activeRepoPath` (not `activeTabId`) so that switching a project's
+// The gate follows the active tab from its first run: `useRepoTabs` hydrates
+// `tabs` + `activeTabId` from localStorage at module load, so the restored
+// repo opens by itself, once its folder may be used (`useRepoGate`).
+// It follows `activeRepoPath` (not `activeTabId`) so that switching a project's
 // active worktree in place — via the submenu — reloads the right checkout
 // without opening a new tab.
-watch(
-  activeRepoPath,
-  async (path) => {
-    if (path === null) {
-      if (repoFolderPath.value) closeRepo();
-      return;
-    }
-    if (path !== repoFolderPath.value) {
-      // Restore the persisted monorepo scope before loading, so the first
-      // status/log fetch is already scoped (avoids a flash of the full repo).
-      await loadScope(path);
-      await openRepo(path);
-      if (viewMode.value === "history" || showGitTree.value) {
-        await loadLog();
-      }
-    }
+const { isUsable, enter, confirmClone, pickRepo } = useRepoAdmission();
+const mergeEditorRef = ref<{ editing: boolean } | null>(null);
+const mainEl = ref<HTMLElement | null>(null);
+const { opening: repoOpening, blocked, notice: repoNotice, openRepo, liveFolder, blockedText, openBlocked, retryBlocked } = useRepoScreen({
+  active: activeRepoPath,
+  loaded: repoFolderPath,
+  load: loadRepo,
+  close: closeRepo,
+  // Restore the persisted monorepo scope before loading, so the first
+  // status/log fetch is already scoped (avoids a flash of the full repo).
+  prepare: loadScope,
+  async shown() {
+    if (viewMode.value === "history" || showGitTree.value) await loadLog();
     // Keep the active project's caret in sync with its worktrees on disk.
     const projectTab = repoTabs.value.find((t) => t.id === activeTabId.value);
     if (projectTab) void refreshWorktreeCount(projectTab.path);
   },
-  { immediate: true },
-);
+  async resume() {
+    await Promise.all([repoRefresh(), refreshRepoState(), loadStashes()]);
+  },
+  work: () => ({ canUndo: canUndo.value, conflicted: repoStats.value.conflicted, editors: [diffViewerRef.value, mergeEditorRef.value] }),
+  files: useFileExplorer(),
+  ask: askConfirmLater,
+  error: repoError,
+  main: mainEl,
+  openPath: handleOpenPath,
+  wayBack,
+});
 
 // Count worktrees for every open project on boot so each chip's caret is
 // correct without the user having to focus that tab first.
 onMounted(() => {
-  for (const tab of repoTabs.value) void refreshWorktreeCount(tab.path);
+  for (const { path } of repoTabs.value) {
+    void enter(path).then((block) => (block ? undefined : refreshWorktreeCount(path)));
+  }
 });
 
 // Apply the user's configured starting view (Settings → Dock). "default"
@@ -1422,22 +1445,16 @@ function handleOpenNestedRepo(path: string) {
 
 // ─── Folder opening ─────────────────────────────────────
 async function handleOpenFolder() {
-  const path = await pickFolder();
-  if (path) {
-    openTab(path);
-    await openRepo(path);
-    if (viewMode.value === "history" || showGitTree.value) {
-      await loadLog();
-    }
+  try {
+    const path = await pickRepo();
+    if (path) await handleOpenPath(path);
+  } catch (err: any) {
+    repoError.value = err?.message ?? String(err);
   }
 }
 
 async function handleOpenPath(path: string) {
-  openTab(path);
-  await openRepo(path);
-  if (viewMode.value === "history" || showGitTree.value) {
-    await loadLog();
-  }
+  if (openTab(path)) await openRepo(path);
 }
 
 // When switching tabs, load data as needed
@@ -1721,6 +1738,8 @@ async function handleSwitchBranch(name: string, isRemote = false) {
         // Main or a plain branch — go back to the main worktree, then check out.
         selectWorktree(activeTab.id, activeTab.path);
         await openRepo(activeTab.path);
+        // The user stayed, for the work it has: nothing is checked out there.
+        if (repoFolderPath.value !== activeTab.path) return;
       }
     }
   }
@@ -2134,12 +2153,16 @@ async function confirmTryWorkspace() {
 const showTerminal = ref(terminalPanelWasOpen());
 watch(showTerminal, (open) => rememberTerminalPanel(open));
 const termSessions = useTerminalSessions();
+// The checkout whose terminals show: a tab that may no longer be used keeps
+// those it has, to be seen and stopped.
+const { sessionsHere, termScope, toggleTerminalsOf, closing: closeProjectConfirm, askClose: closeRepoTab, confirmClose: confirmCloseProject } =
+  useProjectSessions({ loaded: repoFolderPath, blocked, showTerminal });
 // The terminal on screen is the open panel's, for the repository shown (a
 // scope is a repository path): output to another repository's tabs, or with
 // the panel closed, is unread, and a tab whose program exits cleanly there
 // waits to be seen before it closes.
 watch(
-  () => (showTerminal.value ? repoFolderPath.value ?? null : null),
+  () => (showTerminal.value ? termScope.value : null),
   (scope) => {
     termSessions.setShownScope(scope);
     // Shown again: its active tab's output is read (as WorkspaceBody does).
@@ -2161,7 +2184,7 @@ async function adoptForRepo(repoPath: string): Promise<void> {
   const roots = repoTabs.value.map((tab) => tab.path);
   await adoptUnclaimed(repoPath, (i) => deepestContaining(i.cwd, [...roots, repoPath]) === repoPath);
 }
-watch(repoFolderPath, (repoPath) => {
+watch(() => repoFolderPath.value ?? (blocked.value ? activeRepoPath.value : null), (repoPath) => {
   if (!repoPath) return;
   const run = adoptForRepo(repoPath).catch((err) => console.error("[terminal] adoption failed:", err));
   adopting.set(repoPath, run);
@@ -2174,6 +2197,7 @@ watch(repoFolderPath, (repoPath) => {
 // A new worktree's `setup` runs in a read-only tab listed under `repoPath`;
 // it ends on a ✓/✗ line. Registered once: useWorktreeCreation calls it.
 const worktreeCreation = useWorktreeCreation();
+registerCreationConfirm(askConfirmLater);
 
 // The hook runners show the panel; output is buffered by the router
 // (terminalOutput.ts) even if the panel never mounts.
@@ -2220,11 +2244,10 @@ async function onWorktreeCreated(payload: { cwd: string; created: CreatedWorktre
   reportIncludeWarnings(payload.created);
   let repoPath = repoFolderPath.value ?? payload.cwd;
   if (payload.open) {
-    openTab(payload.created.path);
+    if (openTab(payload.created.path)) repoPath = payload.created.path;
     showWorktrees.value = false;
     pendingWorktreeBranch.value = undefined;
     pendingQuickCreate.value = false;
-    repoPath = payload.created.path;
   }
   await worktreeCreation.runSetup(repoPath, payload.cwd, payload.created, payload.decision);
 }
@@ -2349,7 +2372,9 @@ async function onLaunchAgent(payload: { path: string; tool: string }) {
 // isn't on PATH — surface a clear toast instead of the raw "spawn shell failed".
 function reportAgentLaunchError(tabType: TerminalTabType, err: unknown) {
   console.error("Launch agent failed:", err);
-  if (tabType === "claude" || tabType === "codex" || tabType === "opencode" || tabType === "antigravity" || tabType === "vibe") {
+  if (repoNotOpenedPath(err) !== null) {
+    repoError.value = String(err);
+  } else if (tabType === "claude" || tabType === "codex" || tabType === "opencode" || tabType === "antigravity" || tabType === "vibe") {
     const name = tabType === "claude" ? "Claude Code" : tabType === "codex" ? "Codex" : tabType === "opencode" ? "OpenCode" : tabType === "antigravity" ? "Antigravity" : "Vibe";
     repoError.value = t("terminal.agentOpenFailed", name);
   } else {
@@ -2513,33 +2538,11 @@ async function onCommitReviewFixWithAgent(payload: { tool: TerminalTabType }) {
   }
 }
 
-/**
- * Definitively close a repo (project) tab. Closing a project never deletes its
- * worktrees — it only drops the tab — so we just confirm (the new submenu
- * caret sits next to the close button and is easy to misclick) and then tear
- * down the PTY sessions.
- */
-function closeRepoTab(tabId: number) {
-  const found = repoTabs.value.find((t) => t.id === tabId);
-  if (!found) return;
-  closeProjectConfirm.value = { tabId, name: found.name };
-}
-
-// ─── Close-project confirmation ──────────────────────────
-const closeProjectConfirm = ref<{ tabId: number; name: string } | null>(null);
-
-function confirmCloseProject() {
-  const target = closeProjectConfirm.value;
-  if (!target) return;
-  const found = repoTabs.value.find((t) => t.id === target.tabId);
-  if (found) {
-    // Fire-and-forget: PTY cleanup is best-effort; don't block UI on it.
-    termSessions.disposeScope(found.path).catch(() => {});
-    fileExplorer.disposeRepo(found.path);
-  }
-  closeTab(target.tabId);
-  closeProjectConfirm.value = null;
-}
+setTabRules({
+  onScreen: () => [activeRepoPath.value, repoFolderPath.value],
+  full: (open) => { repoError.value = tooManyLine(open, cloning); },
+  closed: (name) => showDetailToast(t("project.closedForRoom", name), null, 8000),
+});
 
 // ─── Per-project worktree submenu actions ────────────────
 
@@ -2640,6 +2643,8 @@ async function finalizeWorktreeRemoval(path: string, projectPath: string) {
   aiTasks.unregister(path);
   void refreshWorktreeCount(projectPath);
   aiTaskClose.value = null;
+  // It is gone, with what was on screen of it: nothing to ask on leaving it.
+  forgetCheckout(path);
   // Reload the project's main checkout so the removed worktree AND its now-
   // deleted `gitwand-scratch-*` branch disappear from every view. We load the
   // project explicitly (not via the worktree-switch watcher, which refreshes
@@ -2649,7 +2654,6 @@ async function finalizeWorktreeRemoval(path: string, projectPath: string) {
   const owner = repoTabs.value.find((t) => t.path === projectPath);
   if (owner) selectWorktree(owner.id, projectPath);
   await loadBranches();
-  if (viewMode.value === "history" || showGitTree.value) await loadLog();
 }
 
 function onAiTaskCancel() {
@@ -2740,13 +2744,16 @@ async function mainCheckoutSpelling(projectPath: string, canonicalMain: string):
  * and its conflicts show there (spec §6.2), never in a checkout the user is
  * not looking at.
  */
-async function focusCheckout(path: string, projectPath: string) {
+async function focusCheckout(path: string, projectPath: string): Promise<boolean> {
   if (repoFolderPath.value !== path) await openRepo(path);
+  // The user kept what is on screen, for the work it has.
+  if (repoFolderPath.value !== path) return false;
   const owner = repoTabs.value.find((tab) => tab.path === projectPath);
   if (owner) {
     selectWorktree(owner.id, path);
     if (activeTabId.value !== owner.id) switchTab(owner.id);
   }
+  return true;
 }
 
 registerMergeBackHost({
@@ -2757,7 +2764,14 @@ registerMergeBackHost({
     const checkout = a.operation === "rebase" ? a.checkout : await mainCheckoutSpelling(projectPath, a.checkout);
     keepResolutionSelection = true;
     try {
-      await focusCheckout(checkout, projectPath);
+      // The apply runs in the repository on screen: never in another one.
+      if (!(await focusCheckout(checkout, projectPath))) {
+        return {
+          operation: a.operation, ref: a.ref, estimatedHunks: a.estimated, snapshotId: null, operationError: t("project.stayed"),
+          appliedHunks: 0, filesResolved: [], residualFiles: [], residualHunks: 0, finalized: false,
+          stoppedReason: "op-failed", estimateDrifted: false,
+        };
+      }
       await nextTick();
     } finally {
       keepResolutionSelection = false;
@@ -2866,7 +2880,6 @@ async function onRemovalClose() {
   try {
     await openRepo(closed.projectPath);
     await loadBranches();
-    if (viewMode.value === "history" || showGitTree.value) await loadLog();
   } catch (err) {
     console.error("[worktree] refresh after merge-back failed:", err);
     showDetailToast(t("aiTask.mergedRefreshFailed"), String((err as { message?: string })?.message ?? err));
@@ -2950,22 +2963,19 @@ function onSidebarMouseDown(e: MouseEvent) {
 const showCloneModal = ref(false);
 const showForkModal = ref(false);
 
-async function onCloned(path: string) {
-  openTab(path);
-  await openRepo(path);
-  if (viewMode.value === "history" || showGitTree.value) {
-    await loadLog();
-  }
-}
+/** The folder a clone or a fork made, while its tab opens. */
+let cloning: string | null = null;
 
-async function onForked(path: string) {
-  // Same flow as a clone — the upstream remote was already configured by
-  // `gh repo fork --remote-name=upstream` on the backend.
-  openTab(path);
-  await openRepo(path);
-  if (viewMode.value === "history" || showGitTree.value) {
-    await loadLog();
+/** After a clone or a fork (whose upstream remote the backend configured). */
+async function onCloned(path: string) {
+  cloning = path;
+  try {
+    await handleOpenPath(path);
+  } finally {
+    cloning = null;
   }
+  // Not opened after all: the tab says so.
+  await confirmClone(path);
 }
 
 // ─── Interactive rebase panel ────────────────────────────
@@ -3037,6 +3047,7 @@ async function refreshRepoState() {
     repoDiskOperation.value = null;
     return;
   }
+  if (repoNotice.value) return;
   try {
     const state = await gitRepoState(repoFolderPath.value);
     repoDiskOperation.value = state.state;
@@ -3181,7 +3192,7 @@ watch(
 // currently open repo tabs (v3 nav: tabs are the source of truth — no more
 // workspace file). <LaunchpadView :repos="launchpadRepos"> consumes it.
 const launchpadRepos = computed<WorkspaceRepo[]>(() =>
-  repoTabs.value.map((t) => ({ path: t.path, name: t.name }))
+  repoTabs.value.filter((t) => isUsable(t.path)).map((t) => ({ path: t.path, name: t.name }))
 );
 function openLaunchpad() {
   viewMode.value = "launchpad";
@@ -3461,35 +3472,6 @@ const DISCARD_TEXT = {
   all: { title: "sidebar.discardEverythingTitle", confirm: "sidebar.discardEverythingConfirm" },
 } as const;
 
-// ─── Generic confirmation modal ─────────────────────────
-const genericConfirm = ref<{
-  title: string;
-  message: string;
-  confirmLabel: string;
-  cancelLabel: string;
-  resolve: (value: boolean) => void;
-  danger?: boolean;
-} | null>(null);
-
-function askConfirm(options: {
-  title: string;
-  message: string;
-  confirmLabel?: string;
-  cancelLabel?: string;
-  danger?: boolean;
-}): Promise<boolean> {
-  return new Promise((resolve) => {
-    genericConfirm.value = {
-      title: options.title,
-      message: options.message,
-      confirmLabel: options.confirmLabel || t("common.confirm"),
-      cancelLabel: options.cancelLabel || t("common.cancel"),
-      danger: options.danger,
-      resolve,
-    };
-  });
-}
-
 /**
  * Run an operation action for the banner, and deal with what it leaves behind.
  *
@@ -3554,20 +3536,6 @@ function onBranchUpdateContinueLocal() {
 // Esc/backdrop/X — dismiss once, may re-prompt on the next checkout.
 function onBranchUpdateDismiss() {
   branchUpdatePrompt.value = null;
-}
-
-function onGenericConfirmClose() {
-  if (genericConfirm.value) {
-    genericConfirm.value.resolve(false);
-    genericConfirm.value = null;
-  }
-}
-
-function onGenericConfirmDone() {
-  if (genericConfirm.value) {
-    genericConfirm.value.resolve(true);
-    genericConfirm.value = null;
-  }
 }
 
 async function onDiscardSectionConfirmed() {
@@ -3837,38 +3805,17 @@ function confirmDirtyCommitFirst() {
   viewMode.value = "changes";
 }
 
-/**
- * Global Escape handler — closes the topmost open overlay. Preferred
- * over per-component `@keydown.esc` because those only fire while a
- * specific input inside the modal has focus; Escape should work from
- * anywhere. Priority follows z-index: switch-stash (45) beats stash
- * manager (40).
- */
+// Escape, one window at a time (`escapeStack`; the dialogs are BaseModals, in it by themselves).
+useEscapeLayer(() => showCommandLog.value, () => { showCommandLog.value = false; }, ESC_Z.commandLog);
+useEscapeLayer(() => showHelp.value, () => { showHelp.value = false; }, ESC_Z.help);
+useEscapeLayer(() => pendingSwitchBranch.value, cancelSwitchStash, ESC_Z.switchStash);
+
+/** ⌘⇧L / Ctrl+Shift+L — toggle Command Log panel */
 function onGlobalKeydown(e: KeyboardEvent) {
-  // ⌘⇧L / Ctrl+Shift+L — toggle Command Log panel
-  const mod = e.metaKey || e.ctrlKey;
-  if (mod && e.shiftKey && (e.key === "L" || e.key === "l")) {
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "L" || e.key === "l")) {
     e.preventDefault();
     showCommandLog.value = !showCommandLog.value;
-    return;
   }
-  if (e.key !== "Escape") return;
-  // Each closes one thing and marks the key handled, so a diff's line
-  // selection (#301) stays when Escape was meant for this.
-  const layer = escLayer({
-    commandLog: showCommandLog.value,
-    help: showHelp.value,
-    switchStash: !!pendingSwitchBranch.value,
-    stash: showStash.value,
-    combined: !!combinedRequest.value && combinedEscAllowed(e),
-  });
-  if (!layer) return;
-  e.preventDefault();
-  if (layer === "commandLog") showCommandLog.value = false;
-  else if (layer === "help") showHelp.value = false;
-  else if (layer === "switchStash") cancelSwitchStash();
-  else if (layer === "stash") showStash.value = false;
-  else combinedRequest.value = null;
 }
 onMounted(() => window.addEventListener("keydown", onGlobalKeydown));
 onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown));
@@ -3947,30 +3894,12 @@ function onCommitSignatureChange(enabled: boolean) {
   }
 }
 
+// A folder access that could not be saved (a pick, a clone, the start's question): stays until dismissed.
+onSessionOnly((reason) => showDetailToast(t("repoAccess.sessionOnly", reason), null, 0, { key: "session-only" }));
+onGitPathRefused((path, why) => showDetailToast(t("settings.gitPathRefused", path), why, 0, { key: "git-path" }));
+
 // ─── Folder picker (browser mode) ───────────────────────
-const showFolderPicker = ref(false);
-let folderPickerResolve: ((path: string | null) => void) | null = null;
-
-if (!isTauri()) {
-  registerBrowserFolderPicker(() => {
-    return new Promise<string | null>((resolve) => {
-      folderPickerResolve = resolve;
-      showFolderPicker.value = true;
-    });
-  });
-}
-
-function onFolderSelected(path: string) {
-  showFolderPicker.value = false;
-  folderPickerResolve?.(path);
-  folderPickerResolve = null;
-}
-
-function onFolderPickerCancel() {
-  showFolderPicker.value = false;
-  folderPickerResolve?.(null);
-  folderPickerResolve = null;
-}
+const { showFolderPicker, pickerStart, onFolderPicked } = useBrowserFolderPicker();
 
 // ─── Keyboard shortcuts ──────────────────────────────────
 function onKeyDown(e: KeyboardEvent) {
@@ -3983,7 +3912,7 @@ function onKeyDown(e: KeyboardEvent) {
   const termAction = resolveTerminalShortcut(e, termSessions.terminalFocused.value);
   if (termAction) {
     e.preventDefault();
-    dispatchTerminalShortcut(termAction, repoFolderPath.value, () => {
+    dispatchTerminalShortcut(termAction, termScope.value, () => {
       void openTerminalTab();
     });
     return;
@@ -4065,20 +3994,12 @@ function onKeyDown(e: KeyboardEvent) {
   }
 }
 
-// Push git path to Tauri backend when settings change (at startup: bootstrap.ts)
-async function applyGitConfig() {
-  try {
-    await setGitConfig(settings.value.gitPath);
-  } catch {
-    // Non-fatal — falls back to system "git"
-  }
-}
-
 function onSettingsClose() {
   showSettings.value = false;
   settingsInitialSection.value = undefined;
   refreshSettings();
-  applyGitConfig();
+  // At startup: bootstrap.ts.
+  void applyGitPath(settings.value.gitPath);
   // v2.5 — `.gitwandrc.llmFallback` may have been edited in the AI tab.
   // Re-read it so the next merge resolution picks up the new config
   // without needing to re-open the repo. Fire-and-forget — failure is
@@ -4172,7 +4093,7 @@ const poller = useRepoPoller({
     await probeConnectivity(cwd);
   },
 });
-watch(repoFolderPath, (p) => poller.setFolderPath(p), { immediate: true });
+watch(liveFolder, (p) => poller.setFolderPath(p), { immediate: true });
 
 const trackedIgnored = useTrackedIgnored();
 watch(repoFolderPath, (p) => { void trackedIgnored.check(p); }, { immediate: true });
@@ -4207,7 +4128,7 @@ watch([repoOperationState, repoWatcher.healthy], ([op, healthy]) => {
 });
 
 watch(
-  [repoFolderPath, () => settings.value.liveRepoWatcher],
+  [liveFolder, () => settings.value.liveRepoWatcher],
   ([path, enabled]) => {
     repoWatcher.setFolderPath(enabled ? path : null);
   },
@@ -4654,6 +4575,10 @@ const combinedRequest = ref<import("./composables/useCombinedDiff").CombinedRequ
 // is dropped too.
 watch(repoFolderPath, () => { combinedRequest.value = null; clearCombinedCache(); });
 watch(combinedRequest, (req) => { if (!req) clearCombinedCache(); });
+useEscapeLayer(() => combinedRequest.value, (e) => {
+  if (!combinedEscAllowed(e)) return false;
+  combinedRequest.value = null;
+}, ESC_Z.view);
 const graphScrollIdx = ref<number | null>(null);
 
 /** Graph → select a commit: load its diffs, keep the graph, open no file. */
@@ -4751,37 +4676,47 @@ onUnmounted(() => {
       @open-time-machine="showTimeMachine = true" />
 
     <div class="app-body" :style="{ '--sidebar-width': sidebarWidth + 'px' }">
-      <main class="main">
+      <main ref="mainEl" class="main" tabindex="-1">
+        <!-- Always there: a region inserted with its text is not announced. -->
+        <p class="sr-only" role="status">{{ blockedText }}</p>
+        <Transition name="error-toast">
+          <div v-if="repoError" class="error-toast" role="alert">
+            <svg class="error-toast-icon" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="6" stroke="currentColor" stroke-width="1.4" />
+              <path d="M7 4v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+              <circle cx="7" cy="9.5" r="0.75" fill="currentColor" />
+            </svg>
+            <span class="error-toast-text">{{ repoError }}</span>
+            <button class="error-toast-logs" @click="openLogsTab" :title="t('error.viewLogs')">
+              {{ t('error.viewLogs') }}
+            </button>
+            <button class="error-toast-close" @click="repoError = null" :aria-label="t('common.close')">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                <path
+                  d="M2.646 2.646a.5.5 0 01.708 0L6 5.293l2.646-2.647a.5.5 0 01.708.708L6.707 6l2.647 2.646a.5.5 0 01-.708.708L6 6.707 3.354 9.354a.5.5 0 01-.708-.708L5.293 6 2.646 3.354a.5.5 0 010-.708z" />
+              </svg>
+            </button>
+          </div>
+        </Transition>
+
+        <!-- A tab whose folder may not be used: why, instead of its repository -->
+        <RepoNotOpened v-if="blocked && activeRepoPath" :key="activeRepoPath" :path="activeRepoPath" :state="blocked"
+          :sessions="sessionsHere" :terminals="showTerminal ? termScope : null" @terminals="toggleTerminalsOf"
+          @open="openBlocked(activeRepoPath)" @retry="retryBlocked(activeRepoPath)" />
+
         <!-- No repo loaded → EmptyState full screen -->
-        <EmptyState v-if="!hasRepo && !repoLoading" @open-folder="handleOpenFolder" @open-path="handleOpenPath"
+        <EmptyState v-else-if="!hasRepo && !repoLoading && !repoOpening" @open-folder="handleOpenFolder" @open-path="handleOpenPath"
           @open-clone="showCloneModal = true" @open-fork="showForkModal = true" />
 
         <template v-else>
-          <div v-if="repoLoading" class="loading-overlay">
+          <div v-if="repoLoading || repoOpening" class="loading-overlay">
             <div class="loading-spinner"></div>
             <span class="loading-text">{{ t('merge.loadingRepo') }}</span>
           </div>
 
           <template v-else>
-            <Transition name="error-toast">
-              <div v-if="repoError" class="error-toast" role="alert">
-                <svg class="error-toast-icon" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <circle cx="7" cy="7" r="6" stroke="currentColor" stroke-width="1.4" />
-                  <path d="M7 4v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-                  <circle cx="7" cy="9.5" r="0.75" fill="currentColor" />
-                </svg>
-                <span class="error-toast-text">{{ repoError }}</span>
-                <button class="error-toast-logs" @click="openLogsTab" :title="t('error.viewLogs')">
-                  {{ t('error.viewLogs') }}
-                </button>
-                <button class="error-toast-close" @click="repoError = null" :aria-label="t('common.close')">
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-                    <path
-                      d="M2.646 2.646a.5.5 0 01.708 0L6 5.293l2.646-2.647a.5.5 0 01.708.708L6.707 6l2.647 2.646a.5.5 0 01-.708.708L6 6.707 3.354 9.354a.5.5 0 01-.708-.708L5.293 6 2.646 3.354a.5.5 0 010-.708z" />
-                  </svg>
-                </button>
-              </div>
-            </Transition>
+            <RepoNotOpened v-if="repoNotice && activeRepoPath" notice :path="activeRepoPath" :state="repoNotice"
+              @open="openBlocked(activeRepoPath)" @retry="retryBlocked(activeRepoPath)" />
 
             <!-- Plain rebase-in-progress banner (pull --rebase paused on conflicts).
                  Non-blocking: sits at the top of the view so the resolution area
@@ -4866,7 +4801,7 @@ onUnmounted(() => {
                       <button class="me-memory-btn me-memory-btn--save" @click="acceptMemorizeToast">{{ t("mergeEditor.memorySave") }}</button>
                       <button class="me-memory-btn" @click="dismissMemorizeToast">{{ t("common.close") }}</button>
                     </div>
-                    <MergeEditor v-if="showingMergeEditor && mergeSelectedFile" :file="mergeSelectedFile"
+                    <MergeEditor v-if="showingMergeEditor && mergeSelectedFile" ref="mergeEditorRef" :file="mergeSelectedFile"
                       :cwd="repoFolderPath ?? undefined"
                       @resolve="handleResolveFile" @resolve-hunk="(path, idx, choice) => handleResolveHunk(path, idx, choice)"
                       @resolve-hunk-custom="(path, idx, content) => handleResolveHunkCustom(path, idx, content)"
@@ -5025,8 +4960,9 @@ onUnmounted(() => {
            instances — buffer + PTY view survive a hide/show cycle. -->
       <KeepAlive>
         <TerminalPanel
-          v-if="showTerminal && repoFolderPath"
-          :repo-path="repoFolderPath"
+          v-if="showTerminal && termScope"
+          :repo-path="termScope"
+          :no-new="!repoFolderPath"
           @close="showTerminal = false"
           @launch-error="reportAgentLaunchError"
           @open-sessions="showAgents = true"
@@ -5067,7 +5003,7 @@ onUnmounted(() => {
       @install="onInstallUpdate" />
 
     <!-- Folder picker modal (browser mode) -->
-    <FolderPicker v-if="showFolderPicker" @select="onFolderSelected" @cancel="onFolderPickerCancel" />
+    <FolderPicker v-if="showFolderPicker" :start="pickerStart" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
 
     <!-- Edit commit overlay (lazy — only mounted while editing a commit) -->
     <EditCommitOverlay v-if="editingCommit" :entry="editingCommit" @confirm="handleAmendConfirm" @cancel="editingCommit = null" />
@@ -5086,15 +5022,17 @@ onUnmounted(() => {
 
     <CreateIssueModal v-if="createIssue.isOpen.value" />
 
-    <!-- Success toast -->
-    <div v-if="successToast" class="toast" :class="{ 'toast--leaving': successToastLeaving }" role="status">
-      <div class="toast-body">
-        <div class="toast-title">{{ successToast }}</div>
-        <div class="toast-detail" v-if="successToastDetail">{{ successToastDetail }}</div>
+    <!-- Success toast. Its live region is always there: one inserted with its text is not announced. -->
+    <div class="toasts" role="status">
+      <div v-if="successToast" class="toast" :class="{ 'toast--leaving': successToastLeaving }">
+        <div class="toast-body">
+          <div class="toast-title">{{ successToast }}</div>
+          <div class="toast-detail" v-if="successToastDetail">{{ successToastDetail }}</div>
+        </div>
+        <button v-if="successToastLink" class="toast-dismiss" @click="openExternalUrl(successToastLink.url)">{{ successToastLink.label }}</button>
+        <button v-if="successToastAction" class="toast-dismiss" @click="successToastAction.run(); dismissToast()">{{ successToastAction.label }}</button>
+        <button class="toast-dismiss" @click="dismissToast">OK</button>
       </div>
-      <button v-if="successToastLink" class="toast-dismiss" @click="openExternalUrl(successToastLink.url)">{{ successToastLink.label }}</button>
-      <button v-if="successToastAction" class="toast-dismiss" @click="successToastAction.run(); dismissToast()">{{ successToastAction.label }}</button>
-      <button class="toast-dismiss" @click="dismissToast">OK</button>
     </div>
 
     <!-- Interactive rebase panel -->
@@ -5115,7 +5053,7 @@ onUnmounted(() => {
     <CloneModal v-if="showCloneModal" @close="showCloneModal = false" @cloned="onCloned" />
 
     <!-- Fork modal (v2.0) -->
-    <ForkModal v-if="showForkModal" @close="showForkModal = false" @forked="onForked" />
+    <ForkModal v-if="showForkModal" @close="showForkModal = false" @forked="onCloned" />
 
     <!-- Agent Sessions panel -->
     <AgentSessionsPanel v-if="showAgents && repoFolderPath" :cwd="repoFolderPath" @close="showAgents = false"
@@ -5170,7 +5108,7 @@ onUnmounted(() => {
     <!-- Close-project confirmation — guards against misclicks near the submenu caret -->
     <BaseModal v-if="closeProjectConfirm" :title="t('project.closeTitle')" size="sm" role="alertdialog"
       @close="closeProjectConfirm = null">
-      <p class="ptc-desc">{{ t('project.closeBody', closeProjectConfirm.name) }}</p>
+      <p v-for="line in closeProjectConfirm.lines" :key="line" class="ptc-desc">{{ line }}</p>
       <template #footer>
         <button class="bm-btn bm-btn--ghost" @click="closeProjectConfirm = null">{{ t('project.cancel') }}</button>
         <button class="bm-btn bm-btn--danger" @click="confirmCloseProject">{{ t('project.close') }}</button>
@@ -5531,12 +5469,12 @@ onUnmounted(() => {
 
     <!-- Generic confirmation modal -->
     <BaseModal v-if="genericConfirm" :title="genericConfirm.title" size="sm" role="alertdialog"
-      @close="onGenericConfirmClose">
+      @close="settleConfirm(false)">
       <p class="ptc-desc">{{ genericConfirm.message }}</p>
       <template #footer>
-        <button class="bm-btn bm-btn--ghost" @click="onGenericConfirmClose">{{ genericConfirm.cancelLabel }}</button>
+        <button class="bm-btn bm-btn--ghost" @click="settleConfirm(false)">{{ genericConfirm.cancelLabel }}</button>
         <button class="bm-btn" :class="genericConfirm.danger ? 'bm-btn--danger' : 'bm-btn--primary'"
-          @click="onGenericConfirmDone">
+          @click="settleConfirm(true)">
           {{ genericConfirm.confirmLabel }}
         </button>
       </template>
@@ -5613,6 +5551,10 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   position: relative;
+}
+/* Focused by code only, when the control that had the focus is gone. */
+.main:focus {
+  outline: none;
 }
 
 /* ── Full-screen view scaffold (rail + content, composed per view) ── */
@@ -5834,11 +5776,15 @@ onUnmounted(() => {
 }
 
 .error-toast {
+  /* Above the floating Files panel (40), whose default place is the top of the view. */
+  position: relative;
+  z-index: 41;
   display: flex;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-5);
-  background: var(--color-danger-bg, rgba(243, 139, 168, .12));
+  /* The tint is translucent: opaque under it, so that the panel does not show through. */
+  background: linear-gradient(var(--color-danger-bg, rgba(243, 139, 168, .12)) 0 0), var(--color-bg);
   border-bottom: 1px solid var(--color-danger, #f38ba8);
   color: var(--color-danger, #f38ba8);
   font-size: var(--font-size-sm);
@@ -6043,6 +5989,7 @@ onUnmounted(() => {
 }
 
 .ptc-desc {
+  overflow-wrap: anywhere;
   margin: 0 0 var(--space-4);
   font-size: var(--font-size-md);
   color: var(--color-text);

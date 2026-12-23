@@ -1,7 +1,9 @@
 # v4 — IPC scoping and the breaking removals (design)
 
-Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: decisions 1 to 4 taken by the
-maintainer on 2026-12-22 (see the end); the rest is still the author's draft.
+Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: **slice S2 (D1 to D9) is built** on
+`v4-ipc-registry`, not merged; what differs is in "As built (S2)" below. S1, S3, S4 and S5 are not
+started. Decisions 1 to 4 taken by the maintainer on 2026-12-22 (see the end); the rest of what is
+not built is still the author's draft.
 
 Source: `ROADMAP.md`, v4.0.0, **Security, structural** ("an XSS in the webview still drives
 every IPC command: scope commands per window/capability, and give `read_file`/`write_file` a
@@ -9,6 +11,71 @@ registry of repositories the user opened rather than the `.git`-ancestor check (
 at `$HOME` passes it)") and **Remove (breaking)** (`explainOnly`, the "default to GitHub" forge
 fallback, `list_repo_tree`). Defensive hardening of our own app; weaknesses are described at the
 level needed to fix them.
+
+## As built (S2)
+
+Plan and rulings: `docs/superpowers/plans/2026-12-22-v4-ipc-repo-registry.md`. Where this section and
+the design below disagree, this section describes the code.
+
+**The registry and Settings**
+- `repo_registry_list` returns `{ repos, setAside }` and no `missing`: one disk that does not answer
+  would hold up the whole list. Each row is checked on its own by `repo_admission_check`, 6 at a time,
+  10 s each. `setAside` says where a damaged list was moved.
+- One row per path in Settings, also when the folder was opened both as a repository and for its
+  workspace file; Forget removes both.
+- The list is in the **Git** tab of Settings, not beside the AI endpoints: it is about repositories and
+  shows with AI off.
+- `repo_admission_check(paths, without?)` is added. Most git commands do not refuse yet, so the
+  interface asks for a folder's state (`admitted`, `not-opened`, `not-a-repository`, `missing`) rather
+  than wait for an error. `without` answers as if one entry had been forgotten, and names the entry
+  that still covers the folder.
+- **No load on a failed check.** A check that fails or takes more than 10 s is made once more, then the
+  folder is "no answer": it is not loaded, and the user tries again by hand.
+- Forget asks first when a folder it closes holds unsaved work. Terminals and agents already running go on.
+
+**Admission**
+- A home-level root does not cover the repositories below it. "Home-level" also holds for a linked
+  worktree placed on the home folder.
+- A linked worktree is also matched through the opened repository's own git folder (submodules, a
+  `.git` file naming a git folder inside the repository, or one whose `core.worktree` points back).
+  With `git init --separate-git-dir` and no `core.worktree`, a worktree outside the repository's folder
+  cannot be told from a forged one: its creation is refused with a message.
+- `RepoDir` holds two spellings: `as_str()` (canonical, no `\\?\`) and `given()` (what the page sent).
+
+**The native windows**
+- The migration asks several numbered questions when the list is long (12 lines each), all in one call;
+  the answer is recorded once. Each listed folder has 5 s to answer, all at the same time; one that
+  does not is in no question, is returned in `noAnswer` and is never added late. What is registered is checked again against what
+  the question showed.
+- `repo_open_dialog` takes a `purpose`: `repo`, `workspace-dir` or `scope` (registers nothing).
+- A new clone, fork or worktree is also refused in a git folder and in the home folder's `.config`.
+  A worktree may still go anywhere else, after the question of 3.15.5; a native picker for its parent
+  is left.
+- The workspace-file question works, but its only caller, `WorkspacePanel.vue`, is mounted nowhere.
+
+**Enforcement, wider than D7**
+- Also on `RepoDir`: `shell_exec`, `git_exec` (restricted to `git/exec_allowed.json`), `git_diff`,
+  `git_log`, `git_interactive_rebase`, tag push, remote tag and branch deletion, the hook commands,
+  `git_add_to_gitignore`, `agent_session_launch`, `worktree_stop_processes`, `worktree_hooks_trust_set`
+  and the task records. `workspace_*_all` and `gh_my_prs` check each folder and answer per row.
+- **A run checks its folder again at each turn**: the next process of a Codex or Vibe run is a new start.
+
+**Limits, besides the terminal**
+- The page can add an MCP server entry to the configuration files `mcp_detect_configs` returns. The
+  program it names runs, outside GitWand, the next time that tool starts.
+- In a home-level repository the raw file commands accept only tracked files, but `git add` takes a
+  plain folder and makes a file tracked: `git add`, then a read, gets round the rule.
+- The commands left for S5 still take any folder. In a forgotten or never opened repository, the page
+  can read (`git_status`), write and delete (stage a patch, discard, commit, delete a branch), and so
+  run the repository's hooks. The interface shows it as blocked; the backend does not refuse.
+- `set_git_config` takes only the full path of an existing file named `git` (or `git.exe`) that
+  answers `--version` as git within 5 s; anything else falls back to the default git, in words. An
+  executable the page could have placed under that name would pass: the rest is S4.
+
+**Notes for S5**
+- `forgeForRepo` is awaited outside the per-repository `try` in `useLaunchpadPrs.ts` and
+  `useLaunchpadIssues.ts`: once `git_remote_info` refuses, one closed folder fails the whole refresh.
+- About 240 commands are left, and a frontend caller of each may have to word the refusal.
 
 ## Why
 

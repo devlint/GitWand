@@ -10,7 +10,6 @@ vi.mock("@/utils/backend", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/utils/backend")>();
   return {
     ...actual,
-    pickFolder: vi.fn(),
     getConflictedFiles: vi.fn(async () => []),
     readFile: vi.fn(async () => ""),
     writeFile: vi.fn(),

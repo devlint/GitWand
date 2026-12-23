@@ -82,7 +82,7 @@ beforeAll(async () => {
   mkdirSync(join(root, "home"));
   mkdirSync(join(root, "dev"));
   dev = await startDevServer({
-    env: isolatedEnv({ HOME: join(root, "home"), CLAUDE_CONFIG_DIR: join(root, "dev") }),
+    env: isolatedEnv({ HOME: join(root, "home"), CLAUDE_CONFIG_DIR: join(root, "dev"), GITWAND_DEV_OPEN_REPOS: "" }),
     inherit: false,
   });
 }, 30_000);
@@ -92,7 +92,9 @@ afterAll(async () => {
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
-const probeEnv = () => isolatedEnv({ HOME: join(root, "home") });
+// No repository is involved, so none is opened: the harness would open the
+// temporary folder, which contains HOME here.
+const probeEnv = () => isolatedEnv({ HOME: join(root, "home"), GITWAND_DEV_OPEN_REPOS: "" });
 
 /** Fresh config dir for a side: the fixture inside (behind a symlink when asked). */
 function seed(dir, side, f) {

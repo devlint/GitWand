@@ -16,11 +16,12 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     ...real,
     isTauri: () => false,
     setGitConfig: vi.fn(async () => {}),
-    pickFolder: vi.fn(async () => null),
+    repoOpenDialog: vi.fn(async () => null),
     registerBrowserFolderPicker: vi.fn(),
     listDir: vi.fn(async () => {
       throw new Error("no listing in tests");
     }),
+    repoAdmissionCheck: vi.fn(async (paths: string[]) => paths.map((path) => ({ path, state: "admitted" }))),
     gitWorktreeList: vi.fn(),
     terminalOpen: vi.fn(),
     terminalWrite: vi.fn(async () => {}),
@@ -51,6 +52,16 @@ vi.mock("../../utils/backend-tasks", () => ({
   taskDismissPr: vi.fn(async () => {}),
   worktreeAgentLock: vi.fn(async () => "unchanged"),
 }));
+/** The home's chunk, held until `land`: only the first import waits. */
+const homeChunk = vi.hoisted(() => {
+  let land!: () => void;
+  const landed = new Promise<void>((r) => (land = r));
+  return { land, landed };
+});
+vi.mock("../HomeView.vue", async (importOriginal) => {
+  await homeChunk.landed;
+  return importOriginal();
+});
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
 import WorkspaceShell from "../WorkspaceShell.vue";
@@ -236,6 +247,24 @@ async function menuAction(path: string, action: "rename" | "archive") {
 }
 
 describe("WorkspaceShell — archive and restore", () => {
+  // First: the chunk loads once for the file.
+  it("the home landing during a rename leaves the field open, its half-typed name unsaved", async () => {
+    await mountShell();
+    await menuAction(X, "rename");
+    const input = container.querySelector<HTMLInputElement>(".ws-row__rename")!;
+    input.value = "Fix the ex";
+    input.dispatchEvent(new Event("input"));
+    expect(document.activeElement).toBe(input);
+    expect(container.querySelector(".ws-home")).toBeNull();
+    homeChunk.land();
+    await vi.waitFor(() => expect(container.querySelector(".ws-home")).not.toBeNull(), { timeout: 5000 });
+    await settle();
+    expect(taskRename).not.toHaveBeenCalled();
+    expect(container.querySelector(".ws-row__rename")).toBe(input);
+    expect(input.value).toBe("Fix the ex");
+    expect(document.activeElement).toBe(input);
+  });
+
   it("shows the task's name; renaming it goes to the registry", async () => {
     await mountShell();
     expect(row(X)!.querySelector(".ws-row__label")!.textContent).toBe("Fix");
@@ -293,7 +322,7 @@ describe("WorkspaceShell — archive and restore", () => {
     container.querySelector<HTMLButtonElement>('[data-archived="t1"] button')!.click();
     await vi.waitFor(() => expect(selectedPath()).toBe(RESTORED), { timeout: 5000 });
     await settle();
-    expect(snapshotRestoreAsWorktree).toHaveBeenCalledWith("/r1", "s1", "Fix");
+    expect(snapshotRestoreAsWorktree).toHaveBeenCalledWith("/r1", "s1", "Fix", undefined);
     // Shown under its name, with its new branch under it.
     expect(row(RESTORED)!.querySelector(".ws-row__label")!.textContent).toBe("Fix");
     expect(row(RESTORED)!.querySelector(".ws-row__branch")!.textContent).toBe("restore/fix");

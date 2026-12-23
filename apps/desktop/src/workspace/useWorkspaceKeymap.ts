@@ -1,8 +1,9 @@
 import { onBeforeUnmount, onMounted } from "vue";
 import { IS_MAC } from "../utils/platform";
 import { isTauri } from "../utils/backend";
+import { isField } from "../utils/focusVisible";
 import { resolveTerminalShortcut, useTerminalSessions, type TerminalShortcut } from "../composables/useTerminalSessions";
-import { leaveWarning, tw } from "../utils/workspaceStrings";
+import { tw } from "../utils/workspaceStrings";
 import type { ConfirmOptions } from "./useConfirmDialog";
 import type { TaskGroup } from "./useTasks";
 import type { TaskMode } from "./useTaskMode";
@@ -38,20 +39,21 @@ export function resolveReloadShortcut(e: ReloadKeyLike, isMac: boolean): boolean
 
 /**
  * Reload Window. Terminal sessions survive a reload, so it only asks when
- * file tabs hold unsaved edits (they would be lost). Never `disposeAll()`.
+ * something is not saved (it would be lost). Never `disposeAll()`.
  * A confirm already open is answered "no" by the next one (useConfirmDialog).
  */
 export function createReloadWindow(deps: {
-  unsaved(): number;
+  /** What it would lose, in sentences; "" for nothing. */
+  unsaved(): string;
   confirm(o: ConfirmOptions): Promise<boolean>;
   reload(): void;
 }): () => Promise<void> {
   return async () => {
-    const unsaved = deps.unsaved();
-    if (unsaved > 0) {
+    const message = deps.unsaved();
+    if (message) {
       const ok = await deps.confirm({
         title: tw("menu.reloadWindow"),
-        message: leaveWarning(0, unsaved),
+        message,
         confirmLabel: tw("leave.discardReload"),
         danger: true,
       });
@@ -179,9 +181,7 @@ export function createCloseTab(
  */
 export function foreignTextFieldFocused(rootSelector: string, scope?: string): boolean {
   const el = document.activeElement as HTMLElement | null;
-  if (!el) return false;
-  const field = el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable === true;
-  if (!field) return false;
+  if (!el || !isField(el)) return false;
   const root = el.closest<HTMLElement>(rootSelector);
   // With a scope, another root of the same class (a hidden task's Files mode) is foreign too.
   // Compared through the dataset, never built into a selector from a path.

@@ -104,6 +104,8 @@ export interface TerminalTab {
 // État module (pattern store-composable, pas de Pinia).
 const tabsByScope = reactive(new Map<string, TerminalTab[]>());
 const activeByScope = reactive(new Map<string, number | null>());
+/** The repository each worktree was listed or shown under, kept through a window reload. Display and grouping only. */
+const repoByScope = reactive(new Map<string, string>());
 let nextLocalId = 1;
 // openTab calls still awaiting their PTY, by tab id: disposeScope waits for
 // them, so no session spawned meanwhile outlives the scope's disposal.
@@ -249,7 +251,7 @@ function saveRecord(): void {
   recordQueued = true;
   queueMicrotask(() => {
     recordQueued = false;
-    if (restored.value) writeRecord(buildRecord(tabsByScope, activeByScope));
+    if (restored.value) writeRecord(buildRecord(tabsByScope, activeByScope, repoByScope));
   });
 }
 
@@ -366,6 +368,7 @@ function listFor(scope: string): TerminalTab[] {
 export function __resetForTests(): void {
   tabsByScope.clear();
   activeByScope.clear();
+  repoByScope.clear();
   nextLocalId = 1;
   opening.clear();
   for (const timer of debounceTimers.values()) clearTimeout(timer);
@@ -392,6 +395,32 @@ export function useTerminalSessions() {
   };
   function tabsFor(scope: string): TerminalTab[] {
     return listFor(scope);
+  }
+
+  /** Whether `scope` has tabs. Unlike `tabsFor`, never creates an entry. */
+  function hasTabs(scope: string): boolean {
+    return (tabsByScope.get(scope)?.length ?? 0) > 0;
+  }
+
+  /** Whether something still runs in the tabs of `scope`. */
+  function isLive(scope: string): boolean {
+    return tabsByScope.get(scope)?.some((tab) => tab.alive) ?? false;
+  }
+
+  function rememberRepo(scope: string, repo: string): void {
+    if (repoOf(scope) === repo) return;
+    repoByScope.set(scope, repo);
+    if (hasTabs(scope)) saveRecord();
+  }
+
+  /** The repository `scope` belongs to: itself when nothing else is known. */
+  function repoOf(scope: string): string {
+    return repoByScope.get(scope) ?? scope;
+  }
+
+  /** The folders of `repo` that have tabs, its own included. */
+  function scopesOf(repo: string): string[] {
+    return [...tabsByScope.keys()].filter((scope) => hasTabs(scope) && (scope === repo || repoOf(scope) === repo));
   }
 
   function activeTabId(scope: string): number | null {
@@ -823,6 +852,11 @@ export function useTerminalSessions() {
 
   return {
     tabsFor,
+    hasTabs,
+    isLive,
+    rememberRepo,
+    repoOf,
+    scopesOf,
     activeTabId,
     openTab,
     attachSession,

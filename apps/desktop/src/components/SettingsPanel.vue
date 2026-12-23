@@ -11,6 +11,7 @@ import { useWorkspacePreviewRow } from "../composables/useWorkspacePreviewRow";
 import { useClaudeHooksRow } from "../composables/useClaudeHooksRow";
 import { tw } from "../utils/workspaceStrings";
 import BaseModal from "./BaseModal.vue";
+import OpenedReposSection from "./OpenedReposSection.vue";
 import HooksPanel from "./HooksPanel.vue";
 import AutomationsPanel from "./AutomationsPanel.vue";
 import SettingsAccountsTab from "./SettingsAccountsTab.vue";
@@ -2497,11 +2498,15 @@ function openAiTemplateKind(kind: AiTemplateKind) {
                 @input="updateSetting('inactiveBranchDays', Number(($event.target as HTMLInputElement).value))" />
               <span class="sp-range-value mono">
                 {{ settings.inactiveBranchDays === 0 ? t('settings.git.inactiveDaysOff') :
-                  `${settings.inactiveBranchDays}j` }}
+                  t('settings.git.inactiveDaysValue', settings.inactiveBranchDays) }}
               </span>
             </div>
             <span class="sp-hint">{{ t('settings.git.inactiveDaysHint') }}</span>
           </div>
+
+          <!-- The folders GitWand may use -->
+          <h3 class="sp-section-label">{{ t('openedRepos.title') }}</h3>
+          <OpenedReposSection />
 
           <!-- ── Identités ── -->
           <div ref="identitiesSection" class="sp-group">

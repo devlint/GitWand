@@ -9,6 +9,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::git::safe_repo_path;
+use crate::repo_registry::RepoDir;
 
 pub(crate) const ACTIONS_DIR: &str = ".gitwand/actions";
 pub(crate) const MAX_ACTION_FILES: usize = 50;
@@ -248,9 +249,9 @@ fn list_gitwand_dir_at(cwd: &Path, d: &GitwandDir) -> Result<RepoActionListing, 
 
 /// The `.gitwand/actions/*.md` files of a task's worktree.
 #[tauri::command]
-pub(crate) async fn run_actions_list(task_path: String) -> Result<RepoActionListing, String> {
+pub(crate) async fn run_actions_list(task_path: RepoDir) -> Result<RepoActionListing, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let cwd = super::agent_runs::run_cwd(&task_path)?;
+        let cwd = super::agent_runs::run_cwd(task_path.as_str())?;
         list_actions_at(&cwd)
     })
     .await
@@ -259,9 +260,9 @@ pub(crate) async fn run_actions_list(task_path: String) -> Result<RepoActionList
 
 /// The `.gitwand/bots/*.md` files of a task's worktree.
 #[tauri::command]
-pub(crate) async fn run_bots_list(task_path: String) -> Result<RepoActionListing, String> {
+pub(crate) async fn run_bots_list(task_path: RepoDir) -> Result<RepoActionListing, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let cwd = super::agent_runs::run_cwd(&task_path)?;
+        let cwd = super::agent_runs::run_cwd(task_path.as_str())?;
         list_bots_at(&cwd)
     })
     .await
@@ -314,7 +315,7 @@ mod tests {
     fn the_main_checkout_is_refused_with_the_run_sentence() {
         let r = repo("act-main");
         let err =
-            tauri::async_runtime::block_on(run_actions_list(r.main.to_string_lossy().into_owned()))
+            tauri::async_runtime::block_on(run_actions_list(RepoDir::opened_for_test(&r.main)))
                 .unwrap_err();
         assert!(err.contains("not in the main checkout"), "{err}");
     }
@@ -322,10 +323,8 @@ mod tests {
     #[test]
     fn dotdot_task_path_is_refused() {
         let r = repo("act-dotdot");
-        for target in ["nowhere", "main"] {
-            let sneaky = format!("{}/../{target}", r.task.display());
-            assert!(tauri::async_runtime::block_on(run_actions_list(sneaky)).is_err());
-        }
+        let sneaky = RepoDir::opened_for_test(&r.task.join("../main"));
+        assert!(tauri::async_runtime::block_on(run_actions_list(sneaky)).is_err());
     }
 
     #[test]
@@ -646,12 +645,10 @@ mod tests {
     #[test]
     fn bots_main_checkout_is_refused_with_the_run_sentence() {
         let r = repo("bot-main");
-        let a =
-            tauri::async_runtime::block_on(run_actions_list(r.main.to_string_lossy().into_owned()))
-                .unwrap_err();
-        let b =
-            tauri::async_runtime::block_on(run_bots_list(r.main.to_string_lossy().into_owned()))
-                .unwrap_err();
+        let a = tauri::async_runtime::block_on(run_actions_list(RepoDir::opened_for_test(&r.main)))
+            .unwrap_err();
+        let b = tauri::async_runtime::block_on(run_bots_list(RepoDir::opened_for_test(&r.main)))
+            .unwrap_err();
         assert_eq!(a, b);
         assert_eq!(
             b,

@@ -82,6 +82,16 @@ export function devValidateBranchName(name) {
   if (r.error || r.status !== 0) invalid();
 }
 
+/** Whether `devValidateBranchName` accepts `name`. */
+export function devIsBranchName(name) {
+  try {
+    devValidateBranchName(name);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const isSha = (s) => typeof s === "string" && (s.length === 40 || s.length === 64) && /^[0-9a-fA-F]+$/.test(s);
 
 /** `PendingRestack::to_config`. */

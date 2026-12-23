@@ -2,6 +2,7 @@
 import { Comment, computed, Fragment, inject, onMounted, onUnmounted, provide, ref, useSlots, type VNode } from "vue";
 import { useI18n } from "../composables/useI18n";
 import ModalCloseButton from "./ModalCloseButton.vue";
+import { ESC_Z, onEscape } from "../utils/escapeStack";
 import { MODAL_SCOPE_KEY } from "../utils/modalScope";
 import { focusableWithin, nextTrapTarget } from "../utils/focusTrap";
 
@@ -91,20 +92,15 @@ const sizeClass = computed(() => `base-modal--${props.size}`);
 const positionClass = computed(() => `base-modal-overlay--${props.position}`);
 
 function requestClose() {
-  if (!props.closable) return;
-  emit("close");
+  if (props.closable) emit("close");
 }
 
 function onBackdropClick() {
   if (!embedded) requestClose();
 }
 
-function onKeyDown(e: KeyboardEvent) {
-  if (e.key === "Escape") {
-    e.stopPropagation();
-    requestClose();
-  }
-}
+/** Out of the Escape stack; one that may not be closed now stays in it, and keeps the key. */
+let leaveEscape: (() => void) | null = null;
 
 // v3.7.0 review-round fix (finding #11): focus trap, initial focus, focus
 // restore. See docs/superpowers/plans/2026-08-19-v3.7.0-commit-review-review-fixes.md,
@@ -114,7 +110,7 @@ let previouslyFocused: HTMLElement | null = null;
 
 /**
  * Bubble-phase `keydown` listener on the PANEL element (not `window`, unlike
- * the Escape handler above): nested modals (e.g. `askConfirm` layered over
+ * the Escape stack): nested modals (e.g. `askConfirm` layered over
  * another modal) each get their own trap, and only the one that actually
  * contains focus reacts. An inner component that owns Tab itself
  * (CodeMirror indent, the integrated terminal) runs first in the bubble phase, so
@@ -145,7 +141,7 @@ function onPanelKeyDown(e: KeyboardEvent) {
 onMounted(() => {
   // No window Esc, no focus steal or restore inside a pane.
   if (embedded) return;
-  window.addEventListener("keydown", onKeyDown);
+  leaveEscape = onEscape(requestClose, ESC_Z.modal);
 
   // Synchronous, NOT wrapped in `nextTick`: Vue fires a child's `mounted`
   // before its parent's, and several modals self-focus an input from their
@@ -163,7 +159,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (embedded) return;
-  window.removeEventListener("keydown", onKeyDown);
+  leaveEscape?.();
   if (previouslyFocused && document.contains(previouslyFocused)) {
     previouslyFocused.focus();
   }

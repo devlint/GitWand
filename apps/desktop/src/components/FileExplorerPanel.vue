@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, toRef, watch, onMounted, nextTick } from "vue";
+import { computed, ref, toRef, watch, onActivated, onMounted, nextTick } from "vue";
 import FileTreePane from "./FileTreePane.vue";
 import FileEditorArea from "./FileEditorArea.vue";
 import { useLazyRepoTree, type TreeWatcher } from "../composables/useLazyRepoTree";
@@ -120,23 +120,22 @@ const {
   canMove: () => !bottom.value,
 });
 
-onMounted(() => {
+/** Mounted while its container is hidden or off the page, it measures nothing: again once it is shown. */
+function defaultSize() {
   const parent = feRef.value?.parentElement;
-  if (!width.value) {
-    width.value = Math.round((parent?.offsetWidth ?? window.innerWidth) * 0.5);
-  }
-  if (!height.value) {
-    height.value = parent?.offsetHeight ?? window.innerHeight;
-  }
-});
+  if (!width.value) width.value = Math.round((parent?.offsetWidth ?? 0) * 0.5);
+  if (!height.value) height.value = parent?.offsetHeight ?? 0;
+}
+onMounted(defaultSize);
+onActivated(defaultSize);
 
 const panelStyle = computed(() => {
   if (fullscreen.value || bottom.value) return {};
   return {
     left: `${left.value}px`,
     top: `${top.value}px`,
-    width: `${width.value}px`,
-    height: `${height.value}px`,
+    width: width.value ? `${width.value}px` : "50%",
+    height: height.value ? `${height.value}px` : "100%",
   };
 });
 

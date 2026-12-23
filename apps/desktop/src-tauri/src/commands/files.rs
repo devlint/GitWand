@@ -1,13 +1,12 @@
 //! Filesystem Tauri commands (§3.4g migration).
 //!
-//! Five commands:
-//!   - `read_file` / `write_file` — working-tree IO scoped by `safe_repo_path`.
+//! The folder of a command is a `RepoDir`, one the user opened; a file in it
+//! is reached through `RepoDir::file` only.
+//!   - `read_file` / `write_file` — working-tree IO.
 //!   - `read_file_at_revision` — read a file as of an arbitrary git rev (or
 //!     the working tree when `rev` is empty).
 //!   - `folder_diff` — combined name-status + numstat tree for two refs,
 //!     used by the diff browser to surface a folder-level summary.
-//!   - `list_dir` — directory browser for the FolderPicker (handles macOS
-//!     TCC-protected directories at $HOME without triggering prompts).
 //!   - `list_repo_dir` — one level of the working tree for the Files view
 //!     (v3.11.2), git-aware: ignored entries are classified with libgit2.
 //!
@@ -16,33 +15,18 @@
 //! guess_mime_from_ext) live in `crate::git::*` (parse.rs / cmd.rs).
 
 use crate::git::*;
+use crate::repo_registry::RepoDir;
 use crate::types::*;
-use std::path::PathBuf;
 
 #[tauri::command]
-pub(crate) async fn read_file(cwd: String, path: String) -> Result<String, String> {
-    let full = safe_repo_path(&cwd, &path)?;
-    require_git_worktree(&cwd)?;
+pub(crate) async fn read_file(cwd: RepoDir, path: String) -> Result<String, String> {
+    let full = cwd.file(&path)?;
     std::fs::read_to_string(&full).map_err(|e| format!("Failed to read {}: {}", path, e))
 }
 
 #[tauri::command]
-pub(crate) async fn write_file(cwd: String, path: String, content: String) -> Result<(), String> {
-    let full = safe_repo_path(&cwd, &path)?;
-    require_git_worktree(&cwd)?;
-    // `safe_repo_path` resolves a symlink that leads somewhere real, so `full`
-    // is only still a symlink when it dangles (or loops). Writing through it
-    // would create its target, wherever that is, including outside the repo.
-    if full
-        .symlink_metadata()
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err(format!(
-            "refusing to write through a symlink that does not resolve: {}",
-            path
-        ));
-    }
+pub(crate) async fn write_file(cwd: RepoDir, path: String, content: String) -> Result<(), String> {
+    let full = cwd.file_to_write(&path)?;
     std::fs::write(&full, &content).map_err(|e| format!("Failed to write {}: {}", path, e))
 }
 
@@ -57,28 +41,25 @@ pub(crate) async fn write_file(cwd: String, path: String, content: String) -> Re
 /// uses `serde_json::from_str` to fail loudly on malformed input rather
 /// than silently corrupting the user's config file.
 ///
-/// Path traversal: `cwd` is the repo root, the filename is hard-coded
-/// here (`.gitwandrc` / `.gitwandrc.json`), so no user-supplied path
-/// component reaches the filesystem.
+/// The filename is hard-coded, but the file may be a symlink of the
+/// repository: it goes through the same checks as `write_file`.
 #[tauri::command]
-pub(crate) async fn write_gitwandrc(cwd: String, content: String) -> Result<(), String> {
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
-
+pub(crate) async fn write_gitwandrc(cwd: RepoDir, content: String) -> Result<(), String> {
     // Validate: must parse as JSON. We don't enforce schema here — the
     // structured object comes from the TS wrapper, this is a guard
     // against accidental corruption.
     serde_json::from_str::<serde_json::Value>(&content)
         .map_err(|e| format!("Invalid JSON for .gitwandrc: {}", e))?;
 
-    let cwd_path = std::path::Path::new(&cwd);
-    let rc_json = cwd_path.join(".gitwandrc.json");
-    let rc_jsonc = cwd_path.join(".gitwandrc");
-
     // Mirror read_gitwandrc detection: if .gitwandrc.json exists, write
     // there; otherwise default to .gitwandrc (JSONC-friendly filename).
-    let target = if rc_json.exists() { rc_json } else { rc_jsonc };
+    let root = std::path::Path::new(cwd.as_str());
+    let name = if root.join(".gitwandrc.json").exists() {
+        ".gitwandrc.json"
+    } else {
+        ".gitwandrc"
+    };
+    let target = cwd.file_to_write(name)?;
 
     std::fs::write(&target, &content)
         .map_err(|e| format!("Failed to write {}: {}", target.display(), e))
@@ -86,7 +67,7 @@ pub(crate) async fn write_gitwandrc(cwd: String, content: String) -> Result<(), 
 
 #[tauri::command]
 pub(crate) async fn read_file_at_revision(
-    cwd: String,
+    cwd: RepoDir,
     rev: String,
     path: String,
 ) -> Result<FileAtRevision, String> {
@@ -94,9 +75,9 @@ pub(crate) async fn read_file_at_revision(
 
     let mime = guess_mime_from_ext(&path).to_string();
 
-    // Working tree read (rev empty) — go through the safe_repo_path helper.
+    // Working tree read (rev empty) — go through `RepoDir::file`.
     if rev.trim().is_empty() {
-        let full = safe_repo_path(&cwd, &path)?;
+        let full = cwd.file(&path)?;
         match std::fs::read(&full) {
             Ok(bytes) => Ok(FileAtRevision {
                 byte_length: bytes.len(),
@@ -115,13 +96,11 @@ pub(crate) async fn read_file_at_revision(
     } else {
         // Revision read — shell out to `git show <rev>:<path>`.
         // `current_dir(cwd)` keeps git confined to the repo.
-        if cwd.trim().is_empty() {
-            return Err("cwd must not be empty".to_string());
-        }
+        check_revision(&rev)?;
         let spec = format!("{}:{}", rev, path);
         let output = git_cmd()
-            .args(["show", &spec])
-            .current_dir(&cwd)
+            .args(["show", "--end-of-options", &spec])
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to run git show: {}", e))?;
 
@@ -154,15 +133,11 @@ pub(crate) async fn read_file_at_revision(
 
 #[tauri::command]
 pub(crate) async fn folder_diff(
-    cwd: String,
+    cwd: RepoDir,
     ref_a: String,
     ref_b: String,
 ) -> Result<FolderDiffNode, String> {
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
-
-    let refs = folder_diff_args(&ref_a, &ref_b);
+    let refs = folder_diff_args(&ref_a, &ref_b)?;
 
     // --- name-status (to recover the status letter + rename old path) ---
     let mut ns_args: Vec<String> = vec![
@@ -174,7 +149,7 @@ pub(crate) async fn folder_diff(
     ns_args.extend(refs.iter().cloned());
     let ns_output = git_cmd()
         .args(&ns_args)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git diff --name-status: {}", e))?;
     if !ns_output.status.success() {
@@ -194,7 +169,7 @@ pub(crate) async fn folder_diff(
     numstat_args.extend(refs.iter().cloned());
     let ns2_output = git_cmd()
         .args(&numstat_args)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git diff --numstat: {}", e))?;
     if !ns2_output.status.success() {
@@ -237,95 +212,6 @@ pub(crate) async fn folder_diff(
     }
     sort_node(&mut root);
     Ok(root)
-}
-
-// ─── Directory listing (for FolderPicker) ──────────────────
-
-#[tauri::command]
-pub(crate) async fn list_dir(path: Option<String>) -> Result<ListDirResult, String> {
-    let home_path = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
-    let home = home_path.to_string_lossy().to_string();
-
-    let dir_path = match &path {
-        Some(p) if !p.is_empty() => {
-            let expanded = if p.starts_with('~') {
-                p.replacen('~', &home, 1)
-            } else {
-                p.clone()
-            };
-            PathBuf::from(expanded)
-        }
-        _ => home_path.clone(),
-    };
-
-    let dir_path = dir_path
-        .canonicalize()
-        .map_err(|e| format!("Cannot resolve path: {}", e))?;
-
-    let entries =
-        std::fs::read_dir(&dir_path).map_err(|e| format!("Cannot read directory: {}", e))?;
-
-    // Is this the home directory? If so, we want to avoid probing
-    // inside TCC-protected subfolders on macOS (Documents/Desktop/...)
-    // because each probe triggers a system permission prompt.
-    let at_home = home_path
-        .canonicalize()
-        .map(|h| h == dir_path)
-        .unwrap_or(false);
-
-    let mut dirs: Vec<DirEntry> = Vec::new();
-
-    for entry in entries.flatten() {
-        let file_type = match entry.file_type() {
-            Ok(ft) => ft,
-            Err(_) => continue,
-        };
-        if !file_type.is_dir() {
-            continue;
-        }
-
-        let name = entry.file_name().to_string_lossy().to_string();
-
-        // Skip hidden dirs (starting with .)
-        if name.starts_with('.') {
-            continue;
-        }
-
-        // Skip noisy directories
-        if SKIP_DIRS.contains(&name.as_str()) {
-            continue;
-        }
-
-        let full_path = entry.path();
-
-        // Avoid probing `.git` inside TCC-protected folders at the home
-        // level on macOS — it would trigger a permission dialog each time.
-        let is_git_repo = if at_home && MACOS_TCC_PROTECTED.contains(&name.as_str()) {
-            false
-        } else {
-            full_path.join(".git").exists()
-        };
-
-        dirs.push(DirEntry {
-            name,
-            path: full_path.to_string_lossy().to_string(),
-            is_git_repo,
-        });
-    }
-
-    dirs.sort_by_key(|a| a.name.to_lowercase());
-
-    let parent = dir_path
-        .parent()
-        .filter(|p| *p != dir_path)
-        .map(|p| p.to_string_lossy().to_string());
-
-    Ok(ListDirResult {
-        current: dir_path.to_string_lossy().to_string(),
-        parent,
-        home,
-        dirs,
-    })
 }
 
 // ─── Full repo file tree (File Explorer panel) ─────────────
@@ -518,11 +404,14 @@ fn build_repo_dir_listing(
 
 #[tauri::command]
 pub(crate) async fn list_repo_dir(
-    cwd: String,
+    cwd: RepoDir,
     dir: String,
     include_ignored: bool,
 ) -> Result<RepoDirListing, String> {
-    build_repo_dir_listing(&cwd, &dir, include_ignored)
+    if crate::repo_registry::in_git_folder(std::path::Path::new(cwd.as_str())) {
+        return Err(format!("inside the git folder: {}", cwd.as_str()));
+    }
+    build_repo_dir_listing(cwd.as_str(), &dir, include_ignored)
 }
 
 #[cfg(test)]
@@ -633,9 +522,14 @@ mod list_repo_tree_tests {
 mod write_file_tests {
     use super::list_repo_tree_tests::TempRepo;
     use super::*;
+    use std::path::PathBuf;
 
     fn write(repo: &TempRepo, path: &str) -> Result<(), String> {
-        tauri::async_runtime::block_on(write_file(repo.cwd(), path.to_string(), "new".into()))
+        tauri::async_runtime::block_on(write_file(
+            RepoDir::opened_for_test(&repo.path),
+            path.to_string(),
+            "new".into(),
+        ))
     }
 
     /// A sibling of the repo, removed on drop.
@@ -653,29 +547,13 @@ mod write_file_tests {
         Outside(p)
     }
 
-    /// `cwd` itself must be a repository: `read_file("/", "etc/hosts")` used to
-    /// read any file on the machine.
     #[test]
-    fn refuses_a_cwd_outside_any_git_working_tree() {
-        let repo = TempRepo::new("cwd-not-repo");
-        let out = outside(&repo);
-        std::fs::write(out.0.join("secret"), "s").unwrap();
-        let cwd = out.0.to_string_lossy().into_owned();
-        let read =
-            tauri::async_runtime::block_on(read_file(cwd.clone(), "secret".into())).unwrap_err();
-        assert!(read.contains("not inside a git working tree"), "{read}");
-        let write =
-            tauri::async_runtime::block_on(write_file(cwd, "w".into(), "x".into())).unwrap_err();
-        assert!(write.contains("not inside a git working tree"), "{write}");
-        assert!(!out.0.join("w").exists());
-
-        // A subdirectory of a repository is inside its working tree.
+    fn reads_from_a_subfolder_of_an_opened_repository() {
+        let repo = TempRepo::new("subfolder");
         repo.write("sub/a.txt", "a");
-        let sub = repo.path.join("sub").to_string_lossy().into_owned();
-        assert_eq!(
-            tauri::async_runtime::block_on(read_file(sub, "a.txt".into())).unwrap(),
-            "a"
-        );
+        let sub = RepoDir::opened_for_test(&repo.path.join("sub"));
+        let read = tauri::async_runtime::block_on(read_file(sub, "a.txt".into()));
+        assert_eq!(read.unwrap(), "a");
     }
 
     /// Writing through a dangling symlink creates its target, wherever that

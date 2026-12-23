@@ -677,6 +677,7 @@ pub(crate) fn start_opencode(
         PipeSpec {
             id,
             cwd,
+            shown: spec.shown.clone(),
             kind: RunAgent::Opencode.kind().to_string(),
             cmd,
             first_stdin: None,
@@ -2077,6 +2078,7 @@ mod driver_tests {
         StartSpec {
             binary: binary.to_string(),
             task_path: task.to_string_lossy().into_owned(),
+            shown: None,
             agent: RunAgent::Opencode,
             prompt: prompt.to_string(),
             level: RunLevel::Write,
@@ -3145,6 +3147,7 @@ mod driver_tests {
             PipeSpec {
                 id,
                 cwd: r.task.clone(),
+                shown: None,
                 kind: RunAgent::Opencode.kind().to_string(),
                 cmd,
                 first_stdin: None,

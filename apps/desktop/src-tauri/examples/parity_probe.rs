@@ -45,11 +45,12 @@ use gitwand_desktop_lib::{
     gl_enable_auto_merge_parity, job_log_tail_cut_parity, list_repo_dir_parity,
     preview_cherry_pick_parity, preview_merge_parity, preview_rebase_parity,
     read_commit_template_parity, read_file_parity, run_actions_list_parity, run_bots_list_parity,
-    runs_parity, scan_secrets_parity, snapshot_capture_turn_parity, snapshot_compare_many_parity,
-    snapshot_compare_parity, snapshot_create_parity, snapshot_list_parity, snapshot_prune_parity,
-    snapshot_restore_parity, task_changes_parity, task_file_diff_parity, tasks_mutation_parity,
-    tasks_sync_parity, terminal_parity, worktree_agent_lock_parity, worktree_guard_parity,
-    worktree_merge_back_check_parity, worktree_resolve_base_parity,
+    runs_parity, scan_secrets_parity, seed_opened_repos_parity, snapshot_capture_turn_parity,
+    snapshot_compare_many_parity, snapshot_compare_parity, snapshot_create_parity,
+    snapshot_list_parity, snapshot_prune_parity, snapshot_restore_parity, task_changes_parity,
+    task_file_diff_parity, tasks_mutation_parity, tasks_sync_parity, terminal_parity,
+    worktree_agent_lock_parity, worktree_guard_parity, worktree_merge_back_check_parity,
+    worktree_resolve_base_parity,
 };
 use serde_json::{json, Value};
 use std::io::{self, Read};
@@ -64,6 +65,15 @@ fn main() -> ExitCode {
     }
 
     let command = &args[1];
+
+    // The folders this process may work in: nobody can answer a dialog here.
+    // Same variable as the dev-server; in memory only.
+    if let Some(list) = std::env::var_os("GITWAND_DEV_OPEN_REPOS") {
+        if let Err(e) = seed_opened_repos_parity(&list) {
+            eprintln!("GITWAND_DEV_OPEN_REPOS: {e}");
+            return ExitCode::from(2);
+        }
+    }
 
     // Corps JSON depuis stdin — vide autorisé si la commande n'attend rien
     // (mais toutes les commandes actuelles attendent au minimum un `cwd`).

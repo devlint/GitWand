@@ -123,7 +123,7 @@ const ESC_OWNED = '[aria-modal="true"], dialog[open], [role="menu"]';
 
 /**
  * Esc with focus in the pane closes the combined diff, else the commit diff
- * (App's Escape ladder knows nothing of the pane). Not an Esc already
+ * (escapeStack knows nothing of the pane). Not an Esc already
  * handled, typed in a field, or meant for a modal or menu on top.
  */
 function onKeydown(e: KeyboardEvent) {

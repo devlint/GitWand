@@ -28,6 +28,7 @@ import PrInlineDiff from "./PrInlineDiff.vue";
 import PrReviewModal from "./PrReviewModal.vue";
 import PrIntelligencePanel from "./PrIntelligencePanel.vue";
 import PrReactions from "./PrReactions.vue";
+import { ESC_Z, useEscapeLayer } from "../utils/escapeStack";
 import { resolvePrReviewShortcut, isEditableTarget } from "../composables/usePrReviewKeymap";
 import { usePrReviewNav } from "../composables/usePrReviewNav";
 import { useSettings } from "../composables/useSettings";
@@ -459,10 +460,9 @@ const prReviewNav = usePrReviewNav({
   findings: p.preReviewFindings,
 });
 
+useEscapeLayer(() => fullscreenImageUrl.value, () => { fullscreenImageUrl.value = null; }, ESC_Z.image);
+
 function handleKeydown(e: KeyboardEvent) {
-  if (e.key === "Escape" && fullscreenImageUrl.value) {
-    fullscreenImageUrl.value = null;
-  }
   if (p.detailTab.value === "diff") {
     const focused = !isEditableTarget(document.activeElement) && !fullscreenImageUrl.value;
     const action = resolvePrReviewShortcut(e, { focused });

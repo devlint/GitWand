@@ -1,5 +1,10 @@
-import { ref, computed, watch } from "vue";
+import { ref, computed, getCurrentScope, onScopeDispose, watch } from "vue";
+import { hasEnabledBot } from "../utils/enabledBots";
+import { isUnderPath, nameFromPath } from "../utils/paths";
+import { readRecord } from "../utils/terminalTabRecord";
+import { unsavedWork } from "../utils/unsavedWork";
 import { useFolderHistory } from "./useFolderHistory";
+import { useTerminalSessions } from "./useTerminalSessions";
 
 /**
  * Unique identifier for a tab. Ids are regenerated every module load
@@ -31,10 +36,27 @@ interface PersistedTabs {
   activePath: string | null;
 }
 
-/** Extract display name from a path. */
-function nameFromPath(path: string): string {
-  const trimmed = path.replace(/\/+$/, "");
-  return trimmed.split("/").pop() ?? path;
+/** What the interface on screen knows, for the day no more tab fits. */
+export interface TabRules {
+  /** The folders it shows; the active tab's may not be one of them. */
+  onScreen(): (string | null)[];
+  /** Says that no more fits: each of the `open` tabs holds something. */
+  full(open: number): void;
+  /** Says that the repository `name` was closed to make room. */
+  closed(name: string): void;
+  /** The main checkout of a tab opened on a linked worktree, when it is known. */
+  mainOf?(path: string): string | null;
+}
+let rules: TabRules | null = null;
+
+/** Until the interface that sets them goes away. */
+export function setTabRules(mine: TabRules): void {
+  rules = mine;
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      if (rules === mine) rules = null;
+    });
+  }
 }
 
 /**
@@ -133,6 +155,9 @@ watch(activeTabId, (id) => save(tabs.value, id));
 // a value equal to the tab's own path, both mean "main".
 const worktreeSelections = ref<Record<number, string>>({});
 
+/** The worktrees each tab showed in place: their terminals and edited files are still its own. */
+const visited = ref<Record<number, string[]>>({});
+
 /**
  * The path of the checkout that should actually be loaded for the active
  * tab — its selected worktree, or the project root when none is selected.
@@ -153,12 +178,27 @@ const activeRepoPath = computed<string | null>(() => {
  */
 export function useRepoTabs() {
   const { addToHistory } = useFolderHistory();
+  const sessions = useTerminalSessions();
+
+  /** Whether closing `tab` would stop or lose something, or it is on screen. */
+  function holdsWork(tab: RepoTab): boolean {
+    const folders = checkoutsOf(tab.id);
+    if (rules ? rules.onScreen().some((f) => f !== null && folders.includes(f)) : tab.id === activeTabId.value) return true;
+    const mine = (folder: string) => folders.includes(folder) || sessions.repoOf(folder) === tab.path;
+    if (folders.some(sessions.isLive) || unsavedWork()?.folders().some(mine)) return true;
+    // Bots watch the open repositories only.
+    if (hasEnabledBot([tab.path, rules?.mainOf?.(tab.path) ?? tab.path])) return true;
+    if (sessions.unclaimed.value.some((s) => s.alive && (mine(s.cwd) || folders.some((f) => isUnderPath(s.cwd, f))))) return true;
+    // At launch, what the window held is not back yet.
+    return !sessions.restored.value && !!readRecord()?.scopes.some((s) => s && (mine(s.scope) || s.repo === tab.path));
+  }
 
   /**
-   * Open a path in a tab. If already open, switch to it.
-   * Returns the tab.
+   * Open a path in a tab. If already open, switch to it. Beyond `MAX_TABS`,
+   * the oldest tab that holds nothing makes room; when they all hold
+   * something, nothing is opened, the interface says so, and this is null.
    */
-  function openTab(path: string): RepoTab {
+  function openTab(path: string): RepoTab | null {
     const normalized = path.replace(/\/+$/, "") || path;
 
     // Already open? Just switch.
@@ -168,12 +208,7 @@ export function useRepoTabs() {
       return existing;
     }
 
-    // Enforce max tabs
-    if (tabs.value.length >= MAX_TABS) {
-      const toClose = tabs.value.find((t) => t.id !== activeTabId.value);
-      if (toClose) closeTab(toClose.id);
-    }
-
+    if (!makeRoom()) return null;
     const id = nextTabId++;
     const tab: RepoTab = { id, path: normalized, name: nameFromPath(normalized) };
 
@@ -185,6 +220,22 @@ export function useRepoTabs() {
     return tab;
   }
 
+  /** Whether one more tab fits, the oldest one that holds nothing closed if need be; the interface says when not. */
+  function makeRoom(): boolean {
+    if (tabs.value.length >= MAX_TABS) {
+      const oldest = [...tabs.value].sort((a, b) => a.id - b.id).find((t) => !holdsWork(t));
+      if (!oldest) {
+        rules?.full(tabs.value.length);
+        return false;
+      }
+      // Terminals that have ended: nothing is lost with them.
+      for (const folder of checkoutsOf(oldest.id)) if (sessions.hasTabs(folder)) sessions.disposeScope(folder).catch(() => {});
+      closeTab(oldest.id);
+      rules?.closed(oldest.name);
+    }
+    return true;
+  }
+
   /**
    * Close a tab by ID. Switches to an adjacent tab if active.
    */
@@ -194,6 +245,7 @@ export function useRepoTabs() {
 
     tabs.value.splice(index, 1);
 
+    delete visited.value[tabId];
     // Drop any worktree selection bound to this tab.
     if (tabId in worktreeSelections.value) {
       const next = { ...worktreeSelections.value };
@@ -230,7 +282,23 @@ export function useRepoTabs() {
       worktreeSelections.value = next;
     } else {
       worktreeSelections.value = { ...worktreeSelections.value, [tabId]: normalized };
+      sessions.rememberRepo(normalized, tab.path);
+      const seen = (visited.value[tabId] ??= []);
+      if (!seen.includes(normalized)) seen.push(normalized);
     }
+  }
+
+  /**
+   * The folders whose terminals and edited files go with a tab: its project
+   * and the worktrees it showed, those that have terminals since before a
+   * window reload included, but for one that has its own tab.
+   */
+  function checkoutsOf(tabId: number): string[] {
+    const tab = tabs.value.find((t) => t.id === tabId);
+    if (!tab) return [];
+    const others = tabs.value.filter((t) => t.id !== tabId).map((t) => t.path);
+    const shown = [...(visited.value[tabId] ?? []), ...sessions.scopesOf(tab.path)];
+    return [...new Set([tab.path, ...shown.filter((p) => !others.includes(p))])];
   }
 
   /**
@@ -247,7 +315,21 @@ export function useRepoTabs() {
       for (const [id] of selected) delete next[Number(id)];
       worktreeSelections.value = next;
     }
+    for (const seen of Object.values(visited.value)) {
+      const at = seen.indexOf(normalized);
+      if (at >= 0) seen.splice(at, 1);
+    }
     for (const tab of tabs.value.filter((t) => t.path === normalized)) closeTab(tab.id);
+  }
+
+  /** What shows `path` again: its tab, on that checkout; null when no tab has it any more. */
+  function wayBack(path: string): (() => void) | null {
+    const tab = tabs.value.find((t) => t.path === path) ?? tabs.value.find((t) => visited.value[t.id]?.includes(path));
+    if (!tab) return null;
+    return () => {
+      selectWorktree(tab.id, path);
+      switchTab(tab.id);
+    };
   }
 
   /**
@@ -278,9 +360,12 @@ export function useRepoTabs() {
     tabs,
     activeTabId,
     openTab,
+    makeRoom,
     closeTab,
     selectWorktree,
+    checkoutsOf,
     forgetCheckout,
+    wayBack,
     activeRepoPath,
     switchTab,
     reorderTabs,

@@ -1,7 +1,6 @@
 //! libgit2 helpers — in-process replacements for `git CLI` invocations
-//! on the workspace hot paths (§3.3a). Each function opens its own
-//! `git2::Repository` and returns safe defaults on any error so a
-//! single broken repo never poisons a whole workspace listing.
+//! on the workspace hot paths (§3.3a). The caller opens the repository once,
+//! and says on that repository's row what could not be read.
 //!
 //! Used by `commands::workspace::*_all` Tauri commands. Deliberately
 //! NOT used by the user-facing `git_status` command — that path keeps
@@ -10,15 +9,9 @@
 use super::cmd::safe_repo_path;
 
 /// Read branch name + ahead/behind via libgit2. Returns
-/// `(branch, ahead, behind, has_no_upstream)`. All fields default to safe
-/// values on any libgit2 error so a single broken repo can't poison a
-/// whole workspace listing.
-pub(crate) fn libgit2_branch_ab(path: &str) -> (String, u32, u32, bool) {
-    let repo = match git2::Repository::open(path) {
-        Ok(r) => r,
-        Err(_) => return (String::new(), 0, 0, true),
-    };
-
+/// `(branch, ahead, behind, has_no_upstream)`, with defaults where there is no
+/// commit or no upstream.
+pub(crate) fn libgit2_branch_ab(repo: &git2::Repository) -> (String, u32, u32, bool) {
     // Current branch — empty string for detached HEAD or unborn HEAD.
     let branch = match repo.head() {
         Ok(h) => h.shorthand().unwrap_or("").to_string(),
@@ -47,34 +40,36 @@ pub(crate) fn libgit2_branch_ab(path: &str) -> (String, u32, u32, bool) {
     (branch, ahead, behind, no_upstream)
 }
 
+/// Fails as git does when HEAD names a commit that is not there: libgit2 would
+/// compare with nothing, and give every file as staged. A branch without a
+/// commit yet is fine.
+pub(crate) fn libgit2_check_head(repo: &git2::Repository) -> Result<(), git2::Error> {
+    let Some(oid) = repo.head().ok().and_then(|head| head.target()) else {
+        return Ok(());
+    };
+    match repo.find_commit(oid) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(git2::Error::from_str("fatal: bad object HEAD")),
+    }
+}
+
 /// Count tracked files with worktree or index changes (excluding untracked
 /// and ignored). Mirrors `git status --porcelain --untracked-files=no`.
-pub(crate) fn libgit2_modified_count(path: &str) -> u32 {
-    let repo = match git2::Repository::open(path) {
-        Ok(r) => r,
-        Err(_) => return 0,
-    };
+pub(crate) fn libgit2_modified_count(repo: &git2::Repository) -> Result<u32, git2::Error> {
     let mut opts = git2::StatusOptions::new();
     opts.include_untracked(false).include_ignored(false);
-    repo.statuses(Some(&mut opts))
-        .map(|s| s.len() as u32)
-        .unwrap_or(0)
+    repo.statuses(Some(&mut opts)).map(|s| s.len() as u32)
 }
 
 /// Detailed WIP counts split between staged / unstaged / untracked, plus
 /// the list of changed file paths (excluding untracked). Used by
 /// workspace_wip_all.
-pub(crate) fn libgit2_wip_status(path: &str) -> (u32, u32, u32, Vec<String>) {
-    let repo = match git2::Repository::open(path) {
-        Ok(r) => r,
-        Err(_) => return (0, 0, 0, Vec::new()),
-    };
+pub(crate) fn libgit2_wip_status(
+    repo: &git2::Repository,
+) -> Result<(u32, u32, u32, Vec<String>), git2::Error> {
     let mut opts = git2::StatusOptions::new();
     opts.include_untracked(true).include_ignored(false);
-    let statuses = match repo.statuses(Some(&mut opts)) {
-        Ok(s) => s,
-        Err(_) => return (0, 0, 0, Vec::new()),
-    };
+    let statuses = repo.statuses(Some(&mut opts))?;
 
     let staged_mask = git2::Status::INDEX_NEW
         | git2::Status::INDEX_MODIFIED
@@ -111,14 +106,13 @@ pub(crate) fn libgit2_wip_status(path: &str) -> (u32, u32, u32, Vec<String>) {
 
     let mut files: Vec<String> = changed_files.into_iter().collect();
     files.sort();
-    (staged_count, unstaged_count, untracked_count, files)
+    Ok((staged_count, unstaged_count, untracked_count, files))
 }
 
 /// ISO 8601 committer date of HEAD (`%cI` equivalent). Empty string on
 /// error or unborn HEAD.
-pub(crate) fn libgit2_last_commit_at(path: &str) -> String {
+pub(crate) fn libgit2_last_commit_at(repo: &git2::Repository) -> String {
     (|| -> Option<String> {
-        let repo = git2::Repository::open(path).ok()?;
         let head = repo.head().ok()?;
         let oid = head.target()?;
         let commit = repo.find_commit(oid).ok()?;
@@ -480,6 +474,25 @@ mod tests {
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).to_string()
+    }
+
+    /// Git says "bad object HEAD"; without the check every file is staged.
+    #[test]
+    fn a_head_on_a_missing_commit_is_an_error_an_unborn_branch_is_not() {
+        let dir = temp_repo("bad-head");
+        let check = || libgit2_check_head(&git2::Repository::open(&dir).unwrap());
+        check().unwrap();
+        let head = std::fs::read_to_string(dir.join(".git/HEAD")).unwrap();
+        let branch = dir
+            .join(".git")
+            .join(head.trim().trim_start_matches("ref: "));
+        std::fs::write(&branch, format!("{}\n", "12".repeat(20))).unwrap();
+        assert_eq!(check().unwrap_err().message(), "fatal: bad object HEAD");
+        std::fs::remove_file(&branch).unwrap();
+        check().unwrap();
+        std::fs::write(dir.join(".git/HEAD"), format!("{}\n", "12".repeat(20))).unwrap();
+        assert!(check().is_err(), "detached");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The libgit2 patch must parse into the same hunks the CLI patch does.

@@ -1,0 +1,389 @@
+//! Names that come from a remote or a forge answer, not from what the user
+//! types: git must read them as names, never as an option nor as a refspec.
+//! The dev-server's side is `tests/parity/server-ref-names.test.mjs`.
+
+use super::{azure, bitbucket, files, ops, read};
+use crate::git::resolve_default_branch;
+use crate::repo_registry::RepoDir;
+use crate::worktree::base::resolve_default_base;
+use crate::worktree::create::{create_worktree, CreateRequest};
+use crate::worktree::record::Kind;
+use crate::worktree::test_support::{git_at, TempRepo};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tauri::async_runtime::block_on;
+
+const T: Duration = Duration::from_secs(20);
+
+/// Leaves `<sandbox>/ran` behind when git runs it.
+#[cfg(unix)]
+fn program(repo: &TempRepo) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let marker = repo.sandbox.join("ran");
+    let program = repo.sandbox.join("program.sh");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (program, marker)
+}
+
+/// `origin/HEAD` points at `branch`, which `origin` really has.
+fn origin_head_at(repo: &TempRepo, branch: &str) {
+    let head = repo.git(&["rev-parse", "main"]);
+    let tracking = format!("refs/remotes/origin/{branch}");
+    repo.git(&["push", "-q", "origin", &format!("main:refs/heads/{branch}")]);
+    repo.git(&["update-ref", &tracking, &head]);
+    repo.git(&["symbolic-ref", "refs/remotes/origin/HEAD", &tracking]);
+}
+
+/// `origin` moves `branch` on, unknown to the tracking ref: the new commit.
+fn move_on(repo: &TempRepo, branch: &str) -> String {
+    let tracking = format!("refs/remotes/origin/{branch}");
+    let old = repo.git(&["rev-parse", &tracking]);
+    let tree = repo.git(&["rev-parse", "main^{tree}"]);
+    let new = repo.git(&["commit-tree", &tree, "-p", &old, "-m", "moved on"]);
+    repo.git(&[
+        "push",
+        "-q",
+        "origin",
+        &format!("{new}:refs/heads/{branch}"),
+    ]);
+    repo.git(&["update-ref", &tracking, &old]);
+    new
+}
+
+fn cwd(repo: &TempRepo) -> String {
+    repo.path.to_str().unwrap().to_string()
+}
+
+fn opened(repo: &TempRepo) -> RepoDir {
+    RepoDir::opened_for_test(&repo.path)
+}
+
+fn exists(repo: &TempRepo, name: &str) -> bool {
+    Path::new(&repo.path).join(name).exists()
+}
+
+#[test]
+fn ordinary_names_keep_working() {
+    for branch in ["feature/é+1", "a@b", "v1.x"] {
+        let repo = TempRepo::new();
+        repo.add_bare_origin();
+        origin_head_at(&repo, branch);
+        let tracking = format!("refs/remotes/origin/{branch}");
+        let moved = move_on(&repo, branch);
+        let base = resolve_default_base(&repo.path, T).unwrap();
+        assert_eq!(base.base_ref, format!("origin/{branch}"));
+        assert_eq!(base.fallback_reason, None, "{branch}");
+        assert_eq!(base.commit, moved);
+        assert_eq!(repo.git(&["rev-parse", &tracking]), moved);
+        let moved = move_on(&repo, branch);
+        azure::fetch_pr_branches(&cwd(&repo), branch, "main").unwrap();
+        assert_eq!(repo.git(&["rev-parse", &tracking]), moved);
+        azure::checkout_source(&cwd(&repo), branch).unwrap();
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]), branch);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.git(&["branch", "-D", branch]);
+        bitbucket::checkout_branch(&cwd(&repo), branch).unwrap();
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]), branch);
+        block_on(ops::git_delete_remote_branch(
+            opened(&repo),
+            "origin".into(),
+            branch.into(),
+        ))
+        .unwrap();
+        assert_eq!(repo.git(&["ls-remote", "--heads", "origin", branch]), "");
+    }
+}
+
+#[test]
+fn an_ordinary_tag_is_pushed() {
+    let repo = TempRepo::new();
+    repo.add_bare_origin();
+    // A branch of the same name does not make the push ambiguous.
+    repo.git(&["branch", "v1"]);
+    repo.git(&["tag", "v1"]);
+    let push = |tag: &str| {
+        block_on(ops::git_push_tags(
+            opened(&repo),
+            "origin".into(),
+            "single".into(),
+            Some(tag.into()),
+        ))
+    };
+    push("v1").unwrap();
+    assert!(repo
+        .git(&["ls-remote", "--tags", "origin"])
+        .ends_with("refs/tags/v1"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_default_branch_of_a_remote_is_never_an_option() {
+    let repo = TempRepo::new();
+    repo.add_bare_origin();
+    let (program, marker) = program(&repo);
+    origin_head_at(&repo, &format!("--upload-pack={}", program.display()));
+    let base = resolve_default_base(&repo.path, T).unwrap();
+    assert!(!marker.exists(), "git ran the program the remote names");
+    // The next step of the search, as when the remote names no branch.
+    assert_eq!(base.base_ref, "origin/main");
+}
+
+/// A clone takes the name of the remote's HEAD for its own branch too.
+#[cfg(unix)]
+#[test]
+fn the_head_of_a_clone_is_never_an_option() {
+    let repo = TempRepo::new();
+    let bare = repo.add_bare_origin();
+    let (program, marker) = program(&repo);
+    let head = format!("refs/heads/--upload-pack={}", program.display());
+    git_at(&bare, &["update-ref", &head, "main"]);
+    git_at(&bare, &["symbolic-ref", "HEAD", &head]);
+    git_at(&bare, &["update-ref", "-d", "refs/heads/main"]);
+    git_at(
+        &repo.sandbox,
+        &["clone", "-q", bare.to_str().unwrap(), "clone"],
+    );
+    let clone = repo.sandbox.join("clone");
+    assert_eq!(git_at(&clone, &["symbolic-ref", "HEAD"]), head);
+
+    let base = resolve_default_base(&clone, T).unwrap();
+    assert!(!marker.exists(), "git ran the program the remote names");
+    assert_eq!(base.fallback_reason.as_deref(), Some("no-default-branch"));
+    // The worktree manager sends this back as the base.
+    assert_eq!(base.base_ref, "HEAD");
+    let request = CreateRequest {
+        name: "task".into(),
+        base: None,
+        branch: None,
+        path: None,
+        kind: Kind::Manual,
+        source: None,
+    };
+    let created = create_worktree(&clone, request, T).unwrap();
+    assert!(!marker.exists(), "git ran the program the remote names");
+    assert_eq!(created.base.commit, git_at(&clone, &["rev-parse", "HEAD"]));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_branch_of_a_pull_request_is_never_an_option() {
+    let repo = TempRepo::new();
+    repo.add_bare_origin();
+    let (program, marker) = program(&repo);
+    let branch = format!("--upload-pack={}", program.display());
+    let dir = cwd(&repo);
+    assert!(azure::fetch_pr_branches(&dir, &branch, "main").is_err());
+    assert!(azure::fetch_pr_branches(&dir, "main", &branch).is_err());
+    assert!(azure::checkout_source(&dir, &branch).is_err());
+    assert!(bitbucket::checkout_branch(&dir, &branch).is_err());
+    assert!(!marker.exists(), "git ran the program the forge names");
+}
+
+#[test]
+fn the_branch_of_a_pull_request_is_never_a_refspec() {
+    let repo = TempRepo::new();
+    repo.add_bare_origin();
+    repo.git(&["push", "-q", "origin", "main:x"]);
+    repo.git(&["branch", "work"]);
+    repo.commit("a.txt", "a", "second");
+    repo.git(&["branch", "-f", "work"]);
+    let before = repo.git(&["rev-parse", "work"]);
+    let dir = cwd(&repo);
+    let spec = "+x:refs/heads/work";
+    assert!(azure::fetch_pr_branches(&dir, spec, "main").is_err());
+    assert!(azure::checkout_source(&dir, spec).is_err());
+    assert!(bitbucket::checkout_branch(&dir, spec).is_err());
+    assert_eq!(repo.git(&["rev-parse", "work"]), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_listed_branch_tag_or_remote_is_never_an_option_of_push() {
+    let repo = TempRepo::new();
+    repo.add_bare_origin();
+    let (program, marker) = program(&repo);
+    // With an upstream, a push that names no ref has one to send.
+    repo.git(&["branch", "-u", "origin/main"]);
+    let receive = format!("--receive-pack={}", program.display());
+    let upload = format!("--upload-pack={}", program.display());
+    let origin = || "origin".to_string();
+    assert!(block_on(ops::git_delete_remote_branch(
+        opened(&repo),
+        origin(),
+        receive.clone()
+    ))
+    .is_err());
+    assert!(block_on(ops::git_push_tags(
+        opened(&repo),
+        origin(),
+        "single".into(),
+        Some(receive.clone())
+    ))
+    .is_err());
+    assert!(!marker.exists(), "git ran the program a ref names");
+    for remote in [receive, upload, String::new()] {
+        assert!(
+            block_on(ops::git_delete_remote_branch(
+                opened(&repo),
+                remote.clone(),
+                "main".into()
+            ))
+            .is_err(),
+            "{remote}"
+        );
+        assert!(
+            block_on(ops::git_push_tags(
+                opened(&repo),
+                remote.clone(),
+                "all".into(),
+                None
+            ))
+            .is_err(),
+            "{remote}"
+        );
+        assert!(
+            block_on(ops::git_delete_remote_tag(
+                opened(&repo),
+                remote.clone(),
+                "v1".into()
+            ))
+            .is_err(),
+            "{remote}"
+        );
+        repo.git(&["tag", "-f", "v1"]);
+        assert!(
+            block_on(ops::git_unpushed_tags(opened(&repo), remote.clone())).is_err(),
+            "{remote}"
+        );
+    }
+    assert!(!marker.exists());
+}
+
+/// `git log`, `git diff` and `git shortlog` write to `--output=<file>`.
+#[test]
+fn a_branch_is_never_an_option_of_log_or_diff() {
+    let repo = TempRepo::new();
+    let dir = cwd(&repo);
+    let branch = "--output=written";
+    // As a clone whose HEAD has that name leaves it.
+    repo.git(&["update-ref", "refs/heads/--output=written", "HEAD"]);
+    let name = || branch.to_string();
+    assert!(block_on(read::git_log(
+        opened(&repo),
+        None,
+        None,
+        None,
+        None,
+        Some(name()),
+        None,
+        None
+    ))
+    .is_err());
+    assert!(!exists(&repo, "written"), "log");
+    assert!(block_on(read::git_rev_count(dir.clone(), Some(name()), None, None)).is_err());
+    assert!(block_on(files::folder_diff(opened(&repo), name(), String::new())).is_err());
+    assert!(block_on(files::folder_diff(opened(&repo), "HEAD".into(), name())).is_err());
+    assert!(!exists(&repo, "written"), "folder diff");
+    assert!(block_on(files::read_file_at_revision(
+        opened(&repo),
+        name(),
+        "README.md".into()
+    ))
+    .is_err());
+    assert!(!exists(&repo, "written:README.md"), "show");
+    assert!(block_on(read::preview_merge(dir.clone(), name())).is_err());
+    assert!(block_on(ops::git_conflict_check(dir.clone(), name())).is_err());
+    let authors = block_on(ops::git_branch_top_authors(
+        dir.clone(),
+        vec!["main".into(), name()],
+        None,
+    ))
+    .unwrap();
+    assert_eq!(
+        authors
+            .iter()
+            .map(|a| a.branch.as_str())
+            .collect::<Vec<_>>(),
+        ["main"]
+    );
+    assert!(!exists(&repo, "written"), "top authors");
+}
+
+#[test]
+fn the_default_branch_is_never_an_option() {
+    let repo = TempRepo::new();
+    let dir = cwd(&repo);
+    // The last step: the current branch, whatever the clone called it.
+    repo.git(&["update-ref", "refs/heads/--output=written", "HEAD"]);
+    repo.git(&["symbolic-ref", "HEAD", "refs/heads/--output=written"]);
+    repo.git(&["branch", "-D", "main"]);
+    assert_eq!(resolve_default_branch(&dir, None), "main");
+    // Nor a configured name `git rev-parse` would answer as an option.
+    assert_eq!(resolve_default_branch(&dir, Some("--all")), "main");
+}
+
+/// `origin/-f` is listed like any branch, and switching to it asks for `-f`.
+#[test]
+fn a_listed_branch_is_never_an_option_of_checkout() {
+    let repo = TempRepo::new();
+    let dir = cwd(&repo);
+    repo.git(&["update-ref", "refs/heads/-f", "HEAD"]);
+    repo.write("README.md", "not committed\n");
+    let refused = |r: Result<(), String>, what: &str| {
+        let err = r.expect_err(what);
+        assert!(err.starts_with("not a revision"), "{what}: {err}");
+    };
+    let switched = block_on(ops::git_switch_branch(dir.clone(), "-f".into(), None));
+    let kept = || std::fs::read_to_string(repo.path.join("README.md")).unwrap();
+    assert_eq!(kept(), "not committed\n", "switch");
+    refused(switched.map(|_| ()), "switch");
+    let checked_out = block_on(ops::git_checkout_commit(dir.clone(), "-f".into(), None));
+    assert_eq!(kept(), "not committed\n", "checkout");
+    refused(checked_out.map(|_| ()), "checkout");
+}
+
+#[test]
+fn a_listed_branch_is_never_an_option_of_the_branch_commands() {
+    let repo = TempRepo::new();
+    let dir = cwd(&repo);
+    repo.git(&["branch", "work"]);
+    let refused = |r: Result<(), String>, what: &str| {
+        let err = r.expect_err(what);
+        assert!(err.starts_with("not a revision"), "{what}: {err}");
+    };
+    let opt = || "--quiet".to_string();
+    let merged = block_on(ops::git_merge(dir.clone(), opt(), None));
+    refused(merged.map(|_| ()), "merge");
+    for checkout in [false, true] {
+        for (name, start) in [("new".to_string(), Some(opt())), (opt(), None)] {
+            let made = block_on(ops::git_create_branch(dir.clone(), name, checkout, start));
+            refused(made, "create");
+        }
+    }
+    let deleted = block_on(ops::git_delete_branch(dir.clone(), opt(), true));
+    refused(deleted, "delete");
+    for (old, new) in [(opt(), "work2".to_string()), ("work".to_string(), opt())] {
+        refused(
+            block_on(ops::git_rename_branch(dir.clone(), old, new)),
+            "rename",
+        );
+    }
+    let rebased = block_on(ops::git_interactive_rebase(
+        opened(&repo),
+        "--exec=touch ran".into(),
+        vec!["noop".into()],
+    ));
+    refused(rebased.map(|_| ()), "rebase");
+    let tree = repo.sandbox.join("tree").to_string_lossy().to_string();
+    let added = block_on(ops::git_worktree_add(opened(&repo), tree, opt(), None));
+    refused(added.map(|_| ()), "worktree add");
+    assert_eq!(
+        repo.git(&["branch", "--format=%(refname:short)"]),
+        "main\nwork"
+    );
+}

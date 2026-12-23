@@ -5,14 +5,16 @@
  */
 import ArchivedSection from "./ArchivedSection.vue";
 import HeaderLogo from "../components/header/HeaderLogo.vue";
+import RepoNotOpenedRow from "./RepoNotOpenedRow.vue";
 import TaskRow from "./TaskRow.vue";
+import { blockedLine } from "../utils/repoBlock";
 import { computed } from "vue";
 import { repoAvatarHue, repoInitials } from "./repoAvatar";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { orderWaitingFirst, type SessionSummary } from "./taskSummary";
 import { useCollapsedRepos } from "./useCollapsedRepos";
 import type { TaskStat } from "./taskStats";
-import type { ArchivedTask, Task, TaskGroup } from "./useTasks";
+import { newTaskRepoOf, type ArchivedTask, type Task, type TaskGroup } from "./useTasks";
 import ToolIcon from "../components/icons/ToolIcon.vue";
 import { IS_MAC } from "../utils/platform";
 
@@ -62,6 +64,10 @@ const emit = defineEmits<{
   "new-task": [repoPath: string];
   "close-repo": [repoPath: string];
   "open-repo": [];
+  /** Open, on a repository whose folder is not opened. */
+  "open-blocked": [repoPath: string];
+  /** Try again, on a repository whose folder did not answer. */
+  "retry-blocked": [repoPath: string];
   settings: [];
   classic: [];
   "toggle-waiting-first": [];
@@ -97,8 +103,8 @@ const homeLabel = computed(() =>
 );
 const homeTip = computed(() => tw("home.rowTip", IS_MAC ? "⌘0" : "Ctrl+0"));
 
-/** New task opens on the selected task's repository, else the first one. */
-const newTaskRepo = computed(() => props.selectedRepo ?? props.groups[0]?.repoPath ?? null);
+/** New task opens on the selected task's repository, else the first one that can take it. */
+const newTaskRepo = computed(() => newTaskRepoOf(props.groups, props.selectedRepo));
 const newTaskRepoName = computed(
   () => props.groups.find((g) => g.repoPath === newTaskRepo.value)?.name ?? "",
 );
@@ -210,14 +216,21 @@ function ordered(tasks: TaskGroup["tasks"]) {
                 class="ws-group__waiting"
                 :aria-label="twCount(waitingCount(group), 'sidebar.waitingOne', 'sidebar.waitingOther')"
               >{{ waitingCount(group) }}</span>
-              <span class="ws-group__count" :aria-label="twCount(group.tasks.length, 'sidebar.taskCountOne', 'sidebar.taskCountOther')">{{ group.tasks.length }}</span>
+              <span v-if="group.blocked" class="ws-group__blocked" role="img" :aria-label="blockedLine(group.blocked)" v-tooltip="blockedLine(group.blocked)">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+              </span>
+              <span v-else class="ws-group__count" :aria-label="twCount(group.tasks.length, 'sidebar.taskCountOne', 'sidebar.taskCountOther')">{{ group.tasks.length }}</span>
             </template>
           </button>
           <button
             type="button"
             class="btn btn--icon ws-group__action"
-            v-tooltip="tw('newTaskIn', group.name)"
-            @click="emit('new-task', group.repoPath)"
+            :class="{ 'btn--disabled': group.blocked }"
+            :aria-disabled="group.blocked ? 'true' : undefined"
+            v-tooltip="tw(group.blocked ? 'access.noNewTask' : 'newTaskIn', group.name)"
+            @click="group.blocked || emit('new-task', group.repoPath)"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
@@ -236,7 +249,16 @@ function ordered(tasks: TaskGroup["tasks"]) {
         </header>
         <template v-if="!collapsed.has(group.repoPath)">
         <p v-if="loading.includes(group.repoPath)" :id="groupId(gi)" class="ws-group__loading">{{ tw("loadingTasks") }}</p>
-        <ul v-else :id="groupId(gi)" class="ws-group__tasks">
+        <RepoNotOpenedRow
+          v-if="group.blocked"
+          :id="group.tasks.length === 0 ? groupId(gi) : undefined"
+          :path="group.repoPath"
+          :name="group.name"
+          :state="group.blocked"
+          @open="emit('open-blocked', group.repoPath)"
+          @retry="emit('retry-blocked', group.repoPath)"
+        />
+        <ul v-if="!loading.includes(group.repoPath) && !(group.blocked && group.tasks.length === 0)" :id="groupId(gi)" class="ws-group__tasks">
           <li v-for="task in ordered(group.tasks)" :key="group.repoPath + '\n' + task.path">
             <TaskRow
               :task="task"
@@ -462,6 +484,11 @@ function ordered(tasks: TaskGroup["tasks"]) {
 }
 .ws-group--collapsed .ws-group__chevron {
   transform: rotate(-90deg);
+}
+.ws-group__blocked {
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--ws-waiting-text);
 }
 .ws-group__count,
 .ws-group__waiting {

@@ -1,6 +1,8 @@
 import { computed, effectScope, readonly, ref, watch, type ComputedRef, type Ref } from "vue";
 import { gitWorktreeList, type WorktreeEntry } from "../utils/backend";
 import { tw } from "../utils/workspaceStrings";
+import { blockedLine } from "../utils/repoBlock";
+import { useRepoAdmission, type BlockedState } from "../composables/useRepoAdmission";
 import { useRepoTabs } from "../composables/useRepoTabs";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
 import { useFileExplorer } from "../composables/useFileExplorer";
@@ -58,6 +60,12 @@ export interface TaskGroup {
   showsArchive: boolean;
   /** The repository's git common dir (null while the registry is unread). */
   commonDir: string | null;
+  /**
+   * Why GitWand may not use the folder: nothing is read there, and the tasks
+   * an earlier listing gave stay (their sessions live on), each with an error
+   * and no id, so that nothing is offered on them.
+   */
+  blocked?: BlockedState | null;
 }
 
 export const SELECTED_TASK_KEY = "gitwand-workspace-selected-task";
@@ -92,8 +100,9 @@ export function fallbackTask(repoPath: string, error: string | null): Task {
   return { repoPath, path: repoPath, branch: "", head: "", isMain: true, isLocked: false, error, id: null, name: null, owned: false, dismissedPr: null };
 }
 
+/** A row no listing gave: a repository's fallback task, or a folder only its terminals tell of. */
 function isFallback(t: Task): boolean {
-  return samePath(t.path, t.repoPath) && t.isMain && t.branch === "" && t.head === "";
+  return t.branch === "" && t.head === "";
 }
 
 /**
@@ -124,7 +133,13 @@ export function goneTasks(before: TaskGroup[], after: TaskGroup[]): string[] {
 
 /** Pure. A group with no registry data. */
 export function taskGroup(repoPath: string, name: string, tasks: Task[]): TaskGroup {
-  return { repoPath, name, tasks, archived: [], defaultBranch: null, registryError: null, showsArchive: false, commonDir: null };
+  return { repoPath, name, tasks, archived: [], defaultBranch: null, registryError: null, showsArchive: false, commonDir: null, blocked: null };
+}
+
+/** Pure. The repository a new task goes in: `selected`, else the first; never a blocked one. */
+export function newTaskRepoOf(groups: readonly TaskGroup[], selected: string | null): string | null {
+  const free = groups.filter((g) => !g.blocked);
+  return (free.find((g) => g.repoPath === selected) ?? free[0])?.repoPath ?? null;
 }
 
 export function createTasks(deps: {
@@ -133,6 +148,10 @@ export function createTasks(deps: {
   disposeScope: (path: string) => Promise<void>;
   /** Whether terminal tabs are listed under `path` (their sessions must not be closed by a re-spelling). */
   hasSessions: (path: string) => boolean;
+  /** The folders with terminals opened in `repoPath`, itself or its worktrees; reactive. Each has a row, listed or not. */
+  held?: (repoPath: string) => readonly string[];
+  /** Tells which repository a listed task belongs to, for `held` after a window reload. */
+  remember?: (path: string, repoPath: string) => void;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   /** Shown as the main task's error when a listing has no usable entry (translated by the caller). */
   emptyMessage: () => string;
@@ -152,6 +171,11 @@ export function createTasks(deps: {
     forget(cwd: string, id: string): Promise<void>;
     dismissPr(cwd: string, id: string, number: number): Promise<void>;
   };
+  /**
+   * Whether a repository's folder may be used (default: always). `enter` asks
+   * before each listing; `blockOf` is its last answer, reactive.
+   */
+  access?: { enter(repoPath: string): Promise<BlockedState | null>; blockOf(repoPath: string): BlockedState | null };
   /** Starts on the home, no task selected (default: on the stored task, else a main one). */
   startOnHome?: boolean;
 }): {
@@ -178,6 +202,8 @@ export function createTasks(deps: {
    */
   refresh(repoPath: string): Promise<void>;
   refreshAll(): Promise<void>;
+  /** `refresh` for what nobody asked for (output, a moved ref): not a folder that did not answer. */
+  refreshAnswering(repoPath: string): Promise<void>;
   /** Each calls the registry, then lists the repository again. No-ops for a task without an id. */
   rename(task: Task, name: string | null): Promise<void>;
   archiveHidden(task: Task): Promise<void>;
@@ -188,6 +214,8 @@ export function createTasks(deps: {
   stop(): void;
 } {
   const { repos, list, disposeScope, hasSessions, storage, emptyMessage, sync, registry } = deps;
+  const { access } = deps;
+  const blockOf = (repoPath: string) => access?.blockOf(repoPath) ?? null;
   const report = deps.report ?? (() => {});
   const actionMessage = deps.actionMessage ?? ((m: string) => m);
   const registryMessage = deps.registryMessage ?? ((m: string) => m);
@@ -339,6 +367,23 @@ export function createTasks(deps: {
       const same = named.filter((o) => o.commonDir !== null && samePath(o.commonDir, g.commonDir!));
       return { ...g, showsArchive: g === (same.find(ownsOwn) ?? same[0]) };
     });
+    // The first repository listing a task has the last word.
+    for (const g of [...groups.value].reverse()) for (const t of g.tasks) if (!isFallback(t)) deps.remember?.(t.path, g.repoPath);
+  }
+
+  /** A row for each folder whose terminals no listed task shows; those whose terminals are gone leave. */
+  function showHeld() {
+    const shown = groups.value.flatMap((g) => g.tasks);
+    const next = new Map(groups.value.map((g) => {
+      const kept = g.tasks.filter((t) => !isFallback(t) || (t.isMain && !g.blocked) || hasSessions(t.path));
+      const rows = (deps.held?.(g.repoPath) ?? [])
+        .filter((path) => !shown.some((t) => samePath(t.path, path)) && (path === g.repoPath || !repos.value.some((r) => r.path === path)))
+        .map((path) => ({ ...fallbackTask(g.repoPath, g.blocked ? blockedLine(g.blocked) : null), path, isMain: path === g.repoPath }));
+      if (rows.length === 0 && kept.length === g.tasks.length) return [g.repoPath, g];
+      const tasks = [...kept, ...rows];
+      return [g.repoPath, { ...g, tasks: [...tasks.filter((t) => t.isMain), ...tasks.filter((t) => !t.isMain)] }];
+    }));
+    if (groups.value.some((g) => next.get(g.repoPath) !== g)) setGroups(next);
   }
 
   async function disposeAll(paths: string[]) {
@@ -357,9 +402,12 @@ export function createTasks(deps: {
     let registryError: string | null = null;
     /** Set when the listing failed (message) or had no usable entry (null). */
     let failure: string | null | undefined;
+    let entered: BlockedState | null = null;
     try {
-      tasks = tasksFromWorktrees(repoPath, await list(repoPath));
-      if (tasks.length === 0) failure = null;
+      if (access) entered = await access.enter(repoPath);
+      tasks = entered ? [] : tasksFromWorktrees(repoPath, await list(repoPath));
+      if (entered) failure = null;
+      else if (tasks.length === 0) failure = null;
       else {
         try {
           const s = await sync(
@@ -390,6 +438,22 @@ export function createTasks(deps: {
       });
     }
 
+    // As the check says now: a refusal in the middle of the listing changed it.
+    const blocked = blockOf(repoPath);
+    if (entered && !blocked) return refresh(repoPath);
+    if (blocked) {
+      const old = groups.value.find((g) => g.repoPath === repoPath) ?? taskGroup(repoPath, "", []);
+      const error = blockedLine(blocked);
+      // Never listed: no task, not even a fallback one. Closes no session, leaves the selection alone.
+      const kept = old.tasks.some((t) => !isFallback(t)) ? old.tasks : old.tasks.filter((t) => hasSessions(t.path));
+      const byRepo = new Map(groups.value.map((g) => [g.repoPath, g]));
+      byRepo.set(repoPath, { ...old, blocked, archived: [], tasks: kept.map((t) => ({ ...t, error, id: null })) });
+      setGroups(byRepo);
+      showHeld();
+      settled(repoPath);
+      return;
+    }
+
     if (failure !== undefined) {
       // A failed listing never closes sessions: keep what an earlier listing
       // gave, flag its main task, dispose nothing, leave the selection alone.
@@ -397,7 +461,7 @@ export function createTasks(deps: {
       if (!existing.some((t) => !isFallback(t))) {
         // A failure carries its message; an empty listing says so (a bare
         // repository, for instance), as it does after a successful one.
-        tasks = [fallbackTask(repoPath, failure ?? emptyMessage())];
+        tasks = [fallbackTask(repoPath, failure ?? emptyMessage()), ...existing.filter((t) => !t.isMain)];
       } else {
         const message = failure ?? emptyMessage();
         const flagged = existing.find((t) => t.isMain) ?? existing[0];
@@ -405,7 +469,7 @@ export function createTasks(deps: {
       }
       const byRepo = new Map(groups.value.map((g) => [g.repoPath, g]));
       const old = groups.value.find((g) => g.repoPath === repoPath);
-      byRepo.set(repoPath, { ...(old ?? taskGroup(repoPath, "", [])), repoPath, name: "", tasks });
+      byRepo.set(repoPath, { ...(old ?? taskGroup(repoPath, "", [])), repoPath, name: "", tasks, blocked: null });
       setGroups(byRepo);
       settled(repoPath);
       return;
@@ -460,6 +524,9 @@ export function createTasks(deps: {
     if (was && main && main.path !== was.path && !tasks.some((t) => t.path === was.path) && hasSessions(was.path)) {
       tasks = tasks.map((t) => (t === main ? { ...t, path: was.path } : t));
     }
+    // Shown for its terminals only, and not listed: they still run there.
+    const stray = before.find((g) => g.repoPath === repoPath)?.tasks.filter((t) => isFallback(t) && !t.isMain && hasSessions(t.path)) ?? [];
+    tasks = [...tasks, ...stray.filter((t) => !tasks.some((x) => samePath(x.path, t.path))).map((t) => ({ ...t, error: null }))];
     const byRepo = new Map(before.map((g) => [g.repoPath, g]));
     byRepo.set(repoPath, {
       repoPath,
@@ -470,6 +537,7 @@ export function createTasks(deps: {
       registryError,
       showsArchive: false,
       commonDir: snapshot?.commonDir ?? null,
+      blocked: null,
     });
     setGroups(byRepo);
     commitSelection();
@@ -481,9 +549,14 @@ export function createTasks(deps: {
    * Resolves when every refresh has settled. A listing that never returns
    * leaves this promise pending (the others still apply as they arrive); the
    * backend wrappers own the timeout, so do not await it on a critical path.
+   * A folder that did not answer waits for "Try again" (`useBlockedRecheck`).
    */
   async function refreshAll(): Promise<void> {
-    await Promise.all(repos.value.map((r) => refresh(r.path)));
+    await Promise.all(repos.value.map((r) => refreshAnswering(r.path)));
+  }
+
+  async function refreshAnswering(repoPath: string): Promise<void> {
+    if (groups.value.find((g) => g.repoPath === repoPath)?.blocked !== "no-answer") await refresh(repoPath);
   }
 
   /** Calls a registry command for a task, then lists its repository again. */
@@ -561,6 +634,18 @@ export function createTasks(deps: {
       { flush: "sync" },
     ),
   );
+  // A folder opened, forgotten or refused since its listing: list it again.
+  const outdated = () => groups.value.filter((g) => (g.blocked ?? null) !== blockOf(g.repoPath)).map((g) => g.repoPath);
+  scope.run(() =>
+    watch(
+      () => outdated().join("\0"),
+      () => {
+        for (const p of outdated()) void refresh(p);
+      },
+    ),
+  );
+  // Terminals put back after a listing, or closed.
+  scope.run(() => watch(() => groups.value.map((g) => [g.repoPath, ...(deps.held?.(g.repoPath) ?? [])].join("\n")).join("\0"), showHeld));
   const stop = () => scope.stop();
 
   return {
@@ -572,6 +657,7 @@ export function createTasks(deps: {
     select,
     refresh,
     refreshAll,
+    refreshAnswering,
     rename,
     archiveHidden,
     restore,
@@ -612,7 +698,10 @@ export function useTasks(): ReturnType<typeof createTasks> {
       },
       disposeScope: (path) => useTerminalSessions().disposeScope(path),
       hasSessions: hasOpenWork,
+      held: (repoPath) => useTerminalSessions().scopesOf(repoPath),
+      remember: (path, repoPath) => useTerminalSessions().rememberRepo(path, repoPath),
       storage: localStorage,
+      access: useRepoAdmission(),
       startOnHome,
     });
   }

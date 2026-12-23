@@ -79,6 +79,22 @@ export const DOMAINS = {
       // Identity profiles are edited in Settings but applied to every commit.
       "composables/useIdentity.ts",
       "composables/usePinnedBranches.ts",
+      // The registry of opened repositories, as the interface sees it.
+      "composables/useBlockedRecheck.ts",
+      "composables/useRepoAdmission.ts",
+      // Its list in Settings, and what is asked before a folder leaves it.
+      "components/OpenedReposList.vue",
+      "components/OpenedReposSection.vue",
+      "composables/useOpenedRepos.ts",
+      "utils/unsavedWork.ts",
+      // What keeps a repository open when no more tab fits.
+      "utils/enabledBots.ts",
+      // The classic tab: loads a repository once its folder may be used.
+      "composables/useRepoGate.ts",
+      "composables/useRepoScreen.ts",
+      "composables/useProjectSessions.ts",
+      // The folder picker of dev:web, which has no native window.
+      "composables/useBrowserFolderPicker.ts",
       "composables/useRepoPoller.ts",
       "composables/useRepoWatcher.ts",
       "composables/useRestackHost.ts",
@@ -95,21 +111,30 @@ export const DOMAINS = {
       "composables/useWatcherRefreshQueue.ts",
       // Monorepo scope of the sidebar; the File Explorer reads it too.
       "composables/useWorkspaceScope.ts",
+      "composables/workspaceAdmission.ts",
       "utils/branchSort.ts",
       "utils/branchSwitchDecision.ts",
       "utils/cloneName.ts",
       "utils/commitSignature.ts",
       // Detects a merge or rebase in progress for the status view.
       "utils/conflictOperation.ts",
+      "utils/devReadmit.ts",
       "utils/discardPlan.ts",
       "utils/fetchRefresh.ts",
       "utils/pullDirtyDecision.ts",
       "utils/refspec.ts",
+      "utils/repoBlock.ts",
+      "utils/repoRefusal.ts",
       "utils/repoStats.ts",
       "utils/restackRefusal.ts",
+      "utils/sessionOnly.ts",
+      "utils/keptNotice.ts",
+      "utils/gitPath.ts",
       "utils/stackOnError.ts",
     ],
     rustModules: [
+      // The registry of opened repositories and its native dialogs.
+      "commands/repo_registry.rs",
       "commands/secrets.rs",
       // Time Machine, including the v4 restore points (snapshot_capture_turn,
       // snapshot_compare, snapshot_compare_many): filed as a whole module.
@@ -185,10 +210,10 @@ export const DOMAINS = {
     ],
     tests: {
       unit: "useGitRepo-*, useRepoPoller, useRepoWatcher, useStacks*, useTimeMachine*, useSnapshots, useSyncAction, useForcePush, StashManager-date, the Stack* components; real-repo suites discardPlan.git, pullAutostash.git, upstreamRewrite.git.",
-      parity: "git-status, git-branches, git-fast-forward, git-pull-autostash, git-push-force, git-remote-info, git-stash-list, git-commit-submodule-changes, git-submodule-branches, git-tracked-ignored, read-commit-template, scan-secrets, snapshot-list, snapshot-restore, stack.",
+      parity: "git-status, git-branches, git-fast-forward, git-pull-autostash, git-push-force, git-remote-info, git-stash-list, git-commit-submodule-changes, git-submodule-branches, git-tracked-ignored, read-commit-template, repo-registry, scan-secrets, snapshot-list, snapshot-restore, stack.",
       devWeb: "Status, staging, commit, branches, stash, submodules, stacks, Time Machine and the secrets scan run against a real repository through dev-server routes.",
-      devWebCannot: "watch_repo_* are served by the dev-server's own watcher, so the Rust watcher (the #287 Linux reload loop) is not exercised; get_command_log (desktop only) and git_autocomplete have no route; fetch and push to a real remote with credentials are outside the parity suite.",
-      packagedOnly: "The watcher on Linux (#287 reload loop) and Windows; Credential Manager on push (#314); the Windows hook commands through cmd /D /C.",
+      devWebCannot: "A browser has no native dialog: the page is the trust root, so repo-open, repo-pick-parent and repo-admit-listed take the folder the page names without a question (the refusal of a folder nobody opened is the same); watch_repo_* are served by the dev-server's own watcher, so the Rust watcher (the #287 Linux reload loop) is not exercised; get_command_log (desktop only) and git_autocomplete have no route; fetch and push to a real remote with credentials are outside the parity suite.",
+      packagedOnly: "The registry's native windows: the folder picker, the questions about a home-level repository, the folders of an earlier version and a workspace file's repositories, their parent window on Windows, and opened-repos.json; the watcher on Linux (#287 reload loop) and Windows; Credential Manager on push (#314); the Windows hook commands through cmd /D /C.",
     },
   },
 
@@ -308,6 +333,7 @@ export const DOMAINS = {
       "utils/combinedError.ts",
       // The Escape ladder's combined-diff rung, read by App.vue.
       "utils/combinedEsc.ts",
+      "utils/escapeStack.ts",
       "utils/combinedLoader.ts",
       "utils/commitColors.ts",
       "utils/diffLineKey.ts",
@@ -320,6 +346,7 @@ export const DOMAINS = {
       // are picked.
       "utils/patchBuilder.ts",
       "utils/revealLabel.ts",
+      "utils/revision.ts",
       "utils/unifiedDiff.ts",
       "utils/wordDiff.ts",
     ],
@@ -334,7 +361,6 @@ export const DOMAINS = {
       "git_diff",
       // commands/files.rs
       "folder_diff",
-      "list_dir",
       "list_repo_dir",
       "list_repo_tree",
       "read_file",
@@ -583,6 +609,8 @@ export const DOMAINS = {
       // The base line of a creation form, shared by the worktree manager and the
       // workspace's new-task dialog.
       "utils/worktreeBaseLine.ts",
+      // The question about a folder the repository's settings chose (lazy).
+      "utils/worktreeDirConsent.ts",
       "utils/worktreeParser.ts",
     ],
     rustModules: [
@@ -675,6 +703,7 @@ export const DOMAINS = {
       "git_hook_create",
       "git_hook_delete",
       "git_hook_list",
+      "git_hook_read_pre_commit",
       "git_hook_toggle",
       "read_gitwandrc",
       // The git binary path setting.
@@ -703,6 +732,8 @@ export const DOMAINS = {
       // The welcome screen with no repository open.
       "components/EmptyState.vue",
       // Opening a repository folder.
+      "components/RepoNotOpened.vue",
+      "components/RepoBlockAction.vue",
       "components/FolderPicker.vue",
       "components/GitWandIllustration.vue",
       "components/HelpView.vue",
@@ -819,6 +850,7 @@ export const DOMAINS = {
       "workspace/SessionStatusBar.vue",
       "workspace/TaskLauncher.vue",
       "workspace/WorkspaceEmpty.vue",
+      "workspace/RepoNotOpenedRow.vue",
       "workspace/TaskRow.vue",
       "workspace/TaskSidebar.vue",
       // The right-edge tool rail: the v3 tools, the search.
@@ -883,6 +915,7 @@ export const DOMAINS = {
       "workspace/usePermissionUi.ts",
       "workspace/useClaudeHooksConsent.ts",
       "workspace/useConfirmDialog.ts",
+      "workspace/useLeaving.ts",
       "workspace/useNewTask.ts",
       // "Start from" in the New task dialog: default base, branch or PR.
       // Trimmed Claude run streams the reader's tests read (see their README).
@@ -1149,6 +1182,8 @@ export const FATES = {
   "components/MergeSuccessModal.vue": { fate: "replace", by: "the merge surface (v4.1)", reviewed: false },
   "components/ModalCloseButton.vue": { fate: "keep", reviewed: false },
   "components/MonorepoPanel.vue": { fate: "remove", note: "Nothing imports it (ScopePicker took over).", reviewed: false },
+  "components/OpenedReposSection.vue": { fate: "keep", note: "Settings: loads the list of opened folders, and says so when it cannot; both interfaces.", reviewed: false },
+  "components/OpenedReposList.vue": { fate: "keep", note: "Settings: the folders GitWand may use, and Forget; both interfaces.", reviewed: false },
   "components/PrCommentThread.vue": { fate: "keep", note: "Follows the PR view.", reviewed: false },
   "components/PrCreateView.vue": { fate: "rehome", to: "instrument", note: "PR & CI instrument, opened from the task.", reviewed: false },
   "components/PrDetailView.vue": { fate: "rehome", to: "instrument", note: "PR & CI instrument.", reviewed: false },
@@ -1177,6 +1212,13 @@ export const FATES = {
   },
   "components/ReleaseNotesModal.vue": { fate: "rehome", to: "palette", reviewed: false },
   "components/RemoteImagesNotice.vue": { fate: "keep", reviewed: false },
+  "components/RepoBlockAction.vue": { fate: "keep", note: "Open, or Try again, on a folder GitWand may not use; both interfaces.", reviewed: false },
+  "components/RepoNotOpened.vue": {
+    fate: "replace",
+    by: "the row of the repository in the task sidebar (RepoNotOpenedRow)",
+    note: "A tab whose folder GitWand may not use: why, and Open.",
+    reviewed: false,
+  },
   "components/RepoSidebar.vue": {
     fate: "replace",
     by: "the Files mode's changed-files list and commit form",
@@ -1297,6 +1339,7 @@ export const FATES = {
   "workspace/FilesMode.vue": { fate: "keep", note: "A task's Files mode: changes list or tree, plus the editor area (lazy).", reviewed: false },
   "workspace/GitTreePane.vue": { fate: "keep", note: "The read-only Git Tree beside a task: the graph, a commit's diff, the combined diff.", reviewed: false },
   "workspace/PrPane.vue": { fate: "keep", note: "The task's own pull request beside it, read and answered.", reviewed: false },
+  "workspace/RepoNotOpenedRow.vue": { fate: "keep", note: "A repository whose folder GitWand may not use: why, and Open, in place of its tasks.", reviewed: false },
   "workspace/RestorePane.vue": { fate: "keep", note: "The task's restore points beside it: before each agent turn, go back, undo.", reviewed: false },
   "workspace/HomeView.vue": { fate: "keep", note: "The workspace home: Resume, For you, Running, Since your last visit, Quiet.", reviewed: false },
   "workspace/HelpPane.vue": { fate: "keep", note: "Help beside a task: the topic list and each topic's page.", reviewed: false },

@@ -28,6 +28,7 @@ export { isTauri };
 // PullRequest is defined in backend-pr.ts but used by workspacePrsAll here.
 import type { PullRequest, AutoMergeState } from './backend-pr';
 import { CLOSED_AUTO_MERGE } from './backend-pr';
+import { wordRows } from './repoRefusal';
 // v3.5.0 — Secrets scanner IPC shapes, imported from @gitwand/core to avoid drift
 // between the frontend, the Rust command, and the dev-server route.
 import type { SecretFinding, SecretsScanConfig } from '@gitwand/core';
@@ -41,21 +42,8 @@ export type { SecretFinding, SecretsScanConfig };
 // every browser provide localStorage synchronously, and src/test-setup.ts
 // shims it for the node test environment.
 import { useAccounts } from '../composables/useAccounts';
-
-/** Open a native folder picker (Tauri only). */
-async function tauriOpenFolder(): Promise<string | null> {
-  const internals = (window as any).__TAURI_INTERNALS__;
-  if (!internals?.invoke) return null;
-  // The dialog plugin is registered as a Tauri plugin command
-  try {
-    const result = await internals.invoke("plugin:dialog|open", {
-      options: { directory: true, multiple: false },
-    });
-    return result as string | null;
-  } catch {
-    return null;
-  }
-}
+import { useI18n } from '../composables/useI18n';
+import { reportSessionOnly } from './sessionOnly';
 
 // ─── Folder picker callback ─────────────────────────────
 
@@ -64,32 +52,209 @@ async function tauriOpenFolder(): Promise<string | null> {
  * that opens the FolderPicker modal and resolves with the selected path.
  * This avoids coupling backend.ts to any Vue component.
  */
-let _browserFolderPicker: (() => Promise<string | null>) | null = null;
+let _browserFolderPicker: ((startDir?: string) => Promise<string | null>) | null = null;
 
 /** Register the browser folder picker (called once from App.vue). */
 export function registerBrowserFolderPicker(
-  fn: () => Promise<string | null>,
+  fn: (startDir?: string) => Promise<string | null>,
 ): void {
   _browserFolderPicker = fn;
 }
 
 // ─── Public API ──────────────────────────────────────────
 
+export type PickPurpose = RepoOpenPurpose | "parent";
+
 /**
- * Pick a folder. Tauri: native dialog. Browser: FolderPicker modal.
+ * Pick a folder, for one purpose: `repo` and `workspace-dir` open it for the
+ * backend, `scope` opens nothing, `parent` allows a clone or a fork into it
+ * until the app quits. The backend shows the native window; in the browser it
+ * is the FolderPicker modal. `null` when cancelled; throws when the folder
+ * could not be opened.
  */
-export async function pickFolder(_defaultPath?: string): Promise<string | null> {
-  if (isTauri()) {
-    return tauriOpenFolder();
-  }
+export async function pickFolder(purpose: PickPurpose, startDir?: string): Promise<string | null> {
+  const locale = useI18n().locale.value;
+  if (purpose === "parent") return repoPickParentDialog(locale, startDir);
+  const picked = await repoOpenDialog(purpose, locale, startDir);
+  if (!picked) return null;
+  reportSessionOnly(picked.sessionOnly);
+  return picked.path;
+}
+
+/** The FolderPicker modal, `dev:web`'s stand-in for the native dialog. */
+async function pickFolderInBrowser(startDir?: string): Promise<string | null> {
   if (_browserFolderPicker) {
-    return _browserFolderPicker();
+    return _browserFolderPicker(startDir);
   }
   // Fallback if no picker registered (shouldn't happen in practice)
   return window.prompt(
     "Chemin du repo avec des conflits Git :",
-    _defaultPath ?? "~/Documents/GitHub/Dendreo",
+    startDir ?? "~/Documents/GitHub/Dendreo",
   );
+}
+
+// ─── Opened repositories ─────────────────────────────────
+//
+// The backend works only in folders the user opened through a native window.
+// These commands show those windows and read the list; none lets the page add
+// a folder by itself. In `dev:web` there is no native window: the page's own
+// picker stands in for it, and a listed folder is opened without a question.
+
+/** `scope`: a sub-folder of an opened repository, registers nothing. */
+export type RepoOpenPurpose = "repo" | "workspace-dir" | "scope";
+
+export interface PickedFolder {
+  path: string;
+  /** `false`: no repository there (or a `scope`), so nothing was opened. */
+  registered: boolean;
+  /** Why access ends when the app quits; `null` when it was saved. */
+  sessionOnly: string | null;
+}
+
+export interface ListedAnswer {
+  admitted: string[];
+  /** Missing, no repository, home-level, not displayable, replaced since, or declined. */
+  leftOut: string[];
+  /** Those whose disk did not answer in time: in no question. */
+  noAnswer: string[];
+  /** Repositories the question had no room for: ask again for those. */
+  remaining: number;
+  /** Why this ends when the app quits: the grants, or the fact that the migration ran. */
+  sessionOnly: string | null;
+}
+
+export interface AdmissionReport {
+  path: string;
+  /** `not-a-repository`: no `.git` there or above. A broken one is `not-opened`. */
+  state: "admitted" | "not-opened" | "not-a-repository" | "missing";
+  /** Why access ends when the app quits; absent or `null` when it was saved. */
+  sessionOnly?: string | null;
+  /** Only in the answer to `without`: the opened folder that still covers this one. */
+  coveredBy?: string | null;
+}
+
+export interface RegistryRow {
+  path: string;
+  kind: "repo" | "workspace-dir";
+  /** Home-level: raw file access is limited to the files git tracks. */
+  broad: boolean;
+  via: "dialog" | "clone" | "migration" | "workspace-file";
+  /** Seconds since the Unix epoch. */
+  addedAt: number;
+}
+
+export interface RegistryList {
+  repos: RegistryRow[];
+  /** Where a list that could not be read was moved: an empty one is not all there was. */
+  setAside: string | null;
+}
+
+/** POST to a registry route; an error answer throws with its message. */
+async function devRegistryPost<T>(route: string, body: Record<string, unknown>): Promise<T> {
+  const res = await devFetch(`${DEV_SERVER}${route}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data?.error ?? `Dev server error: ${res.status}`);
+  return data as T;
+}
+
+/**
+ * Show the folder picker and open what the user picks. `null` when they
+ * cancel. `locale` is the language of the second question a home-level
+ * repository asks.
+ */
+export async function repoOpenDialog(
+  purpose: RepoOpenPurpose,
+  locale?: string,
+  startDir?: string,
+): Promise<PickedFolder | null> {
+  if (isTauri()) {
+    return tauriInvoke<PickedFolder | null>(
+      "repo_open_dialog",
+      { purpose, locale, startDir },
+      IPC_TIMEOUT.NONE,
+    );
+  }
+  const path = await pickFolderInBrowser(startDir);
+  return path ? devRegistryPost<PickedFolder>("/api/repo-open", { purpose, path }) : null;
+}
+
+/**
+ * Show the folder picker for the folder a clone or a fork goes into. The
+ * backend remembers it until the app quits, and refuses any other.
+ */
+export async function repoPickParentDialog(locale?: string, startDir?: string): Promise<string | null> {
+  if (isTauri()) {
+    return tauriInvoke<string | null>(
+      "repo_pick_parent_dialog",
+      { locale, startDir },
+      IPC_TIMEOUT.NONE,
+    );
+  }
+  const path = await pickFolderInBrowser(startDir);
+  return path ? devRegistryPost<string>("/api/repo-pick-parent", { path }) : null;
+}
+
+/**
+ * Ask to open several folders: those known before the registry existed
+ * (`migration`, accepted a single time, at most 25; a long list takes several
+ * questions in a row), or the repositories named by the workspace file of an
+ * opened workspace folder, which the backend reads (one question per call).
+ */
+export async function repoAdmitListed(
+  request: { reason: "migration"; paths: string[] } | { reason: "workspace-file"; dir: string },
+  locale?: string,
+): Promise<ListedAnswer> {
+  if (isTauri()) {
+    return tauriInvoke<ListedAnswer>("repo_admit_listed", { ...request, locale }, IPC_TIMEOUT.NONE);
+  }
+  return devRegistryPost<ListedAnswer>("/api/repo-admit-listed", request);
+}
+
+/**
+ * Whether the backend may work in each of `paths`. Asks and changes nothing.
+ * Without a limit of its own, as a dead disk never answers: `useRepoAdmission`
+ * gives up in time, and hears of a disk that comes back.
+ * `without`: the answers had that folder been forgotten (`repoRegistryForget`).
+ */
+export async function repoAdmissionCheck(paths: string[], without?: string): Promise<AdmissionReport[]> {
+  if (isTauri()) {
+    return tauriInvoke<AdmissionReport[]>("repo_admission_check", { paths, without }, IPC_TIMEOUT.NONE);
+  }
+  const ask = () => devRegistryPost<AdmissionReport[]>("/api/repo-admission-check", { paths, without });
+  const reports = await ask();
+  if (import.meta.env.DEV && without === undefined && reports.some((r) => r.state === "not-opened")) {
+    // Maybe the dev-server restarted, and forgot them.
+    if (await (await import("./devReadmit")).readmitKnownFolders()) return ask();
+  }
+  return reports;
+}
+
+/**
+ * The folders the user opened, as they are stored: one that is gone, or whose
+ * disk does not answer, is there too. Throws when the list cannot be read.
+ */
+export async function repoRegistryList(): Promise<RegistryList> {
+  if (isTauri()) {
+    return tauriInvoke<RegistryList>("repo_registry_list");
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/repo-registry`);
+  if (!res.ok) throw new Error(`Dev server error: ${res.status}`);
+  return res.json();
+}
+
+/**
+ * Remove access to a folder, spelled as `repoRegistryList` gives it. `false`
+ * when it was not in the list; throws when the removal could not be saved.
+ */
+export async function repoRegistryForget(path: string): Promise<boolean> {
+  if (isTauri()) {
+    return tauriInvoke<boolean>("repo_registry_forget", { path });
+  }
+  return devRegistryPost<boolean>("/api/repo-registry-forget", { path });
 }
 
 /**
@@ -99,7 +264,7 @@ export async function getConflictedFiles(cwd: string): Promise<string[]> {
   if (isTauri()) {
     return tauriInvoke<string[]>("get_conflicted_files", { cwd });
   }
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/conflicted-files?cwd=${encodeURIComponent(cwd)}`,
   );
   if (!res.ok) throw new Error(`Dev server error: ${res.status}`);
@@ -125,7 +290,7 @@ export async function getTreeConflicts(cwd: string): Promise<TreeConflict[]> {
   if (isTauri()) {
     return tauriInvoke<TreeConflict[]>("get_tree_conflicts", { cwd });
   }
-  const res = await fetch(`${DEV_SERVER}/api/tree-conflicts?cwd=${encodeURIComponent(cwd)}`);
+  const res = await devFetch(`${DEV_SERVER}/api/tree-conflicts?cwd=${encodeURIComponent(cwd)}`);
   if (!res.ok) throw new Error(`Dev server error: ${res.status}`);
   const data = await res.json();
   return data.conflicts;
@@ -351,28 +516,11 @@ export interface ListDirResult {
 }
 
 /**
- * List directories in a given path. Used by FolderPicker.
+ * List directories in a given path. Used by FolderPicker, which stands in for
+ * the native folder dialogs in a browser: the app has no such command, the
+ * page may not look at folders nobody opened.
  */
 export async function listDir(dirPath?: string): Promise<ListDirResult> {
-  if (isTauri()) {
-    const raw = await tauriInvoke<{
-      current: string;
-      parent: string | null;
-      home: string;
-      dirs: Array<{ name: string; path: string; is_git_repo: boolean }>;
-    }>("list_dir", { path: dirPath ?? null });
-    // Map snake_case from Rust to camelCase
-    return {
-      current: raw.current,
-      parent: raw.parent,
-      home: raw.home,
-      dirs: raw.dirs.map((d) => ({
-        name: d.name,
-        path: d.path,
-        isGitRepo: d.is_git_repo,
-      })),
-    };
-  }
   const qs = dirPath ? `?path=${encodeURIComponent(dirPath)}` : "";
   const res = await devFetch(`${DEV_SERVER}/api/list-dir${qs}`);
   if (!res.ok) throw new Error(`Failed to list directory: ${res.status}`);
@@ -1229,6 +1377,7 @@ export async function gitRepoState(cwd: string): Promise<RepoOperationState> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cwd }),
   });
+  if (!res.ok) throw new Error(`git repo state failed: ${res.status}`);
   return res.json();
 }
 
@@ -2254,7 +2403,8 @@ export async function revealInFileManager(cwd: string, path: string): Promise<vo
 
 /**
  * Configure the git binary path used by all Rust git commands.
- * Pass an empty string to reset to the system default ("git").
+ * Pass an empty string to reset to the system default ("git"). Rejects with
+ * the reason when the path is no git: the default one is then used.
  */
 export async function setGitConfig(gitPath: string): Promise<void> {
   if (isTauri()) {
@@ -2894,7 +3044,7 @@ export async function getGitShortlog(cwd: string): Promise<ShortlogEntry[]> {
   if (isTauri()) {
     raw = await tauriInvoke<RawRow[]>("git_shortlog", { cwd });
   } else {
-    const res = await fetch(
+    const res = await devFetch(
       `${DEV_SERVER}/api/git-shortlog?cwd=${encodeURIComponent(cwd)}`,
     );
     if (!res.ok) {
@@ -2978,7 +3128,7 @@ export async function getGitAuthorLineStats(cwd: string): Promise<AuthorLineStat
   if (isTauri()) {
     return await tauriInvoke<AuthorLineStat[]>("git_author_line_stats", { cwd });
   }
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/git-author-line-stats?cwd=${encodeURIComponent(cwd)}`,
   );
   if (!res.ok) {
@@ -3019,7 +3169,7 @@ export async function getGitBranchTopAuthors(
   }
   const params = new URLSearchParams({ cwd, branches: branches.join(",") });
   if (defaultBranch) params.set("defaultBranch", defaultBranch);
-  const res = await fetch(`${DEV_SERVER}/api/git-branch-top-authors?${params.toString()}`);
+  const res = await devFetch(`${DEV_SERVER}/api/git-branch-top-authors?${params.toString()}`);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? `git branch top authors failed: ${res.status}`);
@@ -3043,7 +3193,9 @@ export interface CloneProgress {
 
 /**
  * Run `git clone <url> <dest>`. Returns the destination path on success.
- * `dest` must be absolute and not yet exist; git refuses otherwise.
+ * `dest` must be absolute, not yet exist (or be an empty folder), and sit
+ * directly in a folder picked through `repoPickParentDialog`: the backend
+ * refuses any other. The clone is then an opened repository.
  * `onProgress` receives live updates over a scoped IPC channel (v3.10.0),
  * replacing the app-wide `clone-progress` broadcast: two concurrent clones
  * no longer share one event stream.
@@ -3066,6 +3218,7 @@ export async function gitClone(
  * Run `gh repo fork <url> --clone --remote-name=upstream` inside `parentDir`.
  * Returns the absolute path of the cloned directory (parentDir + /repoName).
  * Requires the GitHub CLI (`gh`) to be installed and authenticated.
+ * `parentDir` must come from `repoPickParentDialog`, as for `gitClone`.
  */
 export async function ghFork(url: string, parentDir: string): Promise<string> {
   if (isTauri()) {
@@ -3224,6 +3377,8 @@ export interface TerminalResult {
 
 /**
  * Execute a git command in the repo directory. Returns stdout, stderr, and exit code.
+ * The backend runs the commands listed in `src-tauri/src/git/exec_allowed.json` only
+ * and rejects any other: a new call is added there and to the `git_exec` parity test.
  */
 export async function gitExec(cwd: string, args: string[]): Promise<TerminalResult> {
   if (isTauri()) {
@@ -3242,6 +3397,7 @@ export async function gitExec(cwd: string, args: string[]): Promise<TerminalResu
     body: JSON.stringify({ cwd, args }),
   });
   const data = await res.json();
+  if (!res.ok) throw new Error(data?.error ?? `git exec failed: ${res.status}`);
   return {
     stdout: data.stdout ?? "",
     stderr: data.stderr ?? "",
@@ -3311,7 +3467,7 @@ export async function gitRemoteInfo(cwd: string): Promise<RemoteInfo> {
     return applyGiteaAccountOverride(await tauriInvoke<RemoteInfo>("git_remote_info", { cwd }));
   }
   try {
-    const res = await fetch(
+    const res = await devFetch(
       `${DEV_SERVER}/api/git-remote-info?cwd=${encodeURIComponent(cwd)}`,
     );
     if (!res.ok) {
@@ -3654,6 +3810,21 @@ export async function gitHookList(cwd: string): Promise<HookEntry[]> {
   return res.json();
 }
 
+/** The pre-commit hook's text, `null` when the repository has none. */
+export async function gitHookReadPreCommit(cwd: string): Promise<string | null> {
+  if (isTauri()) {
+    return tauriInvoke<string | null>("git_hook_read_pre_commit", { cwd });
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/git-hook-read-pre-commit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd }),
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body?.error ?? `Failed to read the pre-commit hook: ${res.status}`);
+  return body;
+}
+
 /** Enable or disable a hook. */
 export async function gitHookToggle(cwd: string, name: string, enabled: boolean): Promise<void> {
   if (isTauri()) {
@@ -3832,7 +4003,7 @@ export async function pathExists(cwd: string, rel: string): Promise<boolean> {
 /** Get the status of all repos in a workspace. */
 export async function workspaceStatusAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
   if (isTauri()) {
-    return tauriInvoke<WorkspaceRepoStatus[]>("workspace_status_all", { repos });
+    return wordRows(await tauriInvoke<WorkspaceRepoStatus[]>("workspace_status_all", { repos }));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-status-all`, {
     method: "POST",
@@ -3840,13 +4011,13 @@ export async function workspaceStatusAll(repos: WorkspaceRepo[]): Promise<Worksp
     body: JSON.stringify({ repos }),
   });
   if (!res.ok) throw new Error(`Failed to get workspace status: ${res.status}`);
-  return res.json();
+  return wordRows(await res.json());
 }
 
 /** Fetch all repos in a workspace and return updated statuses. */
 export async function workspaceFetchAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
   if (isTauri()) {
-    return tauriInvoke<WorkspaceRepoStatus[]>("workspace_fetch_all", { repos }, IPC_TIMEOUT.NETWORK);
+    return wordRows(await tauriInvoke<WorkspaceRepoStatus[]>("workspace_fetch_all", { repos }, IPC_TIMEOUT.NETWORK));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-fetch-all`, {
     method: "POST",
@@ -3854,13 +4025,13 @@ export async function workspaceFetchAll(repos: WorkspaceRepo[]): Promise<Workspa
     body: JSON.stringify({ repos }),
   });
   if (!res.ok) throw new Error(`Failed to fetch workspace: ${res.status}`);
-  return res.json();
+  return wordRows(await res.json());
 }
 
 /** Pull all repos in a workspace and return updated statuses. */
 export async function workspacePullAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
   if (isTauri()) {
-    return tauriInvoke<WorkspaceRepoStatus[]>("workspace_pull_all", { repos }, IPC_TIMEOUT.NETWORK);
+    return wordRows(await tauriInvoke<WorkspaceRepoStatus[]>("workspace_pull_all", { repos }, IPC_TIMEOUT.NETWORK));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-pull-all`, {
     method: "POST",
@@ -3868,13 +4039,13 @@ export async function workspacePullAll(repos: WorkspaceRepo[]): Promise<Workspac
     body: JSON.stringify({ repos }),
   });
   if (!res.ok) throw new Error(`Failed to pull workspace: ${res.status}`);
-  return res.json();
+  return wordRows(await res.json());
 }
 
 /** Get detailed WIP status (staged/unstaged/untracked/last-commit/upstream) for all repos. */
 export async function workspaceWipAll(repos: WorkspaceRepo[]): Promise<WorkspaceWipItem[]> {
   if (isTauri()) {
-    return tauriInvoke<WorkspaceWipItem[]>("workspace_wip_all", { repos });
+    return wordRows(await tauriInvoke<WorkspaceWipItem[]>("workspace_wip_all", { repos }));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-wip-all`, {
     method: "POST",
@@ -3883,7 +4054,7 @@ export async function workspaceWipAll(repos: WorkspaceRepo[]): Promise<Workspace
   });
   if (!res.ok) throw new Error(`Failed to get workspace WIP: ${res.status}`);
   const raw = (await res.json()) as Array<Record<string, unknown>>;
-  return raw.map((item) => ({
+  return wordRows(raw.map((item) => ({
     path: (item.path as string) ?? "",
     name: (item.name as string) ?? "",
     branch: (item.branch as string) ?? "",
@@ -3896,7 +4067,7 @@ export async function workspaceWipAll(repos: WorkspaceRepo[]): Promise<Workspace
     hasNoUpstream: (item.has_no_upstream as boolean) ?? false,
     error: (item.error as string | null) ?? null,
     changedFiles: (item.changed_files as string[]) ?? [],
-  }));
+  })));
 }
 
 /** Map a raw snake_case PR object (from Tauri or dev-server) to the typed PullRequest interface. */
@@ -3940,12 +4111,12 @@ export async function workspacePrsAll(repos: WorkspaceRepo[]): Promise<Workspace
         error: string | null;
       }>
     >("workspace_prs_all", { repos });
-    return raw.map((item) => ({
+    return wordRows(raw.map((item) => ({
       repoPath: item.repoPath,
       repoName: item.repoName,
       prs: item.prs.map(mapRawPr),
       error: item.error,
-    }));
+    })));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-prs-all`, {
     method: "POST",
@@ -3954,12 +4125,12 @@ export async function workspacePrsAll(repos: WorkspaceRepo[]): Promise<Workspace
   });
   if (!res.ok) throw new Error(`Failed to get workspace PRs: ${res.status}`);
   const raw = (await res.json()) as Array<Record<string, unknown>>;
-  return raw.map((item) => ({
+  return wordRows(raw.map((item) => ({
     repoPath: (item.repo_path as string) ?? "",
     repoName: (item.repo_name as string) ?? "",
     prs: ((item.prs as Array<Record<string, unknown>>) ?? []).map(mapRawPr),
     error: (item.error as string | null) ?? null,
-  }));
+  })));
 }
 
 /**
@@ -3973,7 +4144,7 @@ export async function workspaceIssuesAll(
   if (isTauri()) {
     // Both outer fields (repoPath, repoName) and inner Issue fields are camelCase —
     // Issue struct has rename_all = "camelCase". Direct cast, no mapping needed.
-    return tauriInvoke<WorkspaceRepoIssues[]>("workspace_issues_all", { repos, filter });
+    return wordRows(await tauriInvoke<WorkspaceRepoIssues[]>("workspace_issues_all", { repos, filter }));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-issues-all`, {
     method: "POST",
@@ -3983,13 +4154,13 @@ export async function workspaceIssuesAll(
   if (!res.ok) throw new Error(`Failed to get workspace issues: ${res.status}`);
   const raw = (await res.json()) as Array<Record<string, unknown>>;
   // Dev-server uses snake_case for outer fields; issues array is already camelCase.
-  return raw.map((item) => ({
+  return wordRows(raw.map((item) => ({
     repoPath: (item.repo_path as string) ?? "",
     repoName: (item.repo_name as string) ?? "",
     issues: ((item.issues as Issue[]) ?? []),
     filter: (item.filter as string) ?? "",
     error: (item.error as string | null) ?? null,
-  }));
+  })));
 }
 
 // ─── Per-repo issue lists (multi-forge Today) ──────────────────────────────
@@ -4368,6 +4539,10 @@ export async function worktreeCreate(
     kind: WorktreeKind;
     /** Where the task starts from; absent, the default base. */
     source?: TaskSourceRequest;
+    /** `path` was filled in from the repository's settings, not by the user. */
+    pathFromSettings?: boolean;
+    /** The folder the user accepted after a `worktree-dir-unconfirmed` refusal. */
+    confirmedDir?: string;
   },
 ): Promise<CreatedWorktree> {
   const args = {
@@ -4378,6 +4553,8 @@ export async function worktreeCreate(
     path: req.path ?? null,
     kind: req.kind,
     source: req.source ?? null,
+    confirmedDir: req.confirmedDir ?? null,
+    pathFromSettings: req.pathFromSettings ?? false,
   };
   if (isTauri()) {
     return tauriInvoke<CreatedWorktree>("worktree_create", args, IPC_TIMEOUT.NETWORK);
@@ -4596,9 +4773,15 @@ export async function worktreeMergeBackFastForward(cwd: string, path: string, ta
 }
 
 /** v3.13 — a `removal` or `merge-back-task` snapshot as a new worktree (spec §9). */
-export async function snapshotRestoreAsWorktree(cwd: string, id: string, name?: string): Promise<CreatedWorktree> {
-  if (isTauri()) return tauriInvoke<CreatedWorktree>("snapshot_restore_as_worktree", { cwd, id, name: name ?? null });
-  return devPost<CreatedWorktree>("/api/snapshot-restore-as-worktree", { cwd, id, name: name ?? null }, "Failed to restore the snapshot as a worktree");
+export async function snapshotRestoreAsWorktree(
+  cwd: string,
+  id: string,
+  name?: string,
+  confirmedDir?: string,
+): Promise<CreatedWorktree> {
+  const args = { cwd, id, name: name ?? null, confirmedDir: confirmedDir ?? null };
+  if (isTauri()) return tauriInvoke<CreatedWorktree>("snapshot_restore_as_worktree", args);
+  return devPost<CreatedWorktree>("/api/snapshot-restore-as-worktree", args, "Failed to restore the snapshot as a worktree");
 }
 
 /** Prune stale worktree administrative files. */
@@ -4706,7 +4889,7 @@ export async function terminalOpen(
 /** A session the backend still holds, live or ended (`TerminalSessionInfo` in Rust). */
 export interface TerminalSessionInfo {
   id: number;
-  /** The canonical (real) path the session runs in. */
+  /** The folder the session was opened with, as the page spelled it. */
   cwd: string;
   /** `"shell"`, the agent's name, or `"command"` (run-hook sessions). */
   kind: string;
@@ -4872,8 +5055,8 @@ export interface SubmoduleUpdate {
 
 /**
  * Fetch each initialized submodule and report those whose tracked branch has
- * new commits ahead of the checked-out one. Network-bound — call on demand
- * (panel open), never on a poll.
+ * new commits ahead of the checked-out one. Network-bound: called each time a
+ * repository is opened and on an explicit refresh, never on a poll.
  */
 export async function gitSubmoduleCheckUpdates(cwd: string): Promise<SubmoduleUpdate[]> {
   if (isTauri()) {

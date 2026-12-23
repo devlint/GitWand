@@ -472,8 +472,34 @@ pub(crate) fn parse_numstat_z(s: &str) -> HashMap<String, (u32, u32, bool)> {
     result
 }
 
-pub(crate) fn folder_diff_args(ref_a: &str, ref_b: &str) -> Vec<String> {
-    let mut args: Vec<String> = Vec::new();
+/// Whether git could read `arg` as a path outside the repository. Such a one
+/// makes `git diff` compare any two files, as with `--no-index`.
+pub(crate) fn leaves_repository(arg: &str) -> bool {
+    arg.starts_with(['/', '\\'])
+        || std::path::Path::new(arg).is_absolute()
+        || arg.split(['/', '\\']).any(|c| c == "..")
+}
+
+/// Refuses a revision git would read as an option, or as a path outside the
+/// repository.
+pub(crate) fn check_revision(rev: &str) -> Result<(), String> {
+    if rev.starts_with('-') || leaves_repository(rev) {
+        return Err(format!("not a revision: {rev}"));
+    }
+    Ok(())
+}
+
+/// Refuses a remote git would read as an option (`--receive-pack=<program>`).
+pub(crate) fn check_remote(remote: &str) -> Result<(), String> {
+    if remote.is_empty() || remote.starts_with('-') {
+        return Err("invalid remote".to_string());
+    }
+    Ok(())
+}
+
+/// The revisions of a folder diff, placed where git reads nothing else.
+pub(crate) fn folder_diff_args(ref_a: &str, ref_b: &str) -> Result<Vec<String>, String> {
+    let mut args: Vec<String> = vec!["--end-of-options".to_string()];
     let a = ref_a.trim();
     let b = ref_b.trim();
     if a.is_empty() && b.is_empty() {
@@ -484,7 +510,11 @@ pub(crate) fn folder_diff_args(ref_a: &str, ref_b: &str) -> Vec<String> {
         args.push(a.to_string());
         args.push(b.to_string());
     }
-    args
+    for rev in &args[1..] {
+        check_revision(rev)?;
+    }
+    args.push("--".to_string());
+    Ok(args)
 }
 
 pub(crate) fn sort_node(node: &mut FolderDiffNode) {

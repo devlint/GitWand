@@ -395,6 +395,15 @@ describe("homeModel: pull requests with no task", () => {
 describe("homeModel: notices", () => {
   const prs = [pr({ checksRollup: "FAILURE" }), hit({ number: 900, reviewRequested: [ME] }), hit({ number: 901, assignees: [ME] })];
 
+  it("no repository can be used: nothing is being read, and it is said", () => {
+    const blocked = { ...group([]), blocked: "not-opened" as const };
+    for (const prRead of ["reading", "offline"] as const) {
+      expect(homeModel(input({ groups: [blocked, blocked], prRead })).notices).toEqual([{ kind: "blocked" }]);
+      expect(homeModel(input({ groups: [blocked, group(baseTasks())], prRead })).notices).toEqual([{ kind: prRead }]);
+      expect(homeModel(input({ groups: [], prRead })).notices).toEqual([{ kind: prRead }]);
+    }
+  });
+
   it("reading hides PR items", () => {
     const m = homeModel(input({ prRead: "reading", prs, requests: [request(X, 1)], summaries: { [Y]: summary("blocked") } }));
     expect(m.notices[0]).toEqual({ kind: "reading" });

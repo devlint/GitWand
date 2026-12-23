@@ -89,7 +89,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mountPanel() {
+function mountPanel(props: Record<string, unknown> = {}) {
   const events: Array<[string, ...unknown[]]> = [];
   const on = (name: string) => (...args: unknown[]) => {
     events.push([name, ...args]);
@@ -98,6 +98,7 @@ function mountPanel() {
     setup: () => () =>
       h(TerminalPanel, {
         repoPath: REPO,
+        ...props,
         onClose: on("close"),
         onOpenSessions: on("open-sessions"),
         onNewAiTask: on("new-ai-task"),
@@ -235,6 +236,20 @@ describe("TerminalPanel", () => {
     container.querySelectorAll<HTMLElement>(".tp__menu-item")[2].click();
     await settle();
     expect(events).toEqual([["launch-error", "codex", err]]);
+  });
+
+  it("of a folder that may no longer be used: what runs can be seen and stopped, nothing new started", async () => {
+    mountPanel({ noNew: true });
+    await openSession(REPO, REPO);
+    await settle();
+    expect(container.querySelector(".tp__new, .tp__menu")).toBeNull();
+    routeOutput(useTerminalSessions().tabsFor(REPO)[0].id, "still here");
+    paint();
+    expect(hosts()[0].textContent).toContain("still here");
+    tabButtons()[0].querySelector<HTMLElement>(".tp__close")!.click();
+    await settle();
+    expect(tabButtons()).toHaveLength(0);
+    expect(terminalClose).toHaveBeenCalledTimes(1);
   });
 
   it("shows the empty hint when the scope has no tab", async () => {

@@ -44,8 +44,10 @@ const props = withDefaults(
     keepFocus?: boolean;
     /** Workspace: the "+" menu offers "Run in background…" (never on the main task). */
     runs?: boolean;
+    /** No "+": the tabs there are the last ones. */
+    noNew?: boolean;
   }>(),
-  { shown: true, classicMenu: false, keepFocus: false, runs: false },
+  { shown: true, classicMenu: false, keepFocus: false, runs: false, noNew: false },
 );
 const emit = defineEmits<{
   "launch-error": [type: TerminalTabType, err: unknown];
@@ -675,7 +677,7 @@ onBeforeUnmount(() => {
         >×</span>
       </button>
 
-      <div class="tp__new-wrap">
+      <div v-if="!noNew" class="tp__new-wrap">
         <button
           class="tp__new"
           v-tooltip="t('terminal.newTab')"

@@ -5,22 +5,12 @@ import { terminalList, type TerminalSessionInfo } from "../utils/backend";
 import { isUnderPath } from "../utils/paths";
 import {
   AGENT_KINDS,
-  TERMINAL_TABS_KEY,
-  session,
+  readRecord,
   type SavedTab,
   type TabRecord,
 } from "../utils/terminalTabRecord";
 import { routeOutput } from "./terminalOutput";
 import { useTerminalSessions, defaultTabTitle, type TerminalTab, type TerminalTabType } from "./useTerminalSessions";
-
-export function readRecord(storage: Pick<Storage, "getItem"> | null = session()): TabRecord | null {
-  try {
-    const r = JSON.parse(storage?.getItem(TERMINAL_TABS_KEY) ?? "null");
-    return r?.v === 1 && Array.isArray(r.scopes) ? r : null;
-  } catch {
-    return null;
-  }
-}
 
 /** A backend session's kind as a tab: a run-hook `command` is a read-only shell, a `run:<agent>` a read-only run tab. */
 export function typeForKind(kind: string): { type: TerminalTabType; readOnly: boolean; agentSeen?: string } {
@@ -65,7 +55,13 @@ export function planRestore(record: TabRecord | null, listed: readonly TerminalS
 
 export async function runRestore(): Promise<void> {
   const sessions = useTerminalSessions();
-  const plan = planRestore(readRecord(), await terminalList());
+  const record = readRecord();
+  const plan = planRestore(record, await terminalList());
+  for (const { scope } of plan.claimed) {
+    const repo = record?.scopes.find((entry) => entry?.scope === scope)?.repo;
+    // What was listed meanwhile knows better.
+    if (typeof repo === "string" && sessions.repoOf(scope) === scope) sessions.rememberRepo(scope, repo);
+  }
   // Started together: each lists its tab at once, so the order is the record's.
   const attached = plan.claimed.map(({ scope, saved, info }) =>
     attachExisting(scope, info, {

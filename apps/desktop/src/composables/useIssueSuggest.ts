@@ -307,7 +307,7 @@ function placeCaret(el: Field, at: number): void {
 
 /**
  * The field's keydown, before its own handling. Returns true when the list
- * took the key: it is then stopped here, so App's Escape ladder never sees it.
+ * took the key: it is then stopped here, so no window (escapeStack) sees it.
  */
 export function handleIssueKeydown(s: IssueSuggest, e: KeyboardEvent, el: Field, write: (text: string) => void): boolean {
   if (!s.open.value) return false;

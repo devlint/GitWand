@@ -28,12 +28,17 @@ mod ops_fast_forward_tests;
 pub(crate) mod pr_edit;
 pub(crate) mod read;
 pub(crate) mod render_fallback;
+pub(crate) mod repo_registry;
 pub(crate) mod run_actions;
 pub(crate) mod run_push_block;
 pub(crate) mod scratch;
 pub(crate) mod secrets;
+#[cfg(test)]
+mod server_ref_tests;
 pub(crate) mod snapshots;
 pub(crate) mod stack;
+#[cfg(test)]
+mod submodule_branch_tests;
 pub(crate) mod task_changes;
 pub(crate) mod telemetry;
 pub(crate) mod terminal;
