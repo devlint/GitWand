@@ -34,15 +34,15 @@ export const _cb = {
  * the server restarted and forgot the page's folders, so they are given back
  * and the request runs once more. A refusal that remains is thrown worded.
  */
-async function devAdmitted<T>(run: () => Promise<T>): Promise<T> {
+async function devAdmitted<T>(run: () => Promise<T>, word = wordRefusal): Promise<T> {
   try {
     return await run();
   } catch (err) {
     if (repoNotOpenedPath(err) === null) throw err;
-    if (!import.meta.env.DEV) throw wordRefusal(err);
+    if (!import.meta.env.DEV) throw word(err);
     await (await import("./devReadmit")).readmitKnownFolders();
     return run().catch((e) => {
-      throw wordRefusal(e);
+      throw word(e);
     });
   }
 }
@@ -51,7 +51,7 @@ async function devAdmitted<T>(run: () => Promise<T>): Promise<T> {
  * Thin wrapper around `fetch` that honours the circuit breaker. Throws on the
  * refusal of a folder; any other failed answer goes to the caller, unread.
  */
-export function devFetch(input: RequestInfo, init?: RequestInit): Promise<Response> {
+export function devFetch(input: RequestInfo, init?: RequestInit, word = wordRefusal): Promise<Response> {
   return devAdmitted(async () => {
     const res = await breakerFetch(input, init);
     if (res.status === 400) {
@@ -59,7 +59,7 @@ export function devFetch(input: RequestInfo, init?: RequestInit): Promise<Respon
       if (repoNotOpenedPath(body?.error) !== null) throw new Error(body.error);
     }
     return res;
-  });
+  }, word);
 }
 
 async function breakerFetch(input: RequestInfo, init?: RequestInit): Promise<Response> {
@@ -98,14 +98,15 @@ export function isTauri(): boolean {
  *   - default 30 000 ms — safe for any read-only command
  *   - pass a higher value (e.g. 300 000) for network operations
  *   - pass `0` to disable the timeout entirely (AI prompts)
+ * `word`: what words the refusal of a folder, and reports it.
  */
-export async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>, timeoutMs = 30_000): Promise<T> {
+export async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>, timeoutMs = 30_000, word = wordRefusal): Promise<T> {
   const internals = (window as any).__TAURI_INTERNALS__;
   if (!internals?.invoke) {
     throw new Error("Tauri invoke not available");
   }
   const promise = Promise.resolve(internals.invoke(cmd, args) as Promise<T>).catch((err) => {
-    throw wordRefusal(err);
+    throw word(err);
   });
   if (timeoutMs <= 0) return promise;
   let timer: ReturnType<typeof setTimeout> | undefined;

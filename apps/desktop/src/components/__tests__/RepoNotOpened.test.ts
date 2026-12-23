@@ -56,10 +56,12 @@ describe.each([
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("busy: what it waits for, no button", () => {
-    const { host } = mount(component, { ...props, state: "busy" });
+  it("busy: what it waits for, and Try again", () => {
+    const { host, onRetry } = mount(component, { ...props, state: "busy" });
     expect(host.textContent).toContain(t("repoAccess.busy"));
-    expect(host.querySelector("button")).toBeNull();
+    expect(host.querySelector("button")!.textContent!.trim()).toBe(t("repoAccess.tryAgain"));
+    host.querySelector("button")!.click();
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("not-initialized: where to initialize it, no button", () => {
@@ -109,8 +111,8 @@ describe.each([
   });
 });
 
-it("the row's Try again names its repository", () => {
-  const { host } = mount(RepoNotOpenedRow, { path: "/code/app", name: "app", state: "no-answer" });
+it.each(["no-answer", "busy"] as const)("the row's Try again names its repository, %s", (state) => {
+  const { host } = mount(RepoNotOpenedRow, { path: "/code/app", name: "app", state });
   expect(host.querySelector("button")!.getAttribute("aria-label")).toBe(tw("access.tryAgainNamed", "app"));
 });
 

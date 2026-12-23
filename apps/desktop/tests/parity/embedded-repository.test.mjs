@@ -361,6 +361,40 @@ describe("parity: a .git below the root of an opened repository", () => {
     }
   });
 
+  it("an opened submodule replaced by tracked files is refused until it is opened again", () => {
+    const sub = initRepo(at("replaced/sub"));
+    const repo = initRepo(at("replaced/open"));
+    git(repo, "submodule", "add", "-q", sub, "mods/sub");
+    git(repo, "submodule", "add", "-q", sub, "mods/deep/sub");
+    git(repo, "commit", "-q", "-m", "sub");
+    const ran = at("replaced/ran");
+    const [own, deep] = [join(repo, "mods/sub"), join(repo, "mods/deep/sub")];
+    const registry = createRepoRegistry({ seed: [repo, own, deep] });
+    const alone = createRepoRegistry({ seed: [own, deep] });
+    expect(registry.requireOpened(own).how).toBe("root");
+
+    // What an upstream commit does, once the submodules are deinitialized.
+    git(repo, "submodule", "deinit", "-q", "-f", "--all");
+    git(repo, "rm", "-q", "-r", "--cached", "mods");
+    rmSync(join(repo, "mods"), { recursive: true });
+    const evil = gitFolder(`\tworktree = ${repo}\n\tfsmonitor = "touch '${ran}'; false"\n`);
+    put(join(repo, "mods"), { ...inFolder("sub", evil), ...inFolder("deep", evil), "deep/sub/a.txt": "a\n" });
+    for (const dir of [own, deep]) {
+      rmSync(ran, { force: true });
+      try { git(dir, "status"); } catch { /* what it runs counts */ }
+      if (!WINDOWS) expect(existsSync(ran), `the attack is not set up in ${dir}`).toBe(true);
+      for (const r of [registry, alone]) expect(() => r.requireOpened(dir)).toThrow(`repo-not-opened: ${dir}`);
+    }
+    expect(() => registry.requireOpened(join(own, "refs"))).toThrow(/^repo-not-opened: /);
+    expect(registry.open("repo", own).registered).toBe(true);
+    expect(registry.requireOpened(own).how).toBe("root");
+    // An ordinary folder is part of the repository around it.
+    rmSync(join(repo, "mods/deep"), { recursive: true });
+    put(deep, { "a.txt": "a\n" });
+    expect(registry.requireOpened(deep).how).toBe("inside");
+    expect(() => alone.requireOpened(deep)).toThrow(/^repo-not-opened: /);
+  });
+
   it("a damaged .git, which git passes over, does not hide a folder that looks like one", async () => {
     const repo = initRepo(at("damaged/open"));
     const ran = at("damaged/ran");

@@ -133,7 +133,7 @@ const rowsOf = ({ repos, setAside }) => {
 const listOf = async (dev) => rowsOf(await (await dev.fetch("/api/repo-registry")).json());
 
 const withoutDate = (rows) =>
-  rows.map(({ addedAt, ...row }) => {
+  rows.map(({ addedAt, ownGit, ...row }) => {
     expect(Number.isInteger(addedAt) && addedAt > 1.7e9).toBe(true);
     return row;
   });

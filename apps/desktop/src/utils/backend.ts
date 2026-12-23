@@ -29,7 +29,7 @@ export { isTauri };
 // PullRequest is defined in backend-pr.ts but used by workspacePrsAll here.
 import type { PullRequest, AutoMergeState } from './backend-pr';
 import { CLOSED_AUTO_MERGE } from './backend-pr';
-import { repoNotOpenedPath, wordRows } from './repoRefusal';
+import { repoNotOpenedPath, wordQuietly, wordRefusal, wordRows } from './repoRefusal';
 // v3.5.0 — Secrets scanner IPC shapes, imported from @gitwand/core to avoid drift
 // between the frontend, the Rust command, and the dev-server route.
 import type { SecretFinding, SecretsScanConfig } from '@gitwand/core';
@@ -4982,14 +4982,17 @@ export async function gitSubmoduleList(cwd: string): Promise<SubmoduleEntry[]> {
 export async function gitCheckEmbeddedRepo(
   cwd: string,
   path: string,
-  /** Waits for as long as a write in `cwd` holds it. */
+  /** For an admission check: waits for as long as a write in `cwd` holds it, and causes no other check. */
   patient = false,
 ): Promise<"ok" | "not-initialized" | "refused"> {
+  const word = patient ? wordQuietly : wordRefusal;
   if (isTauri()) {
-    return tauriInvoke<"ok" | "not-initialized" | "refused">("git_check_embedded_repo", { cwd, path }, patient ? IPC_TIMEOUT.NONE : undefined);
+    return tauriInvoke<"ok" | "not-initialized" | "refused">("git_check_embedded_repo", { cwd, path }, patient ? IPC_TIMEOUT.NONE : undefined, word);
   }
   const res = await devFetch(
     `${DEV_SERVER}/api/git-check-embedded-repo?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(path)}`,
+    undefined,
+    word,
   );
   const body = await res.json();
   if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);

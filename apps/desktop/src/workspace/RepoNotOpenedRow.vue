@@ -20,7 +20,7 @@ const emit = defineEmits<{ open: []; retry: [] }>();
       class="btn ws-btn--secondary ws-btn--sm"
       :path="path"
       :state="state"
-      :aria-label="tw(state === 'no-answer' ? 'access.tryAgainNamed' : 'access.openNamed', name)"
+      :aria-label="tw(state === 'no-answer' || state === 'busy' ? 'access.tryAgainNamed' : 'access.openNamed', name)"
       @open="emit('open')"
       @retry="emit('retry')"
     />

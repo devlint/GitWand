@@ -57,6 +57,10 @@ pub struct OpenedRepo {
     pub via: Via,
     /// Seconds since the Unix epoch, like the worktree records.
     pub added_at: u64,
+    /// Whether it had a `.git` when it was opened: without it, it is no longer
+    /// what the user opened (`is_replaced`). `false` in a file written before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_git: bool,
 }
 
 /// Why a folder is usable, with the registry entry that makes it so. The
@@ -1060,10 +1064,14 @@ impl State {
         }
         // What the file has by now (another process saved it) is saved.
         let repos = &self.repos;
-        self.unsaved
-            .retain(|e| !repos.iter().any(|r| same_entry(r, e)));
+        self.unsaved.retain(|e| {
+            !repos
+                .iter()
+                .any(|r| same_entry(r, e) && r.own_git == e.own_git)
+        });
         for e in self.unsaved.clone() {
             self.remove_unknown(entry_key(&e).as_ref());
+            self.repos.retain(|r| !same_entry(r, &e));
             self.repos.push(e);
         }
     }
@@ -1072,12 +1080,16 @@ impl State {
         let k = entry_key(&entry);
         self.forgotten.retain(|f| Some(f) != k.as_ref());
         let replaced = self.remove_unknown(k.as_ref());
-        let known = self.repos.iter().any(|r| same_entry(r, &entry));
+        // Opened again after it was replaced: the choice is about what is there now.
+        let is_it = |r: &OpenedRepo| same_entry(r, &entry) && r.own_git == entry.own_git;
+        let known = self.repos.iter().any(is_it);
         if !known {
+            self.repos.retain(|r| !same_entry(r, &entry));
             self.repos.push(entry.clone());
         }
-        let waiting = self.unsaved.iter().any(|e| same_entry(e, &entry));
+        let waiting = self.unsaved.iter().any(is_it);
         if (replaced || !known) && !waiting {
+            self.unsaved.retain(|e| !same_entry(e, &entry));
             self.unsaved.push(entry);
         }
     }
@@ -1432,6 +1444,7 @@ impl Registry {
             added_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
+            own_git: !is_absent(&canonical.join(".git")),
         })
     }
 
@@ -1537,6 +1550,14 @@ fn destination(path: &Path) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+/// Whether the opened `root` lost the `.git` it had, and git now takes the
+/// folder itself, or one above it, for the repository. In a submodule's place,
+/// an upstream commit can put tracked files that look like a git folder. With
+/// no repository at all there, it is still the folder the user opened.
+fn is_replaced(entry: &OpenedRepo, root: &Path) -> bool {
+    entry.own_git && is_absent(&root.join(".git")) && !is_outside_any_repository(root)
+}
+
 /// The entry that covers the canonical folder `dir`, if any.
 fn admission_in(repos: &[OpenedRepo], dir: &Path, home: Option<&Path>) -> Option<Admission> {
     admission_at(repos, dir, home, 0)
@@ -1564,13 +1585,17 @@ fn admission_at(
     // answers for itself, without the broad one's limits.
     roots.sort_by_key(|(k, _)| std::cmp::Reverse(k.components().count()));
 
-    if let Some((_, e)) = roots.iter().find(|(k, _)| *k == dir_key) {
+    let exact = roots.iter().find(|(k, _)| *k == dir_key);
+    if let Some((_, e)) = exact.filter(|(_, e)| !is_replaced(e, dir)) {
         return Some(Admission::Root(entry_at(e, dir)));
     }
     // What git finds between the folder and the root is not always the root's.
     for (k, e) in roots.iter().filter(|(k, _)| dir_key.starts_with(k)) {
         // `dir` may be spelled otherwise than the entry (Windows).
         let root = dir.ancestors().nth(up_to(dir, k).count())?;
+        if is_replaced(e, root) {
+            continue;
+        }
         let e = entry_at(e, Path::new(&e.path));
         let is_open = match found_below(dir, root) {
             // A broad root speaks for its own checkout only, and not for the
@@ -1952,6 +1977,68 @@ mod tests {
     fn init_repo(dir: &Path) {
         std::fs::create_dir_all(dir).unwrap();
         git_at(dir, &["init", "-q", "-b", "main"]);
+    }
+
+    #[test]
+    fn an_opened_checkout_replaced_by_a_git_folder_is_refused_until_opened_again() {
+        let around = TempRepo::new();
+        let sub = around.path.join("mods/sub");
+        init_repo(&sub);
+        let store = around.path.parent().unwrap().join(format!(
+            "{}-opened.json",
+            around.path.file_name().unwrap().to_string_lossy()
+        ));
+        let r = registry();
+        r.init_store(store.clone());
+        open(&r, &sub);
+        assert!(matches!(r.admit(&sub), Ok(Admission::Root(_))));
+
+        let look_alike = |dir: &Path| {
+            for name in ["objects", "refs"] {
+                std::fs::create_dir_all(dir.join(name)).unwrap();
+            }
+            std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        };
+        // The folder itself, or one above it: git would take either.
+        std::fs::remove_dir_all(sub.join(".git")).unwrap();
+        look_alike(&around.path.join("mods"));
+        assert_not_opened(r.admit(&sub), &sub);
+        look_alike(&sub);
+        assert_not_opened(r.admit(&sub), &sub);
+        assert_not_opened(r.admit(&sub.join("refs")), &sub.join("refs"));
+        // Also after a restart, and with the repository around it opened.
+        let again = registry();
+        again.init_store(store.clone());
+        assert_not_opened(again.admit(&sub), &sub);
+        open(&again, &around.path);
+        assert_not_opened(again.admit(&sub), &sub);
+
+        // Opened again, as it is now; the file remembers that too.
+        open(&again, &sub);
+        assert!(matches!(again.admit(&sub), Ok(Admission::Root(_))));
+        assert!(matches!(r.admit(&sub), Ok(Admission::Root(_))));
+        assert_eq!(again.list().len(), 2);
+        let _ = std::fs::remove_file(store.with_extension("json.lock"));
+        let _ = std::fs::remove_file(store);
+    }
+
+    #[test]
+    fn a_choice_made_again_holds_when_it_cannot_be_saved() {
+        let repo = TempRepo::new();
+        let r = with_repo(&repo);
+        std::fs::remove_dir_all(repo.path.join(".git")).unwrap();
+        for name in ["objects", "refs"] {
+            std::fs::create_dir_all(repo.path.join(name)).unwrap();
+        }
+        std::fs::write(repo.path.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let mut s = State {
+            repos: r.list(),
+            ..State::default()
+        };
+        let entry = r.entry_for(&repo.path.canonicalize().unwrap(), Kind::Repo, Via::Dialog);
+        s.add(entry.unwrap());
+        assert_eq!(s.repos.len(), 1);
+        assert_eq!(s.unsaved.len(), 1, "to be saved again");
     }
 
     /// The sandbox as the home directory, itself a registered repository.

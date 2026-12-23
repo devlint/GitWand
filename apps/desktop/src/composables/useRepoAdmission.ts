@@ -10,6 +10,7 @@ import { onRepoRefused, repoNotOpenedPath } from "../utils/repoRefusal";
 import { reportSessionOnly } from "../utils/sessionOnly";
 import { useI18n } from "./useI18n";
 import { forgetOrigin, hasOrigin, lookInside } from "./useSubmoduleTabs";
+import { folderKey } from "../workspace/paths";
 
 /**
  * Whether the backend may work in the folders the interface shows. It keeps
@@ -46,6 +47,8 @@ interface Look {
 }
 
 const states = shallowReactive(new Map<string, AdmissionState>());
+/** The folder each one leads to, as a refusal names it. */
+const folders = new Map<string, string>();
 const looks = shallowReactive(new Map<string, Look>());
 let checks = 0;
 type Inside = "ok" | InsideState | "no-answer";
@@ -90,11 +93,13 @@ function within<T>(ms: number, promise: Promise<T>): Promise<T | null> {
 
 /**
  * `report`, and what is there now when `path` was opened from the repository
- * around it: its place is checked from there, unless it is opened for itself.
+ * around it: its place is checked from there. Opened for itself, it does
+ * without that repository when it is closed or busy, but not without a look:
+ * another folder may have taken its place since.
  */
 async function lookedAt(path: string, report: Report): Promise<Report> {
   const admitted = report.state === "admitted";
-  if (report.isRoot || (!admitted && report.state !== "not-opened") || !hasOrigin(path)) return report;
+  if ((!admitted && report.state !== "not-opened") || !hasOrigin(path)) return report;
   const look = async (): Promise<Inside> => (await lookInside(path)) ?? "ok";
   const failed = (err: unknown): Inside => (repoNotOpenedPath(err) === null ? "no-answer" : "unchecked");
   const looking =
@@ -112,11 +117,11 @@ async function lookedAt(path: string, report: Report): Promise<Report> {
       });
     }
     // The disk answered: the repository around it is busy. What was in use stays so.
-    return admitted && !isUsable(path) ? { state: "busy" } : report;
+    return admitted && !report.isRoot && !isUsable(path) ? { state: "busy" } : report;
   }
   if (inside === "refused" || inside === "not-initialized") return { state: inside };
   // Not looked at: never used, but a refusal keeps its reason.
-  return admitted && inside !== "ok" ? { state: inside } : report;
+  return admitted && !report.isRoot && inside !== "ok" ? { state: inside } : report;
 }
 
 /**
@@ -159,7 +164,11 @@ function check(path: string, again = true): Promise<Report> {
     .catch(() => (mine.id === id ? ask() : null))
     .catch(() => null)
     // Without an answer, a folder is never used.
-    .then((answer) => (answer && mine.id === id ? lookedAt(path, answer) : { state: "no-answer" as const }))
+    .then((answer) => {
+      if (!answer || mine.id !== id) return { state: "no-answer" as const };
+      if (answer.folder) folders.set(path, answer.folder);
+      return lookedAt(path, answer);
+    })
     .then((report: Report) => {
       if (mine.id !== id) return;
       looks.delete(path);
@@ -198,7 +207,8 @@ let burst: Set<string> | null = null;
 /**
  * A refusal names the canonical path, which a tab may spell otherwise: all are
  * read again, once for a burst. A folder refused after that look, which found
- * it open, is not lost: one more look, at the end of the burst.
+ * it open, is not lost: one more look, at the end of the burst. One that no tab
+ * shows is: no look would change what is said of it.
  */
 function onRefusal(path: string): void {
   if (burst) return void burst.add(path);
@@ -206,7 +216,8 @@ function onRefusal(path: string): void {
   void refresh(known().filter((p) => !isLooking(p)));
   setTimeout(() => {
     burst = null;
-    const missed = [...told].slice(1).find((p) => !blockOf(p));
+    const shows = (p: string, told: string) => folderKey(p) === folderKey(told) || folders.get(p) === told;
+    const missed = [...told].slice(1).find((t) => known().some((p) => shows(p, t) && !blockOf(p)));
     if (missed !== undefined) onRefusal(missed);
   }, BURST_MS);
 }

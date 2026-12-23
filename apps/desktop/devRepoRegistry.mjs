@@ -674,7 +674,7 @@ export function linesOf(path) {
  *   from the start; `home`: what makes a repository home-level (`broad`).
  */
 export function createRepoRegistry({ seed = [], home = null } = {}) {
-  /** @type {{ path: string, kind: string, broad: boolean, via: string, addedAt: number }[]} */
+  /** @type {{ path: string, kind: string, broad: boolean, via: string, addedAt: number, ownGit?: true }[]} */
   let entries = [];
   let migrated = false;
   /** Parents picked for a clone in this session. */
@@ -759,14 +759,17 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     const roots = entries
       .filter((e) => e.kind === "repo")
       .sort((a, b) => b.path.length - a.path.length);
-    const exact = roots.find((e) => key(e.path) === k);
+    // Mirrors `is_replaced`: it lost its `.git`, and git finds another repository.
+    const isReplaced = (e) =>
+      e.ownGit === true && present(join(e.path, ".git")) === false && !isOutsideAnyRepository(e.path);
+    const exact = roots.find((e) => key(e.path) === k && !isReplaced(e));
     if (exact) return { how: "root", entry: entryAt(exact, dir) };
 
     // What git finds between the folder and the root is not always the root's.
     // A home-level root speaks for its own checkout only, not for the
     // repositories below it.
     const inside = roots
-      .filter((e) => isUnder(k, key(e.path)))
+      .filter((e) => isUnder(k, key(e.path)) && !isReplaced(e))
       .map((e) => entryAt(e, e.path))
       .find((e) => {
         const root = [...ancestors(dir)].find((d) => key(d) === key(e.path));
@@ -869,13 +872,18 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     if (!hasPlainSpelling(canonical)) {
       throw new Error(`a folder name ends with a dot or a space: ${path}`);
     }
-    if (entries.some((e) => e.kind === kind && key(e.path) === key(canonical))) return;
+    const ownGit = present(join(canonical, ".git")) !== false;
+    const known = entries.find((e) => e.kind === kind && key(e.path) === key(canonical));
+    if (known && (known.ownGit === true) === ownGit) return;
+    // Opened again after it was replaced: the choice is about what is there now.
+    entries = entries.filter((e) => e !== known);
     entries.push({
       path: canonical,
       kind,
       broad: isBroad(canonical, home),
       via,
       addedAt: Math.floor(Date.now() / 1000),
+      ...(ownGit ? { ownGit } : {}),
     });
   }
 

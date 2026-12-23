@@ -2667,8 +2667,13 @@ pub(crate) async fn git_check_embedded_repo(
     cwd: RepoDir,
     path: String,
 ) -> Result<submodules::EmbeddedRepo, String> {
-    let _repo = repo_lock::read(cwd.as_str());
-    cwd.embedded_repo(&path)
+    // A look waits for a fetch as long as it lasts: not on a worker of the async
+    // runtime, or as many looks as workers would stop every other command.
+    super::native_prompt::blocking(move || {
+        let _repo = repo_lock::read(cwd.as_str());
+        cwd.embedded_repo(&path)
+    })
+    .await
 }
 
 /// Fetch each initialized submodule's remote and report those whose tracked
@@ -3835,6 +3840,28 @@ mod clone_fetch_channel_tests {
             Ok(())
         });
         (channel, received)
+    }
+
+    #[test]
+    fn a_look_that_waits_for_a_write_holds_no_worker() {
+        use std::future::Future;
+        let repo = TempRepo::new();
+        let cwd = RepoDir::opened_for_test(&repo.path);
+        let write = repo_lock::write(cwd.as_str());
+        let (told, polled) = std::sync::mpsc::channel();
+        let look = std::thread::spawn(move || {
+            let mut look = Box::pin(git_check_embedded_repo(cwd, "none".to_string()));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            let is_pending = look.as_mut().poll(&mut cx).is_pending();
+            let _ = told.send(is_pending);
+            if is_pending {
+                let _ = tauri::async_runtime::block_on(look);
+            }
+        });
+        let pending = polled.recv_timeout(std::time::Duration::from_secs(5));
+        drop(write);
+        look.join().unwrap();
+        assert_eq!(pending, Ok(true), "it waited on the thread that polls it");
     }
 
     #[test]
