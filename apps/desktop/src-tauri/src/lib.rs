@@ -1,6 +1,8 @@
 pub(crate) mod combined;
 pub(crate) mod commands;
 pub mod git;
+#[cfg(test)]
+mod ipc_guard_tests;
 pub(crate) mod process_tree;
 pub(crate) mod repo_registry;
 pub(crate) mod shell_env;

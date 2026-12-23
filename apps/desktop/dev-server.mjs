@@ -36,6 +36,7 @@ import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devB
 import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devRequestedPlace, devResolveBase, devSetupSpawn, devShownDir, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
 import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, newFolder, newFolderNameError, openedFile } from "./devRepoRegistry.mjs";
+import { createRepoGate } from "./devRepoGate.mjs";
 import { checkGitExec, checkRebaseStep, checkRemote, checkRevision } from "./dev-git-exec.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
@@ -883,22 +884,11 @@ startDevPermissionTicker(permissionHub);
 /** The answer route's body limit: a request id, a decision and a 500-char reason fit easily. */
 const AGENT_PERMISSION_ANSWER_MAX_BODY = 64 * 1024;
 
-/**
- * The body as one Buffer, or `{ tooLarge: true }` past `max` bytes (the rest
- * is drained, not kept). Decoded once by the caller, never per chunk.
- */
-function readCappedBody(req, max) {
-  return new Promise((resolvePromise) => {
-    const chunks = [];
-    let size = 0;
-    req.on("data", (c) => {
-      size += c.length;
-      if (size <= max) chunks.push(c);
-    });
-    req.on("end", () => resolvePromise(size > max ? { tooLarge: true } : { bytes: Buffer.concat(chunks) }));
-    // A broken upload reads as empty: the route then answers 400 (no requestId).
-    req.on("error", () => resolvePromise({ bytes: Buffer.alloc(0) }));
-  });
+/** The body as one Buffer, or `{ tooLarge: true }` past `max` bytes. */
+async function readCappedBody(req, max) {
+  // A broken upload reads as empty: the route then answers 400 (no requestId).
+  const bytes = await rawBody(req).catch(() => Buffer.alloc(0));
+  return bytes.length > max ? { tooLarge: true } : { bytes };
 }
 
 /** POST /hook: the logic lives in dev-agent-hooks.mjs (`createDevHookHandler`). */
@@ -4759,12 +4749,29 @@ async function serveRegistry(req, res, handler) {
   }
 }
 
+/** What `rawBody` and `readBody` gave: a stream is read once, by the gate first. */
+const rawBodies = new WeakMap();
+const parsedBodies = new WeakMap();
+
+/** The whole body as one Buffer, decoded once: a chunk may cut a character. */
+function rawBody(req) {
+  if (!rawBodies.has(req)) {
+    rawBodies.set(req, new Promise((resolve, reject) => {
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => resolve(Buffer.concat(chunks)));
+      req.on("error", reject);
+    }));
+  }
+  return rawBodies.get(req);
+}
+
+/** The JSON body, `{}` when empty: the same object at each call. */
 function readBody(req) {
-  return new Promise((resolve) => {
-    let body = "";
-    req.on("data", (chunk) => (body += chunk));
-    req.on("end", () => resolve(body ? JSON.parse(body) : {}));
-  });
+  if (!parsedBodies.has(req)) {
+    parsedBodies.set(req, rawBody(req).then((raw) => (raw.length ? JSON.parse(raw.toString("utf8")) : {})));
+  }
+  return parsedBodies.get(req);
 }
 
 // ─── Gitea / Forgejo dev-server helpers ────────────────────────────────────
@@ -5396,6 +5403,9 @@ const server = createServer({ headersTimeout: AGENT_HOOK_DEADLINE_MS, connection
   });
 });
 
+/** Refuses the `cwd` of a route when nobody opened it: see `devRepoGate.mjs`. */
+const repoGate = createRepoGate({ registry: repoRegistry, readBody, json: jsonResponse, sseHeaders: devSseHeaders });
+
 async function handleRequest(req, res) {
   // CORS preflight
   if (req.method === "OPTIONS") {
@@ -5410,9 +5420,12 @@ async function handleRequest(req, res) {
 
   // Every other route: a page of another site reads and starts nothing. The
   // image route has its own check: an <img> of the dev page sends no Origin.
-  if (url.pathname !== "/api/image-proxy" && rejectCrossOrigin(req, res)) return;
+  const isImage = url.pathname === "/api/image-proxy";
+  if (!isImage && rejectCrossOrigin(req, res)) return;
 
   try {
+    if (!isImage && (await repoGate(req, res, url))) return;
+
     // GET /api/conflicted-files?cwd=/path/to/repo
     if (url.pathname === "/api/conflicted-files" && req.method === "GET") {
       const cwd = url.searchParams.get("cwd");
@@ -11759,7 +11772,7 @@ async function handleRequest(req, res) {
 
     // POST /api/repo-admit-listed  { reason, paths | dir }
     if (url.pathname === "/api/repo-admit-listed" && req.method === "POST") {
-      return serveRegistry(req, res, (b) => repoRegistry.admitListed(b.reason, b));
+      return serveRegistry(req, res, (b) => repoRegistry.admitListed(b.reason, { paths: b.paths, dir: b.dir }));
     }
 
     // POST /api/repo-admission-check  { paths, without? }
@@ -13222,12 +13235,12 @@ async function handleRequest(req, res) {
       return jsonResponse(req, res, { dest: finalPath });
     }
 
-    // GET /api/pr-files?repo=<path>&pr=<number>
+    // GET /api/pr-files?cwd=<path>&pr=<number>
     if (url.pathname === "/api/pr-files" && req.method === "GET") {
-      const repoPath = url.searchParams.get("repo");
+      const repoPath = url.searchParams.get("cwd");
       const prNumber = url.searchParams.get("pr");
       if (!repoPath || !prNumber) {
-        return jsonResponse(req, res, { error: "Missing repo or pr parameter" }, 400);
+        return jsonResponse(req, res, { error: "Missing cwd or pr parameter" }, 400);
       }
       try {
         const raw = execFileSync(
@@ -13525,8 +13538,7 @@ async function handleRequest(req, res) {
 
     // ── Terminal PTY (dev echo) ───────────────────────────────────────────────
     if (url.pathname === "/api/terminal-open" && req.method === "GET") {
-      const given = url.searchParams.get("cwd");
-      const dir = openedDirOfStream(req, res, given);
+      const dir = openedDirOfStream(req, res, url.searchParams.get("cwd"));
       if (!dir) return;
       const shell = url.searchParams.get("shell") || process.env.SHELL || "/bin/zsh";
       // First-class agent: launch the named CLI directly rather than smuggling
@@ -13554,7 +13566,7 @@ async function handleRequest(req, res) {
       }
       // An agent dev:web does not run falls back to a shell, as an unknown agent does in Rust.
       const kind = program === agent ? agent : "shell";
-      devPtyTrack(id, proc, { cwd: dir.path, shown: given, kind, cols, rows }, req, res);
+      devPtyTrack(id, proc, { cwd: dir.path, shown: req.givenCwd, kind, cols, rows }, req, res);
       return;
     }
     // GET /api/worktree-run-hook?cwd&path&hook&hash&cols&rows — mirrors
@@ -14218,7 +14230,7 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`    GET  /api/gh-pr-checks?cwd=<path>&number=<n>`);
   console.log(`    GET  /api/gh-check-annotations?cwd=<path>&number=<n>`);
   console.log(`    GET  /api/gh-job-log-tail?cwd=<path>&jobId=<n>`);
-  console.log(`    GET  /api/pr-files?repo=<path>&pr=<n>`);
+  console.log(`    GET  /api/pr-files?cwd=<path>&pr=<n>`);
   console.log(`    GET  /api/git-remote-info?cwd=<path>`);
   console.log(`    GET  /api/git-merge-base?cwd=<path>&ref1=<ref>&ref2=<ref>`);
   console.log(`    POST /api/git-branch-merged  { cwd }`);

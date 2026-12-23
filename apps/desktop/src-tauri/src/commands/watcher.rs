@@ -469,7 +469,7 @@ fn ensure_watch(root: &std::path::Path) -> Result<(), String> {
 /// `watch_repo_stop`. Calling this twice on the same repo creates two
 /// independent subscriptions sharing a single OS watcher: this is the
 /// extension point the v4.0 incremental code-graph indexer will use.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn watch_repo_start(
     webview: tauri::Webview,
     cwd: RepoDir,

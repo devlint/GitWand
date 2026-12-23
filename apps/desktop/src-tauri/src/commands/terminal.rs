@@ -2051,7 +2051,7 @@ fn session_cwd(cwd: &RepoDir) -> Result<PathBuf, String> {
     safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn terminal_open(
     cwd: RepoDir,
     shell: Option<String>,
