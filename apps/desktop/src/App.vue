@@ -167,7 +167,7 @@ import {
   type SettingsSectionTarget,
 } from "./composables/branchPickerBridge";
 import { openInExternalEditor } from "./utils/openInExternalEditor";
-import { gitStash, gitStashPop, gitStashList, gitDiscard, gitAddToGitignore, gitDeleteBranch, gitDeleteTag, gitDeleteRemoteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
+import { gitStash, gitStashPop, gitStashList, gitDiscard, gitAddToGitignore, gitDeleteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
 import { useWorktreeCreation, registerCreationConfirm, registerSetupRunner } from "./composables/useWorktreeCreation";
 import { registerRemovalHost } from "./composables/useWorktreeRemoval";
 import { registerMergeBackHost } from "./composables/useWorktreeMergeBack";
@@ -340,6 +340,7 @@ const {
   carryChangesToBranch,
   deleteBranch,
   deleteRemoteBranch,
+  deleteMergedBranch,
   deleteTag,
   deleteRemoteTag,
   renameBranch: doRenameBranch,
@@ -835,14 +836,7 @@ async function onMergeSuccessDeleteBranch(branch: string, alsoRemote: boolean) {
   const cwd = repoFolderPath.value;
   if (!cwd || !branch) return;
   try {
-    await gitDeleteBranch(cwd, branch, false);
-    if (alsoRemote) {
-      // git push <remote> --delete <branch> — same command as for tags
-      const remoteInfo = await gitRemoteInfo(cwd);
-      if (remoteInfo?.name) {
-        await gitDeleteRemoteTag(cwd, remoteInfo.name, branch).catch(() => {/* best-effort */ });
-      }
-    }
+    await deleteMergedBranch(branch, alsoRemote);
     showMergeSuccess.value = false;
     lastMergedBranch.value = null;
     await loadBranches();

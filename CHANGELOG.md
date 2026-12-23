@@ -123,6 +123,10 @@ Names chosen by a repository or its remote could reach git as options. Where git
 - **Where new worktrees go.** The `worktree.dir` of a repository's `.gitwandrc` could place them in any folder you can write to. GitWand now asks before using a folder that is neither inside the repository nor directly beside it, remembers your answer for that repository and that folder, and never uses a git folder (3.13.0 to 3.15.4).
 - **Files copied into a new worktree** (`worktree.include`) no longer follow a link of the repository out of it: a copy of an ignored file such as `.env` could land elsewhere (3.13.0 to 3.15.4).
 
+### Fixed
+
+- **"Also delete from remote", offered after a merge, now deletes the branch.** It asked the remote to delete a tag of that name and showed nothing when that failed: the branch stayed, and a tag called like the branch would have been deleted instead. It now deletes the branch on the remote it tracks, never one of another name, and shows a refusal.
+
 ## [3.15.4] - 2026-12-22
 
 ### Security

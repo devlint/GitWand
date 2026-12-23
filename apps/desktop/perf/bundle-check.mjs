@@ -250,7 +250,9 @@ const BUDGETS = {
   // 2026-12-23: 1051, a remote is fetched by its name only (utils/listedRemote and
   // the force push that could not be checked, in main already); measured at
   // 1,075,920 bytes, same authorisation.
-  main_max_kb: 1051,
+  // 2026-12-23: 1052, the branch cleanup after a merge brought from 3.15.5
+  // (deleteMergedBranch); measured, same authorisation.
+  main_max_kb: 1052,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
