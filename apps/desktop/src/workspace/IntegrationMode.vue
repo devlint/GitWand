@@ -58,6 +58,7 @@ import { AGENT_SEND_KEY } from "./agentSend";
 import { ACTION_RUN_KEY } from "./actionRun";
 import { RUN_ACTIVITY_KEY, isResidualLock } from "./runActivity";
 import { ciFailureText, openPrText } from "./agentWorkText";
+import { needsChoiceText } from "../utils/conflictSettled";
 import { backendResidualDeps, createResidual } from "./useResidual";
 import { backendTaskUpdateDeps, createTaskUpdate, type UpdateResult } from "./useTaskUpdate";
 
@@ -317,6 +318,8 @@ const resultLine = computed(() => {
       return ""; // a residual shows itself through the state
   }
 });
+/** The files only the user can settle: no count of conflicts left says it. */
+const choiceLine = computed(() => needsChoiceText(session.files.value));
 const resultFailed = computed(() => result.value?.kind === "fetch-failed" || result.value?.kind === "failed");
 
 const runningLine = computed(() => {
@@ -612,6 +615,7 @@ defineExpose({
               <template v-else-if="merging">
                 <h3 ref="mergeHeadingEl" class="im__line im__subhead" tabindex="-1">{{ tw("integration.mergeInProgress") }}</h3>
                 <p v-if="resultFailed" class="im__line im__alert" role="alert">{{ resultLine }}</p>
+                <p v-if="choiceLine" class="im__line im__choice" role="status">{{ choiceLine }}</p>
                 <IntegrationResidual
                   ref="residualRef"
                   :files="session.files.value"

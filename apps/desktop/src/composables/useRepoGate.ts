@@ -61,7 +61,7 @@ export function useRepoGate(deps: {
 
   async function hold(path: string) {
     // A disk that went away, or is slow, comes back: nothing is dropped meanwhile.
-    const mayComeBack = () => ["missing", "no-answer"].includes(blockOf(path)!);
+    const mayComeBack = () => ["missing", "no-answer", "busy"].includes(blockOf(path)!);
     if (asking.has(path) || kept === path || mayComeBack()) return;
     asking.add(path);
     const yes = await Promise.resolve(deps.mayClose(path)).finally(() => asking.delete(path));

@@ -115,7 +115,9 @@ pub(crate) fn status_inner(
     let rebase_in_progress = settled.waiting
         || holders
             .iter()
-            .any(|h| h.rebasing && all.contains_key(&h.branch));
+            // One left in a missing worktree cannot be finished from here: it
+            // holds its own branch (`occupied_rebasing`), not every stack.
+            .any(|h| h.rebasing && h.missing.is_none() && all.contains_key(&h.branch));
     let git_supports_restack = supports_update_refs(git_version());
     let pending_errors: Vec<PendingError> = settled
         .errors
@@ -243,7 +245,8 @@ fn unsettled(repo: &Path) -> Result<Settled, String> {
 
 /// The pending step (D4, D5), run before classification. Unparsable records
 /// are cleared. Then, per record, by top name:
-/// - its top is being rebased in any worktree → wait;
+/// - its top is being rebased in any worktree → wait (in a missing one →
+///   an error on this record, so the other stacks go on);
 /// - its restack has completed (`completed`) → finalize. At most ONE record
 ///   is finalized per call, so the report carries a single `finalized`; any
 ///   other completed record stays pending and is finalized by the next
@@ -271,8 +274,14 @@ fn settle_pending(repo: &Path, hints: &[MergedParentHint]) -> Result<Settled, St
         // An id that cannot be read here (it was read by the run) falls back
         // to the switch's own guards: HEAD on the top, or detached at `original`.
         let mine = !matches!(here.as_deref(), Some(h) if h != p.worktree);
-        if holders.iter().any(|h| h.rebasing && h.branch == top) {
-            s.waiting = true;
+        if let Some(h) = holders.iter().find(|h| h.rebasing && h.branch == top) {
+            if h.missing.is_some() {
+                let at = h.worktree.display();
+                let e = format!("{top} is {} in a worktree ({at}).{}", h.how(), h.hint());
+                s.errors.insert(top.to_string(), e);
+            } else {
+                s.waiting = true;
+            }
             continue;
         }
         let step = completed(repo, top, p).and_then(|done| match done {

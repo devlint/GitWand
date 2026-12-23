@@ -589,6 +589,23 @@ describe("IntegrationMode — the residual", () => {
     expect(button(tw("integration.abort"))!.disabled).toBe(true);
   });
 
+  it("names the files only the user can settle, until they are", async () => {
+    await mount();
+    const stats = { stats: { totalConflicts: 0 } };
+    fakes.session!.files.value = [
+      { path: "a.ts", result: { stats: { totalConflicts: 1 } } },
+      { path: "logo.png", markerless: { reconstructed: null }, result: stats },
+      { path: "gone.ts", tree: {}, result: stats },
+    ];
+    await setState(merging(["a.ts", "logo.png", "gone.ts"]));
+    const line = () => host.querySelector(".im__choice")?.textContent;
+    expect(line()).toContain("logo.png, gone.ts");
+    expect(line()).not.toContain("a.ts");
+    fakes.session!.files.value = [{ path: "a.ts", result: { stats: { totalConflicts: 1 } } }];
+    await settle();
+    expect(line()).toBeUndefined();
+  });
+
   it("no sync while an update runs", async () => {
     await mount();
     fakes.updater!.running.value = true;

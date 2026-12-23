@@ -86,7 +86,7 @@ async function onBoth(repos, fn, extra = {}) {
     await dev.stop();
   }
 }
-const GETS = new Set(["git_status", "git_log", "git_submodule_branches"]);
+const GETS = new Set(["git_status", "git_log", "git_submodule_branches", "git_worktree_list"]);
 
 /** Both sides say of each path whether it is opened, as `expected`. */
 async function expectOpened(repos, expected, extra) {
@@ -344,6 +344,119 @@ describe("parity: a .git below the root of an opened repository", () => {
     }
     await expectOpened([repo], expected);
   });
+
+  it("a folder opened for itself is told from one inside an opened repository, and a link from none", async () => {
+    const repo = initRepo(at("told/open"));
+    const nested = initRepo(join(repo, "nested"));
+    const other = initRepo(at("told/other"));
+    const paths = [repo, nested, other, join(repo, "gone"), ...(WINDOWS ? [] : [at("told/link")])];
+    if (!WINDOWS) symlinkSync(nested, at("told/link"));
+    for (const [opened, roots] of [[[repo], [repo]], [[repo, nested], [repo, nested]]]) {
+      await onBoth(opened, async (side, call) => {
+        const { value } = await call("repo_admission_check", { paths });
+        expect(value.map((r) => r.folder), side).toEqual([repo, nested, other, null, ...(WINDOWS ? [] : [nested])]);
+        expect(value.filter((r) => r.isRoot && r.path === r.folder).map((r) => r.path), side).toEqual(roots);
+        expect(value.map((r) => r.isRoot), side).toEqual(value.map((r) => roots.includes(r.folder)));
+      });
+    }
+  });
+
+  it("an opened submodule replaced by tracked files is refused until it is opened again", () => {
+    const sub = initRepo(at("replaced/sub"));
+    const repo = initRepo(at("replaced/open"));
+    git(repo, "submodule", "add", "-q", sub, "mods/sub");
+    git(repo, "submodule", "add", "-q", sub, "mods/deep/sub");
+    git(repo, "commit", "-q", "-m", "sub");
+    const ran = at("replaced/ran");
+    const [own, deep] = [join(repo, "mods/sub"), join(repo, "mods/deep/sub")];
+    const registry = createRepoRegistry({ seed: [repo, own, deep] });
+    const alone = createRepoRegistry({ seed: [own, deep] });
+    expect(registry.requireOpened(own).how).toBe("root");
+
+    // What an upstream commit does, once the submodules are deinitialized.
+    git(repo, "submodule", "deinit", "-q", "-f", "--all");
+    git(repo, "rm", "-q", "-r", "--cached", "mods");
+    rmSync(join(repo, "mods"), { recursive: true });
+    const evil = gitFolder(`\tworktree = ${repo}\n\tfsmonitor = "touch '${ran}'; false"\n`);
+    put(join(repo, "mods"), { ...inFolder("sub", evil), ...inFolder("deep", evil), "deep/sub/a.txt": "a\n" });
+    for (const dir of [own, deep]) {
+      rmSync(ran, { force: true });
+      try { git(dir, "status"); } catch { /* what it runs counts */ }
+      if (!WINDOWS) expect(existsSync(ran), `the attack is not set up in ${dir}`).toBe(true);
+      for (const r of [registry, alone]) expect(() => r.requireOpened(dir)).toThrow(`repo-not-opened: ${dir}`);
+    }
+    expect(() => registry.requireOpened(join(own, "refs"))).toThrow(/^repo-not-opened: /);
+    expect(registry.open("repo", own).registered).toBe(true);
+    expect(registry.requireOpened(own).how).toBe("root");
+    // An ordinary folder is part of the repository around it.
+    rmSync(join(repo, "mods/deep"), { recursive: true });
+    put(deep, { "a.txt": "a\n" });
+    expect(registry.requireOpened(deep).how).toBe("inside");
+    expect(() => alone.requireOpened(deep)).toThrow(/^repo-not-opened: /);
+  });
+
+  it("a damaged .git, which git passes over, does not hide a folder that looks like one", async () => {
+    const repo = initRepo(at("damaged/open"));
+    const ran = at("damaged/ran");
+    const evil = gitFolder(`\tworktree = ${repo}\n\tfsmonitor = "touch '${ran}'; false"\n`);
+    const id = "1".repeat(40);
+    const damaged = {
+      text: { HEAD: "damaged\n" },
+      empty: { HEAD: "" },
+      name: { HEAD: "ref: elsewhere/main\n" },
+      // git reads 255 bytes, and tells the case apart.
+      long: { HEAD: `ref:${" ".repeat(300)}refs/heads/main\n` },
+      upper: { HEAD: "REF: refs/heads/main\n" },
+      "upper-name": { HEAD: "ref: REFS/heads/main\n" },
+      feed: { HEAD: "ref:\frefs/heads/main\n" },
+      short: { HEAD: `${id.slice(1)}\n` },
+      "no-objects": { objects: "k\n", "objects/k": undefined },
+      "no-refs": { refs: "k\n", "refs/k": undefined },
+    };
+    const sound = { ref: {}, spaced: { HEAD: "ref:  refs/heads/main\n" }, detached: { HEAD: `${id}\n` }, hex: { HEAD: `${"aB".repeat(20)}\n` }, late: { HEAD: `ref:${" ".repeat(240)}refs/heads/main\n` } };
+    const dotGit = (over) =>
+      inFolder(".git", Object.fromEntries(Object.entries({ ...gitFolder(), ...over }).filter(([, text]) => text !== undefined)));
+    const expected = {};
+    for (const [name, over] of Object.entries({ ...damaged, ...sound })) {
+      const open = name in sound;
+      const look = put(join(repo, "look", name), { ...evil, ...dotGit(over), "src/a.txt": "a\n" });
+      const below = put(join(repo, "around", name), evil) && put(join(repo, "around", name, "in"), dotGit(over));
+      const plain = put(join(repo, "plain", name), { ...dotGit(over), "src/a.txt": "a\n" });
+      Object.assign(expected, { [look]: open, [join(look, "src")]: open, [below]: open, [plain]: true });
+      if (WINDOWS) continue;
+      for (const dir of [look, below]) {
+        rmSync(ran, { force: true });
+        try { git(dir, "status"); } catch { /* what it runs counts */ }
+        expect(existsSync(ran), `git passes over the .git of ${dir}`).toBe(!open);
+      }
+    }
+    if (!WINDOWS) {
+      const linked = put(join(repo, "look/linked"), { ...evil, ...dotGit({}) });
+      rmSync(join(linked, ".git/HEAD"));
+      symlinkSync("refs/heads/none", join(linked, ".git/HEAD"));
+      const away = put(join(repo, "look/away"), { ...evil, ...dotGit({}) });
+      rmSync(join(away, ".git/HEAD"));
+      symlinkSync("../HEAD", join(away, ".git/HEAD"));
+      Object.assign(expected, { [linked]: true, [away]: false });
+    }
+    await expectOpened([repo], expected);
+    const wt = at("damaged/wt");
+    git(repo, "worktree", "add", "-q", wt);
+    const inWt = put(join(wt, "x"), { ...evil, ...dotGit(damaged.text) });
+    await expectOpened([repo], { [wt]: true, [inWt]: false });
+
+    // No command runs git there, whichever way the folder came to the page.
+    const dir = join(repo, "look/text");
+    rmSync(ran, { force: true });
+    await onBoth([repo], async (side, call) => {
+      for (const [command, args] of [["git_status", { cwd: dir }], ["git_exec", { cwd: dir, args: ["status"] }], ["git_worktree_list", { cwd: dir }]]) {
+        expect(await call(command, args), `${side} ${command}`).toEqual(refusal(dir));
+      }
+    });
+    expect(existsSync(ran)).toBe(false);
+    // Picked by the user, it is their choice.
+    await expectOpened([repo, dir], { [dir]: true });
+  }, 60_000);
 
   it("no command brings a .git", async () => {
     const repo = initRepo(at("brings/open"));

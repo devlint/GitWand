@@ -71,6 +71,7 @@ function fakeSession(initial: ConflictFile[], calls: string[]) {
     }),
     saveFile: vi.fn(async (p: string) => {
       calls.push(`save:${p}`);
+      return [] as { path: string; message: string }[];
     }),
     reset: vi.fn(() => {
       calls.push("reset");
@@ -155,8 +156,9 @@ describe("createResidual", () => {
 
   it("a decided file whose save failed is unsaved until a later save works; abort forgets it", async () => {
     const { residual, session } = setup([file("a.ts", 1), file("b.ts", 1)]);
-    session.saveFile.mockImplementationOnce(async () => {
+    session.saveFile.mockImplementationOnce(async (p: string) => {
       session.error.value = "EACCES";
+      return [{ path: p, message: "EACCES" }];
     });
     await residual.resolveHunk("a.ts", 0, "ours");
     expect(residual.error.value).not.toBeNull();
@@ -164,8 +166,9 @@ describe("createResidual", () => {
     // The next decision on the file saves it: no longer unsaved.
     await residual.resolveFileBulk("a.ts", "ours");
     expect(residual.unsaved.value).toEqual([]);
-    session.saveFile.mockImplementationOnce(async () => {
+    session.saveFile.mockImplementationOnce(async (p: string) => {
       session.error.value = "EACCES";
+      return [{ path: p, message: "EACCES" }];
     });
     await residual.resolveHunk("b.ts", 0, "ours");
     expect(residual.unsaved.value).toEqual(["b.ts"]);
@@ -301,12 +304,13 @@ describe("createResidual", () => {
     session.saveFile.mockImplementationOnce(async (p: string) => {
       calls.push(`save:${p}`);
       session.error.value = "Erreur sauvegarde: EACCES";
+      return [{ path: p, message: "EACCES" }];
     });
     await expect(residual.resolveHunk("a.ts", 0, "theirs")).resolves.toBeUndefined();
     expect(deps.stage).not.toHaveBeenCalled();
     expect(deps.refresh).not.toHaveBeenCalled();
     expect(deps.refreshSnapshot).not.toHaveBeenCalled();
-    expect(residual.error.value).toBe(tw("integration.saveFailed", "a.ts", "Erreur sauvegarde: EACCES"));
+    expect(residual.error.value).toBe(tw("integration.saveFailed", "a.ts", "EACCES"));
   });
 
   it("a stale session error does not block a save that succeeds", async () => {
@@ -334,7 +338,7 @@ describe("createResidual", () => {
   });
 
   it("reconstruct swaps in the markers, nothing saved", async () => {
-    const { residual, calls } = setup([file("m.ts", 0)]);
+    const { residual, calls } = setup([file("m.ts", 1)]);
     await residual.reconstruct("m.ts");
     expect(calls).toEqual(["reconstruct:m.ts"]);
   });
@@ -390,12 +394,12 @@ describe("createResidual", () => {
     const { residual, session, deps } = setup([file("a.ts", 1), file("b.ts", 1)]);
     session.saveFile.mockImplementation(async (p: string) => {
       await new Promise((r) => setTimeout(r, 5));
-      if (p === "a.ts") session.error.value = "Erreur sauvegarde: EACCES";
+      return p === "a.ts" ? [{ path: p, message: "EACCES" }] : [];
     });
     await Promise.all([residual.resolveHunk("a.ts", 0, "theirs"), residual.resolveHunk("b.ts", 0, "theirs")]);
     expect(deps.stage).toHaveBeenCalledTimes(1);
     expect(deps.stage).toHaveBeenCalledWith(CWD, ["b.ts"]);
-    expect(residual.error.value).toBe(tw("integration.saveFailed", "a.ts", "Erreur sauvegarde: EACCES"));
+    expect(residual.error.value).toBe(tw("integration.saveFailed", "a.ts", "EACCES"));
   });
 
   it("a decision issued during an in-flight sync is applied after it and survives", async () => {

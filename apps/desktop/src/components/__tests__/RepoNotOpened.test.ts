@@ -42,6 +42,34 @@ describe.each([
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
+  it("refused: why, and Open for a folder the user trusts", () => {
+    const { host, onOpen } = mount(component, { ...props, state: "refused" });
+    expect(host.textContent).toContain(t("repoAccess.refused"));
+    host.querySelector("button")!.click();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("unchecked: the repository around it is closed, and Open", () => {
+    const { host, onOpen } = mount(component, { ...props, state: "unchecked" });
+    expect(host.textContent).toContain(t("repoAccess.unchecked"));
+    host.querySelector("button")!.click();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("busy: what it waits for, and Try again", () => {
+    const { host, onRetry } = mount(component, { ...props, state: "busy" });
+    expect(host.textContent).toContain(t("repoAccess.busy"));
+    expect(host.querySelector("button")!.textContent!.trim()).toBe(t("repoAccess.tryAgain"));
+    host.querySelector("button")!.click();
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("not-initialized: where to initialize it, no button", () => {
+    const { host } = mount(component, { ...props, state: "not-initialized" });
+    expect(host.textContent).toContain("Init & Update");
+    expect(host.querySelector("button")).toBeNull();
+  });
+
   it("missing: it may have moved, so Open is there too", () => {
     const { host, onOpen } = mount(component, { ...props, state: "missing" });
     expect(host.textContent).toContain("This folder is not there any more, or its disk is not connected.");
@@ -83,8 +111,8 @@ describe.each([
   });
 });
 
-it("the row's Try again names its repository", () => {
-  const { host } = mount(RepoNotOpenedRow, { path: "/code/app", name: "app", state: "no-answer" });
+it.each(["no-answer", "busy"] as const)("the row's Try again names its repository, %s", (state) => {
+  const { host } = mount(RepoNotOpenedRow, { path: "/code/app", name: "app", state });
   expect(host.querySelector("button")!.getAttribute("aria-label")).toBe(tw("access.tryAgainNamed", "app"));
 });
 

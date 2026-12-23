@@ -1295,7 +1295,7 @@ pub(super) fn checkout_source(cwd: &str, source: &str) -> Result<(), String> {
         ));
     }
     let checkout = git_cmd()
-        .args(["checkout", source])
+        .args(["checkout", source, "--"])
         .current_dir(cwd)
         .output()
         .map_err(|e| format!("git checkout failed: {}", e))?;

@@ -48,6 +48,10 @@ const EXEMPT: &[(&str, &str)] = &[
     ("git_discard.paths", PATHSPECS),
     ("git_untrack_paths.paths", UNTRACK_PATHS),
     (
+        "leftover_conflict_markers.paths",
+        "safe_repo_entry, then RepoDir::file for the one read",
+    ),
+    (
         "git_combined_diff.paths",
         "validate_paths: safe_repo_path keeps each in the repository",
     ),
@@ -55,7 +59,7 @@ const EXEMPT: &[(&str, &str)] = &[
     ("git_file_diff.to_path", HISTORICAL),
     (
         "git_submodule_branches.submodule_path",
-        "is_gitlink, then RepoDir::submodule: only a submodule of the index, as open as its repository",
+        "RepoDir::submodule and is_gitlink: only a submodule of the index, as open as its repository",
     ),
     (
         "task_file_diff.old_path",

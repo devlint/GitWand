@@ -196,6 +196,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   git_branch_merged: { route: "/api/git-branch-merged" },
   git_branch_top_authors: { route: "/api/git-branch-top-authors" },
   git_branches: { route: "/api/git-branches" },
+  git_check_embedded_repo: { route: "/api/git-check-embedded-repo" },
   git_checkout_commit: { route: "/api/git-checkout-commit" },
   git_cherry_pick: { route: "/api/git-cherry-pick" },
   git_clone: { route: "/api/git-clone" },
@@ -415,6 +416,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   // No rule maps a command name to a route name; each of these was resolved by
   // reading the wrapper's own web branch in backend.ts.
   get_conflicted_files: { route: "/api/conflicted-files" },
+  leftover_conflict_markers: { route: "/api/leftover-conflict-markers" },
   get_tree_conflicts: { route: "/api/tree-conflicts" },
   gh_issue_add_comment: {
     route: "/api/gh-issue-comment",

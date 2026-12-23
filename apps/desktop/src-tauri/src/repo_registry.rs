@@ -11,6 +11,7 @@
 //! own git configuration runs before the folder is known to be opened.
 //! Whatever cannot be read or parsed on the way is a refusal.
 
+use crate::git::submodules::{check_embedded_repo, Embedded, EmbeddedRepo};
 use crate::worktree::hooks::{display_path, renamed_without_verbatim};
 use crate::worktree::record::record_key;
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,10 @@ pub struct OpenedRepo {
     pub via: Via,
     /// Seconds since the Unix epoch, like the worktree records.
     pub added_at: u64,
+    /// Whether it had a `.git` when it was opened: without it, it is no longer
+    /// what the user opened (`is_replaced`). `false` in a file written before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_git: bool,
 }
 
 /// Why a folder is usable, with the registry entry that makes it so. The
@@ -503,18 +508,80 @@ fn has_dot_git(dir: &Path) -> bool {
     }
 }
 
+/// What git reads of a `HEAD`: its first 255 bytes. Only a regular file.
+fn start_of(head: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    if !head.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut start = Vec::new();
+    let file = std::fs::File::open(head).ok()?;
+    file.take(255).read_to_end(&mut start).ok()?;
+    Some(start)
+}
+
+/// Whether git passes over the `.git` of `dir`, a folder that is damaged, and
+/// goes on with `dir` itself, then above. libgit2 may still use it. `HEAD` is
+/// judged as `validate_headref` (git's setup.c) does, on the bytes it reads:
+/// what it refuses must never be taken for sound here, or the folder around
+/// would go unseen. A `.git` file that leads to a damaged folder stops git.
+fn is_passed_over(dir: &Path) -> bool {
+    let dot_git = dir.join(".git");
+    if !dot_git.is_dir() {
+        return false;
+    }
+    let head = dot_git.join("HEAD");
+    let is_space = |b: &u8| b" \t\r\n".contains(b);
+    let names_a_commit = match std::fs::read_link(&head) {
+        Ok(target) => target.to_str().is_some_and(|t| t.starts_with("refs/")),
+        Err(_) => start_of(&head).is_some_and(|text| match text.strip_prefix(b"ref:") {
+            Some(name) => {
+                let at = name.iter().position(|b| !is_space(b)).unwrap_or(0);
+                name[at..].starts_with(b"refs/")
+            }
+            None => {
+                let end = text.iter().position(is_space).unwrap_or(text.len());
+                let (id, rest) = text.split_at(end);
+                matches!(id.len(), 40 | 64)
+                    && id.iter().all(u8::is_ascii_hexdigit)
+                    && rest.iter().all(is_space)
+            }
+        }),
+    };
+    // Entered, not only seen: git asks for that too.
+    let can_enter = |name: &str| {
+        let folder = dot_git.join(name);
+        folder.is_dir()
+            && folder
+                .join("x")
+                .symlink_metadata()
+                .map_or_else(|e| e.kind() == ErrorKind::NotFound, |_| true)
+    };
+    !(names_a_commit && can_enter("objects") && can_enter("refs"))
+}
+
 /// `root` is not looked at: it is what was opened.
 fn found_below(dir: &Path, root: &Path) -> Below {
+    // The first checkout, when its `.git` is damaged.
+    let mut damaged = None;
     for d in up_to(dir, root) {
         if has_dot_git(d) {
-            return Below::Checkout(d.to_path_buf());
+            if !is_passed_over(d) {
+                // Two repositories, one for git and one for libgit2.
+                return if damaged.is_some() {
+                    Below::GitFolder
+                } else {
+                    Below::Checkout(d.to_path_buf())
+                };
+            }
+            damaged.get_or_insert_with(|| d.to_path_buf());
         }
         // A `.git` folder belongs to the folder above it.
         if !is_named_dot_git(d) && git_may_take(d) {
             return Below::GitFolder;
         }
     }
-    Below::Nothing
+    damaged.map_or(Below::Nothing, Below::Checkout)
 }
 
 /// Whether the checkout at `top`, below the opened `root`, is as open as it: a
@@ -997,10 +1064,14 @@ impl State {
         }
         // What the file has by now (another process saved it) is saved.
         let repos = &self.repos;
-        self.unsaved
-            .retain(|e| !repos.iter().any(|r| same_entry(r, e)));
+        self.unsaved.retain(|e| {
+            !repos
+                .iter()
+                .any(|r| same_entry(r, e) && r.own_git == e.own_git)
+        });
         for e in self.unsaved.clone() {
             self.remove_unknown(entry_key(&e).as_ref());
+            self.repos.retain(|r| !same_entry(r, &e));
             self.repos.push(e);
         }
     }
@@ -1009,12 +1080,16 @@ impl State {
         let k = entry_key(&entry);
         self.forgotten.retain(|f| Some(f) != k.as_ref());
         let replaced = self.remove_unknown(k.as_ref());
-        let known = self.repos.iter().any(|r| same_entry(r, &entry));
+        // Opened again after it was replaced: the choice is about what is there now.
+        let is_it = |r: &OpenedRepo| same_entry(r, &entry) && r.own_git == entry.own_git;
+        let known = self.repos.iter().any(is_it);
         if !known {
+            self.repos.retain(|r| !same_entry(r, &entry));
             self.repos.push(entry.clone());
         }
-        let waiting = self.unsaved.iter().any(|e| same_entry(e, &entry));
+        let waiting = self.unsaved.iter().any(is_it);
         if (replaced || !known) && !waiting {
+            self.unsaved.retain(|e| !same_entry(e, &entry));
             self.unsaved.push(entry);
         }
     }
@@ -1243,7 +1318,7 @@ impl Registry {
     }
 
     /// `dir` made canonical once, and what admits exactly that folder.
-    fn resolve(&self, dir: &Path) -> Result<(PathBuf, Admission), AdmitError> {
+    pub fn resolve(&self, dir: &Path) -> Result<(PathBuf, Admission), AdmitError> {
         if !dir.is_absolute() {
             return Err(AdmitError::Missing("not an absolute path".to_string()));
         }
@@ -1369,6 +1444,7 @@ impl Registry {
             added_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
+            own_git: !is_absent(&canonical.join(".git")),
         })
     }
 
@@ -1474,6 +1550,14 @@ fn destination(path: &Path) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+/// Whether the opened `root` lost the `.git` it had, and git now takes the
+/// folder itself, or one above it, for the repository. In a submodule's place,
+/// an upstream commit can put tracked files that look like a git folder. With
+/// no repository at all there, it is still the folder the user opened.
+fn is_replaced(entry: &OpenedRepo, root: &Path) -> bool {
+    entry.own_git && is_absent(&root.join(".git")) && !is_outside_any_repository(root)
+}
+
 /// The entry that covers the canonical folder `dir`, if any.
 fn admission_in(repos: &[OpenedRepo], dir: &Path, home: Option<&Path>) -> Option<Admission> {
     admission_at(repos, dir, home, 0)
@@ -1501,13 +1585,17 @@ fn admission_at(
     // answers for itself, without the broad one's limits.
     roots.sort_by_key(|(k, _)| std::cmp::Reverse(k.components().count()));
 
-    if let Some((_, e)) = roots.iter().find(|(k, _)| *k == dir_key) {
+    let exact = roots.iter().find(|(k, _)| *k == dir_key);
+    if let Some((_, e)) = exact.filter(|(_, e)| !is_replaced(e, dir)) {
         return Some(Admission::Root(entry_at(e, dir)));
     }
     // What git finds between the folder and the root is not always the root's.
     for (k, e) in roots.iter().filter(|(k, _)| dir_key.starts_with(k)) {
         // `dir` may be spelled otherwise than the entry (Windows).
         let root = dir.ancestors().nth(up_to(dir, k).count())?;
+        if is_replaced(e, root) {
+            continue;
+        }
         let e = entry_at(e, Path::new(&e.path));
         let is_open = match found_below(dir, root) {
             // A broad root speaks for its own checkout only, and not for the
@@ -1708,28 +1796,48 @@ impl RepoDir {
         Ok(None)
     }
 
-    /// The folder of a submodule, for a command that runs git there. That the
-    /// index has a submodule at `rel` says nothing of what is at that place:
-    /// the usual refusal when git would find a repository that is not opened.
-    pub fn submodule(&self, rel: &str) -> Result<PathBuf, String> {
-        let dir = crate::git::safe_repo_path(&self.canonical, rel)?;
-        let refused = || AdmitError::NotOpened(dir.clone()).to_string();
+    /// What is at `rel`, a path git listed from this folder: a submodule, a
+    /// repository nested there, or neither. That the index has a submodule at a
+    /// place says nothing of what is there. It must be as open as its checkout,
+    /// or opened itself, and what git finds there must be told from tracked
+    /// files that look like a repository (`git::submodules`).
+    fn embedded(&self, rel: &str) -> Result<Embedded, String> {
         let own = Path::new(&self.canonical)
             .canonicalize()
             .ok()
             .and_then(|own| locate(&own))
-            .ok_or_else(refused)?;
+            .ok_or_else(|| AdmitError::NotOpened(PathBuf::from(&self.canonical)).to_string())?;
         let repos = REGISTRY.state().repos.clone();
         let home = REGISTRY.home.as_deref();
-        let is_open = match found_below(&dir, &own.top) {
-            Below::Nothing => true,
-            Below::Checkout(top) => is_open_below(&repos, &top, &own.top, home, 0),
-            Below::GitFolder => false,
-        };
-        if is_open || REGISTRY.admit(&dir).is_ok() {
-            Ok(dir)
-        } else {
-            Err(refused())
+        check_embedded_repo(&self.canonical, rel, |dir| {
+            let is_open = match found_below(dir, &own.top) {
+                Below::Nothing => true,
+                Below::Checkout(top) => is_open_below(&repos, &top, &own.top, home, 0),
+                Below::GitFolder => false,
+            };
+            is_open || REGISTRY.admit(dir).is_ok()
+        })
+    }
+
+    /// What is at `rel`, before the page opens it as a repository of its own.
+    pub fn embedded_repo(&self, rel: &str) -> Result<EmbeddedRepo, String> {
+        Ok(self.embedded(rel)?.state)
+    }
+
+    /// The folder of a submodule, for a command that runs git there: `None`
+    /// when it is not initialised, an error when git would find a repository
+    /// that is not opened.
+    pub fn submodule(&self, rel: &str) -> Result<Option<PathBuf>, String> {
+        let found = self.embedded(rel)?;
+        match found.state {
+            EmbeddedRepo::Ok => Ok(Some(found.dir)),
+            EmbeddedRepo::NotInitialized => Ok(None),
+            EmbeddedRepo::Refused if !found.is_open => {
+                Err(AdmitError::NotOpened(found.dir).to_string())
+            }
+            EmbeddedRepo::Refused => Err(format!(
+                "submodule not opened: git would find another repository at {rel}"
+            )),
         }
     }
 
@@ -1869,6 +1977,68 @@ mod tests {
     fn init_repo(dir: &Path) {
         std::fs::create_dir_all(dir).unwrap();
         git_at(dir, &["init", "-q", "-b", "main"]);
+    }
+
+    #[test]
+    fn an_opened_checkout_replaced_by_a_git_folder_is_refused_until_opened_again() {
+        let around = TempRepo::new();
+        let sub = around.path.join("mods/sub");
+        init_repo(&sub);
+        let store = around.path.parent().unwrap().join(format!(
+            "{}-opened.json",
+            around.path.file_name().unwrap().to_string_lossy()
+        ));
+        let r = registry();
+        r.init_store(store.clone());
+        open(&r, &sub);
+        assert!(matches!(r.admit(&sub), Ok(Admission::Root(_))));
+
+        let look_alike = |dir: &Path| {
+            for name in ["objects", "refs"] {
+                std::fs::create_dir_all(dir.join(name)).unwrap();
+            }
+            std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        };
+        // The folder itself, or one above it: git would take either.
+        std::fs::remove_dir_all(sub.join(".git")).unwrap();
+        look_alike(&around.path.join("mods"));
+        assert_not_opened(r.admit(&sub), &sub);
+        look_alike(&sub);
+        assert_not_opened(r.admit(&sub), &sub);
+        assert_not_opened(r.admit(&sub.join("refs")), &sub.join("refs"));
+        // Also after a restart, and with the repository around it opened.
+        let again = registry();
+        again.init_store(store.clone());
+        assert_not_opened(again.admit(&sub), &sub);
+        open(&again, &around.path);
+        assert_not_opened(again.admit(&sub), &sub);
+
+        // Opened again, as it is now; the file remembers that too.
+        open(&again, &sub);
+        assert!(matches!(again.admit(&sub), Ok(Admission::Root(_))));
+        assert!(matches!(r.admit(&sub), Ok(Admission::Root(_))));
+        assert_eq!(again.list().len(), 2);
+        let _ = std::fs::remove_file(store.with_extension("json.lock"));
+        let _ = std::fs::remove_file(store);
+    }
+
+    #[test]
+    fn a_choice_made_again_holds_when_it_cannot_be_saved() {
+        let repo = TempRepo::new();
+        let r = with_repo(&repo);
+        std::fs::remove_dir_all(repo.path.join(".git")).unwrap();
+        for name in ["objects", "refs"] {
+            std::fs::create_dir_all(repo.path.join(name)).unwrap();
+        }
+        std::fs::write(repo.path.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let mut s = State {
+            repos: r.list(),
+            ..State::default()
+        };
+        let entry = r.entry_for(&repo.path.canonicalize().unwrap(), Kind::Repo, Via::Dialog);
+        s.add(entry.unwrap());
+        assert_eq!(s.repos.len(), 1);
+        assert_eq!(s.unsaved.len(), 1, "to be saved again");
     }
 
     /// The sandbox as the home directory, itself a registered repository.

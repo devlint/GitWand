@@ -9,8 +9,9 @@ vi.mock("@/utils/backend", async (importOriginal) => {
   return {
     ...actual,
     pickFolder: vi.fn(),
-    getConflictedFiles: vi.fn(async () => []),
-    readFile: vi.fn(async () => ""),
+    // A file to write: with none, there is nothing to take a snapshot for.
+    getConflictedFiles: vi.fn(async () => ["a.ts"]),
+    readFile: vi.fn(async () => "<<<<<<< a\n1\n=======\n2\n>>>>>>> b\n"),
     writeFile: vi.fn(),
     readGitwandrc: vi.fn(async () => ""),
     getTreeConflicts: vi.fn(async () => []),
@@ -18,10 +19,11 @@ vi.mock("@/utils/backend", async (importOriginal) => {
   };
 });
 
+import { writeFile } from "@/utils/backend";
 import { useGitWand } from "../useGitWand";
 
 describe("useGitWand saveAllFiles and the Time Machine", () => {
-  beforeEach(() => capture.mockClear());
+  beforeEach(() => vi.clearAllMocks());
 
   it("captures a snapshot by default", async () => {
     const gw = useGitWand();
@@ -34,7 +36,8 @@ describe("useGitWand saveAllFiles and the Time Machine", () => {
   it("takes none with snapshotOnSave: false, and still saves", async () => {
     const gw = useGitWand({ snapshotOnSave: false });
     await gw.openPath("/wt");
-    await gw.saveAllFiles();
+    expect(await gw.saveAllFiles()).toEqual([]);
+    expect(writeFile).toHaveBeenCalledTimes(1);
     expect(capture).not.toHaveBeenCalled();
   });
 });

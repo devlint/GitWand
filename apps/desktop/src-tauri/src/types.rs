@@ -1229,6 +1229,8 @@ pub struct TreeConflict {
     pub has_base: bool,
     pub has_ours: bool,
     pub has_theirs: bool,
+    /// "symlink" or "submodule" when a side is one; `None` for files.
+    pub kind: Option<&'static str>,
 }
 
 // ─── Reconstructed conflict (content conflict from index stages) ────
@@ -1240,6 +1242,8 @@ pub struct ReconstructedConflict {
     pub content: String,
     /// Whether the current working-tree bytes equal stage 2 (ours) or stage 3 (theirs).
     pub wt_matches_side: bool,
+    /// Declared `binary` in .gitattributes: git keeps our side, without markers.
+    pub declared_binary: bool,
 }
 
 // ─── Secrets scanner (v3.5.0) ───────────────────────────────────────

@@ -131,6 +131,7 @@ function worktreeSession(): ResidualSession & { cwd: () => string } {
     async saveFile(p: string) {
       const f = find(p);
       if (f) writeFileSync(join(cwd, p), f.content);
+      return [];
     },
     reset() {
       files.value = [];

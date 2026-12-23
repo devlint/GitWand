@@ -24,9 +24,19 @@ pub(crate) async fn read_file(cwd: RepoDir, path: String) -> Result<String, Stri
     std::fs::read_to_string(&full).map_err(|e| format!("Failed to read {}: {}", path, e))
 }
 
+/// `no_follow`: refuse a path that is, or goes through, a symlink, even one that
+/// leads to a file of the repository. Saving a conflict must never write there.
 #[tauri::command]
-pub(crate) async fn write_file(cwd: RepoDir, path: String, content: String) -> Result<(), String> {
+pub(crate) async fn write_file(
+    cwd: RepoDir,
+    path: String,
+    content: String,
+    no_follow: Option<bool>,
+) -> Result<(), String> {
     let full = cwd.file_to_write(&path)?;
+    if no_follow.unwrap_or(false) && crosses_symlink(cwd.as_str(), &path) {
+        return Err(format!("refusing to write through a symlink: {}", path));
+    }
     std::fs::write(&full, &content).map_err(|e| format!("Failed to write {}: {}", path, e))
 }
 
@@ -426,7 +436,43 @@ mod write_file_tests {
             RepoDir::opened_for_test(&repo.path),
             path.to_string(),
             "new".into(),
+            None,
         ))
+    }
+
+    /// A conflict is never saved through a link: neither the file nor a folder
+    /// on the way, whatever they lead to.
+    #[test]
+    fn no_follow_refuses_any_symlink_on_the_way() {
+        let repo = TempRepo::new("write-no-follow");
+        let save = |path: &str| {
+            tauri::async_runtime::block_on(write_file(
+                RepoDir::opened_for_test(&repo.path),
+                path.to_string(),
+                "new".into(),
+                Some(true),
+            ))
+        };
+        repo.write("t.txt", "old");
+        repo.write("real/f.txt", "old");
+        let link = |to: &str, at: &str| std::os::unix::fs::symlink(to, repo.path.join(at)).unwrap();
+        link("t.txt", "in");
+        link("nowhere", "dangling");
+        link("real", "dir");
+        for path in ["in", "dangling", "dir/f.txt", "dir/new.txt"] {
+            let err = save(path).unwrap_err();
+            assert!(err.contains("symlink"), "{path}: {err}");
+        }
+        let text = |p: &str| std::fs::read_to_string(repo.path.join(p)).unwrap();
+        assert_eq!(text("t.txt"), "old");
+        assert_eq!(text("real/f.txt"), "old");
+        assert!(!repo.path.join("nowhere").exists());
+        assert!(!repo.path.join("real/new.txt").exists());
+
+        save("t.txt").expect("plain file");
+        save("real/f.txt").expect("in a plain folder");
+        save("new.txt").expect("new file");
+        assert_eq!(text("real/f.txt"), "new");
     }
 
     /// A sibling of the repo, removed on drop.

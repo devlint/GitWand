@@ -266,7 +266,21 @@ const BUDGETS = {
   // main already); measured at 1,078,038 bytes, same authorisation.
   // 2026-12-23: 1054, a resolution whose save failed is not staged, and said (App,
   // useGitWand, 1 string of en.ts); measured at 1,079,036 bytes, same authorisation.
-  main_max_kb: 1054,
+  // 2026-12-23: 1057, 3.15.5 carried over: the check before a submodule is opened
+  // (useSubmoduleTabs, 3 strings) and what to run for a worktree that is out of
+  // sight (2 strings); measured at 1,082,402 bytes, same authorisation.
+  // 2026-12-23: 1058, a submodule's tab is looked at with each admission check, in
+  // both interfaces (2 strings of en.ts); measured at 1,082,929 bytes, same
+  // authorisation.
+  // 2026-12-23: 1059, a submodule's tab while the repository around it is busy or
+  // closed (2 strings of en.ts), and its Windows spellings; measured at 1,084,244
+  // bytes, same authorisation.
+  // 2026-12-23: 1061, the conflicts nobody settled (3.15.5): conflictSettled,
+  // stageSaved, useConflictSave and their strings of en.ts; measured at 1,086,395
+  // bytes, same authorisation.
+  // 2026-12-23: 1062, what stops a custom automation (1 string of en.ts, 1 command);
+  // measured at 1,087,118 bytes, same authorisation.
+  main_max_kb: 1062,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -478,7 +492,17 @@ const BUDGETS = {
   // measured, same authorisation.
   // 2026-12-23: 5878, one more sentence of the help in 5 languages; measured, same
   // authorisation.
-  total_max_kb: 5_878,
+  // 2026-12-23: 5885, the 3 KB of main above and their strings in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-23: 5886, the 1 KB of main above and its 2 strings in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-23: 5889, the 1 KB of main above and its 2 strings in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-23: 5896, the 2 KB of main above, its strings in 5 languages and
+  // rebaseAutoResolve; measured, same authorisation.
+  // 2026-12-23: 5898, the 1 KB of main above and its string in 5 languages;
+  // measured, same authorisation.
+  total_max_kb: 5_898,
 };
 
 if (!safeStatDir(DIST)) {

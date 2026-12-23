@@ -26,7 +26,7 @@ function fakeDeps(): ToolWindowDeps & { [K in keyof ToolWindowDeps]: ReturnType<
   return {
     refreshTask: vi.fn(),
     selectTask: vi.fn(),
-    openRepository: vi.fn(),
+    openSubmodule: vi.fn(),
     loadBranches: vi.fn(async () => []),
     submoduleUpdates: vi.fn(async () => ({})),
     afterCreated: vi.fn(),
@@ -295,12 +295,12 @@ describe("createToolWindows", () => {
     expect(w.handlers.worktreeSetupScope("/new/c")).toBe("/new/c");
   });
 
-  it("submoduleOpenTab opens the submodule as a repository", () => {
+  it("submoduleOpen opens the submodule of the window's checkout", () => {
     const deps = fakeDeps();
     const w = createToolWindows(deps);
     w.show("submodules", A);
-    w.handlers.submoduleOpenTab(`${A.path}/libs/x`);
-    expect(deps.openRepository).toHaveBeenCalledWith(`${A.path}/libs/x`);
+    w.handlers.submoduleOpen("libs/x y");
+    expect(deps.openSubmodule).toHaveBeenCalledWith(A.path, "libs/x y");
     expect(w.open.value).toBeNull();
   });
 

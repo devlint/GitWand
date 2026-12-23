@@ -599,6 +599,13 @@ pub fn command_parity(
             .as_i64()
             .ok_or_else(|| format!("missing required arg 'number' for {command}"))
     };
+    // `paths`, or the one `path`.
+    let paths = || -> Result<Vec<String>, String> {
+        match args.get("paths") {
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| e.to_string()),
+            None => Ok(vec![s("path")?]),
+        }
+    };
 
     // Signatures verified against commands/ops.rs. `snapshots_enabled` is
     // forced to Some(false) everywhere it exists: a snapshot writes into the
@@ -629,8 +636,10 @@ pub fn command_parity(
         .map(parity_ok_marker),
         "git_discard" => tauri::async_runtime::block_on(commands::ops::git_discard(
             dir("cwd")?,
-            vec![s("path")?],
-            false,
+            paths()?,
+            args.get("untracked")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             Some(false),
         ))
         .map(parity_ok_marker),
@@ -788,14 +797,13 @@ pub fn command_parity(
                 .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
         }
         "git_stage" => {
-            tauri::async_runtime::block_on(commands::ops::git_stage(dir("cwd")?, vec![s("path")?]))
+            tauri::async_runtime::block_on(commands::ops::git_stage(dir("cwd")?, paths()?))
                 .map(parity_ok_marker)
         }
-        "git_unstage" => tauri::async_runtime::block_on(commands::ops::git_unstage(
-            dir("cwd")?,
-            vec![s("path")?],
-        ))
-        .map(parity_ok_marker),
+        "git_unstage" => {
+            tauri::async_runtime::block_on(commands::ops::git_unstage(dir("cwd")?, paths()?))
+                .map(parity_ok_marker)
+        }
         "git_file_log" => tauri::async_runtime::block_on(commands::read::git_file_log(
             dir("cwd")?,
             s("path")?,
@@ -884,6 +892,7 @@ pub fn command_parity(
             dir("cwd")?,
             s("path")?,
             s("content")?,
+            args.get("noFollow").and_then(|v| v.as_bool()),
         ))
         .map(parity_ok_marker),
         "read_file_at_revision" => tauri::async_runtime::block_on(
@@ -936,6 +945,10 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::ops::get_tree_conflicts(dir("cwd")?))
                 .and_then(parity_json)
         }
+        "leftover_conflict_markers" => tauri::async_runtime::block_on(
+            commands::ops::leftover_conflict_markers(dir("cwd")?, paths()?),
+        )
+        .and_then(parity_json),
         "reconstruct_conflict" => tauri::async_runtime::block_on(
             commands::ops::reconstruct_conflict(dir("cwd")?, s("path")?),
         )
@@ -944,6 +957,22 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::ops::git_list_tags(dir("cwd")?))
                 .and_then(parity_json)
         }
+        "git_check_embedded_repo" => tauri::async_runtime::block_on(
+            commands::ops::git_check_embedded_repo(dir("cwd")?, s("path")?),
+        )
+        .and_then(parity_json),
+        "git_submodule_branches" => tauri::async_runtime::block_on(
+            commands::ops::git_submodule_branches(dir("cwd")?, s("path")?),
+        )
+        .and_then(parity_json),
+        "git_commit_submodule_changes" => {
+            tauri::async_runtime::block_on(commands::ops::git_commit_submodule_changes(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "resolve_tree_conflict" => tauri::async_runtime::block_on(
+            commands::ops::resolve_tree_conflict(dir("cwd")?, s("path")?, s("choice")?),
+        )
+        .map(parity_ok_marker),
         "git_submodule_list" => {
             tauri::async_runtime::block_on(commands::ops::git_submodule_list(dir("cwd")?))
                 .and_then(parity_json)
@@ -1944,6 +1973,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::ops::get_conflicted_files,
             commands::ops::get_tree_conflicts,
+            commands::ops::leftover_conflict_markers,
             commands::ops::resolve_tree_conflict,
             commands::ops::reconstruct_conflict,
             commands::files::read_file,
@@ -2157,6 +2187,7 @@ pub fn run() {
             commands::ops::git_worktree_repair,
             commands::ops::agent_session_list,
             commands::ops::agent_session_launch,
+            commands::ops::git_check_embedded_repo,
             commands::ops::git_submodule_list,
             commands::ops::git_submodule_check_updates,
             commands::ops::git_submodule_init,

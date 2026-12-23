@@ -119,6 +119,14 @@ describe("RestackDialog", () => {
       { code: "occupied_rebasing", branch: "step-3", path: "/wt", detail: null },
       "step-3 is being rebased in another worktree (/wt). Finish or abort that rebase first.",
     ],
+    [
+      { code: "occupied", branch: "step-3", path: "/wt", detail: "missing" },
+      "step-3 is still held by the worktree /wt, which cannot be found. If it moved: git worktree repair <new folder>. If its disk is not connected, connect it: pruning would forget it. If you deleted it: git worktree prune, after git worktree unlock if it is locked.",
+    ],
+    [
+      { code: "occupied_rebasing", branch: "step-3", path: "/wt", detail: "replaced" },
+      "step-3 is still held by the worktree /wt, but that folder no longer leads to it or cannot be read. If it moved: git worktree repair <new folder>. If its link is broken: git worktree repair. If you deleted it: move away what took its place, then git worktree prune, after git worktree unlock if it is locked.",
+    ],
     [{ code: "parent_behind", branch: "step-1", path: null, detail: "2" }, "step-1 is 2 commit(s) behind its remote. Pull it first."],
     [{ code: "git_too_old", branch: null, path: null, detail: "2.37" }, "Restacking needs git 2.38 or later (found 2.37)."],
     [
@@ -179,6 +187,11 @@ describe("RestackDialog", () => {
     expect(footerButtons()).toEqual(["Close"]);
     document.querySelector<HTMLButtonElement>(".bm-btn")!.click();
     expect(s.flow.value.phase).toBe("idle");
+  });
+
+  it("residual: the reason it stopped, when there is one", async () => {
+    await mount({ phase: "residual", plan, outcome: { operationError: "a.png needs you" } as RestackFlow["outcome"] });
+    expect(document.querySelector("[role=alert]")!.textContent).toBe("a.png needs you");
   });
 
   it("error: the error verbatim, and Close", async () => {

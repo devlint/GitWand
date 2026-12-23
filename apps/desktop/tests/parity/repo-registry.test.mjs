@@ -120,8 +120,9 @@ const savedOrNot = (reports) =>
 async function expectStates(dev, probe, expected) {
   const want = expected.map(([path, state]) => ({ path, state, sessionOnly: null, coveredBy: null }));
   const paths = expected.map(([path]) => path);
-  expect(savedOrNot(probe("repo_admission_check", { paths }))).toEqual(want);
-  expect((await post(dev, "/api/repo-admission-check", { paths })).body).toEqual(want);
+  const { body } = await post(dev, "/api/repo-admission-check", { paths });
+  expect(body.map(({ isRoot, folder, ...r }) => r)).toEqual(want);
+  expect(savedOrNot(probe("repo_admission_check", { paths }))).toEqual(body);
 }
 
 /** The rows of a list, which nothing was set aside for here. */
@@ -132,7 +133,7 @@ const rowsOf = ({ repos, setAside }) => {
 const listOf = async (dev) => rowsOf(await (await dev.fetch("/api/repo-registry")).json());
 
 const withoutDate = (rows) =>
-  rows.map(({ addedAt, ...row }) => {
+  rows.map(({ addedAt, ownGit, ...row }) => {
     expect(Number.isInteger(addedAt) && addedAt > 1.7e9).toBe(true);
     return row;
   });
@@ -2210,19 +2211,19 @@ describe("parity: git_exec", () => {
       ["log", "HEAD", "--oneline", "--no-decorate", "--max-count=60"],
       ["log", "HEAD", "--max-count=5", "--no-decorate", "--no-color", "--pretty=format:--- %h%n%s%n%b"],
       ["log", "-1", "--format=%h%x09%s", "HEAD"],
-      ["log", "--no-color", "HEAD", "--no-merges", "-n", "3", "--format=%H", "--", "src/a.txt"],
+      ["--literal-pathspecs", "log", "--no-color", "HEAD", "--no-merges", "-n", "3", "--format=%H", "--", "src/a.txt"],
       ["log", "--no-color", "-L", "1,1:src/a.txt", "HEAD", "--no-merges", "-n", "5", "--format=%H"],
       ["show", "-s", "--format=%B", "HEAD"],
       ["show", ":2:src/a.txt"],
-      [...PINS, "-c", "log.showRoot=true", "-c", "log.diffMerges=first-parent", "show", "--no-show-signature", ...PATCH, "HEAD", "--", "src/a.txt"],
+      ["--literal-pathspecs", ...PINS, "-c", "log.showRoot=true", "-c", "log.diffMerges=first-parent", "show", "--no-show-signature", ...PATCH, "HEAD", "--", "src/a.txt"],
       [...PINS, "diff", ...PATCH],
-      [...PINS, "diff", ...PATCH, "--", "src/a.txt"],
+      ["--literal-pathspecs", ...PINS, "diff", ...PATCH, "--", "src/a.txt"],
       [...PINS, "diff", ...PATCH, "--cached"],
       ["diff", "--cached", "--name-status"],
       ["diff", "HEAD", "--stat", "--no-color"],
       ["diff", "--stat", "--no-color", "origin/main...HEAD"],
       ["blame", "-L", "1,1", "--porcelain", "HEAD", "--", "src/a.txt"],
-      ["add", "--", "src/a.txt"],
+      ["--literal-pathspecs", "add", "--", "src/a.txt"],
       ["-c", "sequence.editor=true", "rebase", "--continue"],
       ["rebase", "--skip"],
       ["rebase", "--abort"],
@@ -2298,6 +2299,8 @@ describe("parity: git_exec", () => {
       ["add", "src/a.txt"],
       ["add", "-A"],
       ["add", "--", victim],
+      ["--literal-pathspecs", "add", "--", victim],
+      ["--glob-pathspecs", "status"],
       ["bisect", "run", "touch", ran],
       ["bisect", "log", "x"],
       ["commit", "-F", victim],

@@ -17,9 +17,10 @@
 
 import { spawnSync } from "node:child_process";
 import { isUtf8 } from "node:buffer";
-import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { checkEmbeddedRepo } from "./dev-submodules.mjs";
 
 const MAX_LISTED = 25;
 /** Lines of one path in a question of the app. */
@@ -338,17 +339,48 @@ function hasDotGit(dir) {
 }
 
 /**
+ * Whether git passes over the `.git` of `dir`, a folder that is damaged, and
+ * goes on with `dir` itself, then above. Mirrors `is_passed_over`: what
+ * git refuses in `HEAD` must never be taken for sound here.
+ */
+function isPassedOver(dir) {
+  const dotGit = join(dir, ".git");
+  if (!isDir(dotGit)) return false;
+  const head = join(dotGit, "HEAD");
+  const namesACommit = () => {
+    if (lstatSync(head).isSymbolicLink()) return readlinkSync(head).startsWith("refs/");
+    if (!statSync(head).isFile()) return false;
+    // git reads no more of it.
+    const text = readFileSync(head).subarray(0, 255).toString("latin1");
+    return /^(ref:[ \t\r\n]*refs\/|([0-9a-fA-F]{40}|[0-9a-fA-F]{64})[ \t\r\n]*$)/.test(text);
+  };
+  // Entered, not only seen: git asks for that too.
+  const canEnter = (name) => isDir(join(dotGit, name)) && present(join(dotGit, name, "x")) !== null;
+  try {
+    return !(namesACommit() && canEnter("objects") && canEnter("refs"));
+  } catch {
+    return true;
+  }
+}
+
+/**
  * What git run in `dir` finds before the opened `root`, which is not looked at:
  * the checkout there, `null` for none, `false` for a folder it takes for a git
  * folder, or that cannot be told from one. Mirrors `found_below`.
  */
 function foundBelow(dir, root) {
+  // The first checkout, when its `.git` is damaged.
+  let damaged = null;
   for (const d of upTo(dir, root)) {
-    if (hasDotGit(d)) return d;
+    if (hasDotGit(d)) {
+      // Two repositories, one for git and one for libgit2.
+      if (!isPassedOver(d)) return damaged === null && d;
+      damaged ??= d;
+    }
     // A `.git` folder belongs to the folder above it.
     if (basename(d) !== ".git" && gitMayTake(d)) return false;
   }
-  return null;
+  return damaged;
 }
 
 /** Whether git finds a repository from `dir`. Mirrors `repo_root_of(dir).is_some()`. */
@@ -642,7 +674,7 @@ export function linesOf(path) {
  *   from the start; `home`: what makes a repository home-level (`broad`).
  */
 export function createRepoRegistry({ seed = [], home = null } = {}) {
-  /** @type {{ path: string, kind: string, broad: boolean, via: string, addedAt: number }[]} */
+  /** @type {{ path: string, kind: string, broad: boolean, via: string, addedAt: number, ownGit?: true }[]} */
   let entries = [];
   let migrated = false;
   /** Parents picked for a clone in this session. */
@@ -700,13 +732,24 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     return Boolean(opened) && !opened.entry.broad;
   }
 
-  /** Mirrors `RepoDir::submodule`: the folder of a submodule, for git to run in. */
-  function submoduleOf(dir, rel, { safeRepoPath }) {
-    const path = safeRepoPath(dir.path, rel);
+  /** Mirrors `RepoDir::embedded`: `{ dir, isOpen, state }` of `rel`, a path git listed from `dir`. */
+  function embeddedRepo(dir, rel, tools) {
     const top = locate(dir.path)?.top;
-    const below = top === undefined ? false : foundBelow(path, top);
-    if (below === null || (below && isOpenBelow(below, top)) || isAdmitted(path)) return path;
-    throw new RepoNotOpened(path);
+    if (top === undefined) throw new RepoNotOpened(dir.path);
+    const isOpen = (path) => {
+      const below = foundBelow(path, top);
+      return below === null || (below && isOpenBelow(below, top)) || isAdmitted(path);
+    };
+    return checkEmbeddedRepo(dir.path, rel, isOpen, tools);
+  }
+
+  /** Mirrors `RepoDir::submodule`: the folder for git to run in, `null` when it is not initialised. */
+  function submoduleOf(dir, rel, tools) {
+    const found = embeddedRepo(dir, rel, tools);
+    if (found.state === "ok") return found.dir;
+    if (found.state === "not-initialized") return null;
+    if (!found.isOpen) throw new RepoNotOpened(found.dir);
+    throw new Error(`submodule not opened: git would find another repository at ${rel}`);
   }
 
   /** The entry that covers the canonical folder `dir`. Mirrors `admission_at`. */
@@ -716,14 +759,17 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     const roots = entries
       .filter((e) => e.kind === "repo")
       .sort((a, b) => b.path.length - a.path.length);
-    const exact = roots.find((e) => key(e.path) === k);
+    // Mirrors `is_replaced`: it lost its `.git`, and git finds another repository.
+    const isReplaced = (e) =>
+      e.ownGit === true && present(join(e.path, ".git")) === false && !isOutsideAnyRepository(e.path);
+    const exact = roots.find((e) => key(e.path) === k && !isReplaced(e));
     if (exact) return { how: "root", entry: entryAt(exact, dir) };
 
     // What git finds between the folder and the root is not always the root's.
     // A home-level root speaks for its own checkout only, not for the
     // repositories below it.
     const inside = roots
-      .filter((e) => isUnder(k, key(e.path)))
+      .filter((e) => isUnder(k, key(e.path)) && !isReplaced(e))
       .map((e) => entryAt(e, e.path))
       .find((e) => {
         const root = [...ancestors(dir)].find((d) => key(d) === key(e.path));
@@ -826,13 +872,18 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     if (!hasPlainSpelling(canonical)) {
       throw new Error(`a folder name ends with a dot or a space: ${path}`);
     }
-    if (entries.some((e) => e.kind === kind && key(e.path) === key(canonical))) return;
+    const ownGit = present(join(canonical, ".git")) !== false;
+    const known = entries.find((e) => e.kind === kind && key(e.path) === key(canonical));
+    if (known && (known.ownGit === true) === ownGit) return;
+    // Opened again after it was replaced: the choice is about what is there now.
+    entries = entries.filter((e) => e !== known);
     entries.push({
       path: canonical,
       kind,
       broad: isBroad(canonical, home),
       via,
       addedAt: Math.floor(Date.now() / 1000),
+      ...(ownGit ? { ownGit } : {}),
     });
   }
 
@@ -846,12 +897,13 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   const list = () => entries.map((e) => ({ ...e }));
 
   function reportOf(path) {
-    const told = (state, coveredBy = null) => ({ path, state, sessionOnly: null, coveredBy });
+    const told = (state, folder = null, isRoot = false, coveredBy = null) => ({ path, state, sessionOnly: null, isRoot, folder, coveredBy });
     try {
-      return told("admitted", admit(path).entry.path);
+      const found = admit(path);
+      return told("admitted", found.path, found.how === "root", found.entry.path);
     } catch (e) {
       if (!(e instanceof RepoNotOpened)) return told("missing");
-      return told(isOutsideAnyRepository(e.path) ? "not-a-repository" : "not-opened");
+      return told(isOutsideAnyRepository(e.path) ? "not-a-repository" : "not-opened", e.path);
     }
   }
 
@@ -969,7 +1021,7 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   for (const path of seed) register(path, "repo", "dialog");
 
   return {
-    admit, checkNewWorktree, requireOpened, submoduleOf, register, forget, list, check, open, admitListed,
+    admit, checkNewWorktree, requireOpened, embeddedRepo, submoduleOf, register, forget, list, check, open, admitListed,
     pickParent, cloneDestination, registerClone,
   };
 }

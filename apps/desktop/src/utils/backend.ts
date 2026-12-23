@@ -29,7 +29,7 @@ export { isTauri };
 // PullRequest is defined in backend-pr.ts but used by workspacePrsAll here.
 import type { PullRequest, AutoMergeState } from './backend-pr';
 import { CLOSED_AUTO_MERGE } from './backend-pr';
-import { repoNotOpenedPath, wordRows } from './repoRefusal';
+import { repoNotOpenedPath, wordQuietly, wordRefusal, wordRows } from './repoRefusal';
 // v3.5.0 — Secrets scanner IPC shapes, imported from @gitwand/core to avoid drift
 // between the frontend, the Rust command, and the dev-server route.
 import type { SecretFinding, SecretsScanConfig } from '@gitwand/core';
@@ -127,6 +127,10 @@ export interface AdmissionReport {
   state: "admitted" | "not-opened" | "not-a-repository" | "missing";
   /** Why access ends when the app quits; absent or `null` when it was saved. */
   sessionOnly?: string | null;
+  /** Whether it is admitted for itself, and not as part of an opened repository. */
+  isRoot?: boolean;
+  /** The folder `path` leads to, whichever way it is written; `null` when it is missing. */
+  folder?: string | null;
   /** Only in the answer to `without`: the opened folder that still covers this one. */
   coveredBy?: string | null;
 }
@@ -276,12 +280,14 @@ export interface TreeConflict {
   hasBase: boolean;
   hasOurs: boolean;
   hasTheirs: boolean;
+  /** Set when a side is one: listed with both sides too, since there is no text to merge. */
+  kind?: "symlink" | "submodule" | null;
 }
 
 /**
- * Return unmerged paths that are markerless tree conflicts (modify/delete,
- * both-deleted). Pure content conflicts (UU/AA with <<<<<<< markers) are
- * excluded — they are already handled by the existing conflict flow.
+ * Return unmerged paths settled by choosing a side, not by merging text:
+ * modify/delete, both-deleted, and any link or submodule (`kind`). Content
+ * conflicts of ordinary files are excluded, the conflict flow handles them.
  */
 export async function getTreeConflicts(cwd: string): Promise<TreeConflict[]> {
   if (isTauri()) {
@@ -310,9 +316,31 @@ export async function resolveTreeConflict(
   if (!res.ok) throw new Error(`Failed to resolve tree conflict: ${res.status}`);
 }
 
+/**
+ * Those of `paths`, named from the root of the checkout as `getConflictedFiles`
+ * does, whose file on disk still holds conflict markers, looked for in its
+ * bytes, whatever its encoding, at the lengths git uses for it. Absent
+ * files, links and submodules hold none; a file that cannot be read throws.
+ */
+export async function leftoverConflictMarkers(cwd: string, paths: string[]): Promise<string[]> {
+  if (isTauri()) {
+    return tauriInvoke<string[]>("leftover_conflict_markers", { cwd, paths });
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/leftover-conflict-markers`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd, paths }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
 export interface ReconstructedConflict {
   content: string;
   wtMatchesSide: boolean;
+  /** Declared `binary` in .gitattributes: git keeps our side, without markers. */
+  declaredBinary?: boolean;
 }
 
 export async function reconstructConflict(
@@ -359,22 +387,27 @@ export async function readFile(cwd: string, path: string): Promise<string> {
 /**
  * Write a file's content back to disk.
  */
+/** `noFollow`: refuse a path that is, or goes through, a symlink, instead of writing its target. */
 export async function writeFile(
   cwd: string,
   path: string,
   content: string,
+  { noFollow = false }: { noFollow?: boolean } = {},
 ): Promise<void> {
   if (isTauri()) {
     // Rust backend validates that `path`, resolved under `cwd`, stays inside cwd.
-    await tauriInvoke("write_file", { cwd, path, content });
+    await tauriInvoke("write_file", { cwd, path, content, noFollow });
     return;
   }
   const res = await devFetch(`${DEV_SERVER}/api/write-file`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, path, content }),
+    body: JSON.stringify({ cwd, path, content, noFollow }),
   });
-  if (!res.ok) throw new Error(`Failed to write ${path}`);
+  if (!res.ok) {
+    const reason = await res.json().then((d) => d?.error).catch(() => null);
+    throw new Error(reason || `Failed to write ${path}`);
+  }
 }
 
 /**
@@ -1587,7 +1620,7 @@ export interface RestackRefusal {
   branch: string | null;
   /** The worktree holding `branch` (`occupied`, `occupied_rebasing`). */
   path: string | null;
-  /** The code's value: a commit count (`parent_behind`), a git version (`git_too_old`), a fetch error (`fetch_failed`). */
+  /** The code's value: a commit count (`parent_behind`), a git version (`git_too_old`), a fetch error (`fetch_failed`), `"missing"` when the worktree's folder is not at its place, `"replaced"` when it no longer leads to the worktree (`occupied`, `occupied_rebasing`). */
   detail: string | null;
 }
 
@@ -4959,6 +4992,31 @@ export async function gitSubmoduleList(cwd: string): Promise<SubmoduleEntry[]> {
   const res = await devFetch(`${DEV_SERVER}/api/git-submodule-list?cwd=${encodeURIComponent(cwd)}`);
   if (!res.ok) throw new Error(`Failed to list submodules: ${res.status}`);
   return res.json();
+}
+
+/**
+ * What is at `path` (relative to `cwd`) before it is opened as a repository:
+ * `ok`, `not-initialized` (no `.git` there), or `refused` (git would find a
+ * repository there that the user never chose). Rejects when it cannot tell.
+ */
+export async function gitCheckEmbeddedRepo(
+  cwd: string,
+  path: string,
+  /** For an admission check: waits for as long as a write in `cwd` holds it, and causes no other check. */
+  patient = false,
+): Promise<"ok" | "not-initialized" | "refused"> {
+  const word = patient ? wordQuietly : wordRefusal;
+  if (isTauri()) {
+    return tauriInvoke<"ok" | "not-initialized" | "refused">("git_check_embedded_repo", { cwd, path }, patient ? IPC_TIMEOUT.NONE : undefined, word);
+  }
+  const res = await devFetch(
+    `${DEV_SERVER}/api/git-check-embedded-repo?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(path)}`,
+    undefined,
+    word,
+  );
+  const body = await res.json();
+  if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+  return body;
 }
 
 export interface SubmoduleUpdate {

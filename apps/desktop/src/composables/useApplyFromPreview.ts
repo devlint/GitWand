@@ -34,11 +34,11 @@
 import { ref } from "vue";
 import type { PreviewOperation } from "./useMergePreview";
 import type { ApplyPredicate } from "./useGitWand";
-import { writtenOf, type SaveFailure } from "../utils/stageSaved";
+import { isSettled, needsChoiceText, type ConflictState } from "../utils/conflictSettled";
+import { saveFailedText, writtenOf, type SaveFailure } from "../utils/stageSaved";
 
 /** The minimum this module needs from a conflict file. */
-interface ApplyFile {
-  path: string;
+interface ApplyFile extends ConflictState {
   content: string;
   result: {
     resolutions: Array<{ autoResolved: boolean; resolvedLines: string[] | null }>;
@@ -149,27 +149,25 @@ export function useApplyFromPreview(deps: ApplyDeps) {
   const running = ref(false);
   const outcome = ref<ApplyOutcome | null>(null);
 
-  /** Hunks still conflicted, across every conflicted file. */
+  /** The files not settled, and their hunks still in conflict. */
   function residualOf(paths: string[]): { files: string[]; hunks: number } {
     const files: string[] = [];
     let hunks = 0;
     for (const f of deps.files()) {
       if (!paths.includes(f.path)) continue;
-      const remaining = f.result.stats.remaining ?? f.result.stats.totalConflicts;
-      if (remaining > 0) {
-        files.push(f.path);
-        hunks += remaining;
-      }
+      if (isSettled(f)) continue;
+      files.push(f.path);
+      hunks += f.result.stats.totalConflicts;
     }
     return { files, hunks };
   }
 
-  /** Files whose conflicts are all gone, ready to stage. */
+  /** Files settled by a decision, ready to stage. */
   function fullyResolved(paths: string[]): string[] {
     return deps
       .files()
       .filter((f) => paths.includes(f.path))
-      .filter((f) => (f.result.stats.remaining ?? f.result.stats.totalConflicts) === 0)
+      .filter(isSettled)
       .map((f) => f.path);
   }
 
@@ -315,12 +313,14 @@ export function useApplyFromPreview(deps: ApplyDeps) {
       // `stage` swallows its errors, so the conflicted set is the only honest
       // signal that it worked.
       const stillConflicted = deps.conflictedPaths();
+      // Which files only the user can settle: no hunk count would say it.
+      const choice = needsChoiceText(deps.files().filter((f) => stillConflicted.includes(f.path)));
       if (failed.length > 0) {
         const residual = residualOf(stillConflicted);
         return finish({
           ...base,
           stoppedReason: "resolve-failed",
-          operationError: `Could not save ${failed.map((f) => `${f.path}: ${f.message}`).join("\n")}`,
+          operationError: [saveFailedText(failed), choice].filter(Boolean).join("\n"),
           appliedHunks: applied,
           filesResolved: resolvedFiles,
           residualFiles: [...new Set([...residual.files, ...failed.map((f) => f.path)])],
@@ -332,6 +332,7 @@ export function useApplyFromPreview(deps: ApplyDeps) {
         return finish({
           ...base,
           stoppedReason: "residual",
+          operationError: choice,
           appliedHunks: applied,
           filesResolved: resolvedFiles,
           residualFiles: residual.files.length > 0 ? residual.files : stillConflicted,

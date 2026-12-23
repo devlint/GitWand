@@ -35,10 +35,15 @@ export function onRepoRefused(fn: (path: string) => void): void {
  * reported, anything else comes out as it is.
  */
 export function wordRefusal(err: unknown): unknown {
+  const worded = wordQuietly(err);
+  if (worded !== err) refused?.((worded as RepoNotOpenedError).path);
+  return worded;
+}
+
+/** The same without the report: for a look that a check of the folders makes, or each check would cause another. */
+export function wordQuietly(err: unknown): unknown {
   const path = repoNotOpenedPath(err);
-  if (path === null || err instanceof RepoNotOpenedError) return err;
-  refused?.(path);
-  return new RepoNotOpenedError(path);
+  return path === null || err instanceof RepoNotOpenedError ? err : new RepoNotOpenedError(path);
 }
 
 /** The same for the rows of a view over several repositories, whose call never fails for one. */

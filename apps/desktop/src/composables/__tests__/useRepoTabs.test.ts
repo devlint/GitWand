@@ -31,6 +31,18 @@ describe("useRepoTabs.selectWorktree", () => {
     expect(tabs.value.map((t) => t.path)).toEqual(["/repos/myrepo"]);
   });
 
+  it("a folder already open under another spelling keeps its tab", () => {
+    const { openTab, tabs } = useRepoTabs();
+    const first = openTab("C:\\r/sub")!;
+    expect(openTab("c:\\r\\sub\\")!.id).toBe(first.id);
+    expect(tabs.value).toHaveLength(1);
+  });
+
+  it("elsewhere than on Windows, `a\\b` and `a/b` are two folders", () => {
+    const { openTab } = useRepoTabs();
+    expect(openTab("/r/a/b")!.id).not.toBe(openTab("/r/a\\b")!.id);
+  });
+
   it("clears the selection (back to main) when the project path is chosen", () => {
     const { openTab, selectWorktree, activeRepoPath } = useRepoTabs();
     const project = openTab("/repos/myrepo")!;

@@ -2369,7 +2369,8 @@ fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), St
         .unwrap_or(true);
     let local = prepare_pr_branch(cwd, fetch_target, number)?;
     let out = git_cmd()
-        .args(["checkout", &local])
+        // `--`: if the branch is gone by now, never the file of that name.
+        .args(["checkout", &local, "--"])
         .current_dir(cwd)
         .output()
         .map_err(|e| format!("git checkout failed: {e}"))?;

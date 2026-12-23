@@ -40,8 +40,11 @@ pub(crate) fn snapshot_before(
 
 #[tauri::command]
 pub(crate) async fn git_stage(cwd: RepoDir, paths: Vec<String>) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
     let _repo = repo_lock::write(cwd.as_str());
-    let mut cmd = git_cmd();
+    let mut cmd = git_literal_cmd();
     cmd.arg("add").arg("--").current_dir(cwd.as_str());
     for p in &paths {
         cmd.arg(p);
@@ -58,8 +61,12 @@ pub(crate) async fn git_stage(cwd: RepoDir, paths: Vec<String>) -> Result<(), St
 
 #[tauri::command]
 pub(crate) async fn git_unstage(cwd: RepoDir, paths: Vec<String>) -> Result<(), String> {
+    // Without a name, `git reset` unstages everything.
+    if paths.is_empty() {
+        return Ok(());
+    }
     let _repo = repo_lock::write(cwd.as_str());
-    let mut cmd = git_cmd();
+    let mut cmd = git_literal_cmd();
     cmd.arg("reset")
         .arg("HEAD")
         .arg("--")
@@ -1513,6 +1520,10 @@ pub(crate) async fn git_discard(
     untracked: bool,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
+    // Without a name, `git clean -f` deletes every untracked file.
+    if paths.is_empty() {
+        return Ok(None);
+    }
     let _repo = repo_lock::write(cwd.as_str());
     let snapshot = snapshot_before(
         cwd.as_str(),
@@ -1521,7 +1532,7 @@ pub(crate) async fn git_discard(
         &format!("Discard {} file(s)", paths.len()),
     );
     if untracked {
-        let mut cmd = git_cmd();
+        let mut cmd = git_literal_cmd();
         cmd.arg("clean")
             .arg("-f")
             .arg("--")
@@ -1537,7 +1548,7 @@ pub(crate) async fn git_discard(
             return Err(format!("git clean failed: {}", stderr));
         }
     } else {
-        let mut cmd = git_cmd();
+        let mut cmd = git_literal_cmd();
         cmd.arg("checkout").arg("--").current_dir(cwd.as_str());
         for p in &paths {
             cmd.arg(p);
@@ -1558,7 +1569,7 @@ pub(crate) async fn git_discard(
         let sub_paths = declared_submodule_paths(cwd.as_str());
         let to_reset: Vec<&String> = paths.iter().filter(|p| sub_paths.contains(*p)).collect();
         if !to_reset.is_empty() {
-            let mut cmd = git_cmd();
+            let mut cmd = git_literal_cmd();
             cmd.args(["submodule", "update", "--force", "--"])
                 .current_dir(cwd.as_str());
             for p in &to_reset {
@@ -1579,31 +1590,15 @@ pub(crate) async fn git_discard(
 /// Paths of submodules declared in `.gitmodules`, relative to the repo root.
 /// Returns an empty set when there are no submodules.
 fn declared_submodule_paths(cwd: &str) -> std::collections::HashSet<String> {
-    let mut out = std::collections::HashSet::new();
     if !std::path::Path::new(cwd).join(".gitmodules").exists() {
-        return out;
+        return std::collections::HashSet::new();
     }
-    if let Ok(cfg) = git_cmd()
-        .args([
-            "config",
-            "--file",
-            ".gitmodules",
-            "--get-regexp",
-            r"\.path$",
-        ])
-        .current_dir(cwd)
-        .output()
-    {
-        if cfg.status.success() {
-            for line in String::from_utf8_lossy(&cfg.stdout).lines() {
-                // Each line: "submodule.<name>.path <value>"
-                if let Some((_, value)) = line.split_once(' ') {
-                    out.insert(value.trim().to_string());
-                }
-            }
-        }
-    }
-    out
+    submodules::gitmodules_entries(cwd)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, key, path)| key == "path" && !path.is_empty())
+        .map(|(_, _, path)| path)
+        .collect()
 }
 
 // ─── Git branches ──────────────────────────────────────────────
@@ -1824,7 +1819,8 @@ pub(crate) async fn git_switch_branch(
     );
     let _t0 = Instant::now();
     let output = git_cmd()
-        .args(["checkout", &name])
+        // `--`: without a branch of that name, git would restore a file of it.
+        .args(["checkout", &name, "--"])
         .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to switch branch: {}", e))?;
@@ -2191,7 +2187,7 @@ pub(crate) async fn git_checkout_commit(
     );
     let _t0 = Instant::now();
     let output = git_cmd()
-        .args(["checkout", &sha])
+        .args(["checkout", &sha, "--"])
         .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to checkout commit: {}", e))?;
@@ -2279,7 +2275,8 @@ pub(crate) async fn git_reset_to_commit(
     );
     let _t0 = Instant::now();
     let mut cmd = git_cmd();
-    cmd.args(["reset", flag, &sha]).current_dir(cwd.as_str());
+    cmd.args(["reset", flag, &sha, "--"])
+        .current_dir(cwd.as_str());
     if flag == "--keep" {
         // The --keep stderr parser matches git's English wording, so pin the
         // locale there only; other modes keep the user's translated messages.
@@ -2643,101 +2640,40 @@ pub(crate) async fn git_submodule_list(cwd: RepoDir) -> Result<Vec<SubmoduleEntr
         return Ok(Vec::new());
     }
 
-    let cfg_out = git_cmd()
-        .args(["config", "--file", ".gitmodules", "--list"])
-        .current_dir(cwd.as_str())
-        .output()
-        .map_err(|e| format!("Failed to read .gitmodules: {}", e))?;
-
-    let mut url_map: HashMap<String, String> = HashMap::new();
-    let mut branch_map: HashMap<String, String> = HashMap::new();
-
-    if cfg_out.status.success() {
-        for line in String::from_utf8_lossy(&cfg_out.stdout).lines() {
-            if let Some(eq) = line.find('=') {
-                let key = &line[..eq];
-                let val = &line[eq + 1..];
-                if key.ends_with(".url") {
-                    let name = key
-                        .strip_prefix("submodule.")
-                        .and_then(|s| s.strip_suffix(".url"))
-                        .unwrap_or(key);
-                    url_map.insert(name.to_string(), val.to_string());
-                } else if key.ends_with(".branch") {
-                    let name = key
-                        .strip_prefix("submodule.")
-                        .and_then(|s| s.strip_suffix(".branch"))
-                        .unwrap_or(key);
-                    branch_map.insert(name.to_string(), val.to_string());
-                }
+    let declared = submodules::gitmodules_entries(cwd.as_str())?;
+    let mut urls = submodules::by_path(&declared, "url");
+    let mut branches = submodules::by_path(&declared, "branch");
+    Ok(submodules::submodule_states(cwd.as_str())?
+        .into_iter()
+        .map(|state| SubmoduleEntry {
+            url: urls.remove(&state.path).unwrap_or_default(),
+            branch: branches.remove(&state.path),
+            status: match state.mark {
+                '-' => "uninitialized",
+                '+' => "modified",
+                _ => "clean",
             }
-        }
-    }
+            .to_string(),
+            path: state.path,
+            sha: state.sha,
+        })
+        .collect())
+}
 
-    let mut path_to_name: HashMap<String, String> = HashMap::new();
-    if cfg_out.status.success() {
-        for line in String::from_utf8_lossy(&cfg_out.stdout).lines() {
-            if let Some(eq) = line.find('=') {
-                let key = &line[..eq];
-                let val = &line[eq + 1..];
-                if key.ends_with(".path") {
-                    let name = key
-                        .strip_prefix("submodule.")
-                        .and_then(|s| s.strip_suffix(".path"))
-                        .unwrap_or(key);
-                    path_to_name.insert(val.to_string(), name.to_string());
-                }
-            }
-        }
-    }
-
-    let status_out = git_cmd()
-        .args(["submodule", "status"])
-        .current_dir(cwd.as_str())
-        .output()
-        .map_err(|e| format!("Failed to get submodule status: {}", e))?;
-
-    let mut entries: Vec<SubmoduleEntry> = Vec::new();
-
-    for line in String::from_utf8_lossy(&status_out.stdout).lines() {
-        if line.len() < 42 {
-            continue;
-        }
-        let prefix = &line[..1];
-        let rest = &line[1..];
-        let mut parts = rest.splitn(2, ' ');
-        let sha = parts.next().unwrap_or("").to_string();
-        let path_and_rest = parts.next().unwrap_or("");
-        let path = path_and_rest
-            .split_once(' ')
-            .map(|(p, _)| p)
-            .unwrap_or(path_and_rest)
-            .to_string();
-
-        let status = match prefix {
-            "-" => "uninitialized",
-            "+" => "modified",
-            _ => "clean",
-        }
-        .to_string();
-
-        let name = path_to_name
-            .get(&path)
-            .cloned()
-            .unwrap_or_else(|| path.clone());
-        let url = url_map.get(&name).cloned().unwrap_or_default();
-        let branch = branch_map.get(&name).cloned();
-
-        entries.push(SubmoduleEntry {
-            path,
-            url,
-            sha,
-            branch,
-            status,
-        });
-    }
-
-    Ok(entries)
+/// What is at `path` below the repository, before it is opened as a tab of its
+/// own: opening runs git there. See `git::submodules`.
+#[tauri::command]
+pub(crate) async fn git_check_embedded_repo(
+    cwd: RepoDir,
+    path: String,
+) -> Result<submodules::EmbeddedRepo, String> {
+    // A look waits for a fetch as long as it lasts: not on a worker of the async
+    // runtime, or as many looks as workers would stop every other command.
+    super::native_prompt::blocking(move || {
+        let _repo = repo_lock::read(cwd.as_str());
+        cwd.embedded_repo(&path)
+    })
+    .await
 }
 
 /// Fetch each initialized submodule's remote and report those whose tracked
@@ -2757,73 +2693,17 @@ pub(crate) async fn git_submodule_check_updates(
         return Ok(Vec::new());
     }
 
-    // Map submodule path → configured branch (if any) from .gitmodules.
-    let cfg_out = git_cmd()
-        .args(["config", "--file", ".gitmodules", "--list"])
-        .current_dir(cwd.as_str())
-        .output()
-        .map_err(|e| format!("Failed to read .gitmodules: {}", e))?;
-
-    let mut name_branch: HashMap<String, String> = HashMap::new();
-    let mut name_path: HashMap<String, String> = HashMap::new();
-    if cfg_out.status.success() {
-        for line in String::from_utf8_lossy(&cfg_out.stdout).lines() {
-            if let Some(eq) = line.find('=') {
-                let key = &line[..eq];
-                let val = &line[eq + 1..];
-                if let Some(name) = key
-                    .strip_prefix("submodule.")
-                    .and_then(|s| s.strip_suffix(".branch"))
-                {
-                    name_branch.insert(name.to_string(), val.to_string());
-                } else if let Some(name) = key
-                    .strip_prefix("submodule.")
-                    .and_then(|s| s.strip_suffix(".path"))
-                {
-                    name_path.insert(name.to_string(), val.to_string());
-                }
-            }
-        }
-    }
-    let path_branch: HashMap<String, String> = name_path
-        .iter()
-        .filter_map(|(name, path)| name_branch.get(name).map(|b| (path.clone(), b.clone())))
+    let path_branch = submodules::by_path(&submodules::gitmodules_entries(cwd.as_str())?, "branch");
+    let paths: Vec<String> = submodules::submodule_states(cwd.as_str())?
+        .into_iter()
+        .filter(|state| state.mark != '-')
+        .map(|state| state.path)
         .collect();
-
-    // Collect initialized submodule paths (lines not prefixed with '-').
-    let status_out = git_cmd()
-        .args(["submodule", "status"])
-        .current_dir(cwd.as_str())
-        .output()
-        .map_err(|e| format!("Failed to get submodule status: {}", e))?;
-
-    let mut paths: Vec<String> = Vec::new();
-    for line in String::from_utf8_lossy(&status_out.stdout).lines() {
-        if line.len() < 42 || line.starts_with('-') {
-            continue; // too short or uninitialized
-        }
-        let rest = &line[1..];
-        let mut parts = rest.splitn(2, ' ');
-        let _sha = parts.next().unwrap_or("");
-        let path_and_rest = parts.next().unwrap_or("");
-        let path = path_and_rest
-            .split_once(' ')
-            .map(|(p, _)| p)
-            .unwrap_or(path_and_rest)
-            .to_string();
-        if !path.is_empty() {
-            paths.push(path);
-        }
-    }
 
     let updates: Vec<SubmoduleUpdate> = paths
         .into_par_iter()
         .filter_map(|path| {
-            // Resolve + validate the submodule working directory.
-            let sub_dir = cwd.submodule(&path).ok()?;
-            if !sub_dir.join(".git").exists() {
-                return None;
-            }
+            let sub_dir = cwd.submodule(&path).ok()??;
             let configured = path_branch.get(&path).cloned();
             submodule_behind(&sub_dir, configured.as_deref())
                 .filter(|&behind| behind > 0)
@@ -2956,8 +2836,9 @@ pub(crate) async fn git_submodule_update_one(cwd: RepoDir, path: String) -> Resu
     // Validate the submodule path stays inside the repo before passing it on.
     safe_repo_path(cwd.as_str(), &path)?;
     let _repo = repo_lock::write(cwd.as_str());
+    cwd.submodule(&path)?;
 
-    let output = git_cmd()
+    let output = git_literal_cmd()
         .args([
             "submodule",
             "update",
@@ -3077,7 +2958,7 @@ pub(crate) async fn git_submodule_add(
     check_new_folder_name(&path)?;
     check_submodule_url(cwd.as_str(), &url)?;
     let _repo = repo_lock::write(cwd.as_str());
-    let output = git_cmd()
+    let output = git_literal_cmd()
         .args(["submodule", "add", "--", &url, &path])
         .current_dir(cwd.as_str())
         .output()
@@ -3121,9 +3002,8 @@ pub(crate) async fn git_submodule_branches(
     // Lock on the superproject cwd (same key submodule mutations use) so this
     // read can't race a concurrent `submodule update` rebuilding sub_dir.
     let _repo = repo_lock::read(cwd.as_str());
-    // Not `RepoDir::file`: a submodule is a folder.
-    let sub_dir = safe_repo_path(cwd.as_str(), &submodule_path)?;
-    if !sub_dir.exists() {
+    let sub_dir = cwd.submodule(&submodule_path)?;
+    if !Path::new(cwd.as_str()).join(&submodule_path).exists() {
         return Ok(Vec::new());
     }
     // Any other folder of a repository, a home above all, may hold a
@@ -3133,7 +3013,9 @@ pub(crate) async fn git_submodule_branches(
             "not a submodule of this repository: {submodule_path}"
         ));
     }
-    let sub_dir = cwd.submodule(&submodule_path)?;
+    let Some(sub_dir) = sub_dir else {
+        return Ok(Vec::new());
+    };
 
     let output = git_cmd()
         .args(["branch", "--format=%(HEAD)%(refname:short)"])
@@ -3180,36 +3062,21 @@ pub(crate) async fn git_commit_submodule_changes(
         return Ok(HashMap::new());
     }
 
-    // Collect declared submodule paths from .gitmodules.
-    let cfg_out = git_cmd()
-        .args(["config", "--file", ".gitmodules", "--get-regexp", "path"])
-        .current_dir(cwd.as_str())
-        .output()
-        .map_err(|e| format!("Failed to read .gitmodules: {}", e))?;
-
-    let mut sub_paths: Vec<String> = Vec::new();
-    if cfg_out.status.success() {
-        for line in String::from_utf8_lossy(&cfg_out.stdout).lines() {
-            // "submodule.<name>.path <path>"
-            if let Some((_, path)) = line.split_once(' ') {
-                let p = path.trim().to_string();
-                if !p.is_empty() {
-                    sub_paths.push(p);
-                }
-            }
-        }
-    }
+    let sub_paths = declared_submodule_paths(cwd.as_str());
     if sub_paths.is_empty() {
         return Ok(HashMap::new());
     }
 
-    // `git log --raw --no-abbrev -- <paths>` emits, per commit, a header line
-    // we control via --format, then raw diff lines. Gitlink changes look like:
-    //   :160000 160000 <oldsha> <newsha> M\t<path>
+    // `git log --raw -z -- <paths>` emits, per commit, a header we control via
+    // --format, then for each change its modes and hashes and its exact path,
+    // all ended by a NUL. Gitlink changes look like:
+    //   :160000 160000 <oldsha> <newsha> M\0<path>\0
     let mut args: Vec<String> = vec![
+        "--literal-pathspecs".into(),
         "log".into(),
         "--format=GWCOMMIT:%H".into(),
         "--raw".into(),
+        "-z".into(),
         "--no-abbrev".into(),
         "--no-renames".into(),
     ];
@@ -3234,18 +3101,20 @@ pub(crate) async fn git_commit_submodule_changes(
     let mut map: HashMap<String, Vec<CommitSubmoduleChange>> = HashMap::new();
     let mut current: Option<String> = None;
 
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        if let Some(sha) = line.strip_prefix("GWCOMMIT:") {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut tokens = stdout.split('\0');
+    while let Some(token) = tokens.next() {
+        // A line feed separates a commit's header from its changes.
+        let meta = token.trim_start_matches('\n');
+        if let Some(sha) = meta.strip_prefix("GWCOMMIT:") {
             current = Some(sha.to_string());
             continue;
         }
-        if !line.starts_with(':') {
+        if !meta.starts_with(':') {
             continue;
         }
-        // ":160000 160000 <old> <new> M\t<path>"
-        let (meta, path) = match line.split_once('\t') {
-            Some((m, p)) => (m, p.to_string()),
-            None => continue,
+        let Some(path) = tokens.next().map(str::to_string) else {
+            break;
         };
         let fields: Vec<&str> = meta.trim_start_matches(':').split_whitespace().collect();
         if fields.len() < 4 {
@@ -3971,6 +3840,28 @@ mod clone_fetch_channel_tests {
             Ok(())
         });
         (channel, received)
+    }
+
+    #[test]
+    fn a_look_that_waits_for_a_write_holds_no_worker() {
+        use std::future::Future;
+        let repo = TempRepo::new();
+        let cwd = RepoDir::opened_for_test(&repo.path);
+        let write = repo_lock::write(cwd.as_str());
+        let (told, polled) = std::sync::mpsc::channel();
+        let look = std::thread::spawn(move || {
+            let mut look = Box::pin(git_check_embedded_repo(cwd, "none".to_string()));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            let is_pending = look.as_mut().poll(&mut cx).is_pending();
+            let _ = told.send(is_pending);
+            if is_pending {
+                let _ = tauri::async_runtime::block_on(look);
+            }
+        });
+        let pending = polled.recv_timeout(std::time::Duration::from_secs(5));
+        drop(write);
+        look.join().unwrap();
+        assert_eq!(pending, Ok(true), "it waited on the thread that polls it");
     }
 
     #[test]
@@ -5286,8 +5177,15 @@ fn collect_tree_conflicts(cwd: &str) -> Result<Vec<crate::types::TreeConflict>, 
         let has_base = m1 != "000000";
         let has_ours = m2 != "000000";
         let has_theirs = m3 != "000000";
-        // Only markerless tree conflicts: at least one side missing.
-        if has_ours && has_theirs {
+        let kind = if m2 == "160000" || m3 == "160000" {
+            Some("submodule")
+        } else if m2 == "120000" || m3 == "120000" {
+            Some("symlink")
+        } else {
+            None
+        };
+        // At least one side missing, or no text to merge.
+        if has_ours && has_theirs && kind.is_none() {
             continue;
         }
         result.push(crate::types::TreeConflict {
@@ -5296,6 +5194,7 @@ fn collect_tree_conflicts(cwd: &str) -> Result<Vec<crate::types::TreeConflict>, 
             has_base,
             has_ours,
             has_theirs,
+            kind,
         });
     }
     Ok(result)
@@ -5310,9 +5209,10 @@ pub(crate) async fn get_tree_conflicts(
 
 // ─── Tree conflict resolution ────────────────────────────────
 
-/// Run a git command (args array, no shell interpolation) in `cwd`, mapping failure to a message.
+/// Run a git command (args array, no shell interpolation, paths taken literally)
+/// in `cwd`, mapping failure to a message.
 fn run_git_checked(cwd: &str, args: &[&str], what: &str) -> Result<(), String> {
-    let output = git_cmd()
+    let output = git_literal_cmd()
         .args(args)
         .current_dir(cwd)
         .output()
@@ -5324,10 +5224,41 @@ fn run_git_checked(cwd: &str, args: &[&str], what: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The commit a side of a conflicted submodule records; `None` for a file.
+fn submodule_side(cwd: &str, path: &str, stage: &str) -> Option<String> {
+    let out = git_literal_cmd()
+        .args(["ls-files", "-u", "-z", "--", path])
+        .current_dir(cwd)
+        .output()
+        .ok()?;
+    let listed = String::from_utf8_lossy(&out.stdout).to_string();
+    // <mode> <sha> <stage>\t<path>
+    listed.split('\0').find_map(|entry| {
+        let (meta, name) = entry.split_once('\t')?;
+        let mut parts = meta.split(' ');
+        let (mode, sha, n) = (parts.next()?, parts.next()?, parts.next()?);
+        (name == path && mode == "160000" && n == stage).then(|| sha.to_string())
+    })
+}
+
 /// Synchronous implementation — tested directly to avoid async test runtimes.
 fn apply_tree_resolution(cwd: &str, path: &str, choice: &str) -> Result<(), String> {
     // Guard against path traversal; we still pass the *relative* path to git.
-    let _ = safe_repo_path(cwd, path)?;
+    safe_repo_entry(cwd, path)?;
+    // `checkout --theirs` leaves a submodule where it is, and `add` would then
+    // record the commit checked out in it, whichever side was chosen. Its folder
+    // is not touched: "update" in the submodule list brings it there.
+    let stage = if choice == "ours" { "2" } else { "3" };
+    if matches!(choice, "ours" | "theirs") {
+        if let Some(sha) = submodule_side(cwd, path, stage) {
+            let info = format!("160000,{sha},{path}");
+            return run_git_checked(
+                cwd,
+                &["update-index", "--add", "--cacheinfo", &info],
+                "update-index",
+            );
+        }
+    }
     match choice {
         "ours" => {
             run_git_checked(cwd, &["checkout", "--ours", "--", path], "checkout --ours")?;
@@ -5358,6 +5289,81 @@ pub(crate) async fn resolve_tree_conflict(
     apply_tree_resolution(cwd.as_str(), &path, &choice)
 }
 
+// ─── Conflict markers left on disk ───────────────────────────
+
+/// The length of the markers git writes in `path`: `conflict-marker-size` of
+/// .gitattributes, 7 when it is not a positive number.
+fn conflict_marker_size(cwd: &str, path: &str) -> Result<usize, String> {
+    let out = git_cmd()
+        .args(["check-attr", "-z", "conflict-marker-size", "--", path])
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("Failed to run git: {e}"))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("git check-attr: {}", why.trim()));
+    }
+    // <path> NUL <attribute> NUL <value> NUL
+    let value = out.stdout.split(|b| *b == 0).nth(2).unwrap_or_default();
+    let digits = value.iter().take_while(|b| b.is_ascii_digit()).count();
+    let size = std::str::from_utf8(&value[..digits])
+        .ok()
+        .and_then(|n| n.parse::<i32>().ok());
+    Ok(size.filter(|n| *n > 0).map_or(7, |n| n as usize))
+}
+
+/// Whether a line of `bytes` opens or closes a conflict in a file whose markers
+/// are `size` long now. Git may have written it with the default length, when
+/// the merge itself brought `size`, and writes one character more when both
+/// sides renamed the file.
+fn has_marker_line(bytes: &[u8], size: usize) -> bool {
+    // Without its NULs, UTF-16 reads like the rest.
+    let bytes: Vec<u8> = bytes.iter().copied().filter(|b| *b != 0).collect();
+    bytes.split(|b| *b == b'\n').any(|line| {
+        let Some(c) = line.first().filter(|c| matches!(c, b'<' | b'>')) else {
+            return false;
+        };
+        let n = line.iter().take_while(|b| *b == c).count();
+        [7, 8, size, size + 1].contains(&n)
+            && matches!(line.get(n), None | Some(b' ' | b'\t' | b'\r'))
+    })
+}
+
+/// Those of `paths`, named from the root of the checkout as
+/// `get_conflicted_files` does, whose file on disk still holds conflict markers.
+/// From a sub-folder the root has to be opened too: an error otherwise. In their
+/// bytes: `git diff --check` skips a file declared `-diff`, as lockfiles and
+/// snapshots often are. A file that is there and cannot be read is an error,
+/// not a file without markers.
+#[tauri::command]
+pub(crate) async fn leftover_conflict_markers(
+    cwd: RepoDir,
+    paths: Vec<String>,
+) -> Result<Vec<String>, String> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let _repo = repo_lock::read(cwd.as_str());
+    let top = RepoDir::parse(&crate::combined::replay::toplevel(cwd.as_str())?)?;
+    let mut left = Vec::new();
+    for path in paths {
+        safe_repo_entry(top.as_str(), &path)?;
+        match std::path::Path::new(top.as_str())
+            .join(&path)
+            .symlink_metadata()
+        {
+            // Neither a link nor a submodule holds markers of its own.
+            Ok(m) if !m.is_file() => continue,
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => continue,
+            Err(e) => return Err(format!("{path}: {e}")),
+        }
+        let bytes = std::fs::read(top.file(&path)?).map_err(|e| format!("{path}: {e}"))?;
+        if has_marker_line(&bytes, conflict_marker_size(top.as_str(), &path)?) {
+            left.push(path);
+        }
+    }
+    Ok(left)
+}
+
 // ─── Reconstruct content conflict from index stages ──────────
 
 use crate::types::ReconstructedConflict;
@@ -5369,6 +5375,17 @@ fn read_stage_blob(cwd: &str, stage: u8, path: &str) -> Vec<u8> {
         Ok(o) if o.status.success() => o.stdout,
         _ => Vec::new(),
     }
+}
+
+/// Whether .gitattributes declares `path` as `binary`. An attribute that cannot
+/// be read is one that is not set.
+fn declared_binary(cwd: &str, path: &str) -> bool {
+    git_cmd()
+        .args(["check-attr", "-z", "binary", "--", path])
+        .current_dir(cwd)
+        .output()
+        // <path> NUL <attribute> NUL <value> NUL
+        .is_ok_and(|o| o.status.success() && o.stdout.split(|b| *b == 0).nth(2) == Some(b"set"))
 }
 
 /// Reconstruct a content conflict from the index stages. Sync so it is unit-testable
@@ -5443,6 +5460,7 @@ fn reconstruct_conflict_impl(cwd: &str, path: &str) -> Result<ReconstructedConfl
     Ok(ReconstructedConflict {
         content,
         wt_matches_side,
+        declared_binary: declared_binary(cwd, path),
     })
 }
 
@@ -6399,6 +6417,107 @@ mod tree_conflict_tests {
             !repo.path.join("doomed.txt").exists(),
             "file removed from working tree"
         );
+    }
+
+    #[test]
+    fn resolve_takes_the_side_of_a_submodule() {
+        for (choice, side) in [("ours", "main"), ("theirs", "topic")] {
+            let repo = TempRepo::new();
+            repo.write("a.txt", "a\n");
+            repo.commit_all("base");
+            let out = |args: &[&str]| String::from_utf8(repo.git(args).stdout).unwrap();
+            let link = |branch: &str, message: &str| {
+                repo.git_ok(&["checkout", "-q", "-B", branch]);
+                repo.git_ok(&["commit", "-q", "--allow-empty", "-m", message]);
+                let sha = out(&["rev-parse", "HEAD"]).trim().to_string();
+                let info = format!("160000,{sha},sub");
+                repo.git_ok(&["update-index", "--add", "--cacheinfo", &info]);
+                repo.git_ok(&["commit", "-q", "-m", "link"]);
+                sha
+            };
+            link("main", "one");
+            let theirs = link("topic", "two");
+            repo.git_ok(&["checkout", "-q", "main"]);
+            let ours = link("main", "three");
+            let _ = repo.git(&["merge", "--no-edit", "topic"]);
+            assert!(out(&["ls-files", "-u"]).contains("sub"));
+
+            apply_tree_resolution(&repo.cwd(), "sub", choice).unwrap();
+
+            let sha = if side == "main" { &ours } else { &theirs };
+            assert_eq!(
+                out(&["ls-files", "-s", "--", "sub"]).trim(),
+                format!("160000 {sha} 0\tsub"),
+                "{choice}"
+            );
+        }
+    }
+
+    /// Wherever it leads: a file of the repository, nothing, or out of it.
+    #[cfg(unix)]
+    #[test]
+    fn resolve_takes_the_side_of_a_symlink() {
+        let outside = std::env::temp_dir().to_string_lossy().to_string();
+        for (ours, theirs) in [("t2", "t3"), ("no2", "no3"), (outside.as_str(), "t3")] {
+            for (choice, target) in [("ours", ours), ("theirs", theirs)] {
+                let repo = TempRepo::new();
+                let link = |to: &str, message: &str| {
+                    let at = repo.path.join("link");
+                    let _ = std::fs::remove_file(&at);
+                    std::os::unix::fs::symlink(to, &at).unwrap();
+                    repo.commit_all(message);
+                };
+                repo.write("t2", "two");
+                repo.write("t3", "three");
+                link("t1", "base");
+                repo.git_ok(&["checkout", "-q", "-b", "topic"]);
+                link(theirs, "theirs");
+                repo.git_ok(&["checkout", "-q", "main"]);
+                link(ours, "ours");
+                let _ = repo.git(&["merge", "--no-edit", "topic"]);
+
+                apply_tree_resolution(&repo.cwd(), "link", choice).unwrap();
+
+                let at = std::fs::read_link(repo.path.join("link")).unwrap();
+                assert_eq!(at, std::path::Path::new(target), "{choice}");
+                assert!(repo.git(&["ls-files", "-u"]).stdout.is_empty());
+                let text = |p: &str| std::fs::read_to_string(repo.path.join(p)).unwrap();
+                assert_eq!((text("t2"), text("t3")), ("two".into(), "three".into()));
+            }
+        }
+    }
+
+    /// From a sub-folder too: always from the root, as `git diff` names them.
+    #[test]
+    fn conflicted_files_are_named_exactly() {
+        let repo = TempRepo::new();
+        std::fs::create_dir_all(repo.path.join("sub")).unwrap();
+        let files = ["café.ts", "sp ace.txt", "sub/été.txt"];
+        let commit = |text: &str| {
+            for f in files {
+                repo.write(f, text);
+            }
+            repo.commit_all(text);
+        };
+        commit("base\n");
+        repo.git_ok(&["checkout", "-q", "-b", "topic"]);
+        commit("theirs\n");
+        repo.git_ok(&["checkout", "-q", "main"]);
+        commit("ours\n");
+        repo.git_ok(&["config", "core.quotePath", "true"]);
+        let _ = repo.git(&["merge", "--no-edit", "topic"]);
+
+        for cwd in [repo.path.clone(), repo.path.join("sub")] {
+            let cwd = RepoDir::opened_for_test(&cwd);
+            let named = tauri::async_runtime::block_on(get_conflicted_files(cwd)).unwrap();
+            assert_eq!(named, files);
+        }
+        // The status under a scope, which goes through the CLI.
+        let status = crate::commands::read::git_status_cli(repo.cwd(), Some("sub".into())).unwrap();
+        assert_eq!(status.conflicted, ["sub/été.txt"]);
+        // And the prediction of a conflict.
+        let changed = crate::git::git_changed_files(&git_binary(), &repo.cwd(), "main", "topic");
+        assert_eq!(changed.unwrap(), files);
     }
 
     #[test]

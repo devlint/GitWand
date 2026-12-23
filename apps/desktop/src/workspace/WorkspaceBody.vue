@@ -29,6 +29,8 @@ import { useI18n } from "../composables/useI18n";
 import { setTabRules, useRepoTabs } from "../composables/useRepoTabs";
 import { useBrowserFolderPicker } from "../composables/useBrowserFolderPicker";
 import { useRepoAdmission } from "../composables/useRepoAdmission";
+import { useFolderHistory } from "../composables/useFolderHistory";
+import { useSubmoduleTabs } from "../composables/useSubmoduleTabs";
 import { blockedLine } from "../utils/repoBlock";
 import RepoBlockAction from "../components/RepoBlockAction.vue";
 import { useBlockedRecheck } from "../composables/useBlockedRecheck";
@@ -1556,7 +1558,7 @@ onMounted(() =>
 );
 
 /**
- * Opens `path` as a repository (picked, or a submodule from its panel) and
+ * Opens `path` as a repository (picked, or a submodule already checked) and
  * selects its main task. On the home nothing is selected: the user asked for
  * the repository, not for a task, and the home stays.
  */
@@ -1584,6 +1586,13 @@ function openRepoAt(path: string) {
   }
   if (!tasks.home.value) selectWhenListed.value = tab.path;
 }
+
+const { history: folderHistory } = useFolderHistory();
+const submoduleTabs = useSubmoduleTabs({
+  openTab: openRepoAt,
+  knownPaths: () => [...repoTabs.tabs.value, ...folderHistory.value].map(({ path }) => path),
+  report: reportError,
+});
 
 // ─── Cmd+Shift+G from anywhere (Tauri) ───────────────────────────────
 // The backend brings the window forward; with no repository open, it opens
@@ -1913,7 +1922,7 @@ const toolWindows = createToolWindows({
   refreshTask,
   selectTask: (path, mode, tabHint, tabId) =>
     void selectTaskAt(path, mode, tabHint, tabId).catch((err) => reportError(errorText(err))),
-  openRepository: openRepoAt,
+  openSubmodule: (cwd, path) => void submoduleTabs.openInside(cwd, path),
   loadBranches: (repoPath) => getGitBranches(repoPath, settings.value.defaultBranch),
   async submoduleUpdates(cwd) {
     const map: Record<string, number> = {};

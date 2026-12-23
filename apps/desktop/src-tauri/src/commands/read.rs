@@ -517,7 +517,11 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
     // refreshes the repo, which reads status again: GitWand feeding its own
     // watcher. Must stay in sync with the dev-server's `/api/git-status`
     // route, which the parity harness compares this against.
+    // `core.quotePath=false`: "café.ts" as libgit2 names it, not
+    // `"caf\303\251.ts"`. No `-z`: it would name the paths from the root.
     let mut args: Vec<String> = vec![
+        "-c".to_string(),
+        "core.quotePath=false".to_string(),
         "--no-optional-locks".to_string(),
         "status".to_string(),
         "--porcelain=v2".to_string(),
@@ -960,7 +964,7 @@ pub(crate) async fn git_diff(cwd: RepoDir, path: String, staged: bool) -> Result
             eprintln!("[git_diff] libgit2 fast path failed ({e}); falling back to CLI");
             // Raw content like libgit2's patch: no textconv, and the user's
             // patch config pinned away.
-            let mut cmd = git_cmd();
+            let mut cmd = git_literal_cmd();
             cmd.args(PATCH_CONFIG).arg("diff");
             if staged {
                 cmd.arg("--cached");
@@ -993,7 +997,7 @@ pub(crate) async fn git_diff(cwd: RepoDir, path: String, staged: bool) -> Result
     let is_untracked = !staged
         && hunks.is_empty()
         && truncated_from_bytes.is_none()
-        && !git_cmd()
+        && !git_literal_cmd()
             .args(["ls-files", "--error-unmatch", "--", &git_path])
             .current_dir(&cwd)
             .output()
@@ -1088,7 +1092,7 @@ pub(crate) fn repo_relative_path(cwd: &str, root: &Path, path: &str, guarded: &P
 fn git_diff_directory(cwd: &str, path: String) -> Result<GitDiff, String> {
     let dir = safe_repo_path(cwd, &path)?;
 
-    let raw: Vec<String> = git_cmd()
+    let raw: Vec<String> = git_literal_cmd()
         .args(["ls-files", "--others", "--exclude-standard", "--"])
         .arg(&dir)
         .current_dir(cwd)

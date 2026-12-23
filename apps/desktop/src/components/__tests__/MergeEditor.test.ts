@@ -127,6 +127,25 @@ describe("MergeEditor minimap ResizeObserver", () => {
   });
 });
 
+describe("MergeEditor, a file with only a side to choose", () => {
+  const { markerless: _, ...file } = markerlessFile();
+
+  it("a submodule or a link: its own words, the two sides, no external editor", () => {
+    mountWithFile({ ...file, content: "", loadError: "Update the submodule.", sideOnly: true });
+    const panel = container.querySelector(".me-tree-panel")!;
+    expect(panel.textContent).toContain("Update the submodule.");
+    expect(panel.textContent).not.toMatch(/raw bytes|read as text|Reason/);
+    expect(panel.querySelectorAll("button")).toHaveLength(2);
+  });
+
+  it("an unreadable file keeps its own", () => {
+    mountWithFile({ ...file, content: "", loadError: "not UTF-8" });
+    const panel = container.querySelector(".me-tree-panel")!;
+    expect(panel.textContent).toMatch(/raw bytes[^]*not UTF-8/);
+    expect(panel.querySelectorAll("button")).toHaveLength(3);
+  });
+});
+
 // ─── token_level_merge panel ──────────────────────────────────────────
 
 function tokenMergeHunk(): ConflictHunk {
