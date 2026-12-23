@@ -1522,6 +1522,7 @@ const es: Locale = {
         noRepo: {
           message: "Abre un repositorio para configurar su fallback LLM. Los ajustes se guardan por repo en .gitwandrc.",
         },
+        unread: "No se pudo leer el .gitwandrc del repositorio, así que no se puede guardar nada encima: {0}",
         policyConflict: {
           warning: "La política activa (prefer-safety / strict) ignorará el fallback LLM aunque esté activado. Relaja la política en .gitwandrc para usarlo.",
         },
