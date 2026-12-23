@@ -38,8 +38,8 @@ export interface ToolWindowDeps {
    * setup tab: `tabId` when the task has it, its newest setup tab otherwise.
    */
   selectTask(path: string, mode?: TaskMode, tabHint?: "setup", tabId?: number): void;
-  /** Opens a folder (a submodule) as a repository of the workspace. */
-  openRepository(path: string): void;
+  /** Opens a submodule, `path` in the checkout `cwd`, as a repository of the workspace. */
+  openSubmodule(cwd: string, path: string): void;
   loadBranches(repoPath: string): Promise<GitBranch[]>;
   /** Submodule path → new commits on its tracked branch. Network-bound: on open and on request only. */
   submoduleUpdates(cwd: string): Promise<Record<string, number>>;
@@ -223,8 +223,8 @@ export function createToolWindows(deps: ToolWindowDeps) {
         if (e.open) close(w);
         deps.afterCreated(e);
       },
-      submoduleOpenTab(path: string): void {
-        leaveTo(() => deps.openRepository(path));
+      submoduleOpen(path: string): void {
+        leaveTo(() => deps.openSubmodule(w.cwd, path));
       },
       submoduleRefreshUpdates: () => refreshUpdates(w),
     };
@@ -262,7 +262,7 @@ export function createToolWindows(deps: ToolWindowDeps) {
     worktreeRemove: onOpen("worktreeRemove"),
     worktreeSetupScope: (path) => deps.taskAt(path)?.path ?? path,
     worktreeCreated: onOpen("worktreeCreated"),
-    submoduleOpenTab: onOpen("submoduleOpenTab"),
+    submoduleOpen: onOpen("submoduleOpen"),
     submoduleRefreshUpdates: async () => {
       const w = open.value;
       if (w) await refreshUpdates(w);

@@ -168,7 +168,9 @@ pub struct RestackRefusal {
     /// The worktree holding `branch` (`occupied`, `occupied_rebasing`).
     pub path: Option<String>,
     /// The value the code's text needs (M-3): the commit count for
-    /// `parent_behind`, the git version found for `git_too_old`.
+    /// `parent_behind`, the git version found for `git_too_old`, `missing`
+    /// or `replaced` for a holder (`occupied`, `occupied_rebasing`) that
+    /// cannot be found at its place.
     pub detail: Option<String>,
 }
 

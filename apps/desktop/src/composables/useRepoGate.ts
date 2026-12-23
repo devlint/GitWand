@@ -17,6 +17,8 @@ export function useRepoGate(deps: {
   loaded: Readonly<Ref<string | null>>;
   load(path: string): Promise<void>;
   close(): void;
+  /** Asked before another repository than the one on screen is loaded, once its folder may be used. */
+  mayLoad(path: string): Promise<boolean>;
   /** Before another repository than the one on screen is loaded. */
   prepare(path: string): Promise<void>;
   /** Once it is loaded, unless the user has gone elsewhere. */
@@ -83,6 +85,9 @@ export function useRepoGate(deps: {
     await enter(path);
     if (!current() || stopped(path)) return;
     if (path !== loaded.value) {
+      const allowed = await deps.mayLoad(path);
+      if (!current() || stopped(path)) return;
+      if (!allowed) return close();
       await deps.prepare(path);
       if (!current() || stopped(path)) return;
       whole = kept = null;

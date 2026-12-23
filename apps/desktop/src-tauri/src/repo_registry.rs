@@ -11,6 +11,7 @@
 //! own git configuration runs before the folder is known to be opened.
 //! Whatever cannot be read or parsed on the way is a refusal.
 
+use crate::git::submodules::{check_embedded_repo, Embedded, EmbeddedRepo};
 use crate::worktree::hooks::{display_path, renamed_without_verbatim};
 use crate::worktree::record::record_key;
 use serde::{Deserialize, Serialize};
@@ -1708,28 +1709,48 @@ impl RepoDir {
         Ok(None)
     }
 
-    /// The folder of a submodule, for a command that runs git there. That the
-    /// index has a submodule at `rel` says nothing of what is at that place:
-    /// the usual refusal when git would find a repository that is not opened.
-    pub fn submodule(&self, rel: &str) -> Result<PathBuf, String> {
-        let dir = crate::git::safe_repo_path(&self.canonical, rel)?;
-        let refused = || AdmitError::NotOpened(dir.clone()).to_string();
+    /// What is at `rel`, a path git listed from this folder: a submodule, a
+    /// repository nested there, or neither. That the index has a submodule at a
+    /// place says nothing of what is there. It must be as open as its checkout,
+    /// or opened itself, and what git finds there must be told from tracked
+    /// files that look like a repository (`git::submodules`).
+    fn embedded(&self, rel: &str) -> Result<Embedded, String> {
         let own = Path::new(&self.canonical)
             .canonicalize()
             .ok()
             .and_then(|own| locate(&own))
-            .ok_or_else(refused)?;
+            .ok_or_else(|| AdmitError::NotOpened(PathBuf::from(&self.canonical)).to_string())?;
         let repos = REGISTRY.state().repos.clone();
         let home = REGISTRY.home.as_deref();
-        let is_open = match found_below(&dir, &own.top) {
-            Below::Nothing => true,
-            Below::Checkout(top) => is_open_below(&repos, &top, &own.top, home, 0),
-            Below::GitFolder => false,
-        };
-        if is_open || REGISTRY.admit(&dir).is_ok() {
-            Ok(dir)
-        } else {
-            Err(refused())
+        check_embedded_repo(&self.canonical, rel, |dir| {
+            let is_open = match found_below(dir, &own.top) {
+                Below::Nothing => true,
+                Below::Checkout(top) => is_open_below(&repos, &top, &own.top, home, 0),
+                Below::GitFolder => false,
+            };
+            is_open || REGISTRY.admit(dir).is_ok()
+        })
+    }
+
+    /// What is at `rel`, before the page opens it as a repository of its own.
+    pub fn embedded_repo(&self, rel: &str) -> Result<EmbeddedRepo, String> {
+        Ok(self.embedded(rel)?.state)
+    }
+
+    /// The folder of a submodule, for a command that runs git there: `None`
+    /// when it is not initialised, an error when git would find a repository
+    /// that is not opened.
+    pub fn submodule(&self, rel: &str) -> Result<Option<PathBuf>, String> {
+        let found = self.embedded(rel)?;
+        match found.state {
+            EmbeddedRepo::Ok => Ok(Some(found.dir)),
+            EmbeddedRepo::NotInitialized => Ok(None),
+            EmbeddedRepo::Refused if !found.is_open => {
+                Err(AdmitError::NotOpened(found.dir).to_string())
+            }
+            EmbeddedRepo::Refused => Err(format!(
+                "submodule not opened: git would find another repository at {rel}"
+            )),
         }
     }
 

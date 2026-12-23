@@ -20,6 +20,7 @@ import { isUtf8 } from "node:buffer";
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { checkEmbeddedRepo } from "./dev-submodules.mjs";
 
 const MAX_LISTED = 25;
 /** Lines of one path in a question of the app. */
@@ -700,13 +701,24 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     return Boolean(opened) && !opened.entry.broad;
   }
 
-  /** Mirrors `RepoDir::submodule`: the folder of a submodule, for git to run in. */
-  function submoduleOf(dir, rel, { safeRepoPath }) {
-    const path = safeRepoPath(dir.path, rel);
+  /** Mirrors `RepoDir::embedded`: `{ dir, isOpen, state }` of `rel`, a path git listed from `dir`. */
+  function embeddedRepo(dir, rel, tools) {
     const top = locate(dir.path)?.top;
-    const below = top === undefined ? false : foundBelow(path, top);
-    if (below === null || (below && isOpenBelow(below, top)) || isAdmitted(path)) return path;
-    throw new RepoNotOpened(path);
+    if (top === undefined) throw new RepoNotOpened(dir.path);
+    const isOpen = (path) => {
+      const below = foundBelow(path, top);
+      return below === null || (below && isOpenBelow(below, top)) || isAdmitted(path);
+    };
+    return checkEmbeddedRepo(dir.path, rel, isOpen, tools);
+  }
+
+  /** Mirrors `RepoDir::submodule`: the folder for git to run in, `null` when it is not initialised. */
+  function submoduleOf(dir, rel, tools) {
+    const found = embeddedRepo(dir, rel, tools);
+    if (found.state === "ok") return found.dir;
+    if (found.state === "not-initialized") return null;
+    if (!found.isOpen) throw new RepoNotOpened(found.dir);
+    throw new Error(`submodule not opened: git would find another repository at ${rel}`);
   }
 
   /** The entry that covers the canonical folder `dir`. Mirrors `admission_at`. */
@@ -969,7 +981,7 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   for (const path of seed) register(path, "repo", "dialog");
 
   return {
-    admit, checkNewWorktree, requireOpened, submoduleOf, register, forget, list, check, open, admitListed,
+    admit, checkNewWorktree, requireOpened, embeddedRepo, submoduleOf, register, forget, list, check, open, admitListed,
     pickParent, cloneDestination, registerClone,
   };
 }

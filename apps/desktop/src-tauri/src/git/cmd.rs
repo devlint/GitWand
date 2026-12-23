@@ -564,6 +564,16 @@ pub(crate) fn git_cmd() -> std::process::Command {
     hidden_cmd(&git_binary())
 }
 
+/// `git_cmd` for a command that changes the files, folders or submodules named
+/// by the interface: git would read `*`, `[id]` or `:(top)` in a name as a
+/// pattern and act on the neighbours too. Names still count from the current
+/// folder, and a folder still stands for what it holds (`.` included).
+pub(crate) fn git_literal_cmd() -> std::process::Command {
+    let mut cmd = git_cmd();
+    cmd.arg("--literal-pathspecs");
+    cmd
+}
+
 /// Global options (before the subcommand) for a git call whose patch output
 /// GitWand parses. Names print literally, never C-quoted with octal escapes,
 /// and the headers keep the `a/` `b/` prefixes the parser expects whatever

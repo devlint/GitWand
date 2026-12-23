@@ -70,7 +70,7 @@ const close = () => props.windows.close(open.value);
       :updates="updates"
       @close="close"
       @refresh-updates="on.submoduleRefreshUpdates()"
-      @open-tab="on.submoduleOpenTab"
+      @open-submodule="on.submoduleOpen"
     />
     <ReleaseNotesModal v-else-if="open.action === 'release-notes'" :key="open.cwd" :cwd="open.cwd" @close="close" />
   </template>

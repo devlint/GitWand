@@ -147,6 +147,7 @@ describe("an opened folder", () => {
 
   it.each([
     "agent-session-list",
+    "git-check-embedded-repo",
     "git-submodule-list",
     "git-submodule-check-updates",
     "git-submodule-branches",
@@ -548,6 +549,7 @@ const READS = {
   git_get_user: {},
   path_exists: { args: () => ({ rel: "src" }) },
   agent_session_list: {},
+  git_check_embedded_repo: { args: () => ({ path: "src" }) },
   git_submodule_list: {},
   git_submodule_branches: { args: () => ({ path: "src" }) },
   git_file_log: { args: () => FILE },
@@ -608,7 +610,7 @@ describe("a read in a repository nobody opened", () => {
     rmSync(join(box, "tools-ran"), { force: true });
   });
 
-  it("is every command of the plan's list", () => expect(Object.keys(READS)).toHaveLength(51));
+  it("is every command of the plan's list", () => expect(Object.keys(READS)).toHaveLength(52));
 
   it.each(Object.keys(READS))("%s is refused, and nothing changes or runs", async (command) => {
     const { args: argsOf = () => ({}), post: isPost, route = COMMAND_REGISTRY[command].route } = READS[command];

@@ -772,7 +772,7 @@ describe("parity: stacked branches, the paths that rewrite branches", () => {
       execFileSync("git", ["init", "--quiet", `${cwd}-wt`]);
     }
     const taken = await planBoth(dev, rustCwd, nodeCwd, "step-2", "occupied_rebasing, place taken");
-    expect(taken.value.refusal).toEqual(refusal);
+    expect(taken.value.refusal).toEqual({ ...refusal, message: expect.stringContaining(refusal.message), detail: "replaced" });
   }, 60_000);
 
   it("the delete offer follows the PR head, and the delete is a compare-and-swap (wave 2, items 1 and 3)", async () => {

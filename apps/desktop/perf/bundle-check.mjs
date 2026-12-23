@@ -266,7 +266,10 @@ const BUDGETS = {
   // main already); measured at 1,078,038 bytes, same authorisation.
   // 2026-12-23: 1054, a resolution whose save failed is not staged, and said (App,
   // useGitWand, 1 string of en.ts); measured at 1,079,036 bytes, same authorisation.
-  main_max_kb: 1054,
+  // 2026-12-23: 1057, 3.15.5 carried over: the check before a submodule is opened
+  // (useSubmoduleTabs, 3 strings) and what to run for a worktree that is out of
+  // sight (2 strings); measured at 1,082,402 bytes, same authorisation.
+  main_max_kb: 1057,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -478,7 +481,9 @@ const BUDGETS = {
   // measured, same authorisation.
   // 2026-12-23: 5878, one more sentence of the help in 5 languages; measured, same
   // authorisation.
-  total_max_kb: 5_878,
+  // 2026-12-23: 5885, the 3 KB of main above and their strings in 5 languages;
+  // measured, same authorisation.
+  total_max_kb: 5_885,
 };
 
 if (!safeStatDir(DIST)) {

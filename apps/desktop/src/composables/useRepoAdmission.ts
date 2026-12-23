@@ -9,6 +9,7 @@ import {
 import { onRepoRefused } from "../utils/repoRefusal";
 import { reportSessionOnly } from "../utils/sessionOnly";
 import { useI18n } from "./useI18n";
+import { forgetOrigin } from "./useSubmoduleTabs";
 
 /**
  * Whether the backend may work in the folders the interface shows. It keeps
@@ -223,6 +224,7 @@ async function pickRepo(startDir?: string): Promise<string | null> {
     const picked = await repoOpenDialog("repo", useI18n().locale.value, startDir);
     if (!picked) return null;
     reportSessionOnly(picked.sessionOnly);
+    forgetOrigin(picked.path);
     if (picked.registered) barren.delete(picked.path);
     else barren.set(picked.path, Date.now());
     await refreshKnown(startDir ? [picked.path, startDir] : [picked.path]);

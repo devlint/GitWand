@@ -702,6 +702,8 @@ const es: Locale = {
       dirty: "Primero haz commit o stash de tus cambios.",
       occupied: "{0} está extraída en otro worktree ({1}). Reapilar la dejaría atrás.",
       occupied_rebasing: "{0} se está rebasando en otro worktree ({1}). Termina o aborta ese rebase primero.",
+      occupied_missing: "{0} sigue retenida por el worktree {1}, que no se encuentra. Si se movió: git worktree repair <nueva carpeta>. Si su disco no está conectado, conéctalo: una limpieza lo olvidaría. Si lo eliminaste: git worktree prune, después de git worktree unlock si está bloqueado.",
+      occupied_replaced: "{0} sigue retenida por el worktree {1}, pero esa carpeta ya no lleva a él o no se puede leer. Si se movió: git worktree repair <nueva carpeta>. Si su enlace está roto: git worktree repair. Si lo eliminaste: aparta lo que ocupa su lugar y luego git worktree prune, después de git worktree unlock si está bloqueado.",
       parent_behind: "{0} va {1} commit(s) por detrás de su remoto. Haz pull primero.",
       no_remote_trunk: "No hay rama origin para el tronco: haz primero un fetch de origin.",
       merged_work_missing: "El trabajo fusionado aún no está en {0}: actualiza {0} primero.",
@@ -2710,6 +2712,9 @@ const es: Locale = {
     warningUninitialized: "{0} submódulo(s) no inicializado(s) — haz clic para inicializar",
     errorList: "Error al listar submódulos: {0}",
     errorUpdate: "Error al actualizar submódulos: {0}",
+    openNotInitialized: "{0} no está inicializado: no hay un repositorio propio que abrir. Use primero «Init & Update» en Submódulos.",
+    openRefused: "{0} no se abrió: Git encontraría allí un repositorio ajeno a este y podría ejecutar un programa que indique. Si confía en esta carpeta, ábrala con «Abrir una carpeta».",
+    openUnchecked: "{0} no se abrió porque no se pudo comprobar: {1}",
     errorAdd: "Error al agregar submódulo: {0}",
   },
 

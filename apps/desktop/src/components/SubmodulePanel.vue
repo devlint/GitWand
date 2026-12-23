@@ -18,7 +18,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "close"): void;
-  (e: "open-tab", path: string): void;
+  /** Path relative to `cwd`: the parent checks the folder before opening it. */
+  (e: "open-submodule", path: string): void;
   /** Ask the parent to re-run the (network-bound) submodule update check. */
   (e: "refresh-updates"): void;
 }>();
@@ -103,8 +104,7 @@ async function addSubmodule() {
 }
 
 function openInTab(sub: SubmoduleEntry) {
-  const fullPath = props.cwd.replace(/\\/g, "/").replace(/\/$/, "") + "/" + sub.path;
-  emit("open-tab", fullPath);
+  emit("open-submodule", sub.path);
 }
 
 function statusLabel(status: SubmoduleEntry["status"]): string {

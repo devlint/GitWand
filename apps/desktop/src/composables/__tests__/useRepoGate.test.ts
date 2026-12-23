@@ -41,6 +41,7 @@ function gate(first: string | null, disk: Record<string, State>) {
   const active = ref(first);
   const loaded = ref<string | null>(null);
   const log: string[] = [];
+  const mayLoad = vi.fn(async (_path: string) => true);
   const mayLeave = vi.fn((_from: string): boolean | Promise<boolean> => true);
   const g = scope.run(() =>
     useRepoGate({
@@ -48,6 +49,7 @@ function gate(first: string | null, disk: Record<string, State>) {
       loaded,
       load: async (p) => void (log.push(`load ${p}`), (loaded.value = p)),
       close: () => void (log.push("close"), (loaded.value = null)),
+      mayLoad,
       prepare: async (p) => void log.push(`prepare ${p}`),
       shown: async (p) => void log.push(`shown ${p}`),
       resume: async (p) => void log.push(`resume ${p}`),
@@ -55,7 +57,7 @@ function gate(first: string | null, disk: Record<string, State>) {
       mayLeave,
     }),
   )!;
-  return { active, loaded, log, mayLeave, ...g };
+  return { active, loaded, log, mayLoad, mayLeave, ...g };
 }
 
 describe("useRepoGate", () => {
@@ -78,6 +80,21 @@ describe("useRepoGate", () => {
     expect(g.log.join()).not.toMatch(/load|prepare|shown/);
     expect(g.blocked.value).toBe(state);
     expect(g.opening.value).toBe(false);
+  });
+
+  it("mayLoad says no: nothing is loaded, and the repository of the tab before is closed", async () => {
+    const g = gate("/a", { "/a": "admitted", "/a/sub": "admitted", "/shut": "not-opened" });
+    await settle();
+    g.mayLoad.mockResolvedValue(false);
+    g.active.value = "/a/sub";
+    await settle();
+    expect(g.mayLoad.mock.calls).toEqual([["/a"], ["/a/sub"]]);
+    expect(g.log).toEqual(["prepare /a", "load /a", "shown /a", "close"]);
+    expect(g.opening.value).toBe(false);
+    // A folder that may not be used is not asked about.
+    g.active.value = "/shut";
+    await settle();
+    expect(g.mayLoad).toHaveBeenCalledTimes(2);
   });
 
   it("a blocked tab closes the repository of the tab before, and leaving it loads the other again", async () => {

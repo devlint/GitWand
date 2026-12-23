@@ -1,5 +1,5 @@
 {
-  "global": ["--no-optional-locks"],
+  "global": ["--no-optional-locks", "--literal-pathspecs"],
   "config": [
     "core.quotePath=false",
     "diff.noprefix=false",

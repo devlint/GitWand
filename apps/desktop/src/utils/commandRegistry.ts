@@ -196,6 +196,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   git_branch_merged: { route: "/api/git-branch-merged" },
   git_branch_top_authors: { route: "/api/git-branch-top-authors" },
   git_branches: { route: "/api/git-branches" },
+  git_check_embedded_repo: { route: "/api/git-check-embedded-repo" },
   git_checkout_commit: { route: "/api/git-checkout-commit" },
   git_cherry_pick: { route: "/api/git-cherry-pick" },
   git_clone: { route: "/api/git-clone" },
