@@ -280,12 +280,19 @@ describe("parity: read-commit-template", () => {
     execFileSync("git", ["init", "-q", "--bare", bare]);
     execFileSync("git", ["-C", bare, "config", "commit.template", "missing.txt"]);
     const prefix = `Failed to read commit template ${bare}/missing.txt: `;
-    // From a subfolder of it too: the repository's directory, not the cwd.
-    for (const at of [bare, join(bare, "hooks")]) {
-      const rust = probe(at);
-      const node = await nodeReadTemplate(dev, at);
-      expect(rust.error.startsWith(prefix), rust.error).toBe(true);
-      expect(node.error.startsWith(prefix), node.error).toBe(true);
+    // Opened by itself: the folder that holds it does not open it.
+    const opened = { ...env(), GITWAND_DEV_OPEN_REPOS: bare };
+    const own = await startDevServer({ env: opened, inherit: false });
+    try {
+      // From a subfolder of it too: the repository's directory, not the cwd.
+      for (const at of [bare, join(bare, "hooks")]) {
+        const rust = runProbe("read-commit-template", { cwd: at }, opened, { inherit: false });
+        const node = await nodeReadTemplate(own, at);
+        expect(rust.error.startsWith(prefix), rust.error).toBe(true);
+        expect(node.error.startsWith(prefix), node.error).toBe(true);
+      }
+    } finally {
+      await own.stop();
     }
   });
 

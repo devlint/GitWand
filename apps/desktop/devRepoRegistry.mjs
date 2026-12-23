@@ -212,10 +212,12 @@ const worksElsewhere = (gitDir, top) =>
     const file = join(gitDir, name);
     if (present(file) === false) return false;
     try {
-      const text = readLink(file) ?? "";
+      if (!statSync(file).isFile()) return true;
+      // Only the path has to be readable, not a comment character or a name.
+      const text = readFileSync(file, "utf8");
       if (text.split("\n").some((line) => /\]\s*worktree\s*$/i.test(line.split("=")[0]))) return true;
       const named = coreWorktreeIn(text);
-      return named !== null && canonicalize(linkTarget(gitDir, named)) !== top;
+      return named !== null && (named.includes("\uFFFD") || canonicalize(linkTarget(gitDir, named)) !== top);
     } catch {
       return true;
     }

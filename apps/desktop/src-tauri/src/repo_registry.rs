@@ -452,17 +452,24 @@ fn works_elsewhere(git_dir: &Path, top: &Path) -> bool {
         if is_absent(&file) {
             return false;
         }
-        let Ok(text) = read_link_file(&file) else {
+        if !file.metadata().is_ok_and(|m| m.is_file()) {
+            return true;
+        }
+        let Ok(bytes) = std::fs::read(&file) else {
             return true;
         };
+        // Only the path has to be readable, not a comment character or a name.
+        let text = String::from_utf8_lossy(&bytes);
         let after_a_header = text.lines().any(|line| {
             let key = line.split('=').next().unwrap_or_default();
             key.rsplit_once(']')
                 .is_some_and(|(_, key)| key.trim().eq_ignore_ascii_case("worktree"))
         });
         after_a_header
-            || core_worktree_in(&text)
-                .is_some_and(|named| resolve_link(git_dir, &named).as_deref() != Some(top))
+            || core_worktree_in(&text).is_some_and(|named| {
+                named.contains(char::REPLACEMENT_CHARACTER)
+                    || resolve_link(git_dir, &named).as_deref() != Some(top)
+            })
     })
 }
 
