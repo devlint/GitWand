@@ -10,6 +10,9 @@
 //! `open_endpoint_prompt` (`ai_http.rs`): the webview passes a locale code,
 //! never a text.
 
+use crate::commands::native_prompt::{
+    ask_native, blocking, disguises, lines_of, one_window, prompt, Ask, Prompt, MAX_LINES,
+};
 use crate::commands::ops::check_clone_destination;
 use crate::repo_registry::{
     self as registry, is_outside_any_repository, repo_root_of, root_to_open, AdmitError,
@@ -19,7 +22,7 @@ use crate::worktree::hooks::display_path;
 use serde::Serialize;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// The most folders a migration takes: 10 tabs and 15 history entries.
@@ -29,15 +32,8 @@ const MAX_LISTED: usize = 25;
 /// its repository is then opened by itself, later.
 const LOOK_WAIT: Duration = Duration::from_secs(5);
 
-/// The most lines of paths in one question. A native alert does not scroll:
-/// a longer list would push its first lines or its buttons off the screen.
-const MAX_LINES: usize = 12;
-
 /// The most lines of one path: more is never shown.
 const MAX_LINES_OF_ONE: usize = 4;
-
-/// Letters on one line of a native alert, at the least.
-const LINE_WIDTH: usize = 50;
 
 // ─── Answers ──────────────────────────────────────────────────
 
@@ -92,17 +88,6 @@ pub struct OpenedList {
     /// does not pass for one that nobody filled.
     pub set_aside: Option<String>,
 }
-
-/// A native question.
-#[derive(Debug, Clone, PartialEq)]
-struct Prompt {
-    title: String,
-    body: String,
-    accept: String,
-    decline: String,
-}
-
-type Ask<'a> = &'a dyn Fn(&Prompt) -> bool;
 
 fn session_only(saved: Saved) -> Option<String> {
     match saved {
@@ -345,16 +330,6 @@ fn admit_listed_in(
     Ok(answer)
 }
 
-/// The lines `path` takes at most in a native alert, estimated: letters from
-/// Hangul on (CJK, emoji) count double.
-fn lines_of(path: &str) -> usize {
-    let width: usize = path
-        .chars()
-        .map(|c| if c < '\u{1100}' { 1 } else { 2 })
-        .sum();
-    width.div_ceil(LINE_WIDTH)
-}
-
 /// Splits a list into questions of at most `MAX_LINES` lines each. Every path
 /// has a line of its own, so that also bounds their number.
 fn questions(paths: &[String]) -> Vec<Range<usize>> {
@@ -389,20 +364,6 @@ fn listable_root(reg: &Registry, path: &str) -> Option<PathBuf> {
     let clear = root.to_str().is_some() && !disguises(&shown);
     (clear && lines_of(&shown) <= MAX_LINES_OF_ONE && reg.broad_folder(&root, dir).is_none())
         .then_some(root)
-}
-
-/// Whether showing `path` could mislead: a control character or a line break
-/// fakes a line of the list, a bidirectional mark reorders what is read, and
-/// two names can differ by a character that shows nothing.
-fn disguises(path: &str) -> bool {
-    path.chars().any(|c| {
-        c.is_control()
-            || matches!(c,
-                '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{180B}'..='\u{180F}'
-                | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2064}'
-                | '\u{2066}'..='\u{206F}' | '\u{2800}' | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}'
-                | '\u{E0000}'..='\u{E007F}')
-    })
 }
 
 // ─── Reading and forgetting ───────────────────────────────────
@@ -565,15 +526,6 @@ fn fill(template: &str, n: usize, paths: &str) -> String {
         .replace("{paths}", paths)
 }
 
-fn prompt(title: &str, body: String, accept: &str, decline: &str) -> Prompt {
-    Prompt {
-        title: title.to_string(),
-        body,
-        accept: accept.to_string(),
-        decline: decline.to_string(),
-    }
-}
-
 /// `part`: which question this is, and out of how many.
 fn migration_prompt(locale: Option<&str>, paths: &[String], part: (usize, usize)) -> Prompt {
     let (one, many, numbered, accept, decline) = match locale.unwrap_or("en") {
@@ -725,24 +677,8 @@ fn picker_title(purpose: Option<Purpose>, locale: Option<&str>) -> &'static str 
 
 // ─── Native dialogs ───────────────────────────────────────────
 //
-// Attached to the window the request came from: on Windows a dialog without a
-// parent can open behind the app. All of them block: call from a blocking
-// thread.
-
-fn ask_native(window: &tauri::WebviewWindow, p: &Prompt) -> bool {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    window
-        .dialog()
-        .message(&p.body)
-        .parent(window)
-        .title(&p.title)
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            p.accept.clone(),
-            p.decline.clone(),
-        ))
-        .blocking_show()
-}
+// Attached to the window the request came from, and blocking, like
+// `native_prompt::ask_native`.
 
 /// The system's folder picker, starting at `start` or its nearest folder that
 /// exists. `None` when the user cancels.
@@ -764,29 +700,6 @@ fn pick_native(
         .blocking_pick_folder()
         .map(|picked| picked.into_path().map_err(|e| e.to_string()))
         .transpose()
-}
-
-/// Held while a picker or a question is on screen, until its answer is
-/// recorded: a script calling in a loop, or a page reloaded meanwhile, does
-/// not stack windows, nor put one over another.
-static WINDOW_ON_SCREEN: Mutex<()> = Mutex::new(());
-
-fn one_window() -> Result<MutexGuard<'static, ()>, String> {
-    match WINDOW_ON_SCREEN.try_lock() {
-        Ok(guard) => Ok(guard),
-        Err(TryLockError::Poisoned(e)) => Ok(e.into_inner()),
-        Err(TryLockError::WouldBlock) => {
-            Err("another window about folders is already on screen".to_string())
-        }
-    }
-}
-
-async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 // ─── Commands ─────────────────────────────────────────────────

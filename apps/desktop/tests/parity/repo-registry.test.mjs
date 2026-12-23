@@ -2383,32 +2383,32 @@ describe.skipIf(process.platform === "win32")("Rust: programs and files outside 
     expect(readFileSync(marker, "utf-8")).toBe(join(repo, "src/a.txt"));
   });
 
-  it("reads and writes only the MCP files it lists", async () => {
+  // Adding a server asks in a native window: `mcp_catalog.rs` tests it.
+  it("writes only the MCP files it lists", async () => {
     const home = at("mcp-home");
-    mkdirSync(home);
+    mkdirSync(join(home, ".cursor"), { recursive: true });
     const other = join(home, "other.json");
     writeFileSync(other, '{"mcpServers":{"a":{}}}');
+    const cursor = join(home, ".cursor/mcp.json");
+    const two = '{"mcpServers":{"a":{},"g":{"env":{"T":"s"}}}}';
+    writeFileSync(cursor, two);
     await withOpened([], async (_dev, probe) => {
-      const known = probe("mcp_detect_configs").find((c) => c.path.endsWith(".cursor/mcp.json"));
-      expect(known).toMatchObject({ path: join(home, ".cursor/mcp.json"), exists: false });
-      const install = (configPaths) => ({ serverKey: "g", serverJson: '{"command":"g"}', configPaths });
-      for (const [command, args] of [
-        ["mcp_read_config", { path: other }],
-        ["mcp_read_config", { path: join(home, ".cursor/../other.json") }],
-        // One wrong path among good ones: nothing is written.
-        ["mcp_install_server", install([known.path, other])],
-        ["mcp_uninstall_server", { serverKey: "a", configPaths: [known.path, other] }],
-      ]) {
-        expect(refusal(probe, command, args), command).toMatch(/^not an MCP configuration file GitWand knows: /);
+      const known = () => probe("mcp_detect_configs").find((c) => c.path === cursor);
+      // The names of the servers, and nothing of what they hold.
+      expect(known()).toEqual({ label: "Cursor (global)", path: cursor, exists: true, serverKeys: ["a", "g"] });
+      // One wrong path among good ones: nothing is written.
+      for (const wrong of [other, join(home, ".cursor/../other.json")]) {
+        expect(refusal(probe, "mcp_uninstall_server", { serverKey: "a", configPaths: [cursor, wrong] }))
+          .toMatch(/^not an MCP configuration file GitWand knows: /);
       }
       expect(readFileSync(other, "utf-8")).toBe('{"mcpServers":{"a":{}}}');
-      expect(existsSync(known.path)).toBe(false);
-      // Known, though it does not exist yet.
-      expect(probe("mcp_read_config", { path: known.path })).toBe("{}");
-      probe("mcp_install_server", install([known.path]));
-      expect(probe("mcp_read_config", { path: known.path })).toBe('{"g":{"command":"g"}}');
-      probe("mcp_uninstall_server", { serverKey: "g", configPaths: [known.path] });
-      expect(probe("mcp_read_config", { path: known.path })).toBe("{}");
+      expect(readFileSync(cursor, "utf-8")).toBe(two);
+      // Known, though it does not exist: still not made.
+      const missing = join(home, ".windsurf/mcp.json");
+      probe("mcp_uninstall_server", { serverKey: "a", configPaths: [cursor, missing] });
+      expect(existsSync(missing)).toBe(false);
+      expect(JSON.parse(readFileSync(cursor, "utf-8"))).toEqual({ mcpServers: { g: { env: { T: "s" } } } });
+      expect(known().serverKeys).toEqual(["g"]);
     }, { HOME: home });
   });
 });

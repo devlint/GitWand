@@ -57,7 +57,9 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-clipboard-manager = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+# float_roundtrip: a file of another program is written back with its numbers as
+# they were (`~/.claude.json` holds some); the default may change a last digit.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 dirs = "5"
 sha2 = "0.10"
 base64 = "0.22"

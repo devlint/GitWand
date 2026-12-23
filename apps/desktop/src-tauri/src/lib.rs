@@ -1405,14 +1405,6 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::mcp_catalog::mcp_read_config(s("path")?))
                 .and_then(parity_json)
         }
-        "mcp_install_server" => {
-            tauri::async_runtime::block_on(commands::mcp_catalog::mcp_install_server(
-                s("serverKey")?,
-                s("serverJson")?,
-                parity_arg(&args, "configPaths")?,
-            ))
-            .map(parity_ok_marker)
-        }
         "mcp_uninstall_server" => {
             tauri::async_runtime::block_on(commands::mcp_catalog::mcp_uninstall_server(
                 s("serverKey")?,
