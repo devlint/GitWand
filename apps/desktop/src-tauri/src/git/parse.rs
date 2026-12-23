@@ -1066,9 +1066,13 @@ mod repo_name_tests {
 /// allows it. That is what hides the untracked files of a home-level
 /// repository below: package folders only pass `safe_repo_path`, which knows
 /// nothing of git, and are listed for a file they hold (a `go.work` names its
-/// own).
+/// own). Most folders have no such file, and `RepoDir::file` starts git in a
+/// home-level repository: whether it exists is asked first. An untracked file
+/// gets the same answer as none.
 pub(crate) fn shown_file(dir: &RepoDir, file: &Path) -> Option<PathBuf> {
-    dir.file(file.to_str()?).ok().filter(|path| path.exists())
+    let rel = file.to_str()?;
+    dir.path_in_commits(rel).ok().filter(|path| path.exists())?;
+    dir.file(rel).ok()
 }
 
 pub(crate) fn find_workspace_packages(

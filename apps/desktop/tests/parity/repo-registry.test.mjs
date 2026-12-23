@@ -985,6 +985,74 @@ describe("parity: the reads of an opened repository", () => {
     }, asHome(home));
   });
 
+  it("start git only for the package files that exist in a home-level repository", async () => {
+    const home = initRepo(at("reads-home-cost"));
+    put(home, { "package.json": '{"workspaces":["packages/*"]}', "packages/one/package.json": '{"name":"one"}' });
+    git(home, "add", "-A");
+    git(home, "commit", "-q", "-m", "one");
+    for (let i = 0; i < 12; i++) put(home, { [`packages/empty${i}/notes.txt`]: "" });
+    put(home, { "packages/private/package.json": '{"name":"private"}' });
+    const trace = at("reads-home-cost.trace");
+    await withOpened([home], async (dev, probe) => {
+      for (const detect of [
+        () => getJson(dev, "/api/detect-monorepo", { cwd: home }),
+        () => probe("detect_monorepo", { cwd: home }),
+      ]) {
+        rmSync(trace, { force: true });
+        expect((await detect()).packages.map((p) => p.name)).toEqual(["one"]);
+        // The root's package.json (twice in the dev-server), that of `one` and
+        // that of `private`; none for the twelve others.
+        expect(readFileSync(trace, "utf-8").split("\n").filter((l) => l.includes("ls-files")).length).toBeLessThanOrEqual(4);
+      }
+    }, { ...asHome(home), GIT_TRACE: trace });
+  });
+
+  describe("the worktree part of the .gitwandrc", () => {
+    const hooks = { setup: "echo setup", teardown: "echo teardown", url: "http://localhost:1" };
+    const none = { hooks: { setup: null, teardown: null, url: null }, hash: null, trusted: true };
+    const status = async (dev, probe, cwd) => {
+      const { status, body } = await post(dev, "/api/worktree-hooks-trust", { cwd });
+      expect(status, JSON.stringify(body)).toBe(200);
+      expect(probe("worktree_hooks_trust", { cwd })).toEqual(body);
+      return body;
+    };
+    /** A new worktree on each side, in `dir`. */
+    const create = async (dev, probe, cwd, dir) => {
+      const node = await post(dev, "/api/worktree-create", { cwd, name: "one", kind: "task" });
+      expect([node.status, node.body.path]).toEqual([200, join(dir, "one")]);
+      expect(probe("worktree_create", { cwd, name: "two", kind: "task" }).path).toBe(join(dir, "two"));
+    };
+
+    it.each([".gitwandrc", ".gitwandrc.json", "package.json"])("counts in a home-level repository only when git tracks %s", async (name) => {
+      const home = initRepo(at(`hooks-home-${name}/me`));
+      const worktree = { ...hooks, dir: "../elsewhere" };
+      put(home, { [name]: JSON.stringify(name === "package.json" ? { gitwand: { worktree } } : { worktree }) });
+      await withOpened([home], async (dev, probe) => {
+        expect(await status(dev, probe, home)).toMatchObject(none);
+        await create(dev, probe, home, `${home}.worktrees`);
+        // Asked from a linked worktree, it is still the main one's.
+        expect(await status(dev, probe, join(`${home}.worktrees`, "one"))).toMatchObject(none);
+        git(home, "add", name);
+        expect(await status(dev, probe, home)).toMatchObject({ hooks, trusted: false });
+      }, asHome(home));
+    });
+
+    it.skipIf(process.platform === "win32")("does not count through a link out of the repository", async () => {
+      const repo = initRepo(at("hooks-link"));
+      put(at("hooks-link-out"), { rc: JSON.stringify({ worktree: { ...hooks, dir: "../elsewhere" } }) });
+      symlinkSync(at("hooks-link-out/rc"), join(repo, ".gitwandrc"));
+      await withOpened([repo], async (dev, probe) => {
+        expect(await status(dev, probe, repo)).toMatchObject(none);
+        await create(dev, probe, repo, `${repo}.worktrees`);
+        // A link inside it does.
+        rmSync(join(repo, ".gitwandrc"));
+        put(repo, { "conf/rc": JSON.stringify({ worktree: hooks }) });
+        symlinkSync("conf/rc", join(repo, ".gitwandrc"));
+        expect(await status(dev, probe, repo)).toMatchObject({ hooks, trusted: false });
+      });
+    });
+  });
+
   it.skipIf(process.platform === "win32")("answer the same through a symlinked spelling of the folder", async () => {
     const inner = initRepo(at("reads-spelling-inner"));
     const repo = initRepo(at("reads-spelling"));

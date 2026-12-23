@@ -856,6 +856,25 @@ fn diff_numstat(cwd: &str, source: &str, target: &str) -> (i64, i64, i64) {
     (files, adds, dels)
 }
 
+/// git's own words without the query of the addresses in them, where a token
+/// may be: git leaves out only the user and password. An address is one line,
+/// between quotes or up to a space.
+fn without_queries(text: &str) -> String {
+    let cut = |line: &str| {
+        let Some(from) = line.find('?') else {
+            return line.to_string();
+        };
+        let rest = &line[from..];
+        // The last quote: the query may hold one.
+        let end = rest
+            .rfind('\'')
+            .or_else(|| rest.find(char::is_whitespace))
+            .unwrap_or(rest.len());
+        format!("{}{}", &line[..from], &rest[end..])
+    };
+    text.lines().map(cut).collect::<Vec<_>>().join("\n")
+}
+
 /// Diff is produced locally: fetch both PR branches from origin and diff the
 /// merge base. Azure DevOps has no single unified-patch endpoint.
 pub(super) fn fetch_pr_branches(cwd: &str, source: &str, target: &str) -> Result<(), String> {
@@ -879,7 +898,7 @@ pub(super) fn fetch_pr_branches(cwd: &str, source: &str, target: &str) -> Result
             "git fetch {}/{} failed: {}",
             source,
             target,
-            String::from_utf8_lossy(&out.stderr).trim()
+            without_queries(String::from_utf8_lossy(&out.stderr).trim())
         ));
     }
     Ok(())

@@ -367,6 +367,10 @@ export function openedFile(dir, rel, { safeRepoPath, git }) {
   return path;
 }
 
+/** `openedFile` for the main worktree git names. Mirrors `file_of_main_worktree`. */
+export const fileOfMainWorktree = (root, rel, { safeRepoPath, git, home = homedir() }) =>
+  openedFile({ path: root, entry: { broad: isBroad(root, home) } }, rel, { safeRepoPath, git });
+
 /** Mirrors `RepoDir::path_in_commits`: a name git alone looks up, in commits. */
 export function pathInCommits(dir, rel, { safeRepoPath }) {
   const path = safeRepoPath(dir.path, rel);

@@ -1867,6 +1867,8 @@ mod gitea_origin_tests {
 
     #[test]
     fn an_origin_that_is_not_understood_is_not_repeated() {
+        // An address that got further would ask the keychain: never the user's.
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
         let repo = TempRepo::new();
         repo.git(&["remote", "add", "origin", "x"]);
         for address in [

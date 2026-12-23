@@ -21,6 +21,8 @@ const UNTRACK_PATHS = "validateUntrackPathspec: relative, without `..`; git rm -
 const PATHSPECS = "files, after `--`: git refuses one outside the repository of cwd";
 const CONFIRMED = "compared with the folder the worktree gets, never used as one";
 const ISSUE_TARGET = "an owner/repo on the forge, one of those devIssueTargets finds for cwd";
+const LISTED = "compared with the tasks and records of cwd, and noted in its task file: nothing is read or run in them";
+const LISTED_ELSEWHERE = "the task routes share one handler, where /api/tasks-sync alone reads it";
 const FILES = "files of the repository, only compared or given to git log after --";
 
 /**
@@ -66,6 +68,13 @@ export const EXEMPT_FOLDERS = new Map([
   ["/api/task-file-diff oldPath", OLD_PATH],
   ["/api/git-create-branch checkout", "a yes or no, not a folder"],
   ["/api/list-repo-dir dir", "relative: devListRepoDir keeps it in cwd"],
+  ["/api/tasks-sync listed", LISTED],
+  ["/api/task-rename listed", LISTED_ELSEWHERE],
+  ["/api/task-archive listed", LISTED_ELSEWHERE],
+  ["/api/task-restore listed", LISTED_ELSEWHERE],
+  ["/api/task-forget listed", LISTED_ELSEWHERE],
+  ["/api/task-dismiss-pr listed", LISTED_ELSEWHERE],
+  ["/api/worktree-agent-lock listed", LISTED_ELSEWHERE],
   ["/api/worktree-create confirmedDir", CONFIRMED],
   ["/api/worktree-create pathFromSettings", "a yes or no, not a folder"],
   ["/api/snapshot-restore-as-worktree confirmedDir", CONFIRMED],

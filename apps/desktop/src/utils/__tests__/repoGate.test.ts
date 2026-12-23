@@ -26,7 +26,7 @@ const readModule = (path: string) => (existsSync(resolve(root, path)) ? read(pat
 /** Same rule as `names_a_folder` in the Rust guard, for camelCase names too. */
 const namesAFolder = (name: string) =>
   /cwd|dir|folder|repo|root|dest|worktree|checkout|workspace|project/i.test(name) ||
-  name.split(/_|(?=[A-Z])/).some((word) => /^paths?$/i.test(word));
+  name.split(/_|(?=[A-Z])/).some((word) => /^(paths?|listed)$/i.test(word));
 
 /** The folders a route takes that the gate cannot see, as `route name`. */
 function unseenFolders({ names }: RequestScan): string[] {

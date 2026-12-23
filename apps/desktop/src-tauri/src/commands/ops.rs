@@ -5520,9 +5520,12 @@ pub(crate) async fn read_gitwandrc(cwd: RepoDir) -> Result<String, String> {
     })
 }
 
-/// `gitwandrc_text` where a config that cannot be read counts as none.
+/// `gitwandrc_text` of a main worktree, where a config that cannot be read, or
+/// that `read_gitwandrc` refuses, counts as none: its hooks, its `worktree.dir`
+/// and its includes are then absent, and a worktree is made without them.
 pub(crate) fn read_gitwandrc_text(root: &std::path::Path) -> String {
-    gitwandrc_text(root, |name| Ok(Some(root.join(name)))).unwrap_or_default()
+    let open = |name: &str| crate::repo_registry::file_of_main_worktree(root, name).map(Some);
+    gitwandrc_text(root, open).unwrap_or_default()
 }
 
 /// Raw text of a directory's GitWand config: `.gitwandrc`, then

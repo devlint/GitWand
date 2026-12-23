@@ -87,6 +87,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "list_repo_dir.dir",
         "relative: build_repo_dir_listing keeps it in cwd",
     ),
+    (
+        "tasks_sync.listed",
+        "compared with the tasks and records of cwd, and noted in its task file: nothing is read or run in them",
+    ),
     ("worktree_create.confirmed_dir", CONFIRMED),
     ("snapshot_restore_as_worktree.confirmed_dir", CONFIRMED),
     (
@@ -182,7 +186,9 @@ fn names_a_folder(name: &str) -> bool {
     ]
     .iter()
     .any(|part| name.contains(part))
-        || name.split('_').any(|word| matches!(word, "path" | "paths"))
+        || name
+            .split('_')
+            .any(|word| matches!(word, "path" | "paths" | "listed"))
 }
 
 /// A yes or no, or a number: never a folder, whatever its name.
@@ -630,6 +636,7 @@ fn a_folder_under_another_name_needs_a_reason() {
 fn a_second_folder_beside_a_checked_one_needs_a_reason() {
     for param in [
         "worktree: String",
+        "listed: Vec<String>",
         "checkout_dir: String",
         "workspace: String",
         "project: Option<String>",

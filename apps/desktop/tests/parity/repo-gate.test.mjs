@@ -145,6 +145,17 @@ describe("an opened folder", () => {
     expect((await read.json()).content).toBe("a\n");
   });
 
+  it.each([
+    "agent-session-list",
+    "git-submodule-list",
+    "git-submodule-check-updates",
+    "git-submodule-branches",
+    "git-commit-submodule-changes",
+  ])("is asked for by %s, which never takes the dev-server's own", async (route) => {
+    const res = await dev.fetch(`/api/${route}?path=x`);
+    expect({ status: res.status, body: await res.json() }).toEqual({ status: 400, body: { error: "Missing cwd" } });
+  });
+
   it("keeps a long text whole, however it is cut on the way", async () => {
     const content = "é€😀".repeat(200_000);
     expect((await post("/api/write-file", { cwd: opened, path: "long.txt", content })).status).toBe(200);

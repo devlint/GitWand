@@ -547,3 +547,22 @@ fn checkouts_of_the_child() {
     let issues = bitbucket::bb_list_issues(dir(), "created".into(), None);
     assert_eq!(block_on(issues).unwrap()[0].number, 5);
 }
+
+/// A token may be in the query of the address, which git repeats.
+#[test]
+fn a_failed_fetch_of_azure_does_not_repeat_the_query_of_the_address() {
+    let repo = TempRepo::new();
+    repo.git(&["remote", "add", "origin", "x"]);
+    for query in ["token=s3cret", "a='s3cret", "a=b c's3cret'd", "a?s3cret"] {
+        let address = format!("file:///nowhere/acme/app?{query}");
+        repo.git(&["remote", "set-url", "origin", &address]);
+        let refused = azure::fetch_pr_branches(&cwd(&repo), "work", "main").unwrap_err();
+        assert!(!refused.contains("s3cret"), "{address}: {refused}");
+        // The rest of git's words stays.
+        assert!(refused.contains("/nowhere/acme/app"), "{refused}");
+        assert!(
+            refused.contains("does not appear to be a git repository"),
+            "{refused}"
+        );
+    }
+}

@@ -1524,78 +1524,92 @@ impl RepoDir {
     /// repository it must also be tracked by git: opening the home directory
     /// as a repository does not open `~/.ssh`. A folder is then refused too.
     pub fn file(&self, rel: &str) -> Result<PathBuf, String> {
-        let path = self.path_in_commits(rel)?;
-        if self.admission.entry().broad && !self.tracks(&path, rel)? {
-            return Err(format!("{UNTRACKED}: {rel}"));
-        }
-        Ok(path)
+        file_in(&self.canonical, self.admission.entry().broad, rel)
     }
 
     /// `file` without asking that the index has it: only for a name that git
     /// alone looks up, in commits. What is at that path now must not be read.
     pub fn path_in_commits(&self, rel: &str) -> Result<PathBuf, String> {
-        let path = crate::git::safe_repo_path(&self.canonical, rel)?;
-        // `safe_repo_path` resolves the folder again: it must still be the one
-        // that was admitted, not a symlink put in its place.
-        if !Path::new(&display_path(&path)).starts_with(&self.canonical) {
-            return Err(format!(
-                "cwd changed since it was checked: {}",
-                self.canonical
-            ));
-        }
-        if in_git_folder(&path) {
-            return Err(format!("inside the git folder: {rel}"));
-        }
-        Ok(path)
+        path_in(&self.canonical, rel)
     }
 
     /// `file` for a write: see `writable`.
     pub fn file_to_write(&self, rel: &str) -> Result<PathBuf, String> {
         crate::git::writable(self.file(rel)?, rel)
     }
+}
 
-    /// Whether `path`, already resolved, is a file of the git index.
-    fn tracks(&self, path: &Path, rel: &str) -> Result<bool, String> {
-        let failed = |why: String| format!("cannot check that git tracks {rel}: {why}");
-        // A symlink left here leads nowhere yet; writing to it would create
-        // its target, which is not the tracked file. A folder may be a nested
-        // repository's (a tracked gitlink).
-        let kind = path.symlink_metadata().map(|m| m.file_type());
-        if kind.is_ok_and(|k| k.is_symlink() || k.is_dir()) {
-            return Ok(false);
+/// `RepoDir::file` for the main worktree of an opened repository, which git
+/// names and which may not be opened itself: the same limits, whatever the
+/// folder it was reached from.
+pub fn file_of_main_worktree(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    file_in(&display_path(root), global().is_broad(root), rel)
+}
+
+/// `RepoDir::file` in the canonical folder `dir`.
+fn file_in(dir: &str, broad: bool, rel: &str) -> Result<PathBuf, String> {
+    let path = path_in(dir, rel)?;
+    if broad && !tracks(dir, &path, rel)? {
+        return Err(format!("{UNTRACKED}: {rel}"));
+    }
+    Ok(path)
+}
+
+/// `RepoDir::path_in_commits` in the canonical folder `dir`.
+fn path_in(dir: &str, rel: &str) -> Result<PathBuf, String> {
+    let path = crate::git::safe_repo_path(dir, rel)?;
+    // `safe_repo_path` resolves the folder again: it must still be the one
+    // that was admitted, not a symlink put in its place.
+    if !Path::new(&display_path(&path)).starts_with(dir) {
+        return Err(format!("cwd changed since it was checked: {dir}"));
+    }
+    if in_git_folder(&path) {
+        return Err(format!("inside the git folder: {rel}"));
+    }
+    Ok(path)
+}
+
+/// Whether `path`, already resolved in `dir`, is a file of the git index.
+fn tracks(dir: &str, path: &Path, rel: &str) -> Result<bool, String> {
+    let failed = |why: String| format!("cannot check that git tracks {rel}: {why}");
+    // A symlink left here leads nowhere yet; writing to it would create
+    // its target, which is not the tracked file. A folder may be a nested
+    // repository's (a tracked gitlink).
+    let kind = path.symlink_metadata().map(|m| m.file_type());
+    if kind.is_ok_and(|k| k.is_symlink() || k.is_dir()) {
+        return Ok(false);
+    }
+    // The index is that of the checkout: the broad root's own, or that of
+    // its linked worktree.
+    let top = Path::new(dir)
+        .canonicalize()
+        .ok()
+        .and_then(|dir| locate(&dir))
+        .ok_or_else(|| failed("no repository found".to_string()))?
+        .top;
+    let in_top = path.strip_prefix(&top).map_err(|e| failed(e.to_string()))?;
+    let out = crate::git::git_cmd()
+        .args(["--literal-pathspecs", "ls-files", "--error-unmatch", "--"])
+        .arg(in_top)
+        .current_dir(display_path(&top))
+        .output()
+        .map_err(|e| failed(e.to_string()))?;
+    match out.status.code() {
+        // A deleted folder still matches the tracked files it had, all
+        // of them deeper than the path itself. One line per match (git
+        // quotes a line break in a name), so counting `/` is enough.
+        Some(0) => {
+            let depth = in_top.components().count();
+            Ok(out
+                .stdout
+                .split(|b| *b == b'\n')
+                .filter(|line| !line.is_empty())
+                .all(|line| line.iter().filter(|b| **b == b'/').count() + 1 == depth))
         }
-        // The index is that of the checkout: the broad root's own, or that of
-        // its linked worktree.
-        let top = Path::new(&self.canonical)
-            .canonicalize()
-            .ok()
-            .and_then(|dir| locate(&dir))
-            .ok_or_else(|| failed("no repository found".to_string()))?
-            .top;
-        let in_top = path.strip_prefix(&top).map_err(|e| failed(e.to_string()))?;
-        let out = crate::git::git_cmd()
-            .args(["--literal-pathspecs", "ls-files", "--error-unmatch", "--"])
-            .arg(in_top)
-            .current_dir(display_path(&top))
-            .output()
-            .map_err(|e| failed(e.to_string()))?;
-        match out.status.code() {
-            // A deleted folder still matches the tracked files it had, all
-            // of them deeper than the path itself. One line per match (git
-            // quotes a line break in a name), so counting `/` is enough.
-            Some(0) => {
-                let depth = in_top.components().count();
-                Ok(out
-                    .stdout
-                    .split(|b| *b == b'\n')
-                    .filter(|line| !line.is_empty())
-                    .all(|line| line.iter().filter(|b| **b == b'/').count() + 1 == depth))
-            }
-            Some(1) => Ok(false),
-            _ => Err(failed(
-                String::from_utf8_lossy(&out.stderr).trim().to_string(),
-            )),
-        }
+        Some(1) => Ok(false),
+        _ => Err(failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        )),
     }
 }
 

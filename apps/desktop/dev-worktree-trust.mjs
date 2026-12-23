@@ -10,6 +10,11 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveBin } from "./dev-bin.mjs";
+import { safeRepoPath } from "./dev-safe-path.mjs";
+import { fileOfMainWorktree } from "./devRepoRegistry.mjs";
+
+const GIT = resolveBin("git");
 
 export const STALE_HOOKS = "The worktree hooks changed since you reviewed them. Review them again.";
 
@@ -72,10 +77,14 @@ export function mainWorktreeRoot(cwd) {
   return realpathSync(line.slice("worktree ".length));
 }
 
-/** `gitwandrcText` where a config that cannot be read counts as none. */
-export function readRcText(dir) {
+/**
+ * `gitwandrcText` of a main worktree, where a config that cannot be read, or
+ * that `/api/read-gitwandrc` refuses, counts as none. Mirror of Rust's
+ * `read_gitwandrc_text`.
+ */
+export function readRcText(root) {
   try {
-    return gitwandrcText(dir, (name) => join(dir, name));
+    return gitwandrcText(root, (name) => fileOfMainWorktree(root, name, { safeRepoPath, git: GIT }));
   } catch {
     return "";
   }
