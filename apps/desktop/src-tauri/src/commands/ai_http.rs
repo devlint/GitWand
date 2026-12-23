@@ -31,6 +31,7 @@
 //!   compromised webview can do with these two commands; it does not make the
 //!   webview trusted (see the IPC scoping follow-up in ROADMAP.md).
 
+use super::native_prompt::{ask_native, prompt, Prompt};
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex};
 
@@ -662,24 +663,17 @@ fn open_endpoint_prompt(locale: Option<&str>) -> OpenEndpointPrompt {
     }
 }
 
+fn endpoint_question(locale: Option<&str>, origin: &str) -> Prompt {
+    let p = open_endpoint_prompt(locale);
+    prompt(p.title, p.body.replace("{origin}", origin), p.allow, p.deny)
+}
+
 /// Ask in a native dialog, which the webview can neither draw nor answer,
 /// attached to the window the request came from so that it opens in front of
 /// it (on Windows a dialog without a parent can open behind the app). Runs on
-/// a blocking thread (`ai_http_request` is in `spawn_blocking`).
+/// a blocking thread (`ai_http_request` is in `spawn_blocking`). Enter refuses.
 fn ask_open_endpoint(window: &tauri::WebviewWindow, locale: Option<&str>, origin: &str) -> bool {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    let p = open_endpoint_prompt(locale);
-    window
-        .dialog()
-        .message(p.body.replace("{origin}", origin))
-        .parent(window)
-        .title(p.title)
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            p.allow.to_string(),
-            p.deny.to_string(),
-        ))
-        .blocking_show()
+    ask_native(window, &endpoint_question(locale, origin))
 }
 
 /// Masked form shown in Settings: enough to recognise which key is stored,
@@ -1461,6 +1455,26 @@ mod tests {
             assert!(p.not_yet.contains("{origin}"), "{l:?}");
             assert!(!p.allow.is_empty() && !p.deny.is_empty() && !p.title.is_empty());
         }
+    }
+
+    /// A page can start this question: Enter must refuse, as in the others.
+    #[test]
+    fn the_question_is_asked_like_the_others_a_page_can_start() {
+        for l in ["en", "fr", "es", "pt-BR", "zh-CN"] {
+            let (p, q) = (
+                open_endpoint_prompt(Some(l)),
+                endpoint_question(Some(l), "http://a:1"),
+            );
+            assert_eq!(
+                (q.title.as_str(), q.accept.as_str(), q.decline.as_str()),
+                (p.title, p.allow, p.deny)
+            );
+            assert_eq!(q.body, p.body.replace("{origin}", "http://a:1"));
+        }
+        let here = include_str!("ai_http.rs");
+        let (_, asks) = here.split_once("fn ask_open_endpoint(").unwrap();
+        let (asks, _) = asks.split_once("\n}\n").unwrap();
+        assert!(asks.contains("ask_native(") && !asks.contains(".dialog()"));
     }
 
     #[test]
