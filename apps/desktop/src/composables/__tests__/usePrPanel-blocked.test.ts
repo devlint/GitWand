@@ -26,6 +26,8 @@ vi.mock("../forge/useForge", () => {
 });
 
 import { usePrPanel } from "../usePrPanel";
+import type { BlockedState } from "../useRepoAdmission";
+import { blockedLine } from "../../utils/repoBlock";
 import { _resetPrCacheForTesting } from "../usePrCache";
 import { RepoNotOpenedError } from "../../utils/repoRefusal";
 
@@ -106,9 +108,9 @@ describe("usePrPanel in a blocked repository", () => {
   });
 
   it("the caller may say which folder counts (a task's worktree)", async () => {
-    const blocked = ref(false);
+    const blocked = ref<BlockedState | null>(null);
     await opened({ blocked: () => blocked.value });
-    blocked.value = true;
+    blocked.value = "missing";
     const before = asked();
     await pass(POLL_MS * 2);
     expect(asked()).toBe(before);
@@ -278,6 +280,97 @@ describe("usePrPanel after a refusal", () => {
     await pass(0);
     expect(h.listPRs).toHaveBeenCalledTimes(1);
     expect(h.currentUser).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("what a blocked repository shows, and what waits for it", () => {
+  const refuse = () => Promise.reject(new RepoNotOpenedError("/r"));
+
+  it("opened for the first time on a blocked repository: the reason, over the cached list", async () => {
+    h.gitRemoteInfo.mockResolvedValue(remoteOf("gitlab"));
+    h.glListPRs.mockResolvedValue([pr(4)]);
+    const before = effectScope();
+    await before.run(() => usePrPanel(ref("/r")))!.init();
+    before.stop();
+    h.glListPRs.mockClear();
+    h.gitRemoteInfo.mockClear();
+    h.blocks.set("/r", "missing");
+    const panel = scope.run(() => usePrPanel(ref("/r")))!;
+    await panel.init();
+    expect(panel.error.value).toBe(blockedLine("missing"));
+    expect(panel.prs.value.map((p) => p.number)).toEqual([4]);
+    expect([panel.remote.value?.provider, panel.loading.value, panel.hasMore.value]).toEqual(["gitlab", false, false]);
+    // Another reason, then a filter with nothing cached: still nothing is asked.
+    h.blocks.set("/r", "not-opened");
+    await pass(0);
+    expect(panel.error.value).toBe(blockedLine("not-opened"));
+    panel.filterState.value = "closed";
+    await panel.loadPrs();
+    expect([panel.error.value, panel.prs.value.length]).toEqual([blockedLine("not-opened"), 0]);
+    expect(asked() + h.glListPRs.mock.calls.length).toBe(0);
+    h.blocks.delete("/r");
+    await pass(0);
+    expect(h.glListPRs).toHaveBeenCalledTimes(1);
+    expect(panel.error.value).toBeNull();
+  });
+
+  it("a caller whose folder is a worktree gives the reason, not only that there is one", async () => {
+    const panel = scope.run(() => usePrPanel(ref("/tree"), { blocked: () => "missing" }))!;
+    await expect(panel.forge.value.getPR("/tree", 1)).rejects.toThrow(blockedLine("missing"));
+  });
+
+  it("a remote still refused is asked once by a tick, and once by the first reading", async () => {
+    h.gitRemoteInfo.mockImplementation(refuse);
+    const panel = scope.run(() => usePrPanel(ref("/r")))!;
+    await panel.init();
+    expect(h.gitRemoteInfo).toHaveBeenCalledTimes(1);
+    await pass(POLL_MS);
+    expect(h.gitRemoteInfo).toHaveBeenCalledTimes(2);
+    // Asked by hand, it is read again.
+    await panel.loadPrs();
+    expect(h.gitRemoteInfo).toHaveBeenCalledTimes(3);
+  });
+
+  it("the dock's count skipped while blocked is asked once opened, in a panel nobody opened", async () => {
+    h.blocks.set("/r", "not-opened");
+    h.getPRCount.mockResolvedValue(3);
+    const panel = scope.run(() => usePrPanel(ref("/r")))!;
+    await panel.refreshDockPrCountThrottled();
+    expect(asked()).toBe(0);
+    h.blocks.delete("/r");
+    await pass(0);
+    expect([h.getPRCount.mock.calls.length, h.listPRs.mock.calls.length, panel.dockPrCount.value]).toEqual([1, 0, 3]);
+    h.blocks.set("/r", "missing");
+    await pass(0);
+    h.blocks.delete("/r");
+    await pass(POLL_MS);
+    expect(h.getPRCount).toHaveBeenCalledTimes(1);
+  });
+
+  it("the badges' list skipped while blocked is read once opened, the remote asked once for both", async () => {
+    h.blocks.set("/r", "not-opened");
+    h.listPRs.mockResolvedValue([pr(1)]);
+    const panel = scope.run(() => usePrPanel(ref("/r")))!;
+    await panel.refreshDockPrCountThrottled();
+    await panel.ensurePrsLoaded();
+    h.blocks.delete("/r");
+    await pass(0);
+    expect(panel.prs.value.map((p) => p.number)).toEqual([1]);
+    expect([h.getPRCount.mock.calls.length, h.gitRemoteInfo.mock.calls.length]).toEqual([1, 1]);
+  });
+
+  it("what one repository skipped is not asked in the next one", async () => {
+    h.blocks.set("/r", "not-opened");
+    const cwd = ref("/r");
+    const panel = scope.run(() => usePrPanel(cwd))!;
+    await panel.ensurePrsLoaded();
+    cwd.value = "/b";
+    await pass(0);
+    h.blocks.set("/b", "missing");
+    await pass(0);
+    h.blocks.delete("/b");
+    await pass(0);
+    expect(h.listPRs).toHaveBeenCalledTimes(0);
   });
 });
 

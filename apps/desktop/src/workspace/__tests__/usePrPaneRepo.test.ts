@@ -34,6 +34,7 @@ vi.mock("../../composables/forge/useForge", () => {
 });
 vi.mock("../../utils/networkGuard", () => ({ requireOnline: vi.fn(async () => true) }));
 
+import type { BlockedState } from "../../composables/useRepoAdmission";
 import { prFromDetail, usePrPaneRepo } from "../usePrPaneRepo";
 import { ghPrDetail, type PullRequestDetail } from "../../utils/backend-pr";
 const gitRemoteInfo = hoisted.gitRemoteInfo;
@@ -256,16 +257,16 @@ describe("usePrPaneRepo", () => {
   it("refresh in a repository that may not be used for now makes no call, and keeps the pull request", async () => {
     vi.mocked(ghPrDetail).mockResolvedValue(detailOf(7));
     hoisted.forgeGetPR.mockResolvedValue(detailOf(7));
-    const blocked = ref(false);
-    const r = usePrPaneRepo((path) => path === A && blocked.value);
+    const blocked = ref<BlockedState | null>(null);
+    const r = usePrPaneRepo((path) => (path === A ? blocked.value : null));
     r.show(A);
     await r.open(7);
     hoisted.forgeGetPR.mockClear();
-    blocked.value = true;
+    blocked.value = "missing";
     await r.refresh();
     expect(hoisted.forgeGetPR).not.toHaveBeenCalled();
     expect(r.panel.value!.selectedPr.value?.number).toBe(7);
-    blocked.value = false;
+    blocked.value = null;
     await r.refresh();
     expect(hoisted.forgeGetPR).toHaveBeenCalled();
     r.show(null);

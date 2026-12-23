@@ -970,7 +970,7 @@ async function launch(type?: TerminalTabType) {
 // shown: closing the pane, switching view or moving the selection disposes it.
 const paneRepo = useTreePaneRepo();
 /** Whether the repository of the task at `path` may not be used for now. */
-const taskBlocked = (path: string) => access.blockOf(taskRepoOf(path)) !== null;
+const taskBlocked = (path: string) => access.blockOf(taskRepoOf(path));
 const prRepo = usePrPaneRepo(taskBlocked);
 /** The task whose pane is open (any view), or null. */
 const panePath = computed(() => (selectedPath.value !== null && paneView(selectedPath.value) !== null ? selectedPath.value : null));

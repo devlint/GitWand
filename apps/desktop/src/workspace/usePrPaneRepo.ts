@@ -16,6 +16,7 @@
  */
 import { effectScope, ref, shallowRef, type EffectScope, type Ref, type ShallowRef } from "vue";
 import { usePrPanel, type PrPanelState } from "../composables/usePrPanel";
+import type { BlockedState } from "../composables/useRepoAdmission";
 import { CLOSED_AUTO_MERGE, ghPrDetail, type PullRequest, type PullRequestDetail } from "../utils/backend-pr";
 
 /** The light-list row `selectPr` takes, from a detail (the pane has no list). */
@@ -45,8 +46,8 @@ export function prFromDetail(d: PullRequestDetail): PullRequest {
 }
 
 export function usePrPaneRepo(
-  /** Whether the repository of the task at this path may not be used for now. Reactive. */
-  blocked: (taskPath: string) => boolean = () => false,
+  /** Why the repository of the task at this path may not be used for now, `null` when it may. Reactive. */
+  blocked: (taskPath: string) => BlockedState | null = () => null,
 ): {
   /** The live instance, or null when no pane is shown. */
   panel: Readonly<ShallowRef<PrPanelState | null>>;

@@ -48,7 +48,7 @@ import {
   isCheckRunning, isCheckBlocking, checkIcon, checksIcon, rollupFromDetailStatus, checksCommitMismatch,
 } from "../utils/ciChecks";
 import { t } from "./useI18n";
-import { useRepoAdmission } from "./useRepoAdmission";
+import { useRepoAdmission, type BlockedState } from "./useRepoAdmission";
 import { useReviewIntelligence } from "./useReviewIntelligence";
 import { indexDiffFiles, parseFileDiff, parseUnifiedDiff } from "../utils/unifiedDiff";
 
@@ -178,11 +178,12 @@ export interface PrPanelOptions {
    */
   onVisibilityResume?: () => void;
   /**
-   * Whether the repository may not be used for now: the background reads then
-   * stop, and catch up when it may. Reactive. By default, as the backend says
-   * of `cwd`; a caller whose `cwd` is a worktree says it of its repository.
+   * Why the repository may not be used for now, `null` when it may: the
+   * background reads then stop, and catch up when it may. Reactive. By default,
+   * as the backend says of `cwd`; a caller whose `cwd` is a worktree says it of
+   * its repository.
    */
-  blocked?: () => boolean;
+  blocked?: () => BlockedState | null;
 }
 
 // ─── Parse unified diff (lazy per-file, A1) ────────────────────────────────
@@ -200,7 +201,7 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
   // or cold app start, then revalidates in the background. See usePrCache.ts.
   const cache = usePrCache();
   const { blockOf } = useRepoAdmission();
-  const blocked = opts.blocked ?? (() => blockOf(cwd.value) !== null);
+  const blocked = opts.blocked ?? (() => blockOf(cwd.value));
 
   // ─── Remote / list ─────────────────────────────────────
   const remote = ref<RemoteInfo | null>(null);
@@ -212,7 +213,8 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
   const forge = computed(() => {
     if (remote.value) return forgeFromRemoteInfo(remote.value);
     if (remoteRefusal.value !== null) return unknownForge(remoteRefusal.value);
-    if (blocked()) return unknownForge(new Error(blockedLine(blockOf(cwd.value) ?? "not-opened")));
+    const why = blocked();
+    if (why) return unknownForge(new Error(blockedLine(why)));
     return githubProvider;
   });
 
@@ -638,8 +640,25 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
   /** What the last list read failed with, `null` when it did not. */
   let _listError: unknown = null;
 
-  async function loadPrs() {
+  /** A blocked repository: what is cached of it, under the reason. Asks nothing. */
+  function showBlocked(why: BlockedState) {
+    ++_listGen;
+    remote.value ??= cache.getRemote(cwd.value)?.remote ?? null;
+    prs.value = cache.getList(listKey(cwd.value, filterState.value))?.prs ?? [];
+    hasMore.value = false;
+    loading.value = refreshing.value = false;
+    errorAction.value = null;
+    error.value = blockedLine(why);
+    _listError = new Error(error.value);
+  }
+
+  const loadPrs = () => readList(false);
+
+  /** `remoteRead`: the caller just read the remote, it is not asked again. */
+  async function readList(remoteRead: boolean) {
     if (!cwd.value) return;
+    const why = blocked();
+    if (why) return showBlocked(why);
     const gen = ++_listGen;
     const superseded = () => gen !== _listGen;
     _listError = null;
@@ -677,7 +696,7 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
     try {
       const repo = cwd.value;
       // Refused last time: which forge to ask is still to be read.
-      if (remoteRefusal.value !== null) {
+      if (!remoteRead && remoteRefusal.value !== null) {
         await loadRemote();
         if (superseded()) return;
       }
@@ -750,6 +769,8 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
    */
   const DOCK_PR_COUNT_MIN_GAP_MS = 60_000;
   let _lastDockPrCountAt = 0;
+  /** The count was not asked because the repository is blocked or refused: asked once it is opened. */
+  let _dockCountDue = false;
 
   /**
    * Refresh the dock's PR badge count via a single cheap forge call
@@ -762,7 +783,9 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
    * only spends its window on real calls.
    */
   async function refreshDockPrCount(): Promise<boolean> {
-    if (!cwd.value || blocked()) return false;
+    if (!cwd.value) return false;
+    _dockCountDue = blocked() !== null;
+    if (_dockCountDue) return false;
     const repo = cwd.value;
     // Cold badge refresh on a repo with no cached remote yet: `forge`
     // defaults to `githubProvider` until `remote` resolves, so firing here
@@ -771,7 +794,8 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
     if (!remote.value) {
       await loadRemote();
       if (cwd.value !== repo) return false; // repo changed while the remote resolved
-      if (remoteRefusal.value !== null) return false; // no forge to ask
+      _dockCountDue = remoteRefusal.value !== null;
+      if (_dockCountDue) return false; // no forge to ask
     }
     try {
       const count = await forge.value.getPRCount(repo, "open");
@@ -1574,6 +1598,8 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
     _detailFailed = false;
     _initDue = false;
     _readAgain = false;
+    _dockCountDue = false;
+    _ensureDue = false;
     _prsEnsured = false;
     _lastFreshnessCheck = 0;
     ++_prPrefetchToken; // invalidate any in-flight background prefetch for the old repo
@@ -2028,6 +2054,8 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
   let _initDue = false;
   /** The repository was opened after a failed read: the next tick reads again what failed. */
   let _readAgain = false;
+  /** `ensurePrsLoaded()` found the repository blocked: asked again once it is opened. */
+  let _ensureDue = false;
 
   async function pollTick() {
     if (typeof document !== "undefined" && document.hidden) return;
@@ -2042,7 +2070,19 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
     if (cwd.value !== repo) return;
     // Revalidate whichever view is active — the open detail, else the list.
     if (selectedPr.value) void revalidateOpenDetail();
-    if (!initToo && (listToo || !selectedPr.value)) void loadPrs();
+    if (!initToo && (listToo || !selectedPr.value)) void readList(true);
+  }
+
+  /** Only a panel in use reads again by itself: one never opened reads nothing. */
+  const inUse = () => panelMounted.value || selectedPr.value !== null;
+
+  /** One after the other: the first one reads the remote, the next ones do not ask for it again. */
+  async function catchUpReads(poll: boolean, dockCount: boolean) {
+    const repo = cwd.value;
+    if (poll) await pollTick();
+    if (cwd.value !== repo) return;
+    if (_ensureDue && !inUse()) await ensurePrsLoaded();
+    if (cwd.value === repo && dockCount) await refreshDockPrCountThrottled();
   }
 
   function startPoll() {
@@ -2074,7 +2114,7 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
       }
       // Catch up immediately if a full interval elapsed while hidden, but don't
       // refetch on every brief alt-tab.
-      if (catchUp && (_readAgain || Date.now() - _lastPoll >= REVALIDATE_INTERVAL_MS)) void pollTick();
+      const poll = catchUp && (_readAgain || Date.now() - _lastPoll >= REVALIDATE_INTERVAL_MS);
       // C3 — resume the pre-review queue (reuses this listener rather than
       // adding a second `visibilitychange` handler).
       intel.resumePreReviewQueue();
@@ -2085,22 +2125,24 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
       // is hidden (App.vue's `refs` handler), so a ref that moved in the
       // background left the count stale with nothing to correct it. Throttled,
       // so a brief alt-tab costs nothing.
-      void refreshDockPrCountThrottled();
+      void catchUpReads(poll, true);
     }
   }
 
   watch([cwd, blocked], ([repo, now], [previous]) => {
-    if (now) return stopChecksLive();
+    if (now) {
+      if (_initDue) showBlocked(now);
+      return stopChecksLive();
+    }
     // Another repository is shown: the watcher above reads it, nothing in it was missed.
     const opened = repo === previous;
-    // Only a panel in use: one never opened reads nothing.
-    const inUse = panelMounted.value || selectedPr.value !== null;
-    if (opened && inUse && (_initDue || _detailFailed || _listError !== null)) _readAgain = true;
+    if (opened && inUse() && (_initDue || _detailFailed || _listError !== null)) _readAgain = true;
     if (typeof document !== "undefined" && document.hidden) return;
     if (_returnMissed) return handleVisibilityChange(opened);
     if (!opened) return;
     if (detailVisible.value && liveResumeWanted()) resumeChecksLive();
-    if (_readAgain || (_pollTimer && Date.now() - _lastPoll >= REVALIDATE_INTERVAL_MS)) void pollTick();
+    const poll = _readAgain || (_pollTimer !== null && Date.now() - _lastPoll >= REVALIDATE_INTERVAL_MS);
+    void catchUpReads(poll, _dockCountDue);
   });
 
   if (typeof document !== "undefined") {
@@ -2124,8 +2166,9 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
     // From now on, cwd changes will auto-reload the PR list because the
     // user has expressed intent by opening the PR view at least once.
     panelMounted.value = true;
-    _initDue = blocked();
-    if (_initDue) error.value = errorAction.value = null;
+    const why = blocked();
+    _initDue = why !== null;
+    if (why) showBlocked(why);
     else await readRepo();
     // Start the 5-min visibility-gated revalidation loop (no-op if hidden).
     _lastPoll = Date.now();
@@ -2148,7 +2191,7 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
     }
     // Left meanwhile: the repository shown now has its own `init()`.
     if (cwd.value !== repo) return;
-    await loadPrs();
+    await readList(true);
     if (cwd.value !== repo) return;
     if (repoNotOpenedPath(_listError) !== null) {
       _initDue = true;
@@ -2167,7 +2210,9 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
    * SWR-cached list fetch. No-op once done for the current repo (until switch).
    */
   async function ensurePrsLoaded() {
-    if (!cwd.value || blocked() || filterState.value !== "open") return;
+    if (!cwd.value || filterState.value !== "open") return;
+    _ensureDue = blocked() !== null;
+    if (_ensureDue) return;
     const repo = cwd.value;
     const cached = PR_LIST_CACHE.get(repo);
     if (cached) {
@@ -2210,7 +2255,7 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
       await loadRemote();
     }
     if (cwd.value !== repo) return;
-    await loadPrs();
+    await readList(true);
     void prefetchOpenPrs();
   }
 
