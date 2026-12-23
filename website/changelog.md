@@ -15,6 +15,10 @@ A repository, or the server it comes from, chooses the names of its branches and
 
 Depending on the case, a crafted name could overwrite a file or a submodule's local branch, or drop uncommitted changes. It could also name a program to run, but on your machine only when the remote is a local folder or a mounted share. Over ssh the command goes to the server, and over https Git ignores it. All these names are now checked first.
 
+### Submodules are checked before they open
+
+Opening a submodule in a tab runs Git in its folder. A repository could hold an ordinary folder built to pass for a submodule, and opening it ran a program chosen by its author. Cloning or opening the repository was not enough: it took a click on that entry in the submodule list, or on the submodule badge of an older commit. GitWand now checks the folder first, and tells you when it does not open it. Submodules with a space in their path, which used to be cut short, are now shown and opened correctly.
+
 ### Worktrees go where you expect them
 
 A project can choose the folder of its worktrees in `.gitwandrc`. A repository could use it to have its files written anywhere you can write. Folders inside the repository or directly beside it work as before. For any other folder, GitWand now shows it and asks, once per repository and folder. Files copied into a new worktree can no longer follow a link out of it either.
@@ -22,6 +26,18 @@ A project can choose the folder of its worktrees in `.gitwandrc`. A repository c
 ### Cleaning up after a merge
 
 After a merge, GitWand offers to delete the branch, and its copy on the remote too. That second part never worked: it looked for a tag of the same name instead. The branch is now really deleted from the remote, and GitWand tells you when the remote refuses.
+
+### One file means one file
+
+Git reads some characters in a file name as a pattern: `*` stands for every file, and `[id].tsx` also means `i.tsx`. GitWand passed the names as they were, so discarding such a file could also throw away the changes of its neighbours, and staging it could stage them too. The diff mixed them up as well: it could show the lines of a neighbour as if they were in the file you had opened. A name now always means that one file, or that one folder, and an empty selection means nothing at all.
+
+### A branch is not a file
+
+If a branch had just been deleted elsewhere and a file had the same name, say `docs`, switching to it restored the file instead: your unsaved changes in it were lost, and GitWand announced a successful switch. It now refuses the switch, and leaves the file alone.
+
+### Stacks remember absent worktrees
+
+A worktree can go out of sight: its folder was moved, or it sits on a disk that is not plugged in. GitWand used to forget the branch checked out there. Restacking could then leave it behind, rebase the next branch without it and still announce a success. It could also move a branch that had no commit yet, or delete a merged one. That stack now waits until the worktree is found again, and the message gives the command to run, whether you moved the folder or deleted it. Your other stacks are not affected.
 
 ### Your project settings stay yours
 

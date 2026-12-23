@@ -708,6 +708,8 @@ const en = {
       dirty: "Commit or stash your changes first.",
       occupied: "{0} is checked out in another worktree ({1}). Restacking would leave it behind.",
       occupied_rebasing: "{0} is being rebased in another worktree ({1}). Finish or abort that rebase first.",
+      occupied_missing: "{0} is still held by the worktree {1}, which cannot be found. If it moved: git worktree repair <new folder>. If its disk is not connected, connect it: pruning would forget it. If you deleted it: git worktree prune, after git worktree unlock if it is locked.",
+      occupied_replaced: "{0} is still held by the worktree {1}, but that folder no longer leads to it or cannot be read. If it moved: git worktree repair <new folder>. If its link is broken: git worktree repair. If you deleted it: move away what took its place, then git worktree prune, after git worktree unlock if it is locked.",
       parent_behind: "{0} is {1} commit(s) behind its remote. Pull it first.",
       no_remote_trunk: "No origin branch for the trunk: fetch from origin first.",
       merged_work_missing: "The merged work is not in {0} yet: update {0} first.",
@@ -2759,6 +2761,9 @@ const en = {
     warningUninitialized: "{0} submodule(s) not initialized \u2014 click to init",
     errorList: "Failed to list submodules: {0}",
     errorUpdate: "Failed to update submodules: {0}",
+    openNotInitialized: "{0} is not initialized: there is no repository of its own to open. Use “Init & Update” in Submodules first.",
+    openRefused: "{0} was not opened: Git would find a repository there that is not part of this one, and could run a program it names. If you trust this folder, open it with “Open a folder”.",
+    openUnchecked: "{0} was not opened, because it could not be checked: {1}",
     errorAdd: "Failed to add submodule: {0}",
   },
 

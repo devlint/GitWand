@@ -123,7 +123,7 @@ export function useBlameContext() {
 
       const [msgRes, diffRes, shortRes] = await Promise.all([
         gitExec(cwd, ["show", "-s", "--format=%B", hashFull]),
-        gitExec(cwd, patchShowArgs(hashFull, "--", filePath)),
+        gitExec(cwd, ["--literal-pathspecs", ...patchShowArgs(hashFull, "--", filePath)]),
         gitExec(cwd, ["rev-parse", "--short", hashFull]),
       ]);
 

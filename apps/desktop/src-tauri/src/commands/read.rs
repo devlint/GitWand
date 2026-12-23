@@ -801,7 +801,7 @@ pub(crate) async fn git_diff(cwd: String, path: String, staged: bool) -> Result<
             eprintln!("[git_diff] libgit2 fast path failed ({e}); falling back to CLI");
             // Raw content like libgit2's patch: no textconv, and the user's
             // patch config pinned away.
-            let mut cmd = git_cmd();
+            let mut cmd = git_literal_cmd();
             cmd.args(PATCH_CONFIG).arg("diff");
             if staged {
                 cmd.arg("--cached");
@@ -834,7 +834,7 @@ pub(crate) async fn git_diff(cwd: String, path: String, staged: bool) -> Result<
     let is_untracked = !staged
         && hunks.is_empty()
         && truncated_from_bytes.is_none()
-        && !git_cmd()
+        && !git_literal_cmd()
             .args(["ls-files", "--error-unmatch", "--", &git_path])
             .current_dir(&cwd)
             .output()
@@ -926,7 +926,7 @@ fn repo_relative_path(cwd: &str, root: &Path, path: &str, guarded: &Path) -> Str
 fn git_diff_directory(cwd: &str, path: String) -> Result<GitDiff, String> {
     let dir = safe_repo_path(cwd, &path)?;
 
-    let raw: Vec<String> = git_cmd()
+    let raw: Vec<String> = git_literal_cmd()
         .args(["ls-files", "--others", "--exclude-standard", "--"])
         .arg(&dir)
         .current_dir(cwd)

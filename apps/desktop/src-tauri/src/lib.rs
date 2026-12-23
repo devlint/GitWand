@@ -417,6 +417,14 @@ pub fn command_parity(
             .ok_or_else(|| format!("missing required arg '{}' for {}", key, command))
     };
 
+    // `paths`, or the one `path`.
+    let paths = || -> Result<Vec<String>, String> {
+        match args.get("paths") {
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| e.to_string()),
+            None => Ok(vec![s("path")?]),
+        }
+    };
+
     // Signatures verified against commands/ops.rs. `snapshots_enabled` is
     // forced to Some(false) everywhere it exists: a snapshot writes into the
     // repository, and two independently built repositories would then differ
@@ -446,8 +454,10 @@ pub fn command_parity(
         .map(parity_ok_marker),
         "git_discard" => tauri::async_runtime::block_on(commands::ops::git_discard(
             s("cwd")?,
-            vec![s("path")?],
-            false,
+            paths()?,
+            args.get("untracked")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             Some(false),
         ))
         .map(parity_ok_marker),
@@ -532,13 +542,17 @@ pub fn command_parity(
                 .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
         }
         "git_stage" => {
-            tauri::async_runtime::block_on(commands::ops::git_stage(s("cwd")?, vec![s("path")?]))
+            tauri::async_runtime::block_on(commands::ops::git_stage(s("cwd")?, paths()?))
                 .map(parity_ok_marker)
         }
         "git_unstage" => {
-            tauri::async_runtime::block_on(commands::ops::git_unstage(s("cwd")?, vec![s("path")?]))
+            tauri::async_runtime::block_on(commands::ops::git_unstage(s("cwd")?, paths()?))
                 .map(parity_ok_marker)
         }
+        "resolve_tree_conflict" => tauri::async_runtime::block_on(
+            commands::ops::resolve_tree_conflict(s("cwd")?, s("path")?, s("choice")?),
+        )
+        .map(parity_ok_marker),
         "git_file_log" => tauri::async_runtime::block_on(commands::read::git_file_log(
             s("cwd")?,
             s("path")?,
@@ -616,6 +630,28 @@ pub fn command_parity(
             commands::ops::git_submodule_update_one(s("cwd")?, s("path")?),
         )
         .map(parity_ok_marker),
+        "git_check_embedded_repo" => tauri::async_runtime::block_on(
+            commands::ops::git_check_embedded_repo(s("cwd")?, s("path")?),
+        )
+        .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        "git_submodule_list" => {
+            tauri::async_runtime::block_on(commands::ops::git_submodule_list(s("cwd")?))
+                .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+        }
+        "git_submodule_check_updates" => {
+            tauri::async_runtime::block_on(commands::ops::git_submodule_check_updates(s("cwd")?))
+                .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+        }
+        "git_submodule_branches" => tauri::async_runtime::block_on(
+            commands::ops::git_submodule_branches(s("cwd")?, s("path")?),
+        )
+        .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        "git_commit_submodule_changes" => {
+            tauri::async_runtime::block_on(commands::ops::git_commit_submodule_changes(s("cwd")?))
+                .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+        }
+        "git_status" => tauri::async_runtime::block_on(commands::read::git_status(s("cwd")?, None))
+            .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         "snapshot_create" => tauri::async_runtime::block_on(commands::snapshots::snapshot_create(
             s("cwd")?,
             s("kind")?,
@@ -1188,6 +1224,7 @@ pub fn run() {
             commands::ops::git_worktree_repair,
             commands::ops::agent_session_list,
             commands::ops::agent_session_launch,
+            commands::ops::git_check_embedded_repo,
             commands::ops::git_submodule_list,
             commands::ops::git_submodule_check_updates,
             commands::ops::git_submodule_init,

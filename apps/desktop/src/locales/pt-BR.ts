@@ -697,6 +697,8 @@ const ptBR: Locale = {
       dirty: "Faça commit ou stash das suas alterações primeiro.",
       occupied: "{0} está em checkout em outro worktree ({1}). Reempilhar o deixaria para trás.",
       occupied_rebasing: "{0} está em rebase em outra worktree ({1}). Conclua ou aborte esse rebase primeiro.",
+      occupied_missing: "{0} ainda está retida pela worktree {1}, que não foi encontrada. Se ela foi movida: git worktree repair <nova pasta>. Se o disco não está conectado, conecte-o: uma limpeza a esqueceria. Se você a excluiu: git worktree prune, depois de git worktree unlock se estiver bloqueada.",
+      occupied_replaced: "{0} ainda está retida pela worktree {1}, mas essa pasta não leva mais a ela ou não pode ser lida. Se ela foi movida: git worktree repair <nova pasta>. Se o vínculo está quebrado: git worktree repair. Se você a excluiu: retire o que ocupou o lugar dela e depois git worktree prune, após git worktree unlock se estiver bloqueada.",
       parent_behind: "{0} está {1} commit(s) atrás do remoto. Faça pull primeiro.",
       no_remote_trunk: "Não há branch origin para o tronco: faça fetch de origin primeiro.",
       merged_work_missing: "O trabalho mesclado ainda não está em {0}: atualize {0} primeiro.",
@@ -2718,6 +2720,9 @@ const ptBR: Locale = {
     warningUninitialized: "{0} submódulo(s) não inicializado(s) — clique para inicializar",
     errorList: "Falha ao listar submódulos: {0}",
     errorUpdate: "Falha ao atualizar submódulos: {0}",
+    openNotInitialized: "{0} não está inicializado: não há um repositório próprio para abrir. Use primeiro “Init & Update” em Submódulos.",
+    openRefused: "{0} não foi aberto: o Git encontraria ali um repositório que não faz parte deste e poderia executar um programa indicado por ele. Se você confia nesta pasta, abra-a com “Abrir uma pasta”.",
+    openUnchecked: "{0} não foi aberto porque não pôde ser verificado: {1}",
     errorAdd: "Falha ao adicionar submódulo: {0}",
   },
 

@@ -1466,7 +1466,7 @@ export interface RestackRefusal {
   branch: string | null;
   /** The worktree holding `branch` (`occupied`, `occupied_rebasing`). */
   path: string | null;
-  /** The code's value: a commit count (`parent_behind`), a git version (`git_too_old`), a fetch error (`fetch_failed`). */
+  /** The code's value: a commit count (`parent_behind`), a git version (`git_too_old`), a fetch error (`fetch_failed`), `"missing"` when the worktree's folder is not at its place, `"replaced"` when it no longer leads to the worktree (`occupied`, `occupied_rebasing`). */
   detail: string | null;
 }
 
@@ -4711,6 +4711,26 @@ export async function gitSubmoduleList(cwd: string): Promise<SubmoduleEntry[]> {
   const res = await devFetch(`${DEV_SERVER}/api/git-submodule-list?cwd=${encodeURIComponent(cwd)}`);
   if (!res.ok) throw new Error(`Failed to list submodules: ${res.status}`);
   return res.json();
+}
+
+/**
+ * What is at `path` (relative to `cwd`) before it is opened as a repository:
+ * `ok`, `not-initialized` (no `.git` there), or `refused` (git would find a
+ * repository there that the user never chose). Rejects when it cannot tell.
+ */
+export async function gitCheckEmbeddedRepo(
+  cwd: string,
+  path: string,
+): Promise<"ok" | "not-initialized" | "refused"> {
+  if (isTauri()) {
+    return tauriInvoke<"ok" | "not-initialized" | "refused">("git_check_embedded_repo", { cwd, path });
+  }
+  const res = await devFetch(
+    `${DEV_SERVER}/api/git-check-embedded-repo?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(path)}`,
+  );
+  const body = await res.json();
+  if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+  return body;
 }
 
 export interface SubmoduleUpdate {

@@ -40,8 +40,11 @@ pub(crate) fn snapshot_before(
 
 #[tauri::command]
 pub(crate) async fn git_stage(cwd: String, paths: Vec<String>) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
     let _repo = repo_lock::write(&cwd);
-    let mut cmd = git_cmd();
+    let mut cmd = git_literal_cmd();
     cmd.arg("add").arg("--").current_dir(&cwd);
     for p in &paths {
         cmd.arg(p);
@@ -58,8 +61,12 @@ pub(crate) async fn git_stage(cwd: String, paths: Vec<String>) -> Result<(), Str
 
 #[tauri::command]
 pub(crate) async fn git_unstage(cwd: String, paths: Vec<String>) -> Result<(), String> {
+    // Without a name, `git reset` unstages everything.
+    if paths.is_empty() {
+        return Ok(());
+    }
     let _repo = repo_lock::write(&cwd);
-    let mut cmd = git_cmd();
+    let mut cmd = git_literal_cmd();
     cmd.arg("reset").arg("HEAD").arg("--").current_dir(&cwd);
     for p in &paths {
         cmd.arg(p);
@@ -1481,6 +1488,10 @@ pub(crate) async fn git_discard(
     untracked: bool,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
+    // Without a name, `git clean -f` deletes every untracked file.
+    if paths.is_empty() {
+        return Ok(None);
+    }
     let _repo = repo_lock::write(&cwd);
     let snapshot = snapshot_before(
         &cwd,
@@ -1489,7 +1500,7 @@ pub(crate) async fn git_discard(
         &format!("Discard {} file(s)", paths.len()),
     );
     if untracked {
-        let mut cmd = git_cmd();
+        let mut cmd = git_literal_cmd();
         cmd.arg("clean").arg("-f").arg("--").current_dir(&cwd);
         for p in &paths {
             cmd.arg(p);
@@ -1502,7 +1513,7 @@ pub(crate) async fn git_discard(
             return Err(format!("git clean failed: {}", stderr));
         }
     } else {
-        let mut cmd = git_cmd();
+        let mut cmd = git_literal_cmd();
         cmd.arg("checkout").arg("--").current_dir(&cwd);
         for p in &paths {
             cmd.arg(p);
@@ -1523,7 +1534,7 @@ pub(crate) async fn git_discard(
         let sub_paths = declared_submodule_paths(&cwd);
         let to_reset: Vec<&String> = paths.iter().filter(|p| sub_paths.contains(*p)).collect();
         if !to_reset.is_empty() {
-            let mut cmd = git_cmd();
+            let mut cmd = git_literal_cmd();
             cmd.args(["submodule", "update", "--force", "--"])
                 .current_dir(&cwd);
             for p in &to_reset {
@@ -1544,31 +1555,15 @@ pub(crate) async fn git_discard(
 /// Paths of submodules declared in `.gitmodules`, relative to the repo root.
 /// Returns an empty set when there are no submodules.
 fn declared_submodule_paths(cwd: &str) -> std::collections::HashSet<String> {
-    let mut out = std::collections::HashSet::new();
     if !std::path::Path::new(cwd).join(".gitmodules").exists() {
-        return out;
+        return std::collections::HashSet::new();
     }
-    if let Ok(cfg) = git_cmd()
-        .args([
-            "config",
-            "--file",
-            ".gitmodules",
-            "--get-regexp",
-            r"\.path$",
-        ])
-        .current_dir(cwd)
-        .output()
-    {
-        if cfg.status.success() {
-            for line in String::from_utf8_lossy(&cfg.stdout).lines() {
-                // Each line: "submodule.<name>.path <value>"
-                if let Some((_, value)) = line.split_once(' ') {
-                    out.insert(value.trim().to_string());
-                }
-            }
-        }
-    }
-    out
+    submodules::gitmodules_entries(cwd)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, key, path)| key == "path" && !path.is_empty())
+        .map(|(_, _, path)| path)
+        .collect()
 }
 
 // ─── Git branches ──────────────────────────────────────────────
@@ -1789,7 +1784,8 @@ pub(crate) async fn git_switch_branch(
     );
     let _t0 = Instant::now();
     let output = git_cmd()
-        .args(["checkout", &name])
+        // `--`: without a branch of that name, git would restore a file of it.
+        .args(["checkout", &name, "--"])
         .current_dir(&cwd)
         .output()
         .map_err(|e| format!("Failed to switch branch: {}", e))?;
@@ -2152,7 +2148,7 @@ pub(crate) async fn git_checkout_commit(
     );
     let _t0 = Instant::now();
     let output = git_cmd()
-        .args(["checkout", &sha])
+        .args(["checkout", &sha, "--"])
         .current_dir(&cwd)
         .output()
         .map_err(|e| format!("Failed to checkout commit: {}", e))?;
@@ -2239,7 +2235,7 @@ pub(crate) async fn git_reset_to_commit(
     );
     let _t0 = Instant::now();
     let mut cmd = git_cmd();
-    cmd.args(["reset", flag, &sha]).current_dir(&cwd);
+    cmd.args(["reset", flag, &sha, "--"]).current_dir(&cwd);
     if flag == "--keep" {
         // The --keep stderr parser matches git's English wording, so pin the
         // locale there only; other modes keep the user's translated messages.
@@ -2592,101 +2588,35 @@ pub(crate) async fn git_submodule_list(cwd: String) -> Result<Vec<SubmoduleEntry
         return Ok(Vec::new());
     }
 
-    let cfg_out = git_cmd()
-        .args(["config", "--file", ".gitmodules", "--list"])
-        .current_dir(&cwd)
-        .output()
-        .map_err(|e| format!("Failed to read .gitmodules: {}", e))?;
-
-    let mut url_map: HashMap<String, String> = HashMap::new();
-    let mut branch_map: HashMap<String, String> = HashMap::new();
-
-    if cfg_out.status.success() {
-        for line in String::from_utf8_lossy(&cfg_out.stdout).lines() {
-            if let Some(eq) = line.find('=') {
-                let key = &line[..eq];
-                let val = &line[eq + 1..];
-                if key.ends_with(".url") {
-                    let name = key
-                        .strip_prefix("submodule.")
-                        .and_then(|s| s.strip_suffix(".url"))
-                        .unwrap_or(key);
-                    url_map.insert(name.to_string(), val.to_string());
-                } else if key.ends_with(".branch") {
-                    let name = key
-                        .strip_prefix("submodule.")
-                        .and_then(|s| s.strip_suffix(".branch"))
-                        .unwrap_or(key);
-                    branch_map.insert(name.to_string(), val.to_string());
-                }
+    let declared = submodules::gitmodules_entries(&cwd)?;
+    let mut urls = submodules::by_path(&declared, "url");
+    let mut branches = submodules::by_path(&declared, "branch");
+    Ok(submodules::submodule_states(&cwd)?
+        .into_iter()
+        .map(|state| SubmoduleEntry {
+            url: urls.remove(&state.path).unwrap_or_default(),
+            branch: branches.remove(&state.path),
+            status: match state.mark {
+                '-' => "uninitialized",
+                '+' => "modified",
+                _ => "clean",
             }
-        }
-    }
+            .to_string(),
+            path: state.path,
+            sha: state.sha,
+        })
+        .collect())
+}
 
-    let mut path_to_name: HashMap<String, String> = HashMap::new();
-    if cfg_out.status.success() {
-        for line in String::from_utf8_lossy(&cfg_out.stdout).lines() {
-            if let Some(eq) = line.find('=') {
-                let key = &line[..eq];
-                let val = &line[eq + 1..];
-                if key.ends_with(".path") {
-                    let name = key
-                        .strip_prefix("submodule.")
-                        .and_then(|s| s.strip_suffix(".path"))
-                        .unwrap_or(key);
-                    path_to_name.insert(val.to_string(), name.to_string());
-                }
-            }
-        }
-    }
-
-    let status_out = git_cmd()
-        .args(["submodule", "status"])
-        .current_dir(&cwd)
-        .output()
-        .map_err(|e| format!("Failed to get submodule status: {}", e))?;
-
-    let mut entries: Vec<SubmoduleEntry> = Vec::new();
-
-    for line in String::from_utf8_lossy(&status_out.stdout).lines() {
-        if line.len() < 42 {
-            continue;
-        }
-        let prefix = &line[..1];
-        let rest = &line[1..];
-        let mut parts = rest.splitn(2, ' ');
-        let sha = parts.next().unwrap_or("").to_string();
-        let path_and_rest = parts.next().unwrap_or("");
-        let path = path_and_rest
-            .split_once(' ')
-            .map(|(p, _)| p)
-            .unwrap_or(path_and_rest)
-            .to_string();
-
-        let status = match prefix {
-            "-" => "uninitialized",
-            "+" => "modified",
-            _ => "clean",
-        }
-        .to_string();
-
-        let name = path_to_name
-            .get(&path)
-            .cloned()
-            .unwrap_or_else(|| path.clone());
-        let url = url_map.get(&name).cloned().unwrap_or_default();
-        let branch = branch_map.get(&name).cloned();
-
-        entries.push(SubmoduleEntry {
-            path,
-            url,
-            sha,
-            branch,
-            status,
-        });
-    }
-
-    Ok(entries)
+/// What is at `path` below the repository, before it is opened as a tab of its
+/// own: opening runs git there. See `git::submodules`.
+#[tauri::command]
+pub(crate) async fn git_check_embedded_repo(
+    cwd: String,
+    path: String,
+) -> Result<submodules::EmbeddedRepo, String> {
+    let _repo = repo_lock::read(&cwd);
+    submodules::check_embedded_repo(&cwd, &path)
 }
 
 /// Fetch each initialized submodule's remote and report those whose tracked
@@ -2706,73 +2636,18 @@ pub(crate) async fn git_submodule_check_updates(
         return Ok(Vec::new());
     }
 
-    // Map submodule path → configured branch (if any) from .gitmodules.
-    let cfg_out = git_cmd()
-        .args(["config", "--file", ".gitmodules", "--list"])
-        .current_dir(&cwd)
-        .output()
-        .map_err(|e| format!("Failed to read .gitmodules: {}", e))?;
-
-    let mut name_branch: HashMap<String, String> = HashMap::new();
-    let mut name_path: HashMap<String, String> = HashMap::new();
-    if cfg_out.status.success() {
-        for line in String::from_utf8_lossy(&cfg_out.stdout).lines() {
-            if let Some(eq) = line.find('=') {
-                let key = &line[..eq];
-                let val = &line[eq + 1..];
-                if let Some(name) = key
-                    .strip_prefix("submodule.")
-                    .and_then(|s| s.strip_suffix(".branch"))
-                {
-                    name_branch.insert(name.to_string(), val.to_string());
-                } else if let Some(name) = key
-                    .strip_prefix("submodule.")
-                    .and_then(|s| s.strip_suffix(".path"))
-                {
-                    name_path.insert(name.to_string(), val.to_string());
-                }
-            }
-        }
-    }
-    let path_branch: HashMap<String, String> = name_path
-        .iter()
-        .filter_map(|(name, path)| name_branch.get(name).map(|b| (path.clone(), b.clone())))
+    let path_branch = submodules::by_path(&submodules::gitmodules_entries(&cwd)?, "branch");
+    let paths: Vec<String> = submodules::submodule_states(&cwd)?
+        .into_iter()
+        .filter(|state| state.mark != '-')
+        .map(|state| state.path)
         .collect();
-
-    // Collect initialized submodule paths (lines not prefixed with '-').
-    let status_out = git_cmd()
-        .args(["submodule", "status"])
-        .current_dir(&cwd)
-        .output()
-        .map_err(|e| format!("Failed to get submodule status: {}", e))?;
-
-    let mut paths: Vec<String> = Vec::new();
-    for line in String::from_utf8_lossy(&status_out.stdout).lines() {
-        if line.len() < 42 || line.starts_with('-') {
-            continue; // too short or uninitialized
-        }
-        let rest = &line[1..];
-        let mut parts = rest.splitn(2, ' ');
-        let _sha = parts.next().unwrap_or("");
-        let path_and_rest = parts.next().unwrap_or("");
-        let path = path_and_rest
-            .split_once(' ')
-            .map(|(p, _)| p)
-            .unwrap_or(path_and_rest)
-            .to_string();
-        if !path.is_empty() {
-            paths.push(path);
-        }
-    }
 
     let updates: Vec<SubmoduleUpdate> = paths
         .into_par_iter()
         .filter_map(|path| {
-            // Resolve + validate the submodule working directory.
-            let sub_dir = safe_repo_path(&cwd, &path).ok()?;
-            if !sub_dir.join(".git").exists() {
-                return None;
-            }
+            safe_repo_path(&cwd, &path).ok()?;
+            let sub_dir = submodules::submodule_dir(&cwd, &path).ok()??;
             let configured = path_branch.get(&path).cloned();
             submodule_behind(&sub_dir, configured.as_deref())
                 .filter(|&behind| behind > 0)
@@ -2905,8 +2780,9 @@ pub(crate) async fn git_submodule_update_one(cwd: String, path: String) -> Resul
     // Validate the submodule path stays inside the repo before passing it on.
     safe_repo_path(&cwd, &path)?;
     let _repo = repo_lock::write(&cwd);
+    submodules::submodule_dir(&cwd, &path)?;
 
-    let output = git_cmd()
+    let output = git_literal_cmd()
         .args([
             "submodule",
             "update",
@@ -2936,7 +2812,7 @@ pub(crate) async fn git_submodule_add(
 ) -> Result<(), String> {
     check_new_folder_name(&path)?;
     let _repo = repo_lock::write(&cwd);
-    let output = git_cmd()
+    let output = git_literal_cmd()
         .args(["submodule", "add", "--", &url, &path])
         .current_dir(&cwd)
         .output()
@@ -2960,10 +2836,9 @@ pub(crate) async fn git_submodule_branches(
     // Lock on the superproject cwd (same key submodule mutations use) so this
     // read can't race a concurrent `submodule update` rebuilding sub_dir.
     let _repo = repo_lock::read(&cwd);
-    let sub_dir = std::path::Path::new(&cwd).join(&submodule_path);
-    if !sub_dir.exists() {
+    let Some(sub_dir) = submodules::submodule_dir(&cwd, &submodule_path)? else {
         return Ok(Vec::new());
-    }
+    };
 
     let output = git_cmd()
         .args(["branch", "--format=%(HEAD)%(refname:short)"])
@@ -3010,36 +2885,21 @@ pub(crate) async fn git_commit_submodule_changes(
         return Ok(HashMap::new());
     }
 
-    // Collect declared submodule paths from .gitmodules.
-    let cfg_out = git_cmd()
-        .args(["config", "--file", ".gitmodules", "--get-regexp", "path"])
-        .current_dir(&cwd)
-        .output()
-        .map_err(|e| format!("Failed to read .gitmodules: {}", e))?;
-
-    let mut sub_paths: Vec<String> = Vec::new();
-    if cfg_out.status.success() {
-        for line in String::from_utf8_lossy(&cfg_out.stdout).lines() {
-            // "submodule.<name>.path <path>"
-            if let Some((_, path)) = line.split_once(' ') {
-                let p = path.trim().to_string();
-                if !p.is_empty() {
-                    sub_paths.push(p);
-                }
-            }
-        }
-    }
+    let sub_paths = declared_submodule_paths(&cwd);
     if sub_paths.is_empty() {
         return Ok(HashMap::new());
     }
 
-    // `git log --raw --no-abbrev -- <paths>` emits, per commit, a header line
-    // we control via --format, then raw diff lines. Gitlink changes look like:
-    //   :160000 160000 <oldsha> <newsha> M\t<path>
+    // `git log --raw -z -- <paths>` emits, per commit, a header we control via
+    // --format, then for each change its modes and hashes and its exact path,
+    // all ended by a NUL. Gitlink changes look like:
+    //   :160000 160000 <oldsha> <newsha> M\0<path>\0
     let mut args: Vec<String> = vec![
+        "--literal-pathspecs".into(),
         "log".into(),
         "--format=GWCOMMIT:%H".into(),
         "--raw".into(),
+        "-z".into(),
         "--no-abbrev".into(),
         "--no-renames".into(),
     ];
@@ -3064,18 +2924,20 @@ pub(crate) async fn git_commit_submodule_changes(
     let mut map: HashMap<String, Vec<CommitSubmoduleChange>> = HashMap::new();
     let mut current: Option<String> = None;
 
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        if let Some(sha) = line.strip_prefix("GWCOMMIT:") {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut tokens = stdout.split('\0');
+    while let Some(token) = tokens.next() {
+        // A line feed separates a commit's header from its changes.
+        let meta = token.trim_start_matches('\n');
+        if let Some(sha) = meta.strip_prefix("GWCOMMIT:") {
             current = Some(sha.to_string());
             continue;
         }
-        if !line.starts_with(':') {
+        if !meta.starts_with(':') {
             continue;
         }
-        // ":160000 160000 <old> <new> M\t<path>"
-        let (meta, path) = match line.split_once('\t') {
-            Some((m, p)) => (m, p.to_string()),
-            None => continue,
+        let Some(path) = tokens.next().map(str::to_string) else {
+            break;
         };
         let fields: Vec<&str> = meta.trim_start_matches(':').split_whitespace().collect();
         if fields.len() < 4 {
@@ -4888,9 +4750,10 @@ pub(crate) async fn get_tree_conflicts(
 
 // ─── Tree conflict resolution ────────────────────────────────
 
-/// Run a git command (args array, no shell interpolation) in `cwd`, mapping failure to a message.
+/// Run a git command (args array, no shell interpolation, paths taken literally)
+/// in `cwd`, mapping failure to a message.
 fn run_git_checked(cwd: &str, args: &[&str], what: &str) -> Result<(), String> {
-    let output = git_cmd()
+    let output = git_literal_cmd()
         .args(args)
         .current_dir(cwd)
         .output()

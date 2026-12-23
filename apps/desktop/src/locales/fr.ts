@@ -701,6 +701,8 @@ const fr: Locale = {
       dirty: "Commitez ou remisez d'abord vos modifications.",
       occupied: "{0} est extraite dans un autre worktree ({1}). Le restack la laisserait en arrière.",
       occupied_rebasing: "{0} est en cours de rebase dans un autre worktree ({1}). Terminez ou annulez ce rebase d'abord.",
+      occupied_missing: "{0} est encore retenue par le worktree {1}, introuvable. S'il a été déplacé : git worktree repair <nouveau dossier>. Si son disque n'est pas connecté, connectez-le : un élagage l'oublierait. Si vous l'avez supprimé : git worktree prune, après git worktree unlock s'il est verrouillé.",
+      occupied_replaced: "{0} est encore retenue par le worktree {1}, mais ce dossier n'y mène plus ou est illisible. S'il a été déplacé : git worktree repair <nouveau dossier>. Si son lien est cassé : git worktree repair. Si vous l'avez supprimé : écartez ce qui a pris sa place, puis git worktree prune, après git worktree unlock s'il est verrouillé.",
       parent_behind: "{0} a {1} commit(s) de retard sur sa branche distante. Récupérez-la d'abord.",
       no_remote_trunk: "Pas de branche origin pour le tronc : faites d'abord un fetch d'origin.",
       merged_work_missing: "Le travail fusionné n'est pas encore dans {0} : mettez {0} à jour d'abord.",
@@ -2727,6 +2729,9 @@ const fr: Locale = {
     warningUninitialized: "{0} submodule(s) non initialis\u00e9(s) \u2014 cliquer pour initialiser",
     errorList: "\u00c9chec du listage des submodules\u00a0: {0}",
     errorUpdate: "\u00c9chec de la mise \u00e0 jour des submodules\u00a0: {0}",
+    openNotInitialized: "{0} n’est pas initialisé\u00a0: il n’y a pas de dépôt propre à ouvrir. Utilisez d’abord «\u00a0Init & Update\u00a0» dans Submodules.",
+    openRefused: "{0} n’a pas été ouvert\u00a0: Git y trouverait un dépôt étranger à celui-ci et pourrait exécuter un programme qu’il désigne. Si vous faites confiance à ce dossier, ouvrez-le avec «\u00a0Ouvrir un dossier\u00a0».",
+    openUnchecked: "{0} n’a pas été ouvert, car il n’a pas pu être vérifié\u00a0: {1}",
     errorAdd: "\u00c9chec de l\u2019ajout du submodule\u00a0: {0}",
   },
 

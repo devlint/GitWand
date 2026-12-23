@@ -112,6 +112,7 @@ import { spliceHunk } from "./composables/useDiffEdit";
 import { useApplyFromPreview, assertOperationSucceeded, type ApplyOutcome } from "./composables/useApplyFromPreview";
 import { useResolutionMemory, type ResolutionMemoryEntry, type ResolutionStrategy } from "./composables/useResolutionMemory";
 import { useRepoTabs } from "./composables/useRepoTabs";
+import { useSubmoduleTabs } from "./composables/useSubmoduleTabs";
 import { useAiTasks } from "./composables/useAiTasks";
 import { useWorktreeHookTrust } from "./composables/useWorktreeHookTrust";
 import { usePinnedBranches } from "./composables/usePinnedBranches";
@@ -641,6 +642,13 @@ const {
   reorderTabs,
 } = useRepoTabs();
 
+const { history: folderHistory, clearHistory: clearFolderHistory } = useFolderHistory();
+const submoduleTabs = useSubmoduleTabs({
+  openTab,
+  knownPaths: () => [...repoTabs.value, ...folderHistory.value].map(({ path }) => path),
+  report: (message) => showDetailToast(message, null, 8000),
+});
+
 // ─── AI-task scratch worktrees (registry + worktree submenu) ──
 const aiTasks = useAiTasks();
 // v3.13: AI tasks now live on `task/<name>`, so the Git Tree knows them by
@@ -718,6 +726,13 @@ watch(
       return;
     }
     if (path !== repoFolderPath.value) {
+      // A restored tab on a submodule: what is there may have changed.
+      const allowed = await submoduleTabs.mayOpen(path);
+      if (activeRepoPath.value !== path) return;
+      if (!allowed) {
+        if (repoFolderPath.value) closeRepo();
+        return;
+      }
       // Restore the persisted monorepo scope before loading, so the first
       // status/log fetch is already scoped (avoids a flash of the full repo).
       await loadScope(path);
@@ -1420,28 +1435,18 @@ const submoduleUpdateCount = computed(() => Object.keys(submoduleUpdates.value).
  * Navigate the Git Tree into a submodule. Opens the submodule's working
  * directory as its own repo tab — the tab strip provides the natural
  * "return to parent" affordance, and the tab lifecycle already resets the
- * poller and per-repo composables on the path swap.
+ * poller and per-repo composables on the path swap. An untracked nested
+ * repository (issue #183) is opened the same way.
  */
-function handleOpenSubmodule(path: string) {
-  const parent = repoFolderPath.value;
-  if (!parent) return;
-  const abs = `${parent.replace(/\/+$/, "")}/${path}`;
-  openTab(abs);
-}
-
-/**
- * An untracked nested repository, opened as its own tab (issue #183). Same
- * treatment as a submodule, minus the trailing slash `git status` puts on a
- * directory entry, which `openTab` must not see in the path it keys tabs by.
- */
-function handleOpenNestedRepo(path: string) {
-  handleOpenSubmodule(path.replace(/\/+$/, ""));
+async function handleOpenSubmodule(path: string) {
+  if (repoFolderPath.value) await submoduleTabs.openInside(repoFolderPath.value, path);
 }
 
 // ─── Folder opening ─────────────────────────────────────
 async function handleOpenFolder() {
   const path = await pickFolder();
   if (path) {
+    submoduleTabs.forgetOrigin(path);
     openTab(path);
     await openRepo(path);
     if (viewMode.value === "history" || showGitTree.value) {
@@ -1451,6 +1456,7 @@ async function handleOpenFolder() {
 }
 
 async function handleOpenPath(path: string) {
+  if (!(await submoduleTabs.mayOpen(path))) return;
   openTab(path);
   await openRepo(path);
   if (viewMode.value === "history" || showGitTree.value) {
@@ -4584,7 +4590,6 @@ const { pendingUpdate, updateModalRef, runUpdateCheck, onInstallUpdate } = useUp
 // ─── Native macOS menu bar ─────────────────────────────────────────────────
 // Builds the File / Edit / Repository / View / Window / Help menus. macOS
 // only — no-op on Linux/Windows where the AppHeader carries the chrome.
-const { clearHistory: clearFolderHistory } = useFolderHistory();
 useAppMenu(
   {
     openFolder: handleOpenFolder,
@@ -5047,7 +5052,7 @@ onUnmounted(() => {
                       @update:diff-mode="onDiffModeChange" @open-file-history="openFileHistory"
                       @open-in-editor="handleOpenInEditor" @stage-patch="stagePatch"
                       @select-dir-file="(path) => repoSelectFile(path, false)"
-                      @open-repo-tab="handleOpenNestedRepo"
+                      @open-repo-tab="handleOpenSubmodule"
                       @add-to-gitignore="addToGitignore"
                       @dismiss-finding="(id) => commitReview.dismiss(id)"
                       :editable="!repoSelectedFileStaged && !isSelectedFileConflicted"
@@ -5342,7 +5347,7 @@ onUnmounted(() => {
     <!-- Submodule panel (uses BaseModal internally → own Teleport + backdrop) -->
     <SubmodulePanel v-if="showSubmodules && repoFolderPath" :cwd="repoFolderPath" :updates="submoduleUpdates"
       @refresh-updates="loadSubmoduleUpdates" @close="showSubmodules = false"
-      @open-tab="(path) => { openTab(path); showSubmodules = false; }" />
+      @open-submodule="(path) => { showSubmodules = false; handleOpenSubmodule(path); }" />
 
     <!-- Push + unpushed tags confirmation modal -->
     <BaseModal v-if="pushTagsConfirm" :title="t('push.tagsConfirm.title')" size="sm" role="alertdialog"

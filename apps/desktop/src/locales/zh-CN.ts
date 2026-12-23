@@ -696,6 +696,8 @@ const zhCN: Locale = {
       dirty: "请先提交或贮藏你的更改。",
       occupied: "{0} 已在另一个 worktree（{1}）中检出。重新堆叠会将其遗留在原处。",
       occupied_rebasing: "{0} 正在另一个工作树（{1}）中变基。请先完成或中止该变基。",
+      occupied_missing: "{0} 仍被工作树 {1} 占用，但找不到该工作树。如果已移动：git worktree repair <新文件夹>。如果所在磁盘未连接，请连接它：清理会将其遗忘。如果已删除：git worktree prune（若已锁定，请先 git worktree unlock）。",
+      occupied_replaced: "{0} 仍被工作树 {1} 占用，但该文件夹已不再指向它或无法读取。如果已移动：git worktree repair <新文件夹>。如果链接已损坏：git worktree repair。如果已删除：先移走占用其位置的内容，再执行 git worktree prune（若已锁定，请先 git worktree unlock）。",
       parent_behind: "{0} 落后其远程 {1} 个提交。请先拉取。",
       no_remote_trunk: "主干没有 origin 分支：请先从 origin 获取。",
       merged_work_missing: "已合并的工作尚未进入 {0}：请先更新 {0}。",
@@ -2727,6 +2729,9 @@ const zhCN: Locale = {
     warningUninitialized: "{0} 个子模块未初始化 — 点击以初始化",
     errorList: "列出子模块失败：{0}",
     errorUpdate: "更新子模块失败：{0}",
+    openNotInitialized: "{0} 尚未初始化：没有可打开的独立仓库。请先在“子模块”中执行“初始化 & 更新”。",
+    openRefused: "未打开 {0}：Git 会在那里找到不属于当前仓库的另一个仓库，并可能运行其指定的程序。如果您信任此文件夹，请使用“打开文件夹”打开它。",
+    openUnchecked: "未打开 {0}，因为无法检查它：{1}",
     errorAdd: "添加子模块失败：{0}",
   },
 
