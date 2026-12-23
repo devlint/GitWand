@@ -1440,6 +1440,79 @@ impl RepoDir {
         admin_folder().unwrap_or(false)
     }
 
+    /// The place, still listed by this repository, where another worktree is
+    /// now: `git worktree repair` rewrites the `.git` it finds at each place,
+    /// whoever it belongs to. One that leads nowhere is what a repair is for
+    /// (the main repository moved). `paths` are the worktrees to repair, by
+    /// default this folder: git first relinks each to where it is, so the
+    /// place its entry had no longer counts.
+    pub fn place_taken(&self, paths: &[String]) -> Result<Option<String>, String> {
+        let failed = |what: &Path, e: std::io::Error| {
+            format!("cannot check the worktree at {}: {e}", display_path(what))
+        };
+        let gone =
+            |e: &std::io::Error| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
+        // The admin folder that the `.git` file at `link` names.
+        let named = |link: &Path| -> std::io::Result<Option<PathBuf>> {
+            let file = match link.canonicalize() {
+                Err(e) if gone(&e) => return Ok(None),
+                file => file?,
+            };
+            if file.is_dir() {
+                return Ok(None);
+            }
+            let text = read_link_file(&file)?;
+            let target = text.strip_prefix("gitdir: ").and_then(link_text);
+            let (Some(target), Some(base)) = (target, file.parent()) else {
+                return Ok(None);
+            };
+            match base.join(target).canonicalize() {
+                Err(e) if gone(&e) => Ok(None),
+                target => target.map(Some),
+            }
+        };
+
+        let own = Path::new(&self.canonical)
+            .canonicalize()
+            .ok()
+            .and_then(|dir| locate(&dir))
+            .ok_or_else(|| format!("no repository found: {}", self.canonical))?
+            .git_dir
+            .join("worktrees");
+        let entries = match std::fs::read_dir(&own) {
+            Err(e) if gone(&e) => return Ok(None),
+            entries => entries.map_err(|e| failed(&own, e))?,
+        };
+        let itself = [self.canonical.clone()];
+        let moved = if paths.is_empty() { &itself } else { paths };
+        let relinked: Vec<PathBuf> = moved
+            .iter()
+            .filter_map(|p| named(&Path::new(p).join(".git")).ok()?)
+            .collect();
+        for entry in entries {
+            let entry = entry.map_err(|e| failed(&own, e))?.path();
+            let admin = entry.canonicalize().map_err(|e| failed(&entry, e))?;
+            if relinked.contains(&admin) {
+                continue;
+            }
+            let text = match read_link_file(&admin.join("gitdir")) {
+                // No place at all: git skips the entry.
+                Err(e) if gone(&e) || e.kind() == ErrorKind::InvalidInput => continue,
+                text => text.map_err(|e| failed(&admin, e))?,
+            };
+            let Some(link) = link_text(&text).map(|t| admin.join(t)) else {
+                continue;
+            };
+            let there = named(&link).map_err(|e| failed(&link, e))?;
+            if there.is_some_and(|there| there != admin) {
+                let place = link.parent().unwrap_or(&link);
+                let place = place.canonicalize().unwrap_or_else(|_| place.to_path_buf());
+                return Ok(Some(display_path(&place)));
+            }
+        }
+        Ok(None)
+    }
+
     /// What the webview sent: only for a command that stores the path for the
     /// frontend to match later.
     pub fn given(&self) -> &str {

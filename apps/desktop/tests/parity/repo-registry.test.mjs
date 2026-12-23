@@ -1283,6 +1283,61 @@ async function expectFails(dev, probe, calls, why) {
     expect(node.body.error, what).toMatch(why);
     expect(refusal(probe, command, args), what).toMatch(why);
   }
+  /** `stale` still lists `place`, where `owner` has made a worktree since. */
+  function takenPlace(name, owner) {
+    const stale = initRepo(at(`${name}/stale`));
+    const place = at(`${name}/wt`);
+    git(stale, "worktree", "add", "-q", "-b", "mine", place);
+    // Moved by hand, as in a file manager: git still lists the old place.
+    const moved = at(`${name}/wt-moved`);
+    renameSync(place, moved);
+    const by = owner === "itself" ? stale : initRepo(at(`${name}/owner`));
+    // Refused for a place it lists itself, unless forced.
+    git(by, "worktree", "add", "-q", "-f", "-b", "theirs", place);
+    return { stale, place, moved, by };
+  }
+
+  it.each(["another repository", "itself"])("repair never takes over a worktree of %s", async (owner) => {
+    const name = owner === "itself" ? "takeover-self" : "takeover";
+    const { stale, place, moved } = takenPlace(name, owner);
+    if (owner === "itself") {
+      // git dropped the first entry for the second: write it again, as a copy would.
+      const admin = join(stale, ".git/worktrees/wt");
+      expect(readFileSync(join(place, ".git"), "utf-8")).toContain(admin);
+      const old = join(stale, ".git/worktrees/old");
+      mkdirSync(old);
+      for (const file of ["HEAD", "commondir", "gitdir"]) writeFileSync(join(old, file), readFileSync(join(admin, file)));
+      writeFileSync(join(moved, ".git"), `gitdir: ${old}\n`);
+    }
+    const link = readFileSync(join(place, ".git"), "utf-8");
+    const error = `another worktree is now at a place this repository still lists, repairing would take it over: ${place}`;
+    await withOpened([stale], async (dev, probe) => {
+      await expectRefused(dev, probe, [["git_worktree_repair", { cwd: stale, paths: [] }]], error);
+      expect(readFileSync(join(place, ".git"), "utf-8")).toBe(link);
+      // Naming where the stale one went frees the place: git relinks it first.
+      expect((await post(dev, "/api/git-worktree-repair", { cwd: stale, paths: [moved] })).status).toBe(200);
+      expect(probe("git_worktree_repair", { cwd: stale, paths: [moved] })).toEqual({ ok: true });
+      expect(readFileSync(join(place, ".git"), "utf-8")).toBe(link);
+    });
+    expect(git(stale, "worktree", "list", "--porcelain")).toContain(`worktree ${moved}\n`);
+    expect(git(moved, "rev-parse", "--git-dir").trim()).toContain(join(stale, ".git/worktrees"));
+  });
+
+  it("repair follows the main repository where it moved", async () => {
+    for (const side of ["node", "rust"]) {
+      const old = initRepo(at(`main-moved/${side}`));
+      const wt = at(`main-moved/${side}-wt`);
+      git(old, "worktree", "add", "-q", wt);
+      const repo = at(`main-moved/${side}-elsewhere`);
+      renameSync(old, repo);
+      await withOpened([repo], async (dev, probe) => {
+        if (side === "node") expect((await post(dev, "/api/git-worktree-repair", { cwd: repo })).status).toBe(200);
+        else expect(probe("git_worktree_repair", { cwd: repo, paths: [] })).toEqual({ ok: true });
+      });
+      expect(readFileSync(join(wt, ".git"), "utf-8"), side).toContain(join(repo, ".git/worktrees"));
+    }
+  });
+
 }
 
 describe("parity: worktrees of submodules and of separate git folders", () => {

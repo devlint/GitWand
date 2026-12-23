@@ -513,6 +513,39 @@ const disguises = (path) =>
 
 /** Mirrors `lines_of`: the lines `path` takes in a native alert, estimated. */
 export function linesOf(path) {
+/**
+ * The place, still listed by the repository of `dir`, where another worktree is
+ * now, or null. Mirrors `RepoDir::place_taken`, which says why.
+ */
+export function placeTaken(dir, paths) {
+  const gone = (e) => e.code === "ENOENT" || e.code === "ENOTDIR";
+  const orNull = (read) => {
+    try { return read(); } catch (e) { if (gone(e)) return null; throw e; }
+  };
+  /** The admin folder that the `.git` file at `link` names, or null. */
+  const named = (link) => {
+    const file = orNull(() => canonicalize(link));
+    if (file === null || statSync(file).isDirectory()) return null;
+    const target = readLink(file)?.match(/^gitdir: (.*?)[\r\n]*$/s)?.[1];
+    return target ? orNull(() => canonicalize(joined(dirname(file), target))) : null;
+  };
+  const own = join(locate(dir.path).gitDir, "worktrees");
+  const relinked = (paths.length ? paths : [dir.path]).map((p) => {
+    try { return named(join(String(p), ".git")); } catch { return null; }
+  });
+  for (const name of orNull(() => readdirSync(own)) ?? []) {
+    const admin = canonicalize(join(own, name));
+    if (relinked.includes(admin)) continue;
+    if (!orNull(() => statSync(join(admin, "gitdir")))?.isFile()) continue;
+    const text = readLink(join(admin, "gitdir")).replace(/[\r\n]+$/, "");
+    if (!text) continue;
+    const link = joined(admin, text);
+    const there = named(link);
+    if (there !== null && there !== admin) return tryCanonicalize(dirname(link)) ?? dirname(link);
+  }
+  return null;
+}
+
   let width = 0;
   for (const c of path) width += c < "\u1100" ? 1 : 2;
   return Math.ceil(width / LINE_WIDTH);

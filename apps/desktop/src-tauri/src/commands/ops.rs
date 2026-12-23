@@ -3519,6 +3519,12 @@ pub(crate) async fn git_worktree_repair(cwd: RepoDir, paths: Vec<String>) -> Res
         }
         cmd.arg(p);
     }
+    if let Some(place) = cwd.place_taken(&paths)? {
+        return Err(format!(
+            "another worktree is now at a place this repository still lists, \
+             repairing would take it over: {place}"
+        ));
+    }
     let output = cmd
         .current_dir(cwd.as_str())
         .output()

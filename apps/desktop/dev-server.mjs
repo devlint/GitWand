@@ -35,7 +35,7 @@ import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestac
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devRequestedPlace, devResolveBase, devSetupSpawn, devShownDir, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
-import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, isWorktreeOf, newFolder, newFolderNameError, openedFile, UNTRACKED } from "./devRepoRegistry.mjs";
+import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, isWorktreeOf, newFolder, newFolderNameError, openedFile, placeTaken, UNTRACKED } from "./devRepoRegistry.mjs";
 import { createRepoGate } from "./devRepoGate.mjs";
 import { checkGitExec, checkListedRemote, checkRebaseStep, checkRevision, remoteNames } from "./dev-git-exec.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
@@ -12207,6 +12207,10 @@ async function handleRequest(req, res) {
         const cwd = resolve(url.searchParams.get("cwd") || "");
         const wtRaw = execSync("git worktree list --porcelain", { cwd, encoding: "utf-8" });
         const worktrees = [];
+        const taken = placeTaken(dir, paths);
+        if (taken !== null) {
+          return jsonResponse(req, res, { error: `another worktree is now at a place this repository still lists, repairing would take it over: ${taken}` }, 400);
+        }
         let cur = {};
         for (const line of wtRaw.split("\n")) {
           if (line.startsWith("worktree ")) {
