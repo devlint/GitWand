@@ -363,7 +363,26 @@ fn compute_push_remote_via_cli(cwd: &str, upstream: Option<&str>) -> (Option<Str
             .unwrap_or(0),
         _ => 0,
     };
-    (Some(push_ref), ahead_push)
+    (Some(push_ref), ahead_push, true)
+}
+
+/// Whether `branch` is configured to push to an address instead of one of the
+/// remotes (`gh pr checkout` of a fork writes one): git keeps no copy of what
+/// is there, so its counts would describe another branch. True as well when
+/// the remotes cannot be read.
+fn pushes_to_address(cwd: &str, branch: &str) -> bool {
+    let out = git_cmd()
+        .args(["for-each-ref", "--format=%(push:remotename)"])
+        .arg(format!("refs/heads/{branch}"))
+        .current_dir(cwd)
+        .output();
+    let Ok(out) = out else { return true };
+    let to = String::from_utf8_lossy(&out.stdout);
+    let to = to.trim_end_matches(['\n', '\r']);
+    if to.is_empty() || to == "." {
+        return false;
+    }
+    !super::ops::remote_names(cwd).is_ok_and(|names| names.iter().any(|n| n == to))
 }
 
 /// CLI-backed implementation of `git_status`. Kept as the reference for the
@@ -644,6 +663,7 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
     // separate ahead count so the UI can show two distinct badges.
     let mut push_remote: Option<String> = None;
     let mut ahead_push: i32 = 0;
+    let mut tracked = false;
 
     let push_ref_out = git_cmd()
         .args(["rev-parse", "--abbrev-ref", "@{push}"])
@@ -654,6 +674,7 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
         if p.status.success() {
             let push_ref = String::from_utf8_lossy(&p.stdout).trim().to_string();
             let upstream_ref = remote.as_deref().unwrap_or("");
+            tracked = !push_ref.is_empty();
             // Only proceed if push remote is set AND differs from upstream
             if !push_ref.is_empty() && push_ref != upstream_ref {
                 // ahead of push remote (how many commits would be pushed)
@@ -663,7 +684,6 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
                     .output();
                 if let Ok(o) = rl {
                     if o.status.success() {
-    let mut tracked = false;
                         ahead_push = String::from_utf8_lossy(&o.stdout)
                             .trim()
                             .parse()
@@ -674,8 +694,8 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
             }
         }
     }
-            tracked = !push_ref.is_empty();
 
+    let push_to_address = !tracked && pushes_to_address(&cwd, &branch);
     let main_commit_count = compute_main_commit_count(&cwd, &branch);
 
     Ok(GitStatus {
@@ -686,6 +706,7 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
         behind,
         main_commit_count,
         push_remote,
+        push_to_address,
         ahead_push,
         staged,
         unstaged,
@@ -695,7 +716,6 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
 }
 
 /// Find a remote-tracking ref "<remote>/<branch>" (origin preferred) when no
-    let push_to_address = !tracked && pushes_to_address(&cwd, &branch);
 /// upstream is configured. Returns the short ref name (e.g.
 /// "origin/feature") or None. Uses exact `rev-parse --verify` lookups so a
 /// branch named "x" never matches an unrelated "remote/foo/x".
@@ -706,7 +726,6 @@ fn find_untracked_remote_ref_cli(cwd: &str, branch: &str) -> Option<String> {
     }
     let remotes_raw = String::from_utf8_lossy(&remotes_out.stdout);
     let names: Vec<String> = remotes_raw
-        push_to_address,
         .lines()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -1913,9 +1932,10 @@ pub(crate) async fn git_file_diff(
     validate_revision("fromHash", &from_hash)?;
     validate_revision("toHash", &to_hash)?;
     // `path` names the file today, relative to `cwd`: the same guard as
-    // `git_diff` (inside the repo, not its root; a missing file is fine). The
+    // `git_diff` (inside the repo, not its root; a missing file is fine). Only
+    // commits are read below, so the index may not have it any more. The
     // response echoes it as given.
-    let guarded = cwd.file(&path)?;
+    let guarded = cwd.path_in_commits(&path)?;
     let root = Path::new(cwd.as_str())
         .canonicalize()
         .map_err(|e| format!("cwd does not resolve: {}", e))?;

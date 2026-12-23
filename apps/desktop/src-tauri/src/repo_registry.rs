@@ -1524,6 +1524,16 @@ impl RepoDir {
     /// repository it must also be tracked by git: opening the home directory
     /// as a repository does not open `~/.ssh`. A folder is then refused too.
     pub fn file(&self, rel: &str) -> Result<PathBuf, String> {
+        let path = self.path_in_commits(rel)?;
+        if self.admission.entry().broad && !self.tracks(&path, rel)? {
+            return Err(format!("{UNTRACKED}: {rel}"));
+        }
+        Ok(path)
+    }
+
+    /// `file` without asking that the index has it: only for a name that git
+    /// alone looks up, in commits. What is at that path now must not be read.
+    pub fn path_in_commits(&self, rel: &str) -> Result<PathBuf, String> {
         let path = crate::git::safe_repo_path(&self.canonical, rel)?;
         // `safe_repo_path` resolves the folder again: it must still be the one
         // that was admitted, not a symlink put in its place.
@@ -1535,9 +1545,6 @@ impl RepoDir {
         }
         if in_git_folder(&path) {
             return Err(format!("inside the git folder: {rel}"));
-        }
-        if self.admission.entry().broad && !self.tracks(&path, rel)? {
-            return Err(format!("{UNTRACKED}: {rel}"));
         }
         Ok(path)
     }

@@ -360,12 +360,18 @@ export const UNTRACKED = "not tracked by git in this home-level repository";
  * dev-server's.
  */
 export function openedFile(dir, rel, { safeRepoPath, git }) {
-  const path = safeRepoPath(dir.path, rel);
-  if (!isUnder(path, dir.path)) throw new Error(`cwd changed since it was checked: ${dir.path}`);
-  if (inGitFolder(path)) throw new Error(`inside the git folder: ${rel}`);
+  const path = pathInCommits(dir, rel, { safeRepoPath });
   if (dir.entry.broad && !isTracked(dir, path, rel, git)) {
     throw new Error(`${UNTRACKED}: ${rel}`);
   }
+  return path;
+}
+
+/** Mirrors `RepoDir::path_in_commits`: a name git alone looks up, in commits. */
+export function pathInCommits(dir, rel, { safeRepoPath }) {
+  const path = safeRepoPath(dir.path, rel);
+  if (!isUnder(path, dir.path)) throw new Error(`cwd changed since it was checked: ${dir.path}`);
+  if (inGitFolder(path)) throw new Error(`inside the git folder: ${rel}`);
   return path;
 }
 
@@ -507,12 +513,6 @@ export function isWorktreeOf(dir, path) {
   }
 }
 
-/** Mirrors `disguises`: a path that would fake, reorder or blank a line of a list. */
-const disguises = (path) =>
-  /[\p{Cc}\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/u.test(path);
-
-/** Mirrors `lines_of`: the lines `path` takes in a native alert, estimated. */
-export function linesOf(path) {
 /**
  * The place, still listed by the repository of `dir`, where another worktree is
  * now, or null. Mirrors `RepoDir::place_taken`, which says why.
@@ -546,6 +546,12 @@ export function placeTaken(dir, paths) {
   return null;
 }
 
+/** Mirrors `disguises`: a path that would fake, reorder or blank a line of a list. */
+const disguises = (path) =>
+  /[\p{Cc}\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/u.test(path);
+
+/** Mirrors `lines_of`: the lines `path` takes in a native alert, estimated. */
+export function linesOf(path) {
   let width = 0;
   for (const c of path) width += c < "\u1100" ? 1 : 2;
   return Math.ceil(width / LINE_WIDTH);

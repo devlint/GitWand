@@ -877,10 +877,9 @@ describe("parity: the reads of an opened repository", () => {
       // The two backends name the revisions differently.
       const diff = (path) => ({ cwd: home, path, from: base, to: tip, fromHash: base, toHash: tip });
       const task = (path) => ({ cwd: home, path, mergeBase: base });
-      await expectRefused(dev, probe, [
-        ["git_file_diff", diff("secret"), true],
-        ["task_file_diff", task("secret"), true],
-      ], untracked("secret"));
+      await expectRefused(dev, probe, [["task_file_diff", task("secret"), true]], untracked("secret"));
+      // Reads commits only, and none has it.
+      await expectRefused(dev, probe, [["git_file_diff", diff("secret"), true]], "secret not found at either commit");
       await expectRefused(dev, probe, [["git_file_diff", diff(".git/config"), true]], "inside the git folder: .git/config");
       for (const [command, args] of [
         ["git_file_diff", diff("src/a.txt")],
@@ -892,6 +891,36 @@ describe("parity: the reads of an opened repository", () => {
         expect(node.hunks, `${command} ${args.path}`).toHaveLength(1);
         expect(probe(command, args).hunks.map((h) => h.header)).toEqual(node.hunks.map((h) => h.header));
       }
+    }, asHome(home));
+  });
+
+  it("show the diff of a file gone from the index of a home-level repository, never what is there since", async () => {
+    const home = initRepo(at("reads-home-gone"));
+    put(home, { "gone.txt": "first\n", "again.txt": "first\n" });
+    git(home, "add", "-A");
+    git(home, "commit", "-q", "-m", "first");
+    const base = git(home, "rev-parse", "HEAD").trim();
+    put(home, { "gone.txt": "second\n", "again.txt": "second\n" });
+    git(home, "commit", "-q", "-am", "second");
+    const tip = git(home, "rev-parse", "HEAD").trim();
+    git(home, "rm", "-q", "gone.txt", "again.txt");
+    put(home, { "again.txt": "private\n" });
+    await withOpened([home], async (dev, probe) => {
+      const both = async (command, args) => {
+        const node = await getJson(dev, `/api/${command.replaceAll("_", "-")}`, args);
+        const rust = probe(command, args);
+        const lines = ({ hunks }) => hunks.flatMap((h) => h.lines.map((l) => `${l.type} ${l.content}`));
+        expect(lines(rust), `${command} ${args.path}`).toEqual(lines(node));
+        return lines(node);
+      };
+      for (const path of ["gone.txt", "again.txt"]) {
+        const args = { cwd: home, path, from: base, to: tip, fromHash: base, toHash: tip };
+        expect(await both("git_file_diff", args)).toEqual(["delete first", "add second"]);
+        expect(await both("git_diff", { cwd: home, path, staged: true })).toEqual(["delete second"]);
+      }
+      expect(await both("git_diff", { cwd: home, path: "gone.txt", staged: false })).toEqual([]);
+      await expectRefused(dev, probe, [["git_diff", { cwd: home, path: "again.txt", staged: false }, true]], untracked("again.txt"));
+      await expectRefused(dev, probe, [["task_file_diff", { cwd: home, path: "again.txt", mergeBase: base }, true]], untracked("again.txt"));
     }, asHome(home));
   });
 
@@ -1254,35 +1283,6 @@ describe("parity: processes, worktrees and snapshots", () => {
     for (const path of [...node, ...rust]) expect(listed).toContain(`worktree ${path}\n`);
   });
 
-  it.skipIf(process.platform === "win32")("a session keeps the folder as the page spelled it", async () => {
-    const real = at("spelling-real");
-    const repo = initRepo(join(real, "repo"));
-    symlinkSync(real, at("spelling-link"));
-    const cwd = at("spelling-link/repo");
-    await withOpened([repo], async (dev) => {
-      const { id } = await firstEvent(dev, "/api/terminal-open", { cwd, shell: "/bin/sh" });
-      const rows = await (await dev.fetch("/api/terminal-list")).json();
-      expect(rows.map((r) => [r.id, r.cwd])).toEqual([[id, cwd]]);
-      await post(dev, "/api/terminal-close", { id });
-      const rust = runProbe("terminal", { action: "reattach", cwd, line: "gw-line" }, { GITWAND_DEV_OPEN_REPOS: repo });
-      expect(rust.error).toBeUndefined();
-      expect(rust.value.listed.cwd).toBe(cwd);
-    });
-  });
-});
-
-/** Each `[command, args, get?]` fails on both sides with an error `why` matches. */
-async function expectFails(dev, probe, calls, why) {
-  for (const [command, args, get, named] of calls) {
-    const route = named ?? `/api/${command.replaceAll("_", "-")}`;
-    const what = `${command} ${JSON.stringify(args)}`;
-    const node = get
-      ? await dev.fetch(`${route}?${new URLSearchParams(args)}`).then(async (r) => ({ status: r.status, body: await r.json() }))
-      : await post(dev, route, args);
-    expect(node.status, what).toBeGreaterThanOrEqual(400);
-    expect(node.body.error, what).toMatch(why);
-    expect(refusal(probe, command, args), what).toMatch(why);
-  }
   /** `stale` still lists `place`, where `owner` has made a worktree since. */
   function takenPlace(name, owner) {
     const stale = initRepo(at(`${name}/stale`));
@@ -1338,6 +1338,35 @@ async function expectFails(dev, probe, calls, why) {
     }
   });
 
+  it.skipIf(process.platform === "win32")("a session keeps the folder as the page spelled it", async () => {
+    const real = at("spelling-real");
+    const repo = initRepo(join(real, "repo"));
+    symlinkSync(real, at("spelling-link"));
+    const cwd = at("spelling-link/repo");
+    await withOpened([repo], async (dev) => {
+      const { id } = await firstEvent(dev, "/api/terminal-open", { cwd, shell: "/bin/sh" });
+      const rows = await (await dev.fetch("/api/terminal-list")).json();
+      expect(rows.map((r) => [r.id, r.cwd])).toEqual([[id, cwd]]);
+      await post(dev, "/api/terminal-close", { id });
+      const rust = runProbe("terminal", { action: "reattach", cwd, line: "gw-line" }, { GITWAND_DEV_OPEN_REPOS: repo });
+      expect(rust.error).toBeUndefined();
+      expect(rust.value.listed.cwd).toBe(cwd);
+    });
+  });
+});
+
+/** Each `[command, args, get?]` fails on both sides with an error `why` matches. */
+async function expectFails(dev, probe, calls, why) {
+  for (const [command, args, get, named] of calls) {
+    const route = named ?? `/api/${command.replaceAll("_", "-")}`;
+    const what = `${command} ${JSON.stringify(args)}`;
+    const node = get
+      ? await dev.fetch(`${route}?${new URLSearchParams(args)}`).then(async (r) => ({ status: r.status, body: await r.json() }))
+      : await post(dev, route, args);
+    expect(node.status, what).toBeGreaterThanOrEqual(400);
+    expect(node.body.error, what).toMatch(why);
+    expect(refusal(probe, command, args), what).toMatch(why);
+  }
 }
 
 describe("parity: worktrees of submodules and of separate git folders", () => {

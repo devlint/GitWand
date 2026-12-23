@@ -35,7 +35,7 @@ import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestac
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devRequestedPlace, devResolveBase, devSetupSpawn, devShownDir, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
-import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, isWorktreeOf, newFolder, newFolderNameError, openedFile, placeTaken, UNTRACKED } from "./devRepoRegistry.mjs";
+import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, isWorktreeOf, newFolder, newFolderNameError, openedFile, pathInCommits, placeTaken, UNTRACKED } from "./devRepoRegistry.mjs";
 import { createRepoGate } from "./devRepoGate.mjs";
 import { checkGitExec, checkListedRemote, checkRebaseStep, checkRevision, remoteNames } from "./dev-git-exec.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
@@ -6334,10 +6334,11 @@ async function handleRequest(req, res) {
               cwd: resolvedCwd,
               encoding: "utf-8",
             }).status === 0;
-          // `--no-index` reads the file itself: the rules of `read_file`.
-          if (!tracked && openedFileOf(req, res, cwd, path) === null) return;
-          // The link itself, not what it leads to: that may be nothing.
+          // The link itself, not what it leads to: that may be nothing. Deleted,
+          // from the index too, there is nothing left to read.
           const found = lstatSync(absFile, { throwIfNoEntry: false });
+          // `--no-index` reads the file itself: the rules of `read_file`.
+          if (!tracked && found && openedFileOf(req, res, cwd, path) === null) return;
           if (!tracked && found && !found.isDirectory()) {
             // Raw bytes, no maxBuffer cap: like the Rust side, read it all,
             // then truncate the same way as the plain diff. The repo-relative
@@ -7795,7 +7796,7 @@ async function handleRequest(req, res) {
       let fromName = null;
       let toName = null;
       try {
-        const guarded = openedFile(repoRegistry.requireOpened(cwd), filePath, { safeRepoPath, git: GIT });
+        const guarded = pathInCommits(repoRegistry.requireOpened(cwd), filePath, { safeRepoPath });
         const root = realpathSync.native(cwd);
         if (guarded === root) throw new Error("path must not be the repository root");
         gitPath = repoRelativePath(cwd, root, filePath, guarded);
@@ -12206,6 +12207,10 @@ async function handleRequest(req, res) {
         if (stranger !== undefined) {
           return jsonResponse(req, res, { error: `not a worktree of this repository: ${stranger}` }, 400);
         }
+        const taken = placeTaken(dir, paths);
+        if (taken !== null) {
+          return jsonResponse(req, res, { error: `another worktree is now at a place this repository still lists, repairing would take it over: ${taken}` }, 400);
+        }
         execFileSync("git", ["worktree", "repair", "--", ...paths.map(String)], { cwd: dir.path, encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
@@ -12221,10 +12226,6 @@ async function handleRequest(req, res) {
         const cwd = resolve(url.searchParams.get("cwd") || "");
         const wtRaw = execSync("git worktree list --porcelain", { cwd, encoding: "utf-8" });
         const worktrees = [];
-        const taken = placeTaken(dir, paths);
-        if (taken !== null) {
-          return jsonResponse(req, res, { error: `another worktree is now at a place this repository still lists, repairing would take it over: ${taken}` }, 400);
-        }
         let cur = {};
         for (const line of wtRaw.split("\n")) {
           if (line.startsWith("worktree ")) {
