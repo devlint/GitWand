@@ -9,6 +9,7 @@ pub(crate) mod bisect;
 pub(crate) mod bitbucket;
 pub(crate) mod claude_hooks;
 pub(crate) mod combined;
+mod combining_marks;
 pub(crate) mod credentials;
 pub(crate) mod curl_util;
 pub(crate) mod files;

@@ -24,6 +24,9 @@ const SEPARATE: Duration = Duration::from_millis(500);
 /// Nobody reads a question and closes it this fast.
 const UNSEEN: Duration = Duration::from_millis(500);
 
+/// How long a question that may not have been seen is remembered.
+const UNSEEN_KEPT: Duration = Duration::from_secs(20);
+
 /// The longest a way out waits for the cleanup.
 const CLEANUP_LIMIT: Duration = Duration::from_secs(2);
 
@@ -51,8 +54,9 @@ struct State {
     asked: Option<Instant>,
     /// The last request, also when it was ignored.
     requested: Option<Instant>,
-    /// The last question may never have been on screen: do not ask again.
-    maybe_unseen: bool,
+    /// When a question ended that may never have been on screen: for
+    /// `UNSEEN_KEPT`, do not ask again.
+    maybe_unseen: Option<Instant>,
     unsaved: UnsavedText,
     locale: Option<String>,
 }
@@ -62,7 +66,7 @@ impl State {
         State {
             asked: None,
             requested: None,
-            maybe_unseen: false,
+            maybe_unseen: None,
             unsaved: UnsavedText {
                 files: 0,
                 merge: false,
@@ -91,7 +95,8 @@ fn report(state: &Mutex<State>, unsaved: UnsavedText, locale: Option<String>) {
 }
 
 /// A page starts loading: the text of the one before is gone. The language
-/// stays, for the sessions that survive a reload.
+/// stays, for the sessions that survive a reload. What came of a question
+/// does not.
 pub(crate) fn page_replaced() {
     forget_text(&STATE);
 }
@@ -99,6 +104,7 @@ pub(crate) fn page_replaced() {
 fn forget_text(state: &Mutex<State>) {
     if let Ok(mut s) = state.lock() {
         s.unsaved = UnsavedText::default();
+        s.maybe_unseen = None;
     }
 }
 
@@ -334,7 +340,7 @@ impl Answer {
         match self.state.lock() {
             Ok(mut s) => {
                 s.asked = None;
-                s.maybe_unseen = maybe_unseen;
+                s.maybe_unseen = maybe_unseen.then_some(now);
             }
             Err(_) => (self.exit)(),
         }
@@ -369,8 +375,13 @@ fn next_step(state: &Mutex<State>, now: Instant, active: &Active) -> Step {
     match s.asked {
         Some(at) if separate && since(at) >= INSISTS_AFTER => Step::Quit,
         Some(_) => Step::Wait,
-        None if s.maybe_unseen && separate => Step::Quit,
-        None if s.maybe_unseen => Step::Wait,
+        None if s.maybe_unseen.is_some_and(|at| since(at) <= UNSEEN_KEPT) => {
+            if separate {
+                Step::Quit
+            } else {
+                Step::Wait
+            }
+        }
         None => {
             s.asked = Some(now);
             Step::Ask(question)
@@ -1031,6 +1042,29 @@ mod tests {
         assert!(!case.request(899, 1, never));
         assert_eq!(case.exits(), 0);
         assert!(case.request(1399, 1, never));
+    }
+
+    #[test]
+    fn a_maybe_unseen_question_is_forgotten_after_20_s_or_with_its_page() {
+        let unseen = || {
+            let case = Case::new();
+            case.asked(0).give_at(Reply::Unclear, case.at(100));
+            case
+        };
+        assert!(unseen().request(20_100, 1, never));
+        // Hours later, or a page later: a question again.
+        std::mem::forget(unseen().asked(20_101));
+        let case = unseen();
+        forget_text(case.state);
+        std::mem::forget(case.asked(5000));
+        // An ignored request does not make the mark last.
+        let case = unseen();
+        assert!(!case.request(300, 1, never));
+        std::mem::forget(case.asked(20_200));
+        // A real answer clears it.
+        let case = unseen();
+        case.asked(30_000).give_at(Reply::Declined, case.at(30_100));
+        std::mem::forget(case.asked(31_000));
     }
 
     #[test]

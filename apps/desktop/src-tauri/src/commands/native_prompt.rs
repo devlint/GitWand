@@ -2,6 +2,7 @@
 //! not be able to grant by itself. The webview neither draws nor answers them:
 //! it passes a locale code, never a text.
 
+use super::combining_marks::is_combining_mark;
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
 /// The most lines of paths in one question. A native alert does not scroll:
@@ -49,15 +50,41 @@ pub(crate) fn disguises(text: &str) -> bool {
     text.chars().any(hides) || stacks_marks(text)
 }
 
-/// `disguises`, for a folder the user has: its name may hold an emoji written
-/// with U+FE0F (`⚙️ config`), only after a sign that this selector changes.
+/// `disguises`, for a folder the user has. Its name may hold what is written
+/// with a character that shows nothing by itself: an emoji with U+FE0F
+/// (`⚙️ config`), emoji joined by U+200D (`👩‍💻`), Persian letters kept apart by
+/// U+200C.
 pub(crate) fn disguises_folder(path: &str) -> bool {
-    let mut before = None;
-    let hidden = path.chars().any(|c| {
-        let after = before.replace(c);
-        hides(c) && !(c == '\u{FE0F}' && after.is_some_and(has_an_emoji_form))
-    });
+    let chars: Vec<char> = path.chars().collect();
+    let hidden = (0..chars.len()).any(|i| hides(chars[i]) && !belongs(&chars[..i], &chars[i..]));
     hidden || stacks_marks(path)
+}
+
+/// Whether `rest[0]`, which shows nothing, changes how its neighbours do.
+fn belongs(before: &[char], rest: &[char]) -> bool {
+    let next = rest.get(1).copied();
+    match rest[0] {
+        '\u{FE0F}' => before.last().is_some_and(|c| has_an_emoji_form(*c)),
+        '\u{200D}' => {
+            let joined = match before {
+                [.., c, '\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}'] | [.., c] => *c,
+                [] => return false,
+            };
+            matches!(joined, '\u{2600}'..='\u{27BF}' | '\u{1F000}'..='\u{1FAFF}')
+                && next.is_some_and(has_an_emoji_form)
+        }
+        '\u{200C}' => {
+            before.last().is_some_and(|c| is_arabic_letter(*c))
+                && next.is_some_and(is_arabic_letter)
+        }
+        _ => false,
+    }
+}
+
+fn is_arabic_letter(c: char) -> bool {
+    matches!(c, '\u{620}'..='\u{64A}' | '\u{66E}'..='\u{66F}' | '\u{671}'..='\u{6D3}'
+        | '\u{6D5}' | '\u{6EE}'..='\u{6EF}' | '\u{6FA}'..='\u{6FC}' | '\u{6FF}'
+        | '\u{750}'..='\u{77F}' | '\u{8A0}'..='\u{8C9}')
 }
 
 /// Unicode's `Default_Ignorable_Code_Point` and `Format` (17.0), with the line
@@ -83,18 +110,32 @@ fn has_an_emoji_form(c: char) -> bool {
         | '\u{3297}' | '\u{3299}' | '\u{1F000}'..='\u{1FAFF}')
 }
 
-/// Marks drawn on the letter before them: more than 3 in a row, which no
-/// language writes, or one that encloses it.
+/// Marks drawn on the letter before them, high enough to cover other lines:
+/// in any script the same one more than twice in a row, or more than 8 (the
+/// tallest real stack, in Tibetan); more than 3 of the general ones, which no
+/// language writes; one that encloses the letter.
 fn stacks_marks(text: &str) -> bool {
-    let mut row = 0;
+    let (mut last, mut same, mut row, mut general) = (None, 0, 0, 0);
     text.chars().any(|c| {
-        let mark = matches!(c, '\u{300}'..='\u{36F}' | '\u{483}'..='\u{489}'
-            | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}'
-            | '\u{FE20}'..='\u{FE2F}');
+        if !is_combining_mark(c) {
+            (last, same, row, general) = (None, 0, 0, 0);
+            return false;
+        }
+        same = if last == Some(c) { same + 1 } else { 1 };
+        last = Some(c);
+        row += 1;
+        general = match c {
+            '\u{300}'..='\u{36F}'
+            | '\u{483}'..='\u{489}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{FE20}'..='\u{FE2F}' => general + 1,
+            _ => 0,
+        };
         let encloses = matches!(c, '\u{488}'..='\u{489}' | '\u{1ABE}' | '\u{20DD}'..='\u{20E0}'
             | '\u{20E2}'..='\u{20E4}' | '\u{A670}'..='\u{A672}');
-        row = if mark { row + 1 } else { 0 };
-        encloses || row > 3
+        encloses || same > 2 || row > 8 || general > 3
     })
 }
 
@@ -215,6 +256,10 @@ fn alert(
 /// blocking form uses, would run a loop inside tao's, and GitWand would handle
 /// no event, not even its exit, until the answer.
 ///
+/// Not modal: GTK would then drop what the main window's close button sends,
+/// the one way to quit there is on Linux. `one_window` is what keeps two
+/// questions apart.
+///
 /// `decline` is the default button and has the focus. Escape and the close
 /// button give `DeleteEvent`. The text is given as a text, never as a format:
 /// a `%` is shown as it is.
@@ -228,7 +273,7 @@ fn show(window: &tauri::WebviewWindow, p: &Prompt, answer: std::sync::mpsc::Send
     };
     let dialog = MessageDialog::new(
         Some(&parent),
-        DialogFlags::MODAL | DialogFlags::DESTROY_WITH_PARENT,
+        DialogFlags::DESTROY_WITH_PARENT,
         MessageType::Warning,
         ButtonsType::None,
         &p.title,
@@ -344,6 +389,98 @@ mod tests {
     }
 
     #[test]
+    fn one_mark_repeated_is_refused_in_any_script() {
+        for mark in [
+            '\u{301}',
+            '\u{e49}',
+            '\u{e38}',
+            '\u{94d}',
+            '\u{5b0}',
+            '\u{64e}',
+            '\u{3099}',
+            '\u{f74}',
+            '\u{1e8d0}',
+        ] {
+            let text = |n: usize| format!("/x/a{}b", String::from(mark).repeat(n));
+            for shown in [disguises, disguises_folder] {
+                assert!(shown(&text(3)), "{mark:?}");
+                assert!(shown(&text(60)), "{mark:?}");
+                assert!(!shown(&text(2)), "{mark:?}");
+            }
+        }
+        // Two marks in turn climb as high.
+        assert!(disguises(&format!("a{}", "\u{e38}\u{e49}".repeat(30))));
+    }
+
+    #[test]
+    fn real_words_of_every_script_are_shown() {
+        for word in [
+            "ที่นี่",
+            "น้ำ",
+            "เสื้อผ้า",
+            "ปู่ย่า",
+            "หิ่งห้อย",
+            "हिन्दी",
+            "क्षेत्र",
+            "ज़िंदगी",
+            "বাংলা",
+            "தமிழ்",
+            "తెలుగు",
+            "മലയാളം",
+            "မြန်မာ",
+            "ខ្មែរ",
+            "བོད་སྐད",
+            // The tallest stack of Tibetan.
+            "\u{f67}\u{f90}\u{fb5}\u{fa8}\u{fb3}\u{fba}\u{fbc}\u{fbb}\u{f82}",
+            "Tiê\u{301}ng Viê\u{323}t",
+            "Việt Nam",
+            "한국어",
+            "\u{1112}\u{1161}\u{11ab}\u{1100}\u{116e}\u{11a8}",
+            "かーーー\u{3099}",
+            "———...///",
+            "が\u{3099}",
+        ] {
+            assert!(!disguises(word), "{word:?}");
+            assert!(!disguises_folder(word), "{word:?}");
+        }
+    }
+
+    #[test]
+    fn joined_emoji_and_persian_folders_are_shown_and_not_in_a_command() {
+        for name in [
+            "/👩\u{200d}💻 dev",
+            "/👩🏽\u{200d}💻",
+            "/❤\u{fe0f}\u{200d}🔥",
+            "/🏳\u{fe0f}\u{200d}🌈",
+            "/👨\u{200d}👩\u{200d}👧",
+            "/🏃\u{200d}♀\u{fe0f}",
+            "/🙂\u{200d}↔\u{fe0f}",
+            "/می\u{200c}خواهم",
+            "/کتاب\u{200c}ها",
+        ] {
+            assert!(!disguises_folder(name), "{name:?}");
+            assert!(disguises(name), "{name:?}");
+        }
+        for name in [
+            "/a\u{200d}b",
+            "/👩\u{200d}",
+            "/\u{200d}💻",
+            "/👩\u{200d}\u{200d}💻",
+            "/👩\u{200d}b",
+            "/a\u{fe0f}\u{200d}💻",
+            "/a\u{200c}b",
+            "/ی\u{200c}",
+            "/\u{200c}ی",
+            "/ی\u{200c}\u{200c}ی",
+            "/ی\u{200d}ی",
+            "/👩\u{200c}💻",
+            "/→\u{200d}→",
+        ] {
+            assert!(disguises_folder(name), "{name:?}");
+        }
+    }
+
+    #[test]
     fn an_emoji_folder_is_shown_and_an_emoji_in_a_command_is_not() {
         for name in [
             "/⚙\u{fe0f} config",
@@ -390,5 +527,7 @@ mod tests {
         let (linux, _) = linux.split_once("\n}\n").unwrap();
         assert!(linux.contains("dialog.show_all()") && linux.contains("connect_response"));
         assert!(!linux.contains(".run(") && !linux.contains("rfd"));
+        // Modal, it would keep the main window from getting its close button.
+        assert!(!linux.contains("MODAL") && !linux.contains("set_modal"));
     }
 }
