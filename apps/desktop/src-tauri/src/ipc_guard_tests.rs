@@ -1,71 +1,13 @@
 //! No command takes a folder without the check (`RepoDir`), and a new one
 //! cannot forget it: this scans the sources of every command registered in
-//! `generate_handler!`. `src/utils/__tests__/repoGate.test.ts` reads `PENDING`
-//! and holds the dev-server to the same list.
+//! `generate_handler!`. `src/utils/__tests__/repoGate.test.ts` holds the routes
+//! of the dev-server to the same rule.
 //!
 //! What it cannot see: a folder in a plain string whose name says nothing of
 //! it (`target: String`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
-
-/// Commands that still take any folder. Only ever shortened: a new command
-/// takes a `RepoDir`.
-const PENDING: &[&str] = &[
-    // Forge reads
-    "az_list_prs",
-    "az_pr_count",
-    "az_pr_detail",
-    "az_pr_diff",
-    "az_pr_files",
-    "az_reviewer_candidates",
-    "az_branches",
-    "az_pr_comments",
-    "az_pr_checks",
-    "az_pr_reviews",
-    "az_list_likes",
-    "detect_glab",
-    "gl_list_mrs",
-    "gl_list_issues",
-    "gl_mr_count",
-    "gl_get_mr",
-    "gl_mr_diff_refs",
-    "gl_mr_diff",
-    "gl_mr_pipelines",
-    "gl_mr_annotations",
-    "gl_mr_notes",
-    "gl_list_reviews",
-    "gl_current_user",
-    "gl_reviewer_candidates",
-    "gl_branches",
-    "gl_mr_files",
-    "gl_list_reactions",
-    "bb_list_prs",
-    "bb_list_issues",
-    "bb_pr_count",
-    "bb_get_pr",
-    "bb_pr_diff",
-    "bb_pr_comments",
-    "bb_list_reviews",
-    "bb_pr_files",
-    "bb_current_user",
-    "bb_reviewer_candidates",
-    "bb_branches",
-    "bb_pr_ci_checks",
-    "bb_pr_annotations",
-    "gitea_current_user",
-    "gitea_list_prs",
-    "gitea_pr_count",
-    "gitea_get_pr",
-    "gitea_pr_diff",
-    "gitea_pr_status",
-    "gitea_pr_files",
-    "gitea_pr_comments",
-    "gitea_list_reviews",
-    "gitea_list_issues",
-    "gitea_reviewer_candidates",
-    "gitea_branches",
-];
 
 /// Folders a command takes under another name, as `command.parameter`, or
 /// parameters whose type may hold one, and what checks each one instead.
@@ -465,13 +407,8 @@ fn commands_of(src: &str) -> Vec<(String, Command)> {
 
 type Commands = BTreeMap<String, Vec<Command>>;
 
-/// What is wrong with the registered commands, given the two lists.
-fn problems(
-    names: &[String],
-    defined: &Commands,
-    pending: &[&str],
-    exempt: &[(&str, &str)],
-) -> Vec<String> {
+/// What is wrong with the registered commands.
+fn problems(names: &[String], defined: &Commands, exempt: &[(&str, &str)]) -> Vec<String> {
     let mut wrong = Vec::new();
     let mut used = Vec::new();
     for name in names {
@@ -502,27 +439,17 @@ fn problems(
                 used.push(key);
                 listed
             };
-            let plain_cwd = unchecked().any(|(param, _)| param == "cwd");
-            if plain_cwd == pending.contains(&name.as_str()) {
-                for (param, ty) in unchecked().filter(|(_, ty)| may_hide_a_folder(ty)) {
-                    if !explained(param) {
-                        wrong.push(format!(
-                            "{name}.{param}: a {ty} may hold a folder; list it in TYPES if it \
-                             cannot, or say in EXEMPT what checks it"
-                        ));
-                    }
-                }
+            if unchecked().any(|(param, _)| param == "cwd") {
+                wrong.push(format!("{name}: takes any folder; declare `cwd: RepoDir`"));
+                continue;
             }
-            match (plain_cwd, pending.contains(&name.as_str())) {
-                (true, true) => continue,
-                (true, false) => {
-                    wrong.push(format!("{name}: takes any folder; declare `cwd: RepoDir`"));
-                    continue;
+            for (param, ty) in unchecked().filter(|(_, ty)| may_hide_a_folder(ty)) {
+                if !explained(param) {
+                    wrong.push(format!(
+                        "{name}.{param}: a {ty} may hold a folder; list it in TYPES if it \
+                         cannot, or say in EXEMPT what checks it"
+                    ));
                 }
-                (false, true) => wrong.push(format!(
-                    "{name}: in PENDING, but takes no plain cwd any more; remove it"
-                )),
-                (false, false) => {}
             }
             let named = |(param, ty): &&(String, String)| {
                 names_a_folder(param)
@@ -538,11 +465,6 @@ fn problems(
                     ));
                 }
             }
-        }
-    }
-    for name in pending {
-        if !names.iter().any(|known| known == name) {
-            wrong.push(format!("{name}: in PENDING, but no such command"));
         }
     }
     for (key, reason) in exempt {
@@ -584,7 +506,7 @@ fn no_command_takes_a_folder_without_the_check() {
     assert!(names.len() >= 380, "only {} commands found", names.len());
     let mut defined = Commands::new();
     read_sources(&src, &mut defined);
-    let mut wrong = problems(&names, &defined, PENDING, EXEMPT);
+    let mut wrong = problems(&names, &defined, EXEMPT);
     for (ty, _) in TYPES {
         let is_it = |t: &str| t.split(['<', '>', ',', ':']).any(|part| part == *ty);
         let mut params = names.iter().flat_map(|name| &defined[name]);
@@ -604,13 +526,13 @@ fn one(src: &str) -> (String, Command) {
 }
 
 /// What is wrong with a source whose every command is registered.
-fn problems_in(src: &str, pending: &[&str], exempt: &[(&str, &str)]) -> Vec<String> {
+fn problems_in(src: &str, exempt: &[(&str, &str)]) -> Vec<String> {
     let mut defined = Commands::new();
     for (name, command) in commands_of(src) {
         defined.entry(name).or_default().push(command);
     }
     let names: Vec<String> = defined.keys().cloned().collect();
-    problems(&names, &defined, pending, exempt)
+    problems(&names, &defined, exempt)
 }
 
 #[test]
@@ -663,19 +585,17 @@ fn registered_names_skip_comments_and_attributes() {
 }
 
 #[test]
-fn a_plain_cwd_must_be_pending_and_a_pending_one_plain() {
-    let plain = "#[tauri::command] async fn a(mut cwd: String, path: String) {}";
+fn a_cwd_is_a_checked_folder_whatever_else_is_listed() {
     let checked =
         "#[tauri::command] async fn a(cwd: crate::repo_registry::RepoDir, path: String) {}";
-    assert!(problems_in(plain, &[], &[])[0].contains("takes any folder"));
-    assert!(problems_in(plain, &["a"], &[]).is_empty());
-    assert!(problems_in(checked, &[], &[]).is_empty());
-    assert!(problems_in(checked, &["a"], &[])[0].contains("remove it"));
-    assert!(problems_in(checked, &["b"], &[])[0].contains("no such command"));
+    assert!(problems_in(checked, &[]).is_empty());
     // Neither an optional folder nor a borrowed one passes for a checked one.
-    for ty in ["Option<String>", "PathBuf", "Option<RepoDir>"] {
-        let src = format!("#[tauri::command] async fn a(cwd: {ty}) {{}}");
-        assert_eq!(problems_in(&src, &[], &[]).len(), 1, "{ty}");
+    for ty in ["String", "Option<String>", "PathBuf", "Option<RepoDir>"] {
+        let src = format!("#[tauri::command] async fn a(mut cwd: {ty}, path: String) {{}}");
+        for exempt in [&[][..], &[("a.cwd", "a reason of more than five words")]] {
+            let wrong = problems_in(&src, exempt);
+            assert!(wrong[0].contains("takes any folder"), "{ty}: {wrong:?}");
+        }
     }
 }
 
@@ -694,18 +614,14 @@ fn a_folder_under_another_name_needs_a_reason() {
         let src = format!("#[tauri::command] async fn a({param}) {{}}");
         let key = format!("a.{}", param.split(':').next().unwrap());
         let why = "one of the folders the user picked";
-        assert_eq!(problems_in(&src, &[], &[]).len(), 1, "{param}");
-        assert!(problems_in(&src, &[], &[(&key, why)]).is_empty(), "{param}");
-        assert!(problems_in(&src, &[], &[(&key, "checked")])[0].contains("say in EXEMPT"));
+        assert_eq!(problems_in(&src, &[]).len(), 1, "{param}");
+        assert!(problems_in(&src, &[(&key, why)]).is_empty(), "{param}");
+        assert!(problems_in(&src, &[(&key, "checked")])[0].contains("say in EXEMPT"));
     }
     for param in ["name: String", "path: RepoOrWorkspaceDir", "in_root: bool"] {
         let src = format!("#[tauri::command] async fn a({param}) {{}}");
-        assert!(problems_in(&src, &[], &[]).is_empty(), "{param}");
-        let stale = problems_in(
-            &src,
-            &[],
-            &[("a.path", "one of the folders the user picked")],
-        );
+        assert!(problems_in(&src, &[]).is_empty(), "{param}");
+        let stale = problems_in(&src, &[("a.path", "one of the folders the user picked")]);
         assert!(stale[0].contains("nothing needs it"), "{param}");
     }
 }
@@ -722,13 +638,13 @@ fn a_second_folder_beside_a_checked_one_needs_a_reason() {
     ] {
         let src = format!("#[tauri::command] async fn a(cwd: RepoDir, {param}) {{}}");
         let key = format!("a.{}", param.split(':').next().unwrap());
-        assert_eq!(problems_in(&src, &[], &[]).len(), 1, "{param}");
+        assert_eq!(problems_in(&src, &[]).len(), 1, "{param}");
         let exempt = [(&*key, "one of the folders the user picked")];
-        assert!(problems_in(&src, &[], &exempt).is_empty(), "{param}");
+        assert!(problems_in(&src, &exempt).is_empty(), "{param}");
     }
     for param in ["path: String", "worktrees: usize", "checkout: bool"] {
         let src = format!("#[tauri::command] async fn a(cwd: RepoDir, {param}) {{}}");
-        assert!(problems_in(&src, &[], &[]).is_empty(), "{param}");
+        assert!(problems_in(&src, &[]).is_empty(), "{param}");
     }
 }
 
@@ -743,18 +659,13 @@ fn a_type_that_may_hold_a_folder_needs_a_reason() {
         "crate::types::NewInput",
         "HashMap<String, String>",
     ] {
-        for before in ["", "cwd: RepoDir, ", "cwd: String, "] {
+        for before in ["", "cwd: RepoDir, "] {
             let src = format!("#[tauri::command] async fn a({before}item: {ty}) {{}}");
-            let pending: &[&str] = if before.contains("String") {
-                &["a"]
-            } else {
-                &[]
-            };
-            let wrong = problems_in(&src, pending, &[]);
+            let wrong = problems_in(&src, &[]);
             assert_eq!(wrong.len(), 1, "{before}{ty}: {wrong:?}");
             assert!(wrong[0].contains("a.item"), "{ty}: {wrong:?}");
             let exempt = [("a.item", "one of the folders the user picked")];
-            assert!(problems_in(&src, pending, &exempt).is_empty(), "{ty}");
+            assert!(problems_in(&src, &exempt).is_empty(), "{ty}");
         }
     }
     for ty in [
@@ -765,19 +676,19 @@ fn a_type_that_may_hold_a_folder_needs_a_reason() {
         "crate::worktree::remove::RemoveOptions",
     ] {
         let src = format!("#[tauri::command] async fn a(item: {ty}) {{}}");
-        assert!(problems_in(&src, &[], &[]).is_empty(), "{ty}");
+        assert!(problems_in(&src, &[]).is_empty(), "{ty}");
     }
 }
 
 #[test]
 fn the_check_never_runs_on_the_main_thread() {
     let on_main = "#[tauri::command] fn a(cwd: RepoDir) {}";
-    assert!(problems_in(on_main, &[], &[])[0].contains("main thread"));
+    assert!(problems_in(on_main, &[])[0].contains("main thread"));
     for off in [
         "#[tauri::command] async fn a(cwd: RepoDir) {}",
         "#[tauri::command(async)] fn a(cwd: RepoDir) {}",
     ] {
-        assert!(problems_in(off, &[], &[]).is_empty(), "{off}");
+        assert!(problems_in(off, &[]).is_empty(), "{off}");
     }
 }
 
@@ -785,12 +696,12 @@ fn the_check_never_runs_on_the_main_thread() {
 fn the_page_is_read_before_the_folder() {
     let first = "#[tauri::command] async fn a(page: crate::page::Page, cwd: RepoDir) {}";
     let last = "#[tauri::command] async fn a(cwd: RepoDir, page: Page) {}";
-    assert!(problems_in(first, &[], &[]).is_empty());
-    assert!(problems_in(last, &[], &[])[0].contains("comes first"));
+    assert!(problems_in(first, &[]).is_empty());
+    assert!(problems_in(last, &[])[0].contains("comes first"));
 }
 
 #[test]
 fn a_registered_command_without_a_function_is_a_problem() {
-    let wrong = problems(&["gone".to_string()], &Commands::new(), &[], &[]);
+    let wrong = problems(&["gone".to_string()], &Commands::new(), &[]);
     assert!(wrong[0].contains("was not found"));
 }

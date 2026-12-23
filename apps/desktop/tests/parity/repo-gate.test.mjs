@@ -14,12 +14,12 @@ import { startDevServer } from "./dev-server-runner.mjs";
 import { isolatedEnv, runProbe } from "./probe.mjs";
 import { COMMAND_REGISTRY } from "../../src/utils/commandRegistry.ts";
 import { findDevServerRoutes } from "../../src/utils/commandRegistryParse.ts";
-import { PENDING_ROUTES, STREAM_ROUTES } from "../../devRepoGate.mjs";
+import { STREAM_ROUTES } from "../../devRepoGate.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(join(here, "../../dev-server.mjs"), "utf-8");
 /** The exempt routes too: what exempts them is another name than `cwd`. */
-const GATED = findDevServerRoutes(source).filter((r) => !PENDING_ROUTES.has(r) && r !== "/api/image-proxy");
+const GATED = findDevServerRoutes(source).filter((r) => r !== "/api/image-proxy");
 
 let box, opened, closed, dev, env;
 
@@ -105,7 +105,7 @@ async function refusalOf(route, res) {
 }
 
 describe("a folder nobody opened", () => {
-  it("covers the routes", () => expect(GATED.length).toBeGreaterThanOrEqual(213));
+  it("covers the routes", () => expect(GATED.length).toBeGreaterThanOrEqual(277));
 
   it.each(GATED)("%s refuses it, in the query and in the body", async (route) => {
     const want = { status: STREAM_ROUTES.has(route) ? 200 : 400, error: `repo-not-opened: ${closed}` };
@@ -445,6 +445,23 @@ const FORGE_READS = {
   gh_job_log_tail: { args: { jobId: 1 } },
   gh_branch_pr: { post: true, args: { branch: "side", state: "open" } },
   gh_pr_review_threads: {},
+  gl_list_issues: {},
+  gl_mr_diff: {},
+  // These two run `git fetch origin` once the pull request is read.
+  az_pr_diff: {},
+  az_pr_files: {},
+  bb_list_issues: {},
+  bb_pr_diff: {},
+  bb_pr_files: {},
+  bb_pr_annotations: {},
+  gitea_current_user: {},
+  gitea_list_prs: {},
+  gitea_pr_count: {},
+  gitea_get_pr: {},
+  gitea_pr_diff: {},
+  gitea_pr_status: {},
+  gitea_pr_comments: {},
+  gitea_list_issues: {},
 };
 
 describe("a forge read in a repository nobody opened", () => {
@@ -634,7 +651,7 @@ describe("a write in a repository nobody opened", () => {
   });
 
   it("is asked of every checked command the probe knows", () => {
-    expect([...PROBED].filter((command) => CHECKED.has(command)).length).toBeGreaterThanOrEqual(124);
+    expect([...PROBED].filter((command) => CHECKED.has(command)).length).toBeGreaterThanOrEqual(176);
     // Those converted earlier are refused in the suite of the registry, but a
     // name used there for something else does not count.
     const suite = readFileSync(join(here, "repo-registry.test.mjs"), "utf-8");

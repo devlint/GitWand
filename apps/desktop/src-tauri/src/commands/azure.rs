@@ -1849,54 +1849,54 @@ pub(crate) async fn az_current_user() -> Result<String, String> {
 
 #[tauri::command]
 pub(crate) async fn az_list_prs(
-    cwd: String,
+    cwd: RepoDir,
     state: String,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<PullRequest>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_list_prs(&cwd, &state, limit, offset))
+    tauri::async_runtime::spawn_blocking(move || rest_list_prs(cwd.as_str(), &state, limit, offset))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_pr_count(cwd: String, state: String) -> Result<i64, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_count(&cwd, &state))
+pub(crate) async fn az_pr_count(cwd: RepoDir, state: String) -> Result<i64, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_pr_count(cwd.as_str(), &state))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_pr_detail(cwd: String, number: i64) -> Result<PullRequestDetail, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_detail(&cwd, number))
+pub(crate) async fn az_pr_detail(cwd: RepoDir, number: i64) -> Result<PullRequestDetail, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_pr_detail(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_pr_diff(cwd: String, number: i64) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_diff(&cwd, number))
+pub(crate) async fn az_pr_diff(cwd: RepoDir, number: i64) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_pr_diff(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_pr_files(cwd: String, number: i64) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_files(&cwd, number))
+pub(crate) async fn az_pr_files(cwd: RepoDir, number: i64) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_pr_files(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_reviewer_candidates(cwd: String) -> Result<Vec<ReviewerCandidate>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_reviewer_candidates(&cwd))
+pub(crate) async fn az_reviewer_candidates(cwd: RepoDir) -> Result<Vec<ReviewerCandidate>, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_reviewer_candidates(cwd.as_str()))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_branches(cwd: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_branches(&cwd))
+pub(crate) async fn az_branches(cwd: RepoDir) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_branches(cwd.as_str()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2002,10 +2002,10 @@ pub(crate) async fn az_checkout_pr(cwd: RepoDir, number: i64) -> Result<(), Stri
 
 #[tauri::command]
 pub(crate) async fn az_pr_comments(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_comments(&cwd, number))
+    tauri::async_runtime::spawn_blocking(move || rest_pr_comments(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2024,18 +2024,18 @@ pub(crate) async fn az_pr_create_comment(
 }
 
 #[tauri::command]
-pub(crate) async fn az_pr_checks(cwd: String, number: i64) -> Result<Vec<CICheck>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_checks(&cwd, number))
+pub(crate) async fn az_pr_checks(cwd: RepoDir, number: i64) -> Result<Vec<CICheck>, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_pr_checks(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn az_pr_reviews(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_reviews(&cwd, number))
+    tauri::async_runtime::spawn_blocking(move || rest_pr_reviews(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2122,13 +2122,15 @@ fn rest_delete_like(cwd: &str, pr_number: i64, composite_id: i64) -> Result<(), 
 
 #[tauri::command]
 pub(crate) async fn az_list_likes(
-    cwd: String,
+    cwd: RepoDir,
     pr_number: i64,
     composite_id: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_list_likes(&cwd, pr_number, composite_id))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        rest_list_likes(cwd.as_str(), pr_number, composite_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

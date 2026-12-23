@@ -6,29 +6,37 @@
  */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { isolatedEnv } from "./probe.mjs";
 
-let repo, dev;
+let box, repo, dev;
 const git = (...args) => execFileSync("git", args, { cwd: repo });
 
 beforeAll(async () => {
-  repo = mkdtempSync(join(realpathSync.native(tmpdir()), "gitwand-origin-"));
+  box = mkdtempSync(join(realpathSync.native(tmpdir()), "gitwand-origin-"));
+  repo = join(box, "repo");
+  mkdirSync(repo);
+  mkdirSync(join(box, "home"));
   git("init", "-q");
   git("remote", "add", "origin", "x");
   // A closed port of this machine: were an address understood, nothing would be reached.
   dev = await startDevServer({
     inherit: false,
-    env: isolatedEnv({ HOME: repo, GITWAND_GITEA_TOKEN: "none", GITWAND_GITEA_BASE: "http://127.0.0.1:9" }),
+    env: isolatedEnv({
+      HOME: join(box, "home"),
+      GITWAND_DEV_OPEN_REPOS: repo,
+      GITWAND_GITEA_TOKEN: "none",
+      GITWAND_GITEA_BASE: "http://127.0.0.1:9",
+    }),
   });
 });
 
 afterAll(async () => {
   await dev?.stop();
-  rmSync(repo, { recursive: true, force: true });
+  rmSync(box, { recursive: true, force: true });
 });
 
 it.each(["https://user:s3cret@127.0.0.1:9/x", "https://127.0.0.1:9/?private_token=s3cret", "s3cret@127.0.0.1/x"])(

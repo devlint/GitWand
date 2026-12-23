@@ -1,6 +1,5 @@
 /**
- * The dev-server's gate and the Rust guard hold the same list, and no route
- * takes a folder the gate does not see.
+ * No route of the dev-server takes a folder its gate does not see.
  *
  * The Rust side is `src-tauri/src/ipc_guard_tests.rs`; what the gate answers is
  * tested in `tests/parity/repo-gate.test.mjs`.
@@ -9,13 +8,11 @@ import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { COMMAND_REGISTRY } from "../commandRegistry";
 import { findDevServerRoutes } from "../commandRegistryParse";
 import { scanRequests, type RequestScan } from "./repoGateScan";
 // @ts-expect-error — plain ESM module without types, shared with dev-server.mjs
 import * as gate from "../../../devRepoGate.mjs";
 
-const PENDING_ROUTES: Set<string> = gate.PENDING_ROUTES;
 const EXEMPT_FOLDERS: Map<string, string> = gate.EXEMPT_FOLDERS;
 const STREAM_ROUTES: Set<string> = gate.STREAM_ROUTES;
 
@@ -23,13 +20,6 @@ const root = resolve(__dirname, "../../..");
 const read = (p: string) => readFileSync(resolve(root, p), "utf-8");
 const server = read("dev-server.mjs");
 const routes = findDevServerRoutes(server);
-
-/** The names in the `PENDING` list of the Rust guard. */
-function pendingCommands(): string[] {
-  const list = /const PENDING: &\[&str\] = &\[([^\]]*)\]/.exec(read("src-tauri/src/ipc_guard_tests.rs"));
-  expect(list, "no PENDING list in ipc_guard_tests.rs").not.toBeNull();
-  return [...list![1]!.matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]!);
-}
 
 const readModule = (path: string) => (existsSync(resolve(root, path)) ? read(path) : undefined);
 
@@ -42,8 +32,6 @@ const namesAFolder = (name: string) =>
 function unseenFolders({ names }: RequestScan): string[] {
   return [...names].flatMap(([route, taken]) => {
     const beside = taken.includes("cwd");
-    // Like a command in `PENDING`: read once its `cwd` is checked.
-    if (beside && PENDING_ROUTES.has(route)) return [];
     const last = (name: string) => name.split(".").pop()!.replaceAll("[]", "");
     const found = taken.filter((name) => name !== "cwd" && namesAFolder(last(name)) && !(beside && last(name) === "path"));
     // The rows of a folder already named say nothing more.
@@ -68,21 +56,6 @@ const OPAQUE: Record<string, string> = {
 const scan = scanRequests(server, routes, readModule);
 
 describe("the dev-server's gate", () => {
-  it("leaves out exactly the routes of the commands that still take any folder", () => {
-    const wanted = pendingCommands().flatMap((command) => COMMAND_REGISTRY[command]?.route ?? []);
-    expect([...PENDING_ROUTES].sort()).toEqual([...new Set(wanted)].sort());
-    const served = new Set(routes);
-    expect([...PENDING_ROUTES].filter((route) => !served.has(route))).toEqual([]);
-  });
-
-  it("leaves out no route that a checked command answers too", () => {
-    const pending = new Set(pendingCommands());
-    const shared = Object.entries(COMMAND_REGISTRY)
-      .filter(([command, { route }]) => route && PENDING_ROUTES.has(route) && !pending.has(command))
-      .map(([command]) => command);
-    expect(shared).toEqual([]);
-  });
-
   it("sees every folder, or says what checks it", () => {
     expect(
       unseenFolders(scan).filter((entry) => !EXEMPT_FOLDERS.has(entry)),

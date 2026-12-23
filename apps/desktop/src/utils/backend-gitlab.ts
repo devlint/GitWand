@@ -37,14 +37,6 @@ import {
 //
 // Auth: managed by `glab auth login` — no token is ever passed via IPC.
 
-/** Detect if `glab` CLI is installed in the context of a given repo. */
-export async function detectGlab(cwd: string): Promise<boolean> {
-  if (isTauri()) {
-    return tauriInvoke<boolean>("detect_glab", { cwd });
-  }
-  return false;
-}
-
 /** Raw shape of the Rust `PullRequest` struct as it crosses IPC — snake_case,
  *  since that struct has no `#[serde(rename_all = "camelCase")]`. */
 interface RawGlPullRequest {

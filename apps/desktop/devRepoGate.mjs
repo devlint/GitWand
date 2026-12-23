@@ -9,24 +9,6 @@
  * folder under any other name to be in `EXEMPT_FOLDERS`, with what checks it.
  */
 
-/**
- * The routes of the commands that still take any folder: `PENDING` in
- * `src-tauri/src/ipc_guard_tests.rs`. Only ever shortened.
- */
-export const PENDING_ROUTES = new Set([
-  // Forge reads
-  "/api/gl-list-issues",
-  "/api/bb-list-issues",
-  "/api/gitea-current-user",
-  "/api/gitea-list-prs",
-  "/api/gitea-pr-count",
-  "/api/gitea-get-pr",
-  "/api/gitea-pr-diff",
-  "/api/gitea-pr-status",
-  "/api/gitea-pr-comments",
-  "/api/gitea-list-issues",
-]);
-
 const ROWS = "each row is checked by itself and refused in its own answer";
 const REGISTRY = "the registry itself, where the page is the trust root";
 const PICKED_PARENT = "a new folder in a parent picked before: cloneDestination";
@@ -124,8 +106,6 @@ export function createRepoGate({ registry, readBody, json, sseHeaders }) {
   const hasBody = (req) => "transfer-encoding" in req.headers || Number(req.headers["content-length"]) > 0;
 
   return async function repoGate(req, res, url) {
-    if (PENDING_ROUTES.has(url.pathname)) return false;
-
     const refuse = (error) => {
       if (STREAM_ROUTES.has(url.pathname)) {
         res.writeHead(200, sseHeaders(req));

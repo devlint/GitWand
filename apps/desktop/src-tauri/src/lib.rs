@@ -690,6 +690,40 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::gh::gh_pr_diff(dir("cwd")?, number()?))
                 .map(parity_ok_marker)
         }
+        "gl_mr_diff" => {
+            tauri::async_runtime::block_on(commands::gitlab::gl_mr_diff(dir("cwd")?, number()?))
+                .map(parity_ok_marker)
+        }
+        "az_pr_diff" => {
+            tauri::async_runtime::block_on(commands::azure::az_pr_diff(dir("cwd")?, number()?))
+                .map(parity_ok_marker)
+        }
+        "az_pr_files" => {
+            tauri::async_runtime::block_on(commands::azure::az_pr_files(dir("cwd")?, number()?))
+                .map(parity_ok_marker)
+        }
+        "bb_list_issues" => tauri::async_runtime::block_on(commands::bitbucket::bb_list_issues(
+            dir("cwd")?,
+            s("filter")?,
+            None,
+        ))
+        .map(parity_ok_marker),
+        "bb_pr_diff" => {
+            tauri::async_runtime::block_on(commands::bitbucket::bb_pr_diff(dir("cwd")?, number()?))
+                .map(parity_ok_marker)
+        }
+        "bb_pr_files" => {
+            tauri::async_runtime::block_on(commands::bitbucket::bb_pr_files(dir("cwd")?, number()?))
+                .map(parity_ok_marker)
+        }
+        "bb_pr_annotations" => tauri::async_runtime::block_on(
+            commands::bitbucket::bb_pr_annotations(dir("cwd")?, number()?),
+        )
+        .map(parity_ok_marker),
+        "gitea_pr_diff" => {
+            tauri::async_runtime::block_on(commands::gitea::gitea_pr_diff(dir("cwd")?, number()?))
+                .map(parity_ok_marker)
+        }
         "gl_checkout_mr" => {
             tauri::async_runtime::block_on(commands::gitlab::gl_checkout_mr(dir("cwd")?, number()?))
                 .map(parity_ok_marker)
@@ -2198,7 +2232,6 @@ pub fn run() {
             commands::ai::antigravity_cli_prompt,
             commands::ai::antigravity_list_models,
             commands::network::check_remote_reachable,
-            commands::gitlab::detect_glab,
             commands::gitlab::gl_list_mrs,
             commands::gitlab::gl_list_issues,
             commands::gitlab::gl_mr_count,

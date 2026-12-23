@@ -3556,7 +3556,7 @@ export async function getCommandLog(): Promise<CmdLogEntry[]> {
 // ghPrFileHistory, setCredential, getCredential, deleteCredential
 //
 // REMOVED — moved to backend-gitlab.ts:
-// detectGlab, glListMrs, glMrCount, glGetMr, glMrDiff, glMrPipelines,
+// glListMrs, glMrCount, glGetMr, glMrDiff, glMrPipelines,
 // glCreateMr, glMergeMr, glCheckoutMr, glConvertDraftToReady, glMrNotes,
 // glMrCreateNote, glMrUpdateNote, glMrDeleteNote, glApproveMr, glListReviews,
 // glCurrentUser, glReviewerCandidates, glMrFiles

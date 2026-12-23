@@ -402,7 +402,8 @@ fn a_pull_request_is_checked_out_in_an_opened_repository() {
     let bin = repo.sandbox.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let checkout = r#"[ "$2" = checkout ] && exec git checkout -q work; exit 1"#;
-    let answer = r#"{"source":{"branch":{"name":"work"}},"sourceRefName":"refs/heads/work"}"#;
+    // One answer for every request of the child: a pull request, and a list.
+    let answer = r#"{"source":{"branch":{"name":"work"},"commit":{"hash":"abc"}},"sourceRefName":"refs/heads/work","targetRefName":"refs/heads/main","nickname":"me","values":[{"uuid":"1","id":5,"title":"lint","path":"a.rs","line":3,"severity":"HIGH","new":{"path":"a.rs"}}]}"#;
     let curl = format!("cat >/dev/null; printf '%s\\n__GW_HTTP_STATUS__200' '{answer}'");
     for (tool, script) in [
         ("gh", checkout),
@@ -501,7 +502,48 @@ fn checkouts_of_the_child() {
     origin_at("ssh.dev.azure.com:v3/org/project/app");
     let checkout = azure::az_checkout_pr(dir(), 1);
     checked_out("Azure", "work", block_on(checkout));
+    // The reads that fetch the pull request's branches first.
+    let read = repo.sandbox.join("elsewhere");
+    git_at(
+        &repo.sandbox,
+        &[
+            "clone",
+            "-q",
+            "-b",
+            "work",
+            bare.to_str().unwrap(),
+            "elsewhere",
+        ],
+    );
+    std::fs::write(read.join("new.txt"), "new\n").unwrap();
+    git_at(&read, &["add", "."]);
+    git_at(
+        &read,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@e",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "new",
+        ],
+    );
+    git_at(&read, &["push", "-q", "origin", "work"]);
+    assert_eq!(block_on(azure::az_pr_files(dir(), 1)).unwrap(), ["new.txt"]);
+    let diff = block_on(azure::az_pr_diff(dir(), 1)).unwrap();
+    assert!(diff.contains("+++ b/new.txt"), "{diff}");
     origin_at("bitbucket.org/team/app");
     let checkout = bitbucket::bb_checkout_pr(dir(), 1);
     checked_out("Bitbucket", "work", block_on(checkout));
+    assert_eq!(
+        block_on(bitbucket::bb_pr_files(dir(), 1)).unwrap(),
+        ["a.rs"]
+    );
+    let found = block_on(bitbucket::bb_pr_annotations(dir(), 1)).unwrap();
+    assert_eq!((found.len(), found[0].start_line), (1, 3));
+    let issues = bitbucket::bb_list_issues(dir(), "created".into(), None);
+    assert_eq!(block_on(issues).unwrap()[0].number, 5);
 }

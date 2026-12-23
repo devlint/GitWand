@@ -659,10 +659,6 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   // each of these, and dev-server.mjs serves no gl-* MR route beyond the two
   // auto-merge ones. `gl_merge_mr` is the case AGENTS.md § IPC cites: its
   // broken glab flag survived because nothing under dev:web ran it.
-  detect_glab: {
-    desktopOnly:
-      "GAP: no dev-server route for detecting the glab CLI; the wrapper answers false, so GitLab UI never shows under dev:web.",
-  },
   gl_add_reaction: {
     desktopOnly:
       "GAP: no dev-server mock for adding an award emoji to a GitLab MR note.",

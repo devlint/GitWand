@@ -256,8 +256,8 @@ fn gitea_curl(
 
 /// Login of the authenticated user on the server behind this repo's remote.
 #[tauri::command]
-pub(crate) async fn gitea_current_user(cwd: String) -> Result<String, String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_current_user(cwd: RepoDir) -> Result<String, String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let v = gitea_curl("GET", &format!("{}/api/v1/user", ctx.base), None, &ctx.auth)?;
     Ok(v.get("login")
         .and_then(|s| s.as_str())
@@ -550,12 +550,12 @@ fn needs_another_page(collected: usize, want: usize, last_page_len: usize) -> bo
 
 #[tauri::command]
 pub(crate) async fn gitea_list_prs(
-    cwd: String,
+    cwd: RepoDir,
     state: String,
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Vec<PullRequest>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let per_page = limit.unwrap_or(10).max(1);
     let off = offset.unwrap_or(0).max(0);
     let want = (off + per_page) as usize;
@@ -592,8 +592,8 @@ pub(crate) async fn gitea_list_prs(
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_pr_count(cwd: String, state: String) -> Result<i64, String> {
-    let ctx = match gitea_ctx(&cwd) {
+pub(crate) async fn gitea_pr_count(cwd: RepoDir, state: String) -> Result<i64, String> {
+    let ctx = match gitea_ctx(cwd.as_str()) {
         Ok(c) => c,
         Err(_) => return Ok(0),
     };
@@ -620,8 +620,8 @@ pub(crate) async fn gitea_pr_count(cwd: String, state: String) -> Result<i64, St
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_get_pr(cwd: String, index: i64) -> Result<PullRequestDetail, String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_get_pr(cwd: RepoDir, index: i64) -> Result<PullRequestDetail, String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/pulls/{}", ctx.repo_api(), index);
     let resp = gitea_curl("GET", &url, None, &ctx.auth)?;
     let mut detail = map_pr_detail(&resp);
@@ -638,8 +638,8 @@ pub(crate) async fn gitea_get_pr(cwd: String, index: i64) -> Result<PullRequestD
 /// deployments only answer `/pulls/{index}/patch`, so fall back to it rather
 /// than surfacing a 404 as "no diff".
 #[tauri::command]
-pub(crate) async fn gitea_pr_diff(cwd: String, index: i64) -> Result<String, String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_pr_diff(cwd: RepoDir, index: i64) -> Result<String, String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     // `/pulls/{index}.diff` is the documented suffix form and the only one
     // that serves a unified diff. There used to be a fallback here to
     // `/pulls/{index}/patch`, which was invented from a docs summary and is a
@@ -656,8 +656,8 @@ pub(crate) async fn gitea_pr_diff(cwd: String, index: i64) -> Result<String, Str
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_pr_status(cwd: String, index: i64) -> Result<Vec<CICheck>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_pr_status(cwd: RepoDir, index: i64) -> Result<Vec<CICheck>, String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let pr = gitea_curl(
         "GET",
         &format!("{}/pulls/{}", ctx.repo_api(), index),
@@ -674,8 +674,8 @@ pub(crate) async fn gitea_pr_status(cwd: String, index: i64) -> Result<Vec<CIChe
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_pr_files(cwd: String, index: i64) -> Result<Vec<String>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_pr_files(cwd: RepoDir, index: i64) -> Result<Vec<String>, String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let want = GITEA_LIST_CEILING as usize;
     let collected = gitea_page_all(&ctx, want, |page| {
         format!(
@@ -759,10 +759,10 @@ fn map_issue(v: &serde_json::Value) -> Issue {
 
 #[tauri::command]
 pub(crate) async fn gitea_pr_comments(
-    cwd: String,
+    cwd: RepoDir,
     index: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let want = GITEA_LIST_CEILING as usize;
     let collected = gitea_page_all(&ctx, want, |page| {
         format!(
@@ -815,10 +815,10 @@ pub(crate) async fn gitea_delete_comment(cwd: RepoDir, comment_id: i64) -> Resul
 
 #[tauri::command]
 pub(crate) async fn gitea_list_reviews(
-    cwd: String,
+    cwd: RepoDir,
     index: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let want = GITEA_LIST_CEILING as usize;
     let collected = gitea_page_all(&ctx, want, |page| {
         format!(
@@ -837,10 +837,10 @@ pub(crate) async fn gitea_list_reviews(
 
 #[tauri::command]
 pub(crate) async fn gitea_list_issues(
-    cwd: String,
+    cwd: RepoDir,
     limit: Option<i64>,
 ) -> Result<Vec<Issue>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let want = limit.unwrap_or(30).max(1) as usize;
     // `type=issues` keeps PRs out: Gitea's issue endpoint returns both.
     let collected = gitea_page_all(&ctx, want, |page| {
@@ -859,9 +859,9 @@ pub(crate) async fn gitea_list_issues(
 
 #[tauri::command]
 pub(crate) async fn gitea_reviewer_candidates(
-    cwd: String,
+    cwd: RepoDir,
 ) -> Result<Vec<ReviewerCandidate>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let want = GITEA_LIST_CEILING as usize;
     let collected = gitea_page_all(&ctx, want, |page| {
         format!(
@@ -1129,8 +1129,8 @@ pub(crate) async fn gitea_pr_edit(
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_branches(cwd: String) -> Result<Vec<String>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_branches(cwd: RepoDir) -> Result<Vec<String>, String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let want = GITEA_LIST_CEILING as usize;
     let collected = gitea_page_all(&ctx, want, |page| {
         format!(
