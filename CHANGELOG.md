@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Worktrees on a disk that is not connected are no longer forgotten.** GitWand ran `git worktree prune`, which unregisters every worktree whose folder is absent at that moment. Git then lost what it keeps outside that folder: staged changes, a detached HEAD, the reflog. The files in the folder were untouched. It ran without a question when a scratch task was merged back or discarded (2.20.0 to 3.15.5), when a worktree or task was removed, or its creation or restore was undone after an error (3.13.0 to 3.15.5), and in `gitwand resolve` when Git could not remove the temporary folder used to regenerate a lockfile (3.9.0 to 3.15.5). GitWand now forgets only the worktree it is dealing with.
+- **"Prune stale" asks first.** The button of the worktree manager (since 1.6.3) now names the worktrees it would forget, says that one on a disk that is not connected would be lost too, and touches only those. A locked worktree is never forgotten, as before.
+
 ## [3.15.5] - 2026-12-23
 
 ### Security

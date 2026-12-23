@@ -19,6 +19,7 @@ import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
+import { devForgetWorktree } from "./dev-worktree-forget.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
@@ -10661,11 +10662,19 @@ async function handleRequest(req, res) {
       }
     }
 
-    // POST /api/git-worktree-prune  { cwd }
+    // POST /api/git-worktree-prune  { cwd, paths } — mirrors git_worktree_prune
     if (url.pathname === "/api/git-worktree-prune" && req.method === "POST") {
       try {
-        const { cwd } = await readBody(req);
-        execSync("git worktree prune", { cwd: resolve(cwd), encoding: "utf-8" });
+        const { cwd, paths } = await readBody(req);
+        const failed = [];
+        for (const path of paths) {
+          try {
+            devForgetWorktree(resolve(cwd), String(path));
+          } catch (err) {
+            failed.push((err.stderr?.toString() || err.message).trim());
+          }
+        }
+        if (failed.length) throw new Error(failed.join("\n"));
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);

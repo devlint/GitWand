@@ -765,6 +765,10 @@ pub fn worktree_guard_parity(
     tauri::async_runtime::block_on(commands::worktree::worktree_guard(cwd, path))
 }
 
+pub fn git_worktree_prune_parity(cwd: String, paths: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::block_on(commands::ops::git_worktree_prune(cwd, paths))
+}
+
 pub fn worktree_merge_back_check_parity(
     cwd: String,
     path: String,

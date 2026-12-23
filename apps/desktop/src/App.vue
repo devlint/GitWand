@@ -5679,7 +5679,7 @@ onUnmounted(() => {
     <!-- Generic confirmation modal -->
     <BaseModal v-if="genericConfirm" :title="genericConfirm.title" size="sm" role="alertdialog"
       @close="onGenericConfirmClose">
-      <p class="ptc-desc">{{ genericConfirm.message }}</p>
+      <p class="ptc-desc ptc-desc--lines">{{ genericConfirm.message }}</p>
       <template #footer>
         <button class="bm-btn bm-btn--ghost" @click="onGenericConfirmClose">{{ genericConfirm.cancelLabel }}</button>
         <button class="bm-btn" :class="genericConfirm.danger ? 'bm-btn--danger' : 'bm-btn--primary'"
@@ -6195,6 +6195,10 @@ onUnmounted(() => {
   font-size: var(--font-size-md);
   color: var(--color-text);
   line-height: var(--line-height-snug);
+}
+
+.ptc-desc--lines {
+  white-space: pre-line;
 }
 
 .ptc-desc--warn {

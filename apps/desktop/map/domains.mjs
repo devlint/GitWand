@@ -601,7 +601,7 @@ export const DOMAINS = {
     ],
     tests: {
       unit: "useWorktreeCreation, useWorktreeRemoval, useWorktreeMergeBack, useWorktreeHookTrust, worktreeBase, worktreeParser, useScratchWorktree, useAiTasks, worktreeCreation-wiring, worktreeHookTrust-wiring.",
-      parity: "worktree-guard, worktree-merge-back-check, worktree-resolve-base; the service is also checked by worktreeService, worktreeHooksTrust and worktreeProcesses .devserver.test.ts.",
+      parity: "worktree-guard, worktree-prune, worktree-merge-back-check, worktree-resolve-base; the service is also checked by worktreeService, worktreeHooksTrust and worktreeProcesses .devserver.test.ts.",
       devWeb: "Creation, hook trust, merge-back, removal with teardown and restore as worktree on real repositories (QA 2026-11-07).",
       devWebCannot: "scratch_worktree_discard and scratch_worktree_merge_back have no route; process teardown is the dev-server's, not the Job Object / process-group code of Rust.",
       packagedOnly: "Windows: hook commands through cmd /D /C, %VAR% expansion, Job Object teardown (Real-machine checklist).",

@@ -14,6 +14,7 @@
 
 use crate::git::{git_cmd, repo_lock, safe_repo_path};
 use crate::types::{ScratchMergeBackOutcome, ScratchWorktree};
+use crate::worktree::forget::forget;
 use crate::worktree::record::{self, Kind, WorktreeRecord};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -633,7 +634,7 @@ pub(crate) fn scratch_worktree_merge_back_inner(
     Ok(ScratchMergeBackOutcome { cleanup_warning })
 }
 
-/// Remove the scratch worktree and prune its registration, then delete the
+/// Remove the scratch worktree and its registration, then delete the
 /// scratch branch: only one GitWand created, the user may have switched the
 /// scratch to theirs. Returns git's message when the removal fails (locked
 /// worktree, Windows file lock).
@@ -667,7 +668,7 @@ fn remove_scratch(
         }
         // Only while the scratch is still a worktree: once removal deleted
         // its `.git`, git would walk up and detach an enclosing repository.
-        // Prune then unregisters it, which frees the branch all the same.
+        // `forget` then unregisters it, which frees the branch all the same.
         // No hooks: bookkeeping, like the scratch commit.
         if scratch.join(".git").is_file() {
             let _ = git_in(
@@ -682,7 +683,7 @@ fn remove_scratch(
             );
         }
     }
-    let _ = git_in(repo_root, &["worktree", "prune"]);
+    let _ = forget(repo_root, scratch);
     let ours = |b: &&str| {
         b.starts_with("gitwand-scratch-") || recorded.as_ref().is_some_and(|r| r.branch == *b)
     };
@@ -697,8 +698,8 @@ fn remove_scratch(
     removed
 }
 
-/// Abandon the scratch worktree: `git worktree remove --force` + `git worktree
-/// prune`. Leaves no dangling worktree registration.
+/// Abandon the scratch worktree: `git worktree remove --force`. Leaves no
+/// dangling worktree registration.
 #[tauri::command]
 pub(crate) async fn scratch_worktree_discard(
     cwd: String,
@@ -810,6 +811,42 @@ mod tests {
             let out = self.git(&["worktree", "list", "--porcelain"]);
             String::from_utf8_lossy(&out.stdout).to_string()
         }
+    }
+
+    #[test]
+    fn a_scratch_merged_or_discarded_forgets_no_other_worktree() {
+        let repo = TempRepo::new();
+        repo.write("file.txt", "original\n");
+        repo.commit_all("base");
+        let away = crate::worktree::test_support::Away::new(&repo.path);
+        for merge in [true, false] {
+            let s = scratch_worktree_create_impl(repo.cwd(), None, None).unwrap();
+            if merge {
+                scratch_worktree_merge_back_impl(repo.cwd(), s.path.clone(), Some(false)).unwrap();
+            } else {
+                scratch_worktree_discard_impl(repo.cwd(), s.path.clone()).unwrap();
+            }
+            assert!(!repo.worktree_list().contains(&s.branch));
+            let left = repo.git(&["branch", "--list", &s.branch]);
+            assert!(left.stdout.is_empty());
+        }
+        away.assert_survives();
+    }
+
+    #[test]
+    fn a_scratch_half_removed_is_forgotten_alone() {
+        let repo = TempRepo::new();
+        repo.write("file.txt", "original\n");
+        repo.commit_all("base");
+        let away = crate::worktree::test_support::Away::new(&repo.path);
+        let s = scratch_worktree_create_impl(repo.cwd(), None, None).unwrap();
+        // What a file held open on Windows leaves of a removal.
+        std::fs::remove_file(Path::new(&s.path).join(".git")).unwrap();
+        remove_scratch(&repo.path, Path::new(&s.path), Some(&s.branch), true).unwrap_err();
+        assert!(!repo.worktree_list().contains(&s.branch));
+        let left = repo.git(&["branch", "--list", &s.branch]);
+        assert!(left.stdout.is_empty());
+        away.assert_survives();
     }
 
     #[test]

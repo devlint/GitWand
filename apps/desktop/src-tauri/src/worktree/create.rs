@@ -224,7 +224,7 @@ pub(crate) fn create_worktree_in(
     let rollback = |e: String| -> String {
         let p = path.to_string_lossy().to_string();
         let _ = git(&main, &["worktree", "remove", "--force", &p]);
-        let _ = git(&main, &["worktree", "prune"]);
+        let _ = super::forget::forget(&main, &path);
         if !checkout {
             let _ = git(&main, &["branch", "-D", &branch]);
         }
@@ -282,7 +282,7 @@ pub(crate) fn create_worktree_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worktree::test_support::TempRepo;
+    use crate::worktree::test_support::{Away, TempRepo};
 
     const T: Duration = Duration::from_secs(20);
 
@@ -315,6 +315,18 @@ mod tests {
         assert_eq!(r.branch, "task/fix-login");
         assert_eq!(r.base_ref, "main");
         assert_eq!(r.source_branch.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn a_creation_undone_forgets_no_other_worktree() {
+        let repo = TempRepo::new();
+        let away = Away::new(&repo.path);
+        // No record can be written.
+        std::fs::write(repo.path.join(".git/gitwand"), "").unwrap();
+        create_worktree(&repo.path, req("undone", Kind::Task), T).unwrap_err();
+        assert!(!repo.git(&["worktree", "list"]).contains("undone"));
+        assert_eq!(repo.git(&["branch", "--list", "task/undone"]), "");
+        away.assert_survives();
     }
 
     #[test]

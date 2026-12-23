@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
 import { devIsBranchName } from "./dev-stack-service.mjs";
+import { devForgetWorktree } from "./dev-worktree-forget.mjs";
 import { devAssertTrusted, devHooksFromRcText, mainWorktreeRoot, readRcText } from "./dev-worktree-trust.mjs";
 
 export const FETCH_TIMEOUT_MS = 20_000;
@@ -483,7 +484,7 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
     }
   } catch (e) {
     try { git(main, ["worktree", "remove", "--force", path]); } catch { /* best effort */ }
-    try { git(main, ["worktree", "prune"]); } catch { /* best effort */ }
+    try { devForgetWorktree(main, path); } catch { /* best effort */ }
     if (!checkout) try { git(main, ["branch", "-D", branch]); } catch { /* best effort */ }
     throw e;
   }
@@ -752,7 +753,8 @@ export function devRemoveWorktree(repo, worktree, opts = {}) {
     const r = spawnSync("git", ["worktree", "remove", ...(force ? ["--force"] : []), path], { cwd: main, encoding: "utf-8" });
     if (r.status !== 0) throw new Error(`git worktree remove failed: ${(r.stderr ?? "").trim()}`);
   }
-  gitOk(main, ["worktree", "prune"]);
+  // `git worktree remove` did it, unless a teardown deleted the directory.
+  try { devForgetWorktree(main, path); } catch { /* best effort */ }
   const outcome = { branch_deleted: null, warnings: [] };
   if (entry.branch) {
     const target = rec?.source_branch ? `refs/heads/${rec.source_branch}` : "HEAD";
@@ -1010,7 +1012,7 @@ export function devRestoreAsWorktree(repo, id, name, { listSnapshots, applySnaps
     git(main, ["config", `branch.${branch}.gitwandSource`, baseRef]);
   } catch (e) {
     gitOk(main, ["worktree", "remove", "--force", created.path]);
-    gitOk(main, ["worktree", "prune"]);
+    try { devForgetWorktree(main, created.path); } catch { /* best effort */ }
     gitOk(main, ["branch", "-D", branch]);
     saveRecords(common, devLoadRecords(common).filter((r) => real(r.path) !== real(created.path)));
     throw new Error(`The snapshot could not be restored: ${e.message}`);

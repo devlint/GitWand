@@ -4491,16 +4491,16 @@ export async function snapshotRestoreAsWorktree(
   return devPost<CreatedWorktree>("/api/snapshot-restore-as-worktree", args, "Failed to restore the snapshot as a worktree");
 }
 
-/** Prune stale worktree administrative files. */
-export async function gitWorktreePrune(cwd: string): Promise<void> {
+/** Forget the worktrees of `paths` whose folder is gone, and no other. */
+export async function gitWorktreePrune(cwd: string, paths: string[]): Promise<void> {
   if (isTauri()) {
-    await tauriInvoke("git_worktree_prune", { cwd });
+    await tauriInvoke("git_worktree_prune", { cwd, paths });
     return;
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-worktree-prune`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd }),
+    body: JSON.stringify({ cwd, paths }),
   });
   if (!res.ok) throw new Error(`Failed to prune worktrees: ${res.status}`);
 }
