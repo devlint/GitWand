@@ -5797,9 +5797,10 @@ onUnmounted(() => {
 
 .error-toast-text {
   flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* Whole: the end of a message says what to do. A long git output scrolls. */
+  max-height: 6em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
 .error-toast-logs {
