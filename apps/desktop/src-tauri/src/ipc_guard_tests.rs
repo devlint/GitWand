@@ -3,8 +3,8 @@
 //! `generate_handler!`. `src/utils/__tests__/repoGate.test.ts` reads `PENDING`
 //! and holds the dev-server to the same list.
 //!
-//! What it cannot see: a folder in a field of a struct parameter whose name
-//! says nothing of it.
+//! What it cannot see: a folder in a plain string whose name says nothing of
+//! it (`target: String`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -256,8 +256,12 @@ const PENDING: &[&str] = &[
     "gitea_branches",
 ];
 
-/// Folders a command takes under another name, as `command.parameter`, and
-/// what checks each one instead.
+/// Folders a command takes under another name, as `command.parameter`, or
+/// parameters whose type may hold one, and what checks each one instead.
+///
+/// `path` beside a `RepoDir` needs no entry: it is a file of that folder
+/// (`RepoDir::file`) or, for the commands on worktrees, another worktree or
+/// the place of a new one, which the command checks itself.
 const EXEMPT: &[(&str, &str)] = &[
     // Checked row by row: one closed folder must not fail the others.
     ("gh_my_prs.repos", ROWS),
@@ -283,12 +287,70 @@ const EXEMPT: &[(&str, &str)] = &[
     ("mcp_read_config.path", MCP_FILES),
     ("mcp_install_server.config_paths", MCP_FILES),
     ("mcp_uninstall_server.config_paths", MCP_FILES),
+    (
+        "workspace_write.workspace",
+        "only written in the workspace file; its folders are not opened by it",
+    ),
+    (
+        "tray_set_tasks.tasks",
+        "only shown in the tray menu, and given back to the page",
+    ),
+    (
+        "gh_pr_create_comment.params",
+        "only sent to the forge, as the comment to create",
+    ),
+    // Beside a `RepoDir`.
+    (
+        "list_repo_dir.dir",
+        "relative: build_repo_dir_listing keeps it in cwd",
+    ),
+    ("worktree_create.confirmed_dir", CONFIRMED),
+    ("snapshot_restore_as_worktree.confirmed_dir", CONFIRMED),
+    (
+        "snapshot_capture_turn.worktree",
+        "only a label in the snapshot's metadata; the capture runs in cwd",
+    ),
+    ("scratch_worktree_merge_back.scratch_path", SCRATCH),
+    ("scratch_worktree_discard.scratch_path", SCRATCH),
+    (
+        "git_worktree_repair.paths",
+        "git itself: it repairs only the worktrees this repository lists",
+    ),
 ];
 const ROWS: &str = "each row is a RepoDir of its own, refused in its own answer";
 const PICKER: &str = "only where a native picker starts; what the user picks is opened";
 const REGISTRY: &str = "the registry itself: it opens nothing without a native answer";
 const PICKED_PARENT: &str = "a new folder in a parent picked natively: clone_destination";
 const MCP_FILES: &str = "only the known configuration files of the MCP clients";
+
+const CONFIRMED: &str = "compared with the folder the worktree gets, never used as one";
+const SCRATCH: &str = "validate_scratch_path: a registered scratch worktree of the repository";
+
+/// The other types a parameter may have, with why each holds no folder. A
+/// new struct is read before it is added; one that holds a folder is not: its
+/// parameter goes in `EXEMPT`.
+const TYPES: &[(&str, &str)] = &[
+    // Tauri's own handles, which the page does not fill.
+    ("AppHandle", "the app"),
+    ("Page", "the calling page"),
+    ("WebviewWindow", "the calling window"),
+    ("Channel", "where the answers go: only an id comes in"),
+    // `apps/desktop/src-tauri/src`.
+    ("CreateIssueInput", "its repo is a forge's owner/repo"),
+    ("GitwandIssueInput", "a title and a body"),
+    ("MergedParentHint", "a branch, a PR number and commits"),
+    ("PreviewedRestack", "commits"),
+    ("RemoveOptions", "a snapshot id and the user's answers"),
+    ("SecretsScanConfig", "patterns, and globs of files to skip"),
+    ("SnapshotSession", "the ids of an agent's session"),
+    ("SourceArg", "a branch or a PR number"),
+    ("TrayLabels", "texts of the tray menu"),
+];
+
+/// Types that hold nothing but what their parameter's name says.
+const PLAIN: &[&str] = &[
+    "Option", "Vec", "String", "bool", "f64", "i32", "i64", "u16", "u32", "u64", "usize",
+];
 
 /// The types whose extraction is the check.
 const CHECKED_TYPES: [&str; 2] = ["RepoDir", "RepoOrWorkspaceDir"];
@@ -316,10 +378,47 @@ fn is_checked(ty: &str) -> bool {
 
 /// Whether a parameter of this name may hold a folder.
 fn names_a_folder(name: &str) -> bool {
-    ["cwd", "dir", "folder", "repo", "root", "dest"]
-        .iter()
-        .any(|part| name.contains(part))
+    [
+        "cwd",
+        "dir",
+        "folder",
+        "repo",
+        "root",
+        "dest",
+        "worktree",
+        "checkout",
+        "workspace",
+        "project",
+    ]
+    .iter()
+    .any(|part| name.contains(part))
         || name.split('_').any(|word| matches!(word, "path" | "paths"))
+}
+
+/// A yes or no, or a number: never a folder, whatever its name.
+fn is_scalar(ty: &str) -> bool {
+    let inner = ty
+        .strip_prefix("Option<")
+        .and_then(|t| t.strip_suffix('>'))
+        .unwrap_or(ty);
+    PLAIN.contains(&inner) && !matches!(inner, "Option" | "Vec" | "String")
+}
+
+/// Whether a parameter of this type may hold a folder nobody would see:
+/// `PathBuf`, any JSON, a raw request, a struct not in `TYPES`.
+fn may_hide_a_folder(ty: &str) -> bool {
+    let known = |t: &str| {
+        let name = t.rsplit("::").next().unwrap_or(t);
+        PLAIN.contains(&name) || TYPES.iter().any(|(listed, _)| *listed == name)
+    };
+    // What a channel sends is no input.
+    let outer = ty.split('<').next().unwrap_or(ty);
+    if outer.rsplit("::").next() == Some("Channel") {
+        return false;
+    }
+    !ty.split(['<', '>', ','])
+        .filter(|t| !t.is_empty())
+        .all(known)
 }
 
 /// `src` with comments removed and literals emptied, so that what is left is
@@ -541,7 +640,31 @@ fn problems(
                     "{name}: its folder is checked on the main thread; make it async"
                 ));
             }
+            let page = command.params.iter().position(|(_, ty)| {
+                ty.rsplit("::").next() == Some("Page") // src/page.rs
+            });
+            if page.is_some_and(|at| at > 0) {
+                wrong.push(format!(
+                    "{name}: its Page comes first, before an argument that takes time"
+                ));
+            }
+            let mut explained = |param: &str| {
+                let key = format!("{name}.{param}");
+                let listed = exempt.iter().any(|(listed, _)| *listed == key);
+                used.push(key);
+                listed
+            };
             let plain_cwd = unchecked().any(|(param, _)| param == "cwd");
+            if plain_cwd == pending.contains(&name.as_str()) {
+                for (param, ty) in unchecked().filter(|(_, ty)| may_hide_a_folder(ty)) {
+                    if !explained(param) {
+                        wrong.push(format!(
+                            "{name}.{param}: a {ty} may hold a folder; list it in TYPES if it \
+                             cannot, or say in EXEMPT what checks it"
+                        ));
+                    }
+                }
+            }
             match (plain_cwd, pending.contains(&name.as_str())) {
                 (true, true) => continue,
                 (true, false) => {
@@ -553,17 +676,19 @@ fn problems(
                 )),
                 (false, false) => {}
             }
-            if command.checked() {
-                continue;
-            }
-            for (param, _) in unchecked().filter(|(p, ty)| names_a_folder(p) && ty != "bool") {
-                let key = format!("{name}.{param}");
-                if !exempt.iter().any(|(listed, _)| *listed == key) {
+            let named = |(param, ty): &&(String, String)| {
+                names_a_folder(param)
+                    && !is_scalar(ty)
+                    && !may_hide_a_folder(ty)
+                    && !(command.checked() && param == "path")
+            };
+            for (param, _) in unchecked().filter(named) {
+                if !explained(param) {
                     wrong.push(format!(
-                        "{key}: may be a folder; take a RepoDir, or say in EXEMPT what checks it"
+                        "{name}.{param}: may be a folder; take a RepoDir, or say in EXEMPT what \
+                         checks it"
                     ));
                 }
-                used.push(key);
             }
         }
     }
@@ -611,7 +736,14 @@ fn no_command_takes_a_folder_without_the_check() {
     assert!(names.len() >= 380, "only {} commands found", names.len());
     let mut defined = Commands::new();
     read_sources(&src, &mut defined);
-    let wrong = problems(&names, &defined, PENDING, EXEMPT);
+    let mut wrong = problems(&names, &defined, PENDING, EXEMPT);
+    for (ty, _) in TYPES {
+        let is_it = |t: &str| t.split(['<', '>', ',', ':']).any(|part| part == *ty);
+        let mut params = names.iter().flat_map(|name| &defined[name]);
+        if !params.any(|c| c.params.iter().any(|(_, t)| is_it(t))) {
+            wrong.push(format!("{ty}: in TYPES, but no command takes it any more"));
+        }
+    }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
@@ -731,6 +863,65 @@ fn a_folder_under_another_name_needs_a_reason() {
 }
 
 #[test]
+fn a_second_folder_beside_a_checked_one_needs_a_reason() {
+    for param in [
+        "worktree: String",
+        "checkout_dir: String",
+        "workspace: String",
+        "project: Option<String>",
+        "scratch_path: String",
+        "paths: Vec<String>",
+    ] {
+        let src = format!("#[tauri::command] async fn a(cwd: RepoDir, {param}) {{}}");
+        let key = format!("a.{}", param.split(':').next().unwrap());
+        assert_eq!(problems_in(&src, &[], &[]).len(), 1, "{param}");
+        let exempt = [(&*key, "one of the folders the user picked")];
+        assert!(problems_in(&src, &[], &exempt).is_empty(), "{param}");
+    }
+    for param in ["path: String", "worktrees: usize", "checkout: bool"] {
+        let src = format!("#[tauri::command] async fn a(cwd: RepoDir, {param}) {{}}");
+        assert!(problems_in(&src, &[], &[]).is_empty(), "{param}");
+    }
+}
+
+#[test]
+fn a_type_that_may_hold_a_folder_needs_a_reason() {
+    for ty in [
+        "PathBuf",
+        "Option<std::path::PathBuf>",
+        "serde_json::Value",
+        "tauri::ipc::Request<'_>",
+        "Vec<TrayTask>",
+        "crate::types::NewInput",
+        "HashMap<String, String>",
+    ] {
+        for before in ["", "cwd: RepoDir, ", "cwd: String, "] {
+            let src = format!("#[tauri::command] async fn a({before}item: {ty}) {{}}");
+            let pending: &[&str] = if before.contains("String") {
+                &["a"]
+            } else {
+                &[]
+            };
+            let wrong = problems_in(&src, pending, &[]);
+            assert_eq!(wrong.len(), 1, "{before}{ty}: {wrong:?}");
+            assert!(wrong[0].contains("a.item"), "{ty}: {wrong:?}");
+            let exempt = [("a.item", "one of the folders the user picked")];
+            assert!(problems_in(&src, pending, &exempt).is_empty(), "{ty}");
+        }
+    }
+    for ty in [
+        "Option<Vec<String>>",
+        "Option<u64>",
+        "tauri::ipc::Channel<HashMap<String, Value>>",
+        "tauri::WebviewWindow",
+        "crate::worktree::remove::RemoveOptions",
+    ] {
+        let src = format!("#[tauri::command] async fn a(item: {ty}) {{}}");
+        assert!(problems_in(&src, &[], &[]).is_empty(), "{ty}");
+    }
+}
+
+#[test]
 fn the_check_never_runs_on_the_main_thread() {
     let on_main = "#[tauri::command] fn a(cwd: RepoDir) {}";
     assert!(problems_in(on_main, &[], &[])[0].contains("main thread"));
@@ -740,6 +931,14 @@ fn the_check_never_runs_on_the_main_thread() {
     ] {
         assert!(problems_in(off, &[], &[]).is_empty(), "{off}");
     }
+}
+
+#[test]
+fn the_page_is_read_before_the_folder() {
+    let first = "#[tauri::command] async fn a(page: crate::page::Page, cwd: RepoDir) {}";
+    let last = "#[tauri::command] async fn a(cwd: RepoDir, page: Page) {}";
+    assert!(problems_in(first, &[], &[]).is_empty());
+    assert!(problems_in(last, &[], &[])[0].contains("comes first"));
 }
 
 #[test]

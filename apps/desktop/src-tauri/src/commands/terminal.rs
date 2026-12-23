@@ -13,6 +13,7 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 
 use crate::git::safe_repo_path;
+use crate::page::Page;
 use crate::repo_registry::RepoDir;
 use crate::types::CLAUDE_AUTH_OVERRIDE_ENV;
 
@@ -756,11 +757,41 @@ impl SessionRecord {
 #[derive(Default)]
 struct Registry {
     records: HashMap<u64, Arc<SessionRecord>>,
+    /// The last page that listed the sessions (`terminal_list`). It lists them
+    /// once, on load: it never sees a session added later for another page.
+    listed_by: Option<Page>,
     /// Records whose session ended with no page attached, oldest first.
     ended: Vec<(u64, Instant)>,
 }
 
+/// A session whose page was reloaded before it was added.
+const PAGE_GONE: &str = "the page that asked for this session was reloaded";
+
 impl Registry {
+    /// Whether a page would find a session `page` asked for: `page` itself, or
+    /// the one that replaced it, unless it has already listed the sessions.
+    fn would_be_found(&self, page: Option<&Page>) -> bool {
+        page.is_none_or(Page::is_current) || !self.listed_by.as_ref().is_some_and(Page::is_current)
+    }
+
+    /// Adds a session `page` asked for, or answers false: no page would find
+    /// it, and its program would run with no tab. Without its page it is added
+    /// with no sink, as `detach_all` leaves the others.
+    ///
+    /// The registry's lock is the one `detach_all` takes after
+    /// `page::replaced`: it finds this session, or the page is gone here.
+    fn add(&mut self, id: u64, record: &Arc<SessionRecord>, page: Option<&Page>) -> bool {
+        if !self.would_be_found(page) {
+            return false;
+        }
+        if !page.is_none_or(Page::is_current) {
+            // Not in the registry yet, so nobody else holds this lock.
+            record.output().sink = None;
+        }
+        self.records.insert(id, Arc::clone(record));
+        true
+    }
+
     fn remove(&mut self, id: u64) -> Option<Arc<SessionRecord>> {
         self.ended.retain(|(e, _)| *e != id);
         self.records.remove(&id)
@@ -904,8 +935,16 @@ fn shown_cwd(shown: Option<String>, cwd: &std::path::Path) -> String {
 
 /// Every session a page can attach to, live or ended, in id order.
 pub(crate) fn list_sessions() -> Vec<TerminalSessionInfo> {
+    list_sessions_for(None)
+}
+
+/// `list_sessions`, for the page that asks.
+fn list_sessions_for(page: Option<Page>) -> Vec<TerminalSessionInfo> {
     let mut records: Vec<(u64, Arc<SessionRecord>)> = {
         let mut registry = lock_registry();
+        if page.is_some() {
+            registry.listed_by = page;
+        }
         registry.prune(Instant::now());
         registry
             .records
@@ -936,7 +975,24 @@ pub(crate) fn list_sessions() -> Vec<TerminalSessionInfo> {
 /// chunks, then exactly one `Exit`, last — unless the sink is dropped
 /// (detach) or gone, in which case the output waits in the session's buffer
 /// for an attach.
+///
+/// For no page: a command uses `spawn_session_for`.
 pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, String> {
+    spawn_session_for(None, spec, sink)
+}
+
+/// `spawn_session` for the page that asked. If it was reloaded meanwhile, the
+/// session waits for the new page like those the reload detached, or is
+/// refused (and its program stopped) when that page would not find it.
+pub(crate) fn spawn_session_for(
+    page: Option<&Page>,
+    spec: SpawnSpec,
+    sink: EventSink,
+) -> Result<u64, String> {
+    // Asked again when it is added: this one starts nothing in vain.
+    if !lock_registry().would_be_found(page) {
+        return Err(PAGE_GONE.to_string());
+    }
     if let Some(key) = spec
         .env
         .keys()
@@ -971,7 +1027,8 @@ pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, Str
                 "vibe" => super::ai::resolve_vibe_binary()
                     .ok_or_else(|| "Binaire `vibe` introuvable. Installez-le avec `curl -LsSf https://mistral.ai/vibe/install.sh | bash`.".to_string())?,
                 // Unknown agent names keep the historical behavior: a shell.
-                _ => return spawn_session(
+                _ => return spawn_session_for(
+                    page,
                     SpawnSpec { kind: SpawnKind::Shell(None), ..spec },
                     sink,
                 ),
@@ -1101,21 +1158,23 @@ pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, Str
             exit: None,
         }),
     });
-    lock_registry().records.insert(id, Arc::clone(&record));
-    lock_sessions().insert(
-        id,
-        SessionHandle {
-            io: SessionIo::Pty {
-                master: master_arc,
-                writer: writer_arc,
-                child,
-            },
-            cwd: spec.cwd,
-            leader,
-            #[cfg(windows)]
-            job,
+    let handle = SessionHandle {
+        io: SessionIo::Pty {
+            master: master_arc,
+            writer: writer_arc,
+            child,
         },
-    );
+        cwd: spec.cwd,
+        leader,
+        #[cfg(windows)]
+        job,
+    };
+    if !lock_registry().add(id, &record, page) {
+        close_sessions(vec![handle], true);
+        super::agent_permissions::session_ended(id);
+        return Err(PAGE_GONE.to_string());
+    }
+    lock_sessions().insert(id, handle);
 
     // Thread lecteur : pousse les chunks vers le frontend.
     std::thread::spawn(move || {
@@ -2052,7 +2111,9 @@ fn session_cwd(cwd: &RepoDir) -> Result<PathBuf, String> {
 }
 
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn terminal_open(
+    page: Page,
     cwd: RepoDir,
     shell: Option<String>,
     agent: Option<String>,
@@ -2064,7 +2125,8 @@ pub(crate) fn terminal_open(
         Some(a) => SpawnKind::Agent(a.to_string()),
         None => SpawnKind::Shell(shell),
     };
-    spawn_session(
+    spawn_session_for(
+        Some(&page),
         SpawnSpec {
             cwd: session_cwd(&cwd)?,
             shown: Some(cwd.given().to_string()),
@@ -2080,8 +2142,8 @@ pub(crate) fn terminal_open(
 /// Every session a page can attach to: live ones, and those that ended with
 /// no page attached (kept `ENDED_MAX` at most, `ENDED_TTL` each).
 #[tauri::command]
-pub(crate) fn terminal_list() -> Vec<TerminalSessionInfo> {
-    list_sessions()
+pub(crate) fn terminal_list(page: Page) -> Vec<TerminalSessionInfo> {
+    list_sessions_for(Some(page))
 }
 
 /// Streams a session to a new page: its buffer as one `replay` event, then
@@ -2656,6 +2718,83 @@ mod tests {
         let (out, code) = run("env", sh("printf %s \"$GITWAND_WORKTREE_NAME\""), env);
         assert!(out.contains("fix login"), "output: {out:?}");
         assert_eq!(code, Some(0));
+    }
+
+    fn live_record() -> Arc<SessionRecord> {
+        Arc::new(SessionRecord {
+            cwd: "/repo".to_string(),
+            kind: "shell".to_string(),
+            size: Mutex::new((80, 24)),
+            output: Mutex::new(SessionOutput {
+                buffer: ReplayBuffer::default(),
+                sink: Some(Box::new(|_| true)),
+                exit: None,
+            }),
+        })
+    }
+
+    /// `terminal_open` runs off the main thread: a reload may come before its
+    /// session is added, and `detach_all` has then already run.
+    #[test]
+    fn a_session_added_after_a_reload_waits_for_the_new_page() {
+        let label = "terminal-reload-add";
+        let mut registry = Registry::default();
+        let old = Page::of(label);
+        registry.listed_by = Some(old.clone());
+        let (before, after) = (live_record(), live_record());
+        assert!(registry.add(1, &before, Some(&old)));
+        assert!(before.output().sink.is_some());
+
+        crate::page::replaced(label);
+        // The old page listed the sessions, the new one has not yet.
+        assert!(registry.add(2, &after, Some(&old)));
+        assert!(after.output().sink.is_none(), "the old page's channel");
+        assert!(registry.records.contains_key(&2));
+    }
+
+    #[test]
+    fn a_session_no_page_would_find_is_not_added() {
+        let label = "terminal-reload-listed";
+        let mut registry = Registry::default();
+        let old = Page::of(label);
+        crate::page::replaced(label);
+        let new = Page::of(label);
+        registry.listed_by = Some(new.clone());
+        assert!(!registry.add(1, &live_record(), Some(&old)));
+        assert!(registry.records.is_empty());
+        assert!(registry.add(2, &live_record(), Some(&new)));
+        assert!(registry.add(3, &live_record(), None));
+    }
+
+    /// The two outcomes with real programs, and the reload in the middle of
+    /// the spawn. The only test that lists for a page: the registry is global.
+    #[test]
+    fn a_reload_during_a_spawn_leaves_no_program_without_a_tab() {
+        let label = "terminal-reload-spawn";
+        let dir = scratch_dir("reload-spawn");
+        let sleep = || spec(&dir, sh("sleep 30"), HashMap::new());
+        let open = |page: &Page| spawn_session_for(Some(page), sleep(), Box::new(|_| true));
+
+        let old = Page::of(label);
+        crate::page::replaced(label);
+        let waiting = open(&old).unwrap();
+        assert!(find_record(waiting).unwrap().output().sink.is_none());
+        let new = Page::of(label);
+        assert!(list_sessions_for(Some(new.clone()))
+            .iter()
+            .any(|s| s.id == waiting));
+
+        // Listed: too late for the old page, whenever its session comes.
+        assert_eq!(open(&old).unwrap_err(), PAGE_GONE);
+        for sid in recorded_sessions_under(&dir) {
+            let kept = lock_sessions().values().any(|h| h.leader == Some(sid));
+            assert!(kept || unsafe { libc::kill(sid as libc::pid_t, 0) } != 0);
+        }
+        let live = open(&new).unwrap();
+        assert!(find_record(live).unwrap().output().sink.is_some());
+
+        close_session_ids(&[waiting, live]);
+        assert!(sessions_under(&dir).is_empty());
     }
 
     #[test]

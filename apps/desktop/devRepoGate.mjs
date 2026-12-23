@@ -4,9 +4,9 @@
  * with the same refusal. Every route is refused by default, so a new one needs
  * no check of its own unless it reads a file.
  *
- * It sees `cwd`, in the query and in the JSON body. A folder under another
- * name is one `src/utils/__tests__/repoGate.test.ts` asks to be exempted,
- * with what checks it.
+ * It sees `cwd`, in the query and in the JSON body, not one inside another
+ * value (`rows[].cwd`). `src/utils/__tests__/repoGate.test.ts` asks for a
+ * folder under any other name to be in `EXEMPT_FOLDERS`, with what checks it.
  */
 
 /**
@@ -170,30 +170,50 @@ const PICKED_PARENT = "a new folder in a parent picked before: cloneDestination"
 const TASK = "requireOpened, in the route: taskPath is a worktree";
 const WORKSPACE = "workspaceFileOf: an opened repository or workspace folder";
 
-/** Folders the gate does not see, and what checks each one instead. */
-export const EXEMPT_ROUTES = new Map([
-  ["/api/gh-my-prs", ROWS],
-  ["/api/workspace-status-all", ROWS],
-  ["/api/workspace-fetch-all", ROWS],
-  ["/api/workspace-pull-all", ROWS],
-  ["/api/workspace-wip-all", ROWS],
-  ["/api/workspace-prs-all", ROWS],
-  ["/api/workspace-issues-all", ROWS],
-  ["/api/repo-open", REGISTRY],
-  ["/api/repo-pick-parent", REGISTRY],
-  ["/api/repo-admit-listed", REGISTRY],
-  ["/api/repo-admission-check", REGISTRY],
-  ["/api/repo-registry-forget", REGISTRY],
-  ["/api/git-clone", PICKED_PARENT],
-  ["/api/git-clone-stream", PICKED_PARENT],
-  ["/api/gh-fork", PICKED_PARENT],
-  ["/api/run-start", TASK],
-  ["/api/run-actions-list", TASK],
-  ["/api/run-bots-list", TASK],
-  ["/api/workspace-read", WORKSPACE],
-  ["/api/workspace-write", WORKSPACE],
-  ["/api/list-dir", "folder names only, for the picker that stands in for the native one"],
-  ["/api/image-proxy", "takes no folder; the gate never runs for it, like the check of the origin"],
+const CONFIRMED = "compared with the folder the worktree gets, never used as one";
+const FILES = "files of the repository, only compared or given to git log after --";
+
+/**
+ * Folders the gate does not see, as `route name`, and what checks each one
+ * instead. `path` beside a `cwd` needs no entry: it is a file of that folder
+ * (`openedFileOf`) or, for the routes on worktrees, another worktree or the
+ * place of a new one, which the route checks itself.
+ */
+export const EXEMPT_FOLDERS = new Map([
+  ["/api/gh-my-prs repos", ROWS],
+  ["/api/gh-my-prs taskRepos", ROWS],
+  ["/api/workspace-status-all repos", ROWS],
+  ["/api/workspace-fetch-all repos", ROWS],
+  ["/api/workspace-pull-all repos", ROWS],
+  ["/api/workspace-wip-all repos", ROWS],
+  ["/api/workspace-prs-all repos", ROWS],
+  ["/api/workspace-issues-all repos", ROWS],
+  ["/api/repo-open path", REGISTRY],
+  ["/api/repo-pick-parent path", REGISTRY],
+  ["/api/repo-admit-listed paths", REGISTRY],
+  ["/api/repo-admit-listed dir", REGISTRY],
+  ["/api/repo-admission-check paths", REGISTRY],
+  ["/api/repo-registry-forget path", REGISTRY],
+  ["/api/git-clone dest", PICKED_PARENT],
+  ["/api/git-clone-stream dest", PICKED_PARENT],
+  ["/api/gh-fork parentDir", PICKED_PARENT],
+  ["/api/run-start taskPath", TASK],
+  ["/api/run-actions-list taskPath", TASK],
+  ["/api/run-bots-list taskPath", TASK],
+  ["/api/workspace-read path", WORKSPACE],
+  ["/api/workspace-write path", WORKSPACE],
+  ["/api/workspace-write workspace", "only written in the workspace file; its folders are not opened by it"],
+  ["/api/list-dir path", "folder names only, for the picker that stands in for the native one"],
+  // Beside a `cwd`.
+  ["/api/list-repo-dir dir", "relative: devListRepoDir keeps it in cwd"],
+  ["/api/worktree-create confirmedDir", CONFIRMED],
+  ["/api/worktree-create pathFromSettings", "a yes or no, not a folder"],
+  ["/api/snapshot-restore-as-worktree confirmedDir", CONFIRMED],
+  ["/api/snapshot-prune maxTurnsPerWorktree", "a number of turns, not a folder"],
+  ["/api/snapshot-capture-turn worktree", "only a label in the snapshot's metadata; the capture runs in cwd"],
+  ["/api/git-worktree-repair paths", "git itself: it repairs only the worktrees this repository lists"],
+  ["/api/gh-pr-file-history paths", FILES],
+  ["/api/gh-pr-hotspots paths", FILES],
 ]);
 
 /** The routes an `EventSource` reads: it sees no status, so they answer in events. */

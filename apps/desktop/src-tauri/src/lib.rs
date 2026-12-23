@@ -3,6 +3,7 @@ pub(crate) mod commands;
 pub mod git;
 #[cfg(test)]
 mod ipc_guard_tests;
+mod page;
 pub(crate) mod process_tree;
 pub(crate) mod repo_registry;
 pub(crate) mod shell_env;
@@ -1216,6 +1217,7 @@ pub fn command_parity(
         ))
         .and_then(parity_json),
         "terminal_open" => commands::terminal::terminal_open(
+            page::Page::of("parity"),
             dir("cwd")?,
             parity_opt(&args, "shell"),
             None,
@@ -1225,6 +1227,7 @@ pub fn command_parity(
         )
         .and_then(parity_json),
         "worktree_run_hook" => commands::worktree::worktree_run_hook(
+            page::Page::of("parity"),
             dir("cwd")?,
             s("path")?,
             s("hook")?,
@@ -2165,6 +2168,9 @@ pub fn run() {
         // starts loading, before it re-subscribes.
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
+                // First: what the old page's commands still add is refused,
+                // or found by the cleanups below.
+                page::replaced(webview.label());
                 commands::watcher::stop_all_for_webview(webview.label());
                 // The new page creates the tray again if it is the workspace.
                 commands::agent_tray::remove(webview.app_handle());
@@ -2187,6 +2193,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
+                page::replaced(window.label());
                 commands::terminal::terminal_close_all();
                 commands::watcher::stop_all_for_webview(window.label());
             }

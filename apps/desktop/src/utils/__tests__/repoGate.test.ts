@@ -6,16 +6,17 @@
  * tested in `tests/parity/repo-gate.test.mjs`.
  */
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { COMMAND_REGISTRY } from "../commandRegistry";
 import { findDevServerRoutes } from "../commandRegistryParse";
+import { scanRequests, type RequestScan } from "./repoGateScan";
 // @ts-expect-error — plain ESM module without types, shared with dev-server.mjs
 import * as gate from "../../../devRepoGate.mjs";
 
 const PENDING_ROUTES: Set<string> = gate.PENDING_ROUTES;
-const EXEMPT_ROUTES: Map<string, string> = gate.EXEMPT_ROUTES;
+const EXEMPT_FOLDERS: Map<string, string> = gate.EXEMPT_FOLDERS;
 const STREAM_ROUTES: Set<string> = gate.STREAM_ROUTES;
 
 const root = resolve(__dirname, "../../..");
@@ -30,66 +31,41 @@ function pendingCommands(): string[] {
   return [...list![1]!.matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]!);
 }
 
-/**
- * The code that answers each route, and the helpers it calls that read the
- * request themselves. Cut by the indentation of `handleRequest`'s body: a
- * brace in a string would mislead a count of them.
- */
-function handlersOf(source: string): Map<string, string> {
-  const helpers = [...source.matchAll(/^(?:async )?function (\w+)\([^]*?^\}$/gm)]
-    .map((m) => ({ name: m[1]!, code: m[0] }))
-    .filter(({ name, code }) => !["handleRequest", "readBody"].includes(name) && /searchParams|readBody\(req\)/.test(code));
-  const lines = source.split("\n");
-  const codeOf = (i: number): string => {
-    // A row of a route table answers by itself.
-    if (/^\s*"\/api\/[a-z0-9-]+": \(/.test(lines[i]!)) return lines[i]!;
-    let from = i;
-    while (!/^ {4}\S/.test(lines[from]!)) from--;
-    let to = from + 1;
-    while (!/^ {4}\S/.test(lines[to]!)) to++;
-    // The condition may take lines of its own: `    ) {`.
-    while (!/^ {4}\}/.test(lines[to]!)) to++;
-    return lines.slice(from, to).join("\n");
-  };
-  const handlers = new Map<string, string>();
-  for (const route of findDevServerRoutes(source)) {
-    const name = route.slice("/api/".length);
-    const code = lines
-      .flatMap((line, i) => {
-        if (!/^ {4}/.test(line) || /^\s*(\/\/|\*)/.test(line)) return [];
-        const group = /\\\/api\\\/\(([a-z0-9|-]+)\)/.exec(line)?.[1]!.split("|") ?? [];
-        return line.includes(`"${route}"`) || group.includes(name) ? [codeOf(i)] : [];
-      })
-      .join("\n");
-    const called = helpers.filter((h) => new RegExp(`\\b${h.name}\\(`).test(code));
-    handlers.set(route, [code, ...called.map((h) => h.code)].join("\n"));
-  }
-  return handlers;
-}
-
-/** The names under which a handler reads something from the query or the body. */
-function namesRead(code: string): string[] {
-  const names = [...code.matchAll(/(?:searchParams\.get|\bq)\("(\w+)"\)/g)].map((m) => m[1]!);
-  for (const m of code.matchAll(/const \{([^}]*)\} = await readBody\(req\)/g)) {
-    // `path: wtPath`, `dir = ""`: the name in the body comes first.
-    names.push(...m[1]!.split(",").map((part) => part.trim().split(/[\s:=]/)[0]!).filter(Boolean));
-  }
-  names.push(...[...code.matchAll(/(?:\b(?:b|body|payload)|\(await readBody\(req\)\))\??\.(\w+)/g)].map((m) => m[1]!));
-  return [...new Set(names)];
-}
+const readModule = (path: string) => (existsSync(resolve(root, path)) ? read(path) : undefined);
 
 /** Same rule as `names_a_folder` in the Rust guard, for camelCase names too. */
 const namesAFolder = (name: string) =>
-  /cwd|dir|folder|repo|root|dest/i.test(name) || name.split(/_|(?=[A-Z])/).some((word) => /^paths?$/i.test(word));
+  /cwd|dir|folder|repo|root|dest|worktree|checkout|workspace|project/i.test(name) ||
+  name.split(/_|(?=[A-Z])/).some((word) => /^paths?$/i.test(word));
 
-/** The folders a route takes that the gate cannot see. */
-function unseenFolders(source: string): string[] {
-  return [...handlersOf(source)].flatMap(([route, code]) => {
-    const names = namesRead(code);
-    // Beside a checked `cwd`, a path is one inside it.
-    return names.includes("cwd") ? [] : names.filter(namesAFolder).map((name) => `${route} ${name}`);
+/** The folders a route takes that the gate cannot see, as `route name`. */
+function unseenFolders({ names }: RequestScan): string[] {
+  return [...names].flatMap(([route, taken]) => {
+    const beside = taken.includes("cwd");
+    // Like a command in `PENDING`: read once its `cwd` is checked.
+    if (beside && PENDING_ROUTES.has(route)) return [];
+    const last = (name: string) => name.split(".").pop()!.replaceAll("[]", "");
+    const found = taken.filter((name) => name !== "cwd" && namesAFolder(last(name)) && !(beside && last(name) === "path"));
+    // The rows of a folder already named say nothing more.
+    return found.filter((name) => !found.some((f) => name.startsWith(`${f}.`) || name.startsWith(`${f}[]`))).map((name) => `${route} ${name}`);
   });
 }
+
+/** Uses of a whole body or query the scan cannot follow, and why each hides no name. */
+const OPAQUE: Record<string, string> = {
+  'const missing = ["cwd", ...(wantsDiff ? ["path", "mergeBase"] : [])].filter((name) => q(name) === null);':
+    "names listed on that very line, all read again below",
+  "const bytes = await rawBody(req).catch(() => Buffer.alloc(0));": "readCappedBody, whose only caller is listed here",
+  "const read = await readCappedBody(req, AGENT_PERMISSION_ANSWER_MAX_BODY);": "a request id, a decision and a reason",
+  "parsedBodies.set(req, rawBody(req).then((raw) => (raw.length ? JSON.parse(raw.toString(\"utf8\")) : {})));": "readBody itself",
+  'req.on("data", (chunk) => chunks.push(chunk));': "rawBody itself",
+  'req.on("end", () => resolve(Buffer.concat(chunks)));': "rawBody itself",
+  'req.on("error", reject);': "rawBody itself",
+  "const url = new URL(req.url, `http://localhost:${PORT}`);": "the `url` every route reads",
+  'const given = String(req.path ?? "").trim();': "checkWorktreePlace: the fields of a creation, not the request",
+};
+
+const scan = scanRequests(server, routes, readModule);
 
 describe("the dev-server's gate", () => {
   it("leaves out exactly the routes of the commands that still take any folder", () => {
@@ -108,72 +84,115 @@ describe("the dev-server's gate", () => {
   });
 
   it("sees every folder, or says what checks it", () => {
-    const unseen = unseenFolders(server);
-    const unexplained = unseen.filter((entry) => !EXEMPT_ROUTES.has(entry.split(" ")[0]!));
     expect(
-      unexplained,
-      "The gate checks `cwd` only. Name the folder `cwd`, or say in EXEMPT_ROUTES what checks it",
+      unseenFolders(scan).filter((entry) => !EXEMPT_FOLDERS.has(entry)),
+      "The gate checks `cwd` only. Name the folder `cwd`, or say in EXEMPT_FOLDERS what checks it",
     ).toEqual([]);
   });
 
-  it("exempts only routes that need it, with a reason", () => {
-    const needed = new Set(unseenFolders(server).map((entry) => entry.split(" ")[0]!));
-    // Not a folder: a route the gate never runs for.
-    needed.add("/api/image-proxy");
-    for (const [route, reason] of EXEMPT_ROUTES) {
-      expect(needed.has(route), `${route} needs no exemption`).toBe(true);
-      expect(PENDING_ROUTES.has(route), route).toBe(false);
-      expect(reason.trim().split(/\s+/).length, route).toBeGreaterThanOrEqual(5);
+  it("exempts only folders that need it, with a reason", () => {
+    const needed = new Set(unseenFolders(scan));
+    for (const [entry, reason] of EXEMPT_FOLDERS) {
+      expect(needed.has(entry), `${entry} needs no exemption`).toBe(true);
+      expect(reason.trim().split(/\s+/).length, entry).toBeGreaterThanOrEqual(5);
     }
   });
 
+  it("does not run for one route only, which takes no folder", () => {
+    expect(scan.names.get("/api/image-proxy")).toEqual(["u"]);
+  });
+
   it("answers in events exactly where the route does", () => {
-    const streams = [...handlersOf(server)]
-      .filter(([, code]) => /text\/event-stream|devSseHeaders\(req\)|openedDirOfStream\(/.test(code))
+    const streams = [...scan.code]
+      .filter(([, code]) => /"Content-Type": "text\/event-stream"|devSseHeaders\(req\)|openedDirOfStream\(/.test(code))
       .map(([route]) => route);
     expect(streams.sort()).toEqual([...STREAM_ROUTES].sort());
   });
 });
 
 describe("the scan of the routes", () => {
-  it("reads every name the server takes from a request", () => {
-    // Any other form would hide a name from the scan above.
-    const query = server.match(/searchParams(?!\.get\("\w+"\))[^\n]*/g) ?? [];
-    expect(query).toEqual(["searchParams.get(name);"]);
-    const bodies = [...server.matchAll(/^.*readBody\(req\).*$/gm)]
-      .map((m) => m[0].trim())
-      .filter((line) => !/^const (\{[^}]*\}|body|b|payload) = await readBody\(req\);$/.test(line));
-    expect(bodies).toEqual([
-      'const body = req.method === "POST" ? await readBody(req) : {};',
-      "function readBody(req) {",
-      "const dir = openedDir(req, res, (await readBody(req)).cwd);",
-    ]);
+  it("follows every whole body and query to the names read in it", () => {
+    expect(scan.opaque, "This may hide a folder: read each name on its own, or say in OPAQUE why it hides none").toEqual(
+      Object.keys(OPAQUE).sort(),
+    );
   });
 
   it("finds the code of every route", () => {
-    const handlers = handlersOf(server);
-    expect(handlers.size).toBeGreaterThanOrEqual(270);
-    expect([...handlers].filter(([, code]) => code.length < 10)).toEqual([]);
+    expect(scan.code.size).toBeGreaterThanOrEqual(270);
+    expect([...scan.code].filter(([, code]) => code.length < 10)).toEqual([]);
     // One of each way a route is declared.
-    for (const route of ["/api/git-status", "/api/task-rename", "/api/git-restack", "/api/gh-list-labels"]) {
-      expect(namesRead(handlers.get(route)!), route).toContain("cwd");
+    for (const route of ["/api/git-status", "/api/task-rename", "/api/git-restack", "/api/gh-list-labels", "/api/gitea-list-prs"]) {
+      expect(scan.names.get(route), route).toContain("cwd");
     }
   });
 
-  it("names a folder taken under another name", () => {
-    const route = (name: string, ...body: string[]) => [`    if (url.pathname === "/api/${name}") {`, ...body.map((l) => `      ${l}`), "    }"];
+  /** One route per entry, `/api/r0`, `/api/r1`…, whose code is these lines. */
+  const sample = (handlers: string[], top = "", modules: Record<string, string> = {}) => {
     const source = [
-      "function serve(req, url) {",
-      '  return url.searchParams.get("repo");',
-      "}",
-      "async function handleRequest(req, res) {",
-      ...route("a", 'const dir = url.searchParams.get("folder");', 'const brace = "{";'),
-      ...route("b", "const { url: u, parentDir } = await readBody(req);"),
-      ...route("c", "const body = await readBody(req);", "run(body.taskPath);"),
-      ...route("d", "return serve(req, url);"),
-      ...route("e", "const { cwd, path } = await readBody(req);"),
+      top,
+      "async function readBody(req) { return {}; }",
+      "async function handleRequest(req, res, url) {",
+      ...handlers.map((code, i) => `  if (url.pathname === "/api/r${i}") {\n${code}\n  }`),
       "}",
     ].join("\n");
-    expect(unseenFolders(source)).toEqual(["/api/a folder", "/api/b parentDir", "/api/c taskPath", "/api/d repo"]);
+    return scanRequests(source, handlers.map((_, i) => `/api/r${i}`), (path) => modules[path]);
+  };
+
+  it.each<[string, string, string, string?]>([
+    ["the query", 'const dir = url.searchParams.get("folder"); const brace = "{";', "folder"],
+    ["a query helper", 'const q = (name) => url.searchParams.get(name); run(q("repo"));', "repo"],
+    ["a destructuring", "const { url: u, parentDir } = await readBody(req);", "parentDir"],
+    ["a renamed one", "const { checkout: here = null } = await readBody(req);", "checkout"],
+    ["a body in a variable", "const body = await readBody(req); run(body.taskPath);", "taskPath"],
+    ["a destructuring of that variable", "const body = await readBody(req); const { repo } = body;", "repo"],
+    ["any name for it", "const given = await readBody(req); run(given?.worktree);", "worktree"],
+    ["a later assignment", "let body; body = (await readBody(req)) ?? {}; run(body.project);", "project"],
+    ["the rest of a destructuring", "const { id, ...all } = await readBody(req); run(all.repo);", "repo"],
+    ["a name in brackets", 'const body = await readBody(req); run(body["repo"]);', "repo"],
+    ["a copy", "const body = { ...(await readBody(req)) }; run(body.repo);", "repo"],
+    ["a name inside a value", "const { task } = await readBody(req); run(task.taskPath);", "task.taskPath"],
+    ["a cwd inside a value", "const { task: { cwd } } = await readBody(req);", "task.cwd"],
+    ["the rows of a loop", "const { items = [] } = await readBody(req); for (const i of items) run(i.cwd);", "items[].cwd"],
+    ["the rows of a callback", "const b = await readBody(req); b.items.filter(Boolean).map(({ repo }) => run(repo));", "items[].repo"],
+    ["a function given the body", "devFoo(await readBody(req));", "repo", "function devFoo({ repo }) {}"],
+    ["a function given a value", "const { task } = await readBody(req); devFoo(1, task);", "task.cwd", "function devFoo(n, t) { run(t.cwd); }"],
+    ["a helper", "return serve(req, url);", "repo", 'function serve(req, url) { return url.searchParams.get("repo"); }'],
+    ["a helper of a helper", "return one(req);", "folder", "function one(req) { return two(req); } async function two(req) { const { folder } = await readBody(req); }"],
+    ["an arrow function", "return serve(req);", "folder", "const serve = async (req) => { const { folder } = await readBody(req); };"],
+    ["a callback given the body", "return serve(req, (b) => b.dir);", "dir", "async function serve(req, handler) { const body = await readBody(req); return handler(body); }"],
+    ["another module", "const body = await readBody(req); devFoo(body);", "repo", 'import { devFoo } from "./dev-foo.mjs";'],
+  ])("names a folder taken through %s", (_, code, name, top) => {
+    const found = sample([code], top, { "dev-foo.mjs": "export function devFoo(o) { return o.repo; }" });
+    expect(unseenFolders(found)).toEqual([`/api/r0 ${name}`]);
+    expect(found.opaque).toEqual([]);
+  });
+
+  it("names a second folder beside a checked one, but no file of it", () => {
+    const found = sample([
+      "const { cwd, path } = await readBody(req);",
+      "const { cwd, comments } = await readBody(req); for (const c of comments) run(c.path);",
+      "const { cwd, repo } = await readBody(req);",
+      "const { cwd, paths } = await readBody(req);",
+    ]);
+    expect(unseenFolders(found)).toEqual(["/api/r2 repo", "/api/r3 paths"]);
+  });
+
+  it.each([
+    "run(body);",
+    "JSON.stringify(body);",
+    "run(body[name]);",
+    "for (const key of Object.keys(body)) run(key);",
+    "return body;",
+    "run([body]);",
+    "run({ body });",
+    "run(url.searchParams);",
+    "run(Object.fromEntries(url.searchParams));",
+    "run(url.searchParams.get(name));",
+    "run(url.search);",
+    "run(rawBody(req));",
+    'req.on("data", run);',
+    "for await (const chunk of req) run(chunk);",
+  ])("does not let a use it cannot follow pass: %s", (code) => {
+    expect(sample([`const body = await readBody(req);\n${code}`]).opaque).toEqual([code]);
   });
 });

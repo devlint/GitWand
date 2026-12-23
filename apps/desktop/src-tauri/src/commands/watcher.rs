@@ -10,6 +10,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::ipc::Channel;
 
 use crate::git::safe_repo_path;
+use crate::page::Page;
 use crate::repo_registry::RepoDir;
 use crate::types::RepoChangeEvent;
 
@@ -471,24 +472,39 @@ fn ensure_watch(root: &std::path::Path) -> Result<(), String> {
 /// extension point the v4.0 incremental code-graph indexer will use.
 #[tauri::command(async)]
 pub(crate) fn watch_repo_start(
-    webview: tauri::Webview,
+    page: Page,
     cwd: RepoDir,
     on_change: Channel<RepoChangeEvent>,
 ) -> Result<u64, String> {
     let root = safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
+    subscribe(&page, root, on_change)
+}
 
+/// Watches `root` for `page`. A page replaced meanwhile gets nothing: the
+/// cleanup of its reload (`stop_all_for_webview`) has already run, and no
+/// other would find this subscription.
+fn subscribe(page: &Page, root: PathBuf, chan: Channel<RepoChangeEvent>) -> Result<u64, String> {
     ensure_watch(&root)?;
 
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    lock_subscribers().insert(
-        id,
-        Subscription {
-            root,
-            webview: webview.label().to_string(),
-            chan: on_change,
-        },
-    );
-    Ok(id)
+    {
+        let mut subs = lock_subscribers();
+        // Under the lock the cleanup takes after `page::replaced`.
+        if page.is_current() {
+            let webview = page.webview().to_string();
+            subs.insert(
+                id,
+                Subscription {
+                    root,
+                    webview,
+                    chan,
+                },
+            );
+            return Ok(id);
+        }
+    }
+    release_watch(&root);
+    Err("the page that asked for this watch was reloaded".to_string())
 }
 
 /// Drop a subscription and release the watch reference it held. When the last
@@ -500,12 +516,17 @@ fn drop_subscription(id: u64) {
     let Some(sub) = removed else {
         return; // idempotent: dropping an unknown id is not an error
     };
+    release_watch(&sub.root);
+}
+
+/// Gives back one reference taken by `ensure_watch`.
+fn release_watch(root: &std::path::Path) {
     let mut watches = lock_watches();
-    if let Some(entry) = watches.get_mut(&sub.root) {
+    if let Some(entry) = watches.get_mut(root) {
         entry.subscriber_count = entry.subscriber_count.saturating_sub(1);
         if entry.subscriber_count == 0 {
             entry.stop.store(true, Ordering::Relaxed);
-            watches.remove(&sub.root); // drops the watcher, ends the thread
+            watches.remove(root); // drops the watcher, ends the thread
         }
     }
 }
@@ -518,7 +539,8 @@ pub(crate) fn watch_repo_stop(id: u64) -> Result<(), String> {
 }
 
 /// Reap every subscription opened by a webview. Called from `lib.rs` on
-/// `PageLoadEvent::Started` and on `WindowEvent::Destroyed`.
+/// `PageLoadEvent::Started` and on `WindowEvent::Destroyed`, after
+/// `page::replaced`: a `watch_repo_start` still running then adds none.
 ///
 /// This is the only reliable signal for a *reload* (a Vite full reload in dev,
 /// a `location.reload()`, a crashed-and-restored webview): the old document's
@@ -549,7 +571,7 @@ mod tests {
     /// refuses a folder nobody opened.
     #[test]
     fn watches_only_an_opened_folder() {
-        let _: fn(tauri::Webview, RepoDir, Channel<RepoChangeEvent>) -> Result<u64, String> =
+        let _: fn(Page, RepoDir, Channel<RepoChangeEvent>) -> Result<u64, String> =
             watch_repo_start;
     }
 
@@ -1332,6 +1354,34 @@ mod tests {
         assert!(lock_watches().contains_key(&root));
         drop_subscription(id);
         assert!(!lock_watches().contains_key(&root));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `watch_repo_start` runs off the main thread: a reload may come before
+    /// its subscription is added, whose cleanup has then already run.
+    #[test]
+    fn a_page_reloaded_meanwhile_leaves_no_watch() {
+        let root = temp_watch_root("reload-race");
+        let label = "reload-race-test";
+        let old = Page::of(label);
+
+        crate::page::replaced(label);
+        stop_all_for_webview(label);
+        subscribe(&old, root.clone(), Channel::new(|_| Ok(()))).unwrap_err();
+        assert!(!lock_watches().contains_key(&root));
+        assert!(!lock_subscribers().values().any(|s| s.webview == label));
+
+        // Added before the reload: its cleanup finds it. The new page's stays.
+        let page = Page::of(label);
+        subscribe(&page, root.clone(), Channel::new(|_| Ok(()))).unwrap();
+        crate::page::replaced(label);
+        stop_all_for_webview(label);
+        assert!(!lock_watches().contains_key(&root));
+        let id = subscribe(&Page::of(label), root.clone(), Channel::new(|_| Ok(()))).unwrap();
+        subscribe(&page, root.clone(), Channel::new(|_| Ok(()))).unwrap_err();
+        assert_eq!(lock_watches().get(&root).unwrap().subscriber_count, 1);
+
+        drop_subscription(id);
         let _ = std::fs::remove_dir_all(&root);
     }
 
