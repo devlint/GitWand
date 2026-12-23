@@ -66,11 +66,15 @@ export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "may
   async function mayLeave(path: string) {
     // No tab shows it any more: closing it was agreed to.
     if (!hasUnsaved() || !deps.wayBack(path)) return true;
-    const still = () => deps.loaded.value === path && deps.active.value !== path && hasUnsaved();
+    // Sent elsewhere by `openRepo` before the tab moves: the tab says nothing of the answer.
+    const moved = deps.active.value !== path;
+    const still = () => deps.loaded.value === path && (!moved || deps.active.value !== path) && hasUnsaved();
     leaving ??= askToLose(t("project.loseMerge", nameFromPath(path)), still).finally(() => (leaving = null));
     if ((await leaving) || !hasUnsaved()) return true;
-    deps.wayBack(path)?.();
-    return false;
+    const back = deps.wayBack(path);
+    back?.();
+    // Its tab went away meanwhile: nowhere to stay.
+    return !back;
   }
 
   const gate = useRepoGate({

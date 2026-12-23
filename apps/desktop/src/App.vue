@@ -162,6 +162,7 @@ import {
   LAUNCHPAD_OPEN_REQUEST_KEY,
   TOGGLE_GIT_TREE_KEY,
   OPEN_SETTINGS_KEY,
+  SHOW_REPO_KEY,
   COMMIT_MESSAGE_SINK_KEY,
   type SettingsSectionTarget,
 } from "./composables/branchPickerBridge";
@@ -616,6 +617,10 @@ provide(COMMIT_MESSAGE_SINK_KEY, (cwd, summary, description) => {
   commitDescription.value = description;
 });
 provide("askConfirm", askConfirm);
+provide(SHOW_REPO_KEY, async (path) => {
+  await handleOpenPath(path);
+  return repoFolderPath.value === path;
+});
 
 // ─── Multi-repo tabs (lightweight — paths only) ─────────
 const {

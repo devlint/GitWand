@@ -339,6 +339,27 @@ describe("going to another tab or worktree", () => {
     expect(s.loaded.value).toBe("/b");
   });
 
+  it("sent elsewhere before the tab moves (merge-back): the question has its object, no stays, yes goes", async () => {
+    const s = await screen();
+    s.work.editors = [null, { editing: true }];
+    s.ask.mockImplementation(async (_o, still) => { expect(still!()).toBe(true); return false; });
+    await s.openRepo("/b");
+    expect(s.ask).toHaveBeenCalledTimes(1);
+    expect([s.active.value, s.loaded.value]).toEqual(["/a", "/a"]);
+    s.ask.mockImplementation(async (_o, still) => still!());
+    await s.openRepo("/b");
+    expect(s.loaded.value).toBe("/b");
+  });
+
+  it("its tab went away while the question was up: nowhere to stay, it goes there", async () => {
+    const s = await screen();
+    s.work.editors = [null, { editing: true }];
+    s.ask.mockImplementation(async () => { s.wayBack.mockReturnValue(null); return false; });
+    s.active.value = "/b";
+    await settle();
+    expect([s.active.value, s.loaded.value]).toEqual(["/b", "/b"]);
+  });
+
   it("its tab is closed, or its worktree removed: already agreed to, and nowhere to stay", async () => {
     const s = await screen();
     s.work.editors = [null, { editing: true }];
@@ -377,6 +398,10 @@ describe("App.vue", () => {
     expect(app).toMatch(/<main ref="mainEl" class="main" tabindex="-1">/);
     expect(app).toMatch(/<DiffViewer\b[^>]*\bref="diffViewerRef"/);
     expect(app).toMatch(/<MergeEditor\b[^>]*\bref="mergeEditorRef"/);
+  });
+
+  it("shows a repository for the scratch worktree, and says whether it is there", () => {
+    expect(app).toMatch(/provide\(SHOW_REPO_KEY, async \(path\) => \{\s*await handleOpenPath\(path\);\s*return repoFolderPath\.value === path;\s*\}\);/);
   });
 
   it("no tab left after a clone or a fork: says where it is on disk, then why", () => {

@@ -57,3 +57,9 @@ export const OPEN_SETTINGS_KEY: InjectionKey<(tab?: SettingsTabTarget, section?:
 export const COMMIT_MESSAGE_SINK_KEY: InjectionKey<
   (cwd: string, summary: string, description: string) => void
 > = Symbol("commitMessageSink");
+
+/**
+ * Bring a repository to the screen in its tab, and say whether it is there:
+ * `false` when the user stayed for unsaved work, or when it cannot be opened.
+ */
+export const SHOW_REPO_KEY: InjectionKey<(path: string) => Promise<boolean>> = Symbol("showRepo");
