@@ -13,6 +13,7 @@ use super::ai::{
 use super::opencode_run::{self, OcOptions};
 use super::terminal::{self, EventSink, PipeSpec, TerminalEvent};
 use crate::git::{hidden_cmd, safe_repo_path};
+use crate::page::Page;
 use crate::repo_registry::RepoDir;
 use crate::types::CLAUDE_AUTH_OVERRIDE_ENV;
 use serde::Serialize;
@@ -653,6 +654,8 @@ const OPENCODE_INSTALL_SENTENCE: &str =
     "Binaire `opencode` introuvable. Installez-le avec `npm install -g opencode-ai` ou via `curl -fsSL https://opencode.ai/install | bash`.";
 
 pub(crate) struct StartSpec {
+    /// The page that asked (`terminal::PipeSpec::page`).
+    pub page: Option<Page>,
     pub binary: String,
     pub task_path: String,
     /// `task_path` as the page spelled it (`terminal::SpawnSpec::shown`).
@@ -804,6 +807,7 @@ pub(crate) fn start_run_opts(
             let cmd = run_command(RunAgent::Claude, &spec.binary, id, &args);
             terminal::spawn_pipe_session(
                 PipeSpec {
+                    page: spec.page.clone(),
                     id,
                     cwd,
                     shown: spec.shown.clone(),
@@ -840,6 +844,7 @@ pub(crate) fn start_run_opts(
                 Arc::new(move |known| Box::new(CodexWatch::new(max_steps, known)));
             terminal::spawn_pipe_session(
                 PipeSpec {
+                    page: spec.page.clone(),
                     id,
                     cwd,
                     shown: spec.shown.clone(),
@@ -864,6 +869,7 @@ pub(crate) fn start_run_opts(
             let (cmd, first_watch, turns) = vibe_turns(id, &spec)?;
             terminal::spawn_pipe_session(
                 PipeSpec {
+                    page: spec.page.clone(),
                     id,
                     cwd,
                     shown: spec.shown.clone(),
@@ -1158,6 +1164,7 @@ type AgentLaunch = (String, Vec<String>, fn(&str) -> Option<bool>);
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_start(
+    page: Page,
     task_path: RepoDir,
     agent: String,
     prompt: String,
@@ -1209,6 +1216,7 @@ pub(crate) async fn run_start(
         let login = login_kind(agent, &binary);
         start_run(
             StartSpec {
+                page: Some(page),
                 binary,
                 task_path: task_path.as_str().to_string(),
                 shown: Some(task_path.given().to_string()),
@@ -2250,6 +2258,7 @@ pub(crate) mod tests {
 
         fn spec(binary: &str, task: &Path, prompt: &str) -> StartSpec {
             StartSpec {
+                page: None,
                 binary: binary.to_string(),
                 task_path: task.to_string_lossy().into_owned(),
                 shown: None,
@@ -2354,6 +2363,71 @@ pub(crate) mod tests {
                 terminal::close_session_ids(&[id]);
                 assert_eq!(listed.unwrap().cwd, "/as/typed", "{body}");
                 assert!(under.contains(&id), "{body}");
+            }
+        }
+
+        /// The checks of the CLI take seconds: the page may be reloaded
+        /// meanwhile. Each agent, with the new page listing before or after.
+        #[test]
+        fn a_reload_during_the_checks_leaves_no_run_without_a_tab() {
+            let _listing = terminal::tests::page_listing();
+            let label = "runs-reload-checks";
+            let r = repo("start-reload");
+            for (start, name) in [
+                (spec as fn(&str, &Path, &str) -> StartSpec, "claude"),
+                (|b, t, p| codex_spec(b, t, p, RunLevel::Write), "codex"),
+                (|b, t, p| vibe_spec(b, t, p, RunLevel::Write), "vibe"),
+                (
+                    |b, t, p| StartSpec {
+                        agent: RunAgent::Opencode,
+                        limits: RunLimits {
+                            max_turns: 5,
+                            max_budget_usd: None,
+                        },
+                        ..spec(b, t, p)
+                    },
+                    "opencode",
+                ),
+            ] {
+                let ran = r.root.join(format!("{name}-ran"));
+                let body = format!("touch '{}'; exec sleep 30", ran.display());
+                let bin = fake(&r.root, name, &body);
+                let run = |floor: &dyn Fn(&str) -> Option<bool>| {
+                    let (sink, rx) = collecting();
+                    let page = Some(Page::of(label));
+                    let id = start_run(
+                        StartSpec {
+                            page,
+                            ..start(&bin, &r.task, "x")
+                        },
+                        floor,
+                        sink,
+                    );
+                    (id, rx)
+                };
+
+                // The new page has listed the sessions: it would not see the run.
+                let (refused, _rx) = run(&|_| {
+                    crate::page::replaced(label);
+                    terminal::list_sessions_for(Some(Page::of(label)));
+                    Some(true)
+                });
+                let left = terminal::sessions_under(&r.task);
+                terminal::close_session_ids(&left);
+                assert!(refused.unwrap_err().contains("reloaded"), "{name}");
+                assert!(left.is_empty(), "{name}");
+                assert!(!ran.exists(), "{name} was started");
+
+                // It has not yet: the run waits for it, away from the old channel.
+                let (waiting, rx) = run(&|_| {
+                    crate::page::replaced(label);
+                    Some(true)
+                });
+                let waiting = waiting.unwrap();
+                let listed = terminal::list_sessions_for(Some(Page::of(label)));
+                terminal::close_session_ids(&[waiting]);
+                assert!(listed.iter().any(|s| s.id == waiting), "{name}");
+                assert!(rx.try_recv().is_err(), "{name}: the old page's channel");
             }
         }
 

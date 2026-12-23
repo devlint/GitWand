@@ -1380,6 +1380,7 @@ pub fn command_parity(
                 .and_then(parity_json)
         }
         "run_start" => tauri::async_runtime::block_on(commands::agent_runs::run_start(
+            page::Page::of("parity"),
             dir("taskPath")?,
             s("agent")?,
             s("prompt")?,
