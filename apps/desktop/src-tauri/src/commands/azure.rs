@@ -240,12 +240,9 @@ fn azure_repo(cwd: &str) -> Result<AzureRepo, String> {
         return Err("No 'origin' remote found in this repo.".to_string());
     }
     let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    parse_azure_remote(&url).ok_or_else(|| {
-        format!(
-            "Could not parse an Azure DevOps repo from remote URL: {}",
-            url
-        )
-    })
+    // The address is not repeated: it may hold a password or a token.
+    parse_azure_remote(&url)
+        .ok_or_else(|| "The address of 'origin' is not an Azure DevOps repository.".to_string())
 }
 
 fn parse_azure_remote(url: &str) -> Option<AzureRepo> {
@@ -2622,5 +2619,31 @@ mod pending_policy_state_tests {
             az_build_pr_source_sha(&serde_json::json!({"sourceVersion": "x"})),
             ""
         );
+    }
+}
+
+/// The refusal goes to the interface and its reports: the address of `origin`
+/// may hold a password or a token anywhere.
+#[cfg(test)]
+mod az_origin_tests {
+    use crate::worktree::test_support::TempRepo;
+
+    #[test]
+    fn an_origin_that_is_not_understood_is_not_repeated() {
+        let repo = TempRepo::new();
+        repo.git(&["remote", "add", "origin", "x"]);
+        for address in [
+            "https://user:s3cret@127.0.0.1:9/x",
+            "https://127.0.0.1:9/?private_token=s3cret",
+            "s3cret@127.0.0.1/x",
+        ] {
+            repo.git(&["remote", "set-url", "origin", address]);
+            let refused = super::azure_repo(repo.path.to_str().unwrap()).err();
+            assert_eq!(
+                refused.as_deref(),
+                Some("The address of 'origin' is not an Azure DevOps repository."),
+                "{address}"
+            );
+        }
     }
 }

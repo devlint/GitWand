@@ -106,10 +106,8 @@ fn parse_workspace_slug(cwd: &str) -> Result<(String, String), String> {
     let slug = parts.next().unwrap_or("").to_string();
 
     if workspace.is_empty() || slug.is_empty() {
-        return Err(format!(
-            "Could not parse Bitbucket workspace/slug from remote URL: {}",
-            url
-        ));
+        // The address is not repeated: it may hold a password or a token.
+        return Err("The address of 'origin' is not a Bitbucket repository.".to_string());
     }
     Ok((workspace, slug))
 }
@@ -1858,5 +1856,31 @@ mod bb_http_error_tests {
         assert!(bb_is_forbidden_or_missing(&bb_http_error(404, "HTTP 404")));
         assert!(!bb_is_forbidden_or_missing(&bb_http_error(500, "boom")));
         assert!(!bb_is_forbidden_or_missing(&bb_http_error(429, "HTTP 429")));
+    }
+}
+
+/// The refusal goes to the interface and its reports: the address of `origin`
+/// may hold a password or a token anywhere.
+#[cfg(test)]
+mod bb_origin_tests {
+    use crate::worktree::test_support::TempRepo;
+
+    #[test]
+    fn an_origin_that_is_not_understood_is_not_repeated() {
+        let repo = TempRepo::new();
+        repo.git(&["remote", "add", "origin", "x"]);
+        for address in [
+            "https://user:s3cret@127.0.0.1:9/x",
+            "https://127.0.0.1:9/?private_token=s3cret",
+            "s3cret@127.0.0.1/x",
+        ] {
+            repo.git(&["remote", "set-url", "origin", address]);
+            let refused = super::parse_workspace_slug(repo.path.to_str().unwrap()).err();
+            assert_eq!(
+                refused.as_deref(),
+                Some("The address of 'origin' is not a Bitbucket repository."),
+                "{address}"
+            );
+        }
     }
 }

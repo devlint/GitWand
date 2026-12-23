@@ -14010,7 +14010,8 @@ async function handleRequest(req, res) {
       const hostPort = giteaHostPort(remote);
       const ownerRepo = giteaOwnerRepo(remote);
       if (!hostPort || !ownerRepo) {
-        return jsonResponse(req, res, { error: `Could not read owner/repo from the remote URL: ${remote}` }, 400);
+        // The address is not repeated: it may hold a password or a token.
+        return jsonResponse(req, res, { error: "The address of 'origin' has no host, owner and repository." }, 400);
       }
       const apiBase = process.env.GITWAND_GITEA_BASE
         ? normalizeGiteaBase(process.env.GITWAND_GITEA_BASE)

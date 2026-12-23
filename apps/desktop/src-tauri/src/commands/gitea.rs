@@ -117,14 +117,13 @@ fn origin_url(cwd: &str) -> Result<String, String> {
 /// host.
 fn gitea_ctx(cwd: &str) -> Result<GiteaCtx, String> {
     let url = origin_url(cwd)?;
-    let host = crate::git::extract_remote_host(&url)
-        .ok_or_else(|| format!("Could not read a host from the remote URL: {}", url))?;
+    // The address is not repeated: it may hold a password or a token.
+    let not_understood =
+        || "The address of 'origin' has no host, owner and repository.".to_string();
+    let host = crate::git::extract_remote_host(&url).ok_or_else(not_understood)?;
     let (owner, repo) = parse_remote_owner_repo(&url);
     if owner.is_empty() || repo.is_empty() {
-        return Err(format!(
-            "Could not read owner/repo from the remote URL: {}",
-            url
-        ));
+        return Err(not_understood());
     }
     let cred = gitea_token_for_host(&host)?;
     // The account's own validated base URL is the source of truth: it is the
@@ -1857,5 +1856,31 @@ mod gitea_comment_tests {
         assert_eq!(i.assignees, vec!["erin".to_string()]);
         assert_eq!(i.labels, vec!["bug".to_string()]);
         assert_eq!(i.milestone, "v2");
+    }
+}
+
+/// The refusal goes to the interface and its reports: the address of `origin`
+/// may hold a password or a token anywhere.
+#[cfg(test)]
+mod gitea_origin_tests {
+    use crate::worktree::test_support::TempRepo;
+
+    #[test]
+    fn an_origin_that_is_not_understood_is_not_repeated() {
+        let repo = TempRepo::new();
+        repo.git(&["remote", "add", "origin", "x"]);
+        for address in [
+            "https://user:s3cret@127.0.0.1:9/x",
+            "https://127.0.0.1:9/?private_token=s3cret",
+            "s3cret@127.0.0.1/x",
+        ] {
+            repo.git(&["remote", "set-url", "origin", address]);
+            let refused = super::gitea_ctx(repo.path.to_str().unwrap()).err();
+            assert_eq!(
+                refused.as_deref(),
+                Some("The address of 'origin' has no host, owner and repository."),
+                "{address}"
+            );
+        }
     }
 }
