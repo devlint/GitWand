@@ -892,6 +892,7 @@ pub fn command_parity(
             dir("cwd")?,
             s("path")?,
             s("content")?,
+            args.get("noFollow").and_then(|v| v.as_bool()),
         ))
         .map(parity_ok_marker),
         "read_file_at_revision" => tauri::async_runtime::block_on(

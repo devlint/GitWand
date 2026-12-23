@@ -30,6 +30,7 @@ import { parseLlmFallbackFromRc } from "../utils/llmFallbackRc";
 import { makeGitRunner, readHeadSha, effectiveHistoryConfig } from "./useConflictHistory";
 import { loadSettings } from "./useSettings";
 import type { SaveFailure } from "../utils/stageSaved";
+import { needsChoice } from "../utils/conflictSettled";
 
 /**
  * Reads the index via `git show` ×3 + runs `git merge-file` per call — up to 4
@@ -96,7 +97,8 @@ export interface ConflictFile {
    */
   baseEnriched?: boolean;
   /**
-   * Set when the file is genuinely unmerged but its content could not be loaded
+   * Set when the file is genuinely unmerged but its content could not be loaded,
+   * or is binary (see `loadOneConflict`)
    * — `read_file` is `read_to_string`, so any file that is not valid UTF-8 (a
    * minified build artifact, a Latin-1 source) fails here. The entry is kept in
    * the list rather than dropped: git still counts it as a conflict, the rebase
@@ -106,6 +108,8 @@ export interface ConflictFile {
    * decoding at all.
    */
   loadError?: string;
+  /** A link or a submodule: only a side to choose. `loadError` then holds the explanation. */
+  sideOnly?: boolean;
 }
 
 export interface GlobalStats {
@@ -691,6 +695,17 @@ export function useGitWand(
     async function loadOneConflict(filePath: string): Promise<ConflictFile> {
       {
         const tc = treeMap.get(filePath);
+        // A link or a submodule on both sides is not text to merge: reading a
+        // link reads the file it points to.
+        if (tc?.hasOurs && tc.hasTheirs) {
+          return {
+            path: filePath,
+            content: "",
+            result: await core.resolveAsync("", filePath, resolveOptionsWithLlm, aiEndpointProxy, gitRunnerProxy),
+            loadError: t(tc.kind === "submodule" ? "merge.submoduleExplanation" : "merge.symlinkExplanation"),
+            sideOnly: true,
+          };
+        }
         if (tc) {
           // Tree conflict: do not parse markers. Read working-tree content best-effort (for preview).
           let content = "";
@@ -706,6 +721,8 @@ export function useGitWand(
           };
         }
         const content = await readFile(cwd, filePath);
+        // A binary can be valid UTF-8. Git's own test: a NUL in the first 8,000 bytes.
+        if (content.slice(0, 8000).includes("\0")) throw new Error(t("merge.binaryReason"));
 
         // Cheap upfront parse (marker splitting only — no pattern classification)
         // to tell whether every hunk in this file is missing a diff3 base. When
@@ -748,23 +765,25 @@ export function useGitWand(
 
         const result = await core.resolveAsync(content, filePath, resolveOptionsWithLlm, aiEndpointProxy, gitRunnerProxy);
         // Unmerged file with no parseable markers → reconstruct the 3-way from the index.
+        // Never "resolved": nobody decided anything. When git cannot merge the sides
+        // either (one of them is binary), this throws and the file loads as unreadable,
+        // to be settled by taking a side.
         if (result.stats.totalConflicts === 0) {
-          try {
-            const rec = await reconstructLimiter.run(() => reconstructConflict(cwd, filePath));
-            if (rec.content.includes("<<<<<<<")) {
-              if (rec.wtMatchesSide) {
-                // Working tree is just one side → swap in reconstructed markers and resolve normally.
-                return {
-                  path: filePath,
-                  content: rec.content,
-                  result: await core.resolveAsync(rec.content, filePath, resolveOptionsWithLlm, aiEndpointProxy, gitRunnerProxy),
-                  reconstructed: true,
-                };
-              }
-              // Working tree matches no side → possible manual edit; keep it, offer a choice.
-              return { path: filePath, content, result, markerless: { reconstructed: rec.content } };
-            }
-          } catch { /* not reconstructable → fall through to plain result */ }
+          const rec = await reconstructLimiter.run(() => reconstructConflict(cwd, filePath));
+          if (rec.content.includes("<<<<<<<") && rec.wtMatchesSide) {
+            // Declared `binary` in .gitattributes: git left our side there on purpose.
+            if (rec.declaredBinary) throw new Error(t("merge.binaryReason"));
+            // Working tree is just one side → swap in reconstructed markers and resolve normally.
+            return {
+              path: filePath,
+              content: rec.content,
+              result: await core.resolveAsync(rec.content, filePath, resolveOptionsWithLlm, aiEndpointProxy, gitRunnerProxy),
+              reconstructed: true,
+            };
+          }
+          // Working tree matches no side → possible manual edit; keep it, offer a choice.
+          // The same when the sides merge without a conflict in the text (their modes differ…).
+          return { path: filePath, content, result, markerless: { reconstructed: rec.content } };
         }
         return { path: filePath, content, result };
       }
@@ -1103,10 +1122,12 @@ export function useGitWand(
   async function saveFile(path: string): Promise<SaveFailure[]> {
     const file = files.value.find((f) => f.path === path);
     if (!file || !folderPath.value) return [{ path, message: "not open" }];
+    // Its text is a preview, or nothing: writing it would lose the file.
+    if (needsChoice(file)) return [{ path, message: "needs a choice" }];
 
     try {
       const { content } = file;
-      await writeFile(folderPath.value, path, content);
+      await writeFile(folderPath.value, path, content, { noFollow: true });
       wrote(path, content);
       return [];
     } catch (err: any) {
@@ -1137,6 +1158,9 @@ export function useGitWand(
    */
   async function saveAllFiles(): Promise<SaveFailure[]> {
     if (!folderPath.value) return files.value.map(({ path }) => ({ path, message: "not open" }));
+    // Not those that need a choice: their text is a preview, or nothing at all.
+    const writable = () => files.value.filter((f) => !needsChoice(f));
+    if (writable().length === 0) return [];
 
     // v3.8 Time Machine: writing every resolved file back is exactly the
     // "more auto-apply" the snapshot safety net exists for, and unlike the
@@ -1151,16 +1175,16 @@ export function useGitWand(
       await useSnapshots().capture(
         folderPath.value,
         "resolution",
-        `Apply resolutions to ${files.value.length} file(s)`,
+        `Apply resolutions to ${writable().length} file(s)`,
       );
     }
 
     const failures: Array<{ index: number; path: string; err: unknown }> = [];
     await Promise.all(
-      files.value.map(async (file, index) => {
+      writable().map(async (file, index) => {
         try {
           const { content } = file;
-          await writeFile(folderPath.value!, file.path, content);
+          await writeFile(folderPath.value!, file.path, content, { noFollow: true });
           wrote(file.path, content);
         } catch (err) {
           failures.push({ index, path: file.path, err });

@@ -49,7 +49,7 @@ export const BUILTIN_ACTIONS: readonly BuiltinAction[] = [
     nameKey: "action.builtin.resolveConflicts",
     descriptionKey: "action.builtin.resolveConflictsDescription",
     instruction:
-      "{conflictedFiles}\n\nGitWand's engine has already resolved what it could. Resolve the conflict markers left in these files, in this worktree, keeping what each side meant, and stage each file you resolve with git add. Do not commit the merge, do not abort it, and do not push: the user finishes the merge in GitWand.",
+      "{conflictedFiles}\n\nGitWand's engine has already resolved what it could. Resolve the conflict markers left in these files, in this worktree, keeping what each side meant, and stage each file you resolve with git add. Leave a file without conflict markers (deleted on one side, binary, a link, a submodule) as it is, neither changed nor staged, and name it: the user chooses what to keep. Do not commit the merge, do not abort it, and do not push: the user finishes the merge in GitWand.",
     level: "write",
   },
 ];

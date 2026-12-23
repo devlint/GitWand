@@ -5,6 +5,7 @@
  */
 
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
+import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { assertParity } from "./harness.mjs";
 import { fixtureClean, fixtureConflicted } from "./fixtures.mjs";
@@ -36,6 +37,22 @@ describe("parity: get-conflicted-files", () => {
   it.skipIf(process.platform === "win32")("names a path git would C-quote exactly", async () => {
     const { rust } = await check(fixtureConflicted(['a"b.txt', "sp ace.txt"]));
     expect(rust).toEqual(['a"b.txt', "sp ace.txt"]);
+  });
+
+  it("from a sub-folder: every conflict, named from the root", async () => {
+    const cwd = fixtureConflicted(["café.txt", "sub/été.txt"]);
+    const { rust } = await check(join(cwd, "sub"));
+    expect(rust).toEqual(["café.txt", "sub/été.txt"]);
+  });
+
+  it("git status, as read under a scope, names them the same way", async () => {
+    const cwd = fixtureConflicted(["café.txt", "sub/été.txt"]);
+    const { rust } = await assertParity(dev, {
+      command: "git-status",
+      args: { cwd },
+      httpPath: `/api/git-status?cwd=${encodeURIComponent(cwd)}`,
+    });
+    expect(rust.conflicted).toEqual(["café.txt", "sub/été.txt"]);
   });
 
   it("no merge in progress", async () => {

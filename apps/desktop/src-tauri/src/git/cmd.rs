@@ -202,6 +202,30 @@ pub(crate) fn writable(full: PathBuf, path: &str) -> Result<PathBuf, String> {
     Ok(full)
 }
 
+/// `safe_repo_path` for a path that git handles by its name: its last component
+/// may be a symlink, whatever it leads to, since git never follows it. Only its
+/// folder has to stay inside `cwd`.
+pub(crate) fn safe_repo_entry(cwd: &str, rel_path: &str) -> Result<(), String> {
+    let rel = Path::new(rel_path);
+    let parent = rel.parent().and_then(|p| p.to_str()).unwrap_or("");
+    match rel.file_name() {
+        Some(_) => safe_repo_path(cwd, if parent.is_empty() { "." } else { parent }).map(|_| ()),
+        // Empty, `..`, or the root.
+        None => Err(format!("not a file of the repository: {}", rel_path)),
+    }
+}
+
+/// Whether `rel_path`, or a folder on the way to it below `cwd`, is a symlink.
+pub(crate) fn crosses_symlink(cwd: &str, rel_path: &str) -> bool {
+    let mut at = PathBuf::from(cwd);
+    Path::new(rel_path).components().any(|c| {
+        at.push(c);
+        at.symlink_metadata()
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+    })
+}
+
 /// `true` when `path` failed to canonicalize because a component on the way is
 /// not a directory (ENOTDIR), as seen without following a final symlink.
 fn is_not_dir(path: &Path, canonicalize_err: &std::io::Error) -> bool {
@@ -803,14 +827,14 @@ pub(crate) fn git_changed_files(
     rev: &str,
 ) -> Result<Vec<String>, String> {
     let out = hidden_cmd(git)
-        .args(["diff", "--name-only", base, rev])
+        .args(["diff", "--name-only", "-z", base, rev])
         .current_dir(cwd)
         .output()
         .map_err(|e| format!("diff --name-only failed: {}", e))?;
 
     Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|l| !l.trim().is_empty())
+        .split('\0')
+        .filter(|l| !l.is_empty())
         .map(|l| l.to_string())
         .collect())
 }

@@ -280,12 +280,14 @@ export interface TreeConflict {
   hasBase: boolean;
   hasOurs: boolean;
   hasTheirs: boolean;
+  /** Set when a side is one: listed with both sides too, since there is no text to merge. */
+  kind?: "symlink" | "submodule" | null;
 }
 
 /**
- * Return unmerged paths that are markerless tree conflicts (modify/delete,
- * both-deleted). Pure content conflicts (UU/AA with <<<<<<< markers) are
- * excluded — they are already handled by the existing conflict flow.
+ * Return unmerged paths settled by choosing a side, not by merging text:
+ * modify/delete, both-deleted, and any link or submodule (`kind`). Content
+ * conflicts of ordinary files are excluded, the conflict flow handles them.
  */
 export async function getTreeConflicts(cwd: string): Promise<TreeConflict[]> {
   if (isTauri()) {
@@ -317,6 +319,8 @@ export async function resolveTreeConflict(
 export interface ReconstructedConflict {
   content: string;
   wtMatchesSide: boolean;
+  /** Declared `binary` in .gitattributes: git keeps our side, without markers. */
+  declaredBinary?: boolean;
 }
 
 export async function reconstructConflict(
@@ -363,22 +367,27 @@ export async function readFile(cwd: string, path: string): Promise<string> {
 /**
  * Write a file's content back to disk.
  */
+/** `noFollow`: refuse a path that is, or goes through, a symlink, instead of writing its target. */
 export async function writeFile(
   cwd: string,
   path: string,
   content: string,
+  { noFollow = false }: { noFollow?: boolean } = {},
 ): Promise<void> {
   if (isTauri()) {
     // Rust backend validates that `path`, resolved under `cwd`, stays inside cwd.
-    await tauriInvoke("write_file", { cwd, path, content });
+    await tauriInvoke("write_file", { cwd, path, content, noFollow });
     return;
   }
   const res = await devFetch(`${DEV_SERVER}/api/write-file`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, path, content }),
+    body: JSON.stringify({ cwd, path, content, noFollow }),
   });
-  if (!res.ok) throw new Error(`Failed to write ${path}`);
+  if (!res.ok) {
+    const reason = await res.json().then((d) => d?.error).catch(() => null);
+    throw new Error(reason || `Failed to write ${path}`);
+  }
 }
 
 /**

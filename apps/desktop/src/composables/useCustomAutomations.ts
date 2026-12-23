@@ -11,8 +11,9 @@
  */
 
 import { ref } from "vue";
-import { shellExec, gitStage, gitCommit } from "../utils/backend";
+import { getConflictedFiles, gitCommit, gitStage, readFile, shellExec } from "../utils/backend";
 import { commitIdentityFor } from "./useIdentity";
+import { t } from "./useI18n";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -141,19 +142,31 @@ export function useCustomAutomations() {
   /**
    * Execute a rule: run its shell command, stage all changes, commit.
    * Returns the command output and the new commit hash.
+   *
+   * "All changes" would settle every conflicted file as it is, markers
+   * included: a rule that commits refuses to start while another file is in
+   * conflict, and to commit while the matched one still holds its markers.
    */
   async function executeRule(
     cwd: string,
     rule: CustomAutomationRule,
     matchedFilePath: string,
   ): Promise<AutomationRunResult> {
+    const commits = rule.commitMessage.trim() !== "";
+    const conflicted = commits ? await getConflictedFiles(cwd) : [];
+    const others = conflicted.filter((p) => p !== matchedFilePath);
+    if (others.length > 0) throw new Error(t("merge.needsChoice", others.join(", ")));
+
     const output = await shellExec(cwd, rule.command);
 
     const message = rule.commitMessage
       .replace("{trigger}", matchedFilePath)
       .replace("{file}", matchedFilePath);
 
-    if (message.trim()) {
+    if (commits) {
+      // Unreadable as text (removed, binary): no markers to look for.
+      const text = conflicted.length > 0 ? await readFile(cwd, matchedFilePath).catch(() => "") : "";
+      if (/^(<{7}|>{7}) /m.test(text)) throw new Error(t("merge.needsChoice", matchedFilePath));
       await gitStage(cwd, ["."]);
       const commitHash = await gitCommit(cwd, message, commitIdentityFor(cwd));
       return { output, commitHash };

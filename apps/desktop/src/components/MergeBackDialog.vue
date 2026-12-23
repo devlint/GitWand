@@ -152,6 +152,7 @@ function refusalText(): string {
           </li>
         </ul>
         <p v-if="st.error" class="mbd-error">{{ st.error === "abandoned" ? t("mergeBack.abandoned") : st.error }}</p>
+        <p v-else-if="st.outcome?.operationError" class="mbd-error" role="alert">{{ st.outcome.operationError }}</p>
       </template>
 
       <p v-else-if="st.phase === 'finishing'" class="mbd-muted">{{ t("mergeBack.finishing", st.check?.target ?? "") }}</p>

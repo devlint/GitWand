@@ -219,7 +219,7 @@ import { resolveDirtySwitchAction, type DirtyFile } from "./utils/branchSwitchDe
 import { resolveDirtyPullAction } from "./utils/pullDirtyDecision";
 import { planDiscard, selectDiscardEntries, summarizeDiscard } from "./utils/discardPlan";
 import { requireOnline } from "./utils/networkGuard";
-import { stageSaved, type SaveFailure } from "./utils/stageSaved";
+import { useConflictSave } from "./composables/useConflictSave";
 // UpdateModal moved above (lazy-loaded); its state lives in useUpdateCheck.
 
 const { theme, toggle: toggleTheme } = useTheme();
@@ -967,30 +967,22 @@ async function advanceToNextConflictOrFinalize() {
   // Continue button is the only way forward, for every operation (design §6).
 }
 
-const saveFailedText = (failed: SaveFailure[]) =>
-  t("diff.saveFailed", failed.map((f) => `${f.path} (${f.message})`).join(", "));
+/** Saves and stages a file once it is settled, then goes to the next conflict; ⌘S saves them all. */
+const { saveIfSettled: checkAndSaveIfResolved, saveAll: saveConflicts } = useConflictSave({
+  files: mergeFiles,
+  saveFile,
+  saveAllFiles,
+  stage: stageFiles,
+  next: advanceToNextConflictOrFinalize,
+  fail: (message) => { repoError.value = message; },
+});
 
-async function checkAndSaveIfResolved(filePath: string) {
-  const file = mergeFiles.value.find((f) => f.path === filePath);
-  if (!file) return;
-
-  // Still has unresolved conflict markers → nothing to do yet
-  if (file.result.stats.totalConflicts > 0) return;
-
-  // All conflicts resolved → save + stage
-  if (!repoFolderPath.value) return;
-
-  try {
-    const failed = await stageSaved([filePath], () => saveFile(filePath), stageFiles);
-    if (failed.length > 0) {
-      // Still in conflict for git, its resolution on screen only.
-      repoError.value = saveFailedText(failed);
-      return;
-    }
-    await advanceToNextConflictOrFinalize();
-  } catch (err: any) {
-    repoError.value = `save: ${err?.message || String(err)}`;
-  }
+/** Git's conflicts in the whole repository: the status only has those of the monorepo scope. */
+async function allConflicts(): Promise<string[]> {
+  const listed = repoStatus.value?.conflicted ?? [];
+  if (!activeScope.value || !repoFolderPath.value) return listed;
+  const { getConflictedFiles } = await import("./utils/backend");
+  return [...new Set([...listed, ...(await getConflictedFiles(repoFolderPath.value))])];
 }
 
 /** Wrapped resolve handlers that auto-save when fully resolved */
@@ -1052,6 +1044,8 @@ async function handleResolveFile(path: string) {
 const applyingFromPreview = ref(false);
 const applyOutcome = ref<ApplyOutcome | null>(null);
 
+let applyConflicts: string[] = [];
+
 const { apply: runApplyFromPreview } = useApplyFromPreview({
   cwd: () => repoFolderPath.value ?? "",
   repoState: async () => {
@@ -1076,10 +1070,14 @@ const { apply: runApplyFromPreview } = useApplyFromPreview({
     const { gitRebaseOnto } = await import("./utils/backend");
     return gitRebaseOnto(repoFolderPath.value ?? "", onto);
   },
-  refresh: async () => { await repoRefresh(); await refreshRepoState(); },
+  refresh: async () => {
+    await repoRefresh();
+    await refreshRepoState();
+    applyConflicts = await allConflicts();
+  },
   // git's own conflicted set, not our in-memory list: it is the only thing
   // that knows whether staging actually landed.
-  conflictedPaths: () => repoStatus.value?.conflicted ?? [],
+  conflictedPaths: () => applyConflicts,
   openConflicts: async (cwd) => { await mergeOpenPath(cwd); },
   resolveAll: (opts) => resolveAll(opts),
   saveAll: () => saveAllFiles(),
@@ -1156,6 +1154,8 @@ async function handleResolveTreeConflict(path: string, choice: "ours" | "theirs"
 async function handleReconstructConflict(path: string) {
   // Swap to reconstructed markers; the file now flows through the normal hunk UI.
   await reconstructAndResolve(path);
+  // Rebuilt without any conflict: it is settled.
+  await checkAndSaveIfResolved(path);
 }
 
 async function handleKeepWorkingTree(path: string) {
@@ -3091,11 +3091,7 @@ const rebaseAutoResolving = ref(false);
 
 /**
  * "Auto-resolve" from the paused-rebase banner: drive the WHOLE rebase to
- * completion. Each iteration resolves the current step (engine first, AI
- * fallback when configured), stages the conflict-free files and runs
- * `--continue`, then re-polls. We stop when the rebase finishes or when a step
- * leaves conflicts we couldn't resolve (the user then takes over). Bounded so a
- * step that never makes progress can't spin forever.
+ * completion (see rebaseAutoResolve.ts), or until a step needs the user.
  */
 async function onRebaseBannerAutoResolve() {
   if (!repoFolderPath.value || rebaseAutoResolving.value) return;
@@ -3106,37 +3102,29 @@ async function onRebaseBannerAutoResolve() {
   const wasRebasing = isRebasing.value;
   try {
     const { gitOperationAction } = await import("./utils/backend");
-    for (let i = 0; i < 100; i++) {
-      await refreshRepoState();
-      // Rebase finished (or no longer paused) — we're done. This loop is
-      // rebase-only, so it stops as soon as the repo is not rebasing.
-      const op = repoOperationState.value;
-      if (!isRebasing.value || !op) break;
-      // Paused without conflicts (e.g. an `edit`/`break` stop) — just advance.
-      if (!op.hasConflict) {
-        await gitOperationAction(cwd, "rebase", "continue");
-        continue;
-      }
-      // Resolve this step.
-      await mergeOpenPath(cwd);
-      await resolveAll({ shouldApply: applyPredicateFor });
-      const resolved = mergeFiles.value
-        .filter((f) => f.result.stats.totalConflicts === 0)
-        .map((f) => f.path);
-      const failed = await stageSaved(resolved, saveAllFiles, stageFiles);
-      await repoRefresh();
-      if (failed.length > 0) {
-        repoError.value = saveFailedText(failed);
-        return;
-      }
-      // Couldn't fully resolve this step → stop and hand back to the user.
-      if (repoStatus.value && repoStatus.value.conflicted.length > 0) break;
-      // Step clear → advance the rebase and loop.
-      await gitOperationAction(cwd, "rebase", "continue");
-    }
+    const { rebaseAutoResolve } = await import("./composables/rebaseAutoResolve");
+    const stopped = await rebaseAutoResolve({
+      paused: async () => {
+        await refreshRepoState();
+        // Rebase-only: a merge or a cherry-pick is not driven from here.
+        return isRebasing.value ? repoOperationState.value : null;
+      },
+      open: () => mergeOpenPath(cwd),
+      resolveAll: () => resolveAll({ shouldApply: applyPredicateFor }),
+      files: () => mergeFiles.value,
+      saveAll: saveAllFiles,
+      stage: stageFiles,
+      conflicted: async () => {
+        await repoRefresh();
+        return allConflicts();
+      },
+      scope: () => activeScope.value,
+      advance: () => gitOperationAction(cwd, "rebase", "continue"),
+    });
     await refreshRepoState();
     await repoRefresh();
     preferForcePushIfRebaseCompleted(wasRebasing);
+    if (stopped) repoError.value = stopped;
   } catch (err: any) {
     repoError.value = `auto-resolve: ${err?.message || String(err)}`;
   } finally {
@@ -3988,7 +3976,7 @@ function onKeyDown(e: KeyboardEvent) {
     void repoRedo();
   } else if (mod && e.key === "s") {
     e.preventDefault();
-    if (showingMergeEditor.value) void saveAllFiles().then((failed) => { if (failed.length > 0) repoError.value = saveFailedText(failed); });
+    if (showingMergeEditor.value) void saveConflicts();
   } else if (mod && e.shiftKey && e.key === "N") {
     // Cmd/Ctrl+Shift+N — quick-create worktree
     if (hasRepo.value) {

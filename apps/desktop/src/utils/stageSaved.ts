@@ -1,8 +1,14 @@
+import { t } from "../composables/useI18n";
+
 /** A conflicted file whose resolution could not be written. */
 export interface SaveFailure {
   path: string;
   message: string;
 }
+
+/** Says which files could not be saved, and why. */
+export const saveFailedText = (failed: readonly SaveFailure[]): string =>
+  t("diff.saveFailed", failed.map((f) => `${f.path} (${f.message})`).join(", "));
 
 /** Those of `paths` that were written. */
 export const writtenOf = (paths: string[], failed: readonly SaveFailure[]): string[] =>

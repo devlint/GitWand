@@ -155,6 +155,26 @@ function openedFileToWrite(req, res, cwd, path) {
 }
 
 /**
+ * For a path that git handles by its name: its last component may be a symlink,
+ * whatever it leads to. Mirrors Rust's `safe_repo_entry`.
+ */
+function safeRepoEntry(cwd, relPath) {
+  const parts = relPath.split(sep === "\\" ? /[\\/]/ : "/").filter((s) => s && s !== ".");
+  if (!parts.length || parts.at(-1) === "..") throw new Error(`not a file of the repository: ${relPath}`);
+  safeRepoPath(cwd, dirname(relPath));
+}
+
+/** Whether `relPath`, or a folder on the way to it, is a symlink. Mirrors Rust's `crosses_symlink`. */
+function crossesSymlink(cwd, relPath) {
+  let at = cwd;
+  return relPath.split(sep === "\\" ? /[\\/]/ : "/").filter(Boolean).some((part) => {
+    // Not `join`: it would fold `..` without looking at the disk.
+    at += sep + part;
+    try { return lstatSync(at).isSymbolicLink(); } catch { return false; }
+  });
+}
+
+/**
  * `path` as a clean repo-relative path, `/`-separated (no `./`, an absolute
  * path inside the repo made relative), falling back to the guard's resolved
  * path when it cannot be cleaned lexically. Mirrors Rust's
@@ -3196,10 +3216,10 @@ async function devRevParseVerify(cwd, rev) {
   return sha;
 }
 
-/** `git diff --name-only <base> <rev>`, dropping blank lines. */
+/** `git diff --name-only -z <base> <rev>`. Mirrors Rust's `git_changed_files`. */
 async function devChangedFiles(cwd, base, rev) {
-  const r = await gitSpawnInput(["diff", "--name-only", base, rev], cwd).catch(() => ({ stdout: "" }));
-  return (r.stdout || "").split("\n").map((l) => l).filter((l) => l.trim() !== "");
+  const r = await gitSpawnInput(["diff", "--name-only", "-z", base, rev], cwd).catch(() => ({ stdout: "" }));
+  return (r.stdout || "").split("\0").filter(Boolean);
 }
 
 /** Contents of `path` at `rev`, or null when the file does not exist there. */
@@ -5256,8 +5276,9 @@ async function handleRequest(req, res) {
         const hasBase = m1 !== "000000";
         const hasOurs = m2 !== "000000";
         const hasTheirs = m3 !== "000000";
-        if (hasOurs && hasTheirs) continue; // content conflict (UU/AA) — not a tree conflict
-        conflicts.push({ path, code, hasBase, hasOurs, hasTheirs });
+        const kind = [m2, m3].includes("160000") ? "submodule" : [m2, m3].includes("120000") ? "symlink" : null;
+        if (hasOurs && hasTheirs && !kind) continue; // content conflict (UU/AA) — not a tree conflict
+        conflicts.push({ path, code, hasBase, hasOurs, hasTheirs, kind });
       }
       return jsonResponse(req, res, { cwd: resolvedCwd, conflicts });
     }
@@ -5268,14 +5289,26 @@ async function handleRequest(req, res) {
       if (!cwd || !path) return jsonResponse(req, res, { error: "Missing cwd or path" }, 400);
       const resolvedCwd = resolve(cwd);
       // Traversal guard (mirrors Rust apply_tree_resolution); git still gets the relative path.
-      try { safeRepoPath(resolvedCwd, path); }
+      try { safeRepoEntry(resolvedCwd, path); }
       catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
       const run = (args) => {
         const r = spawnSync(GIT, args, { cwd: resolvedCwd, encoding: "utf-8" });
         if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr || ""}`);
       };
+      // The commit a side of a conflicted submodule records (mirrors Rust submodule_side).
+      const submoduleSide = (stage) => {
+        const r = spawnSync(GIT, ["--literal-pathspecs", "ls-files", "-u", "-z", "--", path], { cwd: resolvedCwd, encoding: "utf-8" });
+        for (const entry of (r.stdout || "").split("\0")) {
+          const [meta, name] = entry.split("\t");
+          const [mode, sha, n] = meta.split(" ");
+          if (name === path && mode === "160000" && n === stage) return sha;
+        }
+        return null;
+      };
       try {
-        if (choice === "ours") { run(["--literal-pathspecs", "checkout", "--ours", "--", path]); run(["--literal-pathspecs", "add", "--", path]); }
+        const sha = choice === "ours" ? submoduleSide("2") : choice === "theirs" ? submoduleSide("3") : null;
+        if (sha) run(["update-index", "--add", "--cacheinfo", `160000,${sha},${path}`]);
+        else if (choice === "ours") { run(["--literal-pathspecs", "checkout", "--ours", "--", path]); run(["--literal-pathspecs", "add", "--", path]); }
         else if (choice === "theirs") { run(["--literal-pathspecs", "checkout", "--theirs", "--", path]); run(["--literal-pathspecs", "add", "--", path]); }
         else if (choice === "delete") { run(["--literal-pathspecs", "rm", "-f", "--", path]); }
         else return jsonResponse(req, res, { error: `unknown choice: ${choice}` }, 400);
@@ -5318,7 +5351,9 @@ async function handleRequest(req, res) {
       try { wt = readFileSync(safeRepoPath(resolvedCwd, path)); } catch { /* absent */ }
       const wtMatchesSide = (ours.length > 0 && Buffer.compare(wt, ours) === 0) ||
                             (theirs.length > 0 && Buffer.compare(wt, theirs) === 0);
-      return jsonResponse(req, res, { content, wtMatchesSide });
+      const attr = spawnSync(GIT, ["check-attr", "-z", "binary", "--", path], { cwd: resolvedCwd, encoding: "utf-8" });
+      const declaredBinary = attr.status === 0 && attr.stdout.split("\0")[2] === "set";
+      return jsonResponse(req, res, { content, wtMatchesSide, declaredBinary });
     }
 
     // POST /api/preview-merge  { cwd, sourceBranch }  → FileMergePreview[]
@@ -5439,9 +5474,12 @@ async function handleRequest(req, res) {
 
     // POST /api/write-file  { cwd, path, content }
     if (url.pathname === "/api/write-file" && req.method === "POST") {
-      const { cwd, path, content } = await readBody(req);
+      const { cwd, path, content, noFollow } = await readBody(req);
       const fullPath = openedFileToWrite(req, res, cwd, path);
       if (fullPath === null) return;
+      if (noFollow && crossesSymlink(resolve(cwd), path)) {
+        return jsonResponse(req, res, { error: `refusing to write through a symlink: ${path}` }, 400);
+      }
       try { writeFileSync(fullPath, content, "utf-8"); }
       catch (e) { return jsonResponse(req, res, { error: `Failed to write ${path}: ${e.message}` }, 500); }
       return jsonResponse(req, res, { ok: true });
@@ -5764,7 +5802,9 @@ async function handleRequest(req, res) {
         // fast path (issue #181): git's default collapses a never-staged
         // directory into a single `newfolder/` entry the sidebar cannot
         // expand. Keep both flags, and their order, in sync with read.rs.
+        // `core.quotePath=false` without `-z`: see read.rs too.
         const statusArgs = [
+          "-c", "core.quotePath=false",
           "--no-optional-locks",
           "status",
           "--porcelain=v2",

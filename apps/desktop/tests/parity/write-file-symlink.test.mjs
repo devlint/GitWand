@@ -6,7 +6,9 @@
  * expose `write_file`, so this side is checked against the dev-server only.
  */
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { mkTempRepo } from "./fixtures.mjs";
@@ -21,11 +23,11 @@ describe("dev-server: write-file and symlinks", () => {
     await dev?.stop();
   });
 
-  const write = (cwd, path) =>
+  const write = (cwd, path, more = {}) =>
     dev.fetch("/api/write-file", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd, path, content: "new" }),
+      body: JSON.stringify({ cwd, path, content: "new", ...more }),
     });
 
   it("refuses a dangling symlink and creates nothing outside the repo", async () => {
@@ -64,12 +66,49 @@ describe("dev-server: write-file and symlinks", () => {
     }
   });
 
+  it("takes a side of a link in conflict, even one that leads out of the repo", async () => {
+    const cwd = mkTempRepo("gw-link-side-");
+    const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf-8" });
+    const link = (to, message) => {
+      if (lstatSync(join(cwd, "l"), { throwIfNoEntry: false })) unlinkSync(join(cwd, "l"));
+      symlinkSync(to, join(cwd, "l"));
+      git("add", "-A");
+      git("commit", "-q", "-m", message);
+    };
+    link("base", "base");
+    git("checkout", "-q", "-b", "topic");
+    link("theirs", "theirs");
+    git("checkout", "-q", "main");
+    link(tmpdir(), "ours");
+    git("merge", "topic");
+    const res = await dev.fetch("/api/resolve-tree-conflict", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd, path: "l", choice: "theirs" }),
+    });
+    expect(res.status).toBe(200);
+    expect(readlinkSync(join(cwd, "l"))).toBe("theirs");
+    expect(git("ls-files", "-u").stdout).toBe("");
+  });
+
   it("still writes a plain file and through a symlink to a file in the repo", async () => {
     const cwd = mkTempRepo("gw-write-ok-");
     writeFileSync(join(cwd, "t.txt"), "old");
     symlinkSync(join(cwd, "t.txt"), join(cwd, "l.txt"));
     expect((await write(cwd, "l.txt")).status).toBe(200);
     expect(readFileSync(join(cwd, "t.txt"), "utf-8")).toBe("new");
+    // As a conflict is saved: never through a link, nor below one.
+    writeFileSync(join(cwd, "t.txt"), "old");
+    mkdirSync(join(cwd, "real"));
+    symlinkSync("real", join(cwd, "dir"));
+    for (const path of ["l.txt", "dir/x.txt"]) {
+      const res = await write(cwd, path, { noFollow: true });
+      expect((await res.json()).error).toBe(`refusing to write through a symlink: ${path}`);
+    }
+    expect(readFileSync(join(cwd, "t.txt"), "utf-8")).toBe("old");
+    expect(existsSync(join(cwd, "real", "x.txt"))).toBe(false);
+    expect((await write(cwd, "t.txt", { noFollow: true })).status).toBe(200);
+    expect((await write(cwd, "real/x.txt", { noFollow: true })).status).toBe(200);
     expect((await write(cwd, "fresh.txt")).status).toBe(200);
     expect(readFileSync(join(cwd, "fresh.txt"), "utf-8")).toBe("new");
   });

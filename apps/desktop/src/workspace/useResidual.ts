@@ -11,6 +11,7 @@ import { computed, ref, type Ref } from "vue";
 import { NO_CONFLICTED_FILES, type ApplyPredicate, type useGitWand } from "../composables/useGitWand";
 import type { ResolutionMemoryEntry } from "../composables/useResolutionMemory";
 import { gitOperationAction, gitStage } from "../utils/backend";
+import { isSettled, needsChoice } from "../utils/conflictSettled";
 import { tw } from "../utils/workspaceStrings";
 import { selectionPredicate } from "./useTaskUpdate";
 
@@ -98,19 +99,19 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
    */
   async function saveIfDecided(p: string): Promise<void> {
     const file = session.files.value.find((f) => f.path === p);
-    if (!file || file.markerless || file.tree || file.loadError) return;
-    if (file.result.stats.totalConflicts > 0) {
+    if (!file || needsChoice(file)) return;
+    if (!isSettled(file)) {
       remember(p);
       return;
     }
-    // saveFile never throws: a failed write only lands in the session's `error`. Staging
-    // after it would stage what is on disk, git's markers.
+    // saveFile never throws: it returns what it did not write. Staging after it
+    // would stage what is on disk, git's markers.
     session.error.value = null;
-    await session.saveFile(p);
-    if (session.error.value !== null) {
+    const [failed] = await session.saveFile(p);
+    if (failed) {
       // The decisions are still in memory only.
       remember(p);
-      throw new Error(session.error.value);
+      throw new Error(failed.message);
     }
     // Written: what is on disk is the decision, whatever staging does next.
     forget((q) => q !== p);
@@ -138,6 +139,10 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
   }
   const decide = (p: string, action: () => Promise<unknown>) => act(p, action, saveIfDecided);
   const refreshAfter = () => deps.refreshSnapshot();
+  /** Rebuilt without any conflict in its text: settled. Else nothing is decided in it yet. */
+  const saveIfSettled = async (p: string) => {
+    if (session.files.value.some((f) => f.path === p && isSettled(f))) await saveIfDecided(p);
+  };
 
   // ─── git's conflicted set ──────────────────────────────
   /** The conflicted set the session was last opened for: never opened twice for the same one. */
@@ -299,7 +304,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
       act(p, () => session.resolveTreeConflictFile(p, c), refreshAfter),
     keepWorkingTree: (p: string) => act(p, () => session.resolveByStaging(p), refreshAfter),
     /** The markers rebuilt from the index; the file then goes through the hunk actions. */
-    reconstruct: (p: string) => act(p, () => session.reconstructAndResolve(p), async () => {}),
+    reconstruct: (p: string) => act(p, () => session.reconstructAndResolve(p), saveIfSettled),
     finish,
     abort,
     busy: busy as Ref<boolean>,
