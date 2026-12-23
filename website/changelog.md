@@ -27,6 +27,10 @@ A project can choose the folder of its worktrees in `.gitwandrc`. A repository c
 
 After a merge, GitWand offers to delete the branch, and its copy on the remote too. That second part never worked: it looked for a tag of the same name instead. The branch is now really deleted from the remote, and GitWand tells you when the remote refuses.
 
+### One file means one file
+
+Git reads some characters in a file name as a pattern: `*` stands for every file, and `[id].tsx` also means `i.tsx`. GitWand passed the names as they were, so discarding such a file could also throw away the changes of its neighbours, and staging it could stage them too. A name now always means that one file, or that one folder.
+
 ### Your project settings stay yours
 
 Saving the AI settings of a project rewrites its `.gitwandrc`. If GitWand could not understand that file, or if you switched projects while it was loading, your other settings could be lost. GitWand now tells you when it cannot read the file, and leaves it alone.

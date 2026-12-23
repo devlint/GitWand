@@ -541,6 +541,10 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::ops::git_unstage(s("cwd")?, vec![s("path")?]))
                 .map(parity_ok_marker)
         }
+        "resolve_tree_conflict" => tauri::async_runtime::block_on(
+            commands::ops::resolve_tree_conflict(s("cwd")?, s("path")?, s("choice")?),
+        )
+        .map(parity_ok_marker),
         "git_file_log" => tauri::async_runtime::block_on(commands::read::git_file_log(
             s("cwd")?,
             s("path")?,

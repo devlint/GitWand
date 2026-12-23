@@ -322,7 +322,8 @@ export function useAbsorb() {
       // Get the diff
       // The user's patch config pinned away: other prefixes or quoted names
       // would misplace hunks, an external tool would hide them.
-      const diffArgs = staged ? patchDiffArgs("--cached") : patchDiffArgs();
+      // `--literal-pathspecs`: a file named `[id].tsx` must not bring `i.tsx`.
+      const diffArgs = ["--literal-pathspecs", ...(staged ? patchDiffArgs("--cached") : patchDiffArgs())];
       if (filePaths?.length) diffArgs.push("--", ...filePaths);
 
       const diffResult = await gitExec(cwd, diffArgs);
@@ -446,7 +447,7 @@ export function useAbsorb() {
 
     try {
       // Stage the file
-      const addResult = await gitExec(cwd, ["add", "--", candidate.filePath]);
+      const addResult = await gitExec(cwd, ["--literal-pathspecs", "add", "--", candidate.filePath]);
       if (addResult.exitCode !== 0) {
         throw new Error((addResult.stderr ?? "").trim() || "git add failed");
       }

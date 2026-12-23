@@ -41,7 +41,7 @@ pub(crate) fn snapshot_before(
 #[tauri::command]
 pub(crate) async fn git_stage(cwd: String, paths: Vec<String>) -> Result<(), String> {
     let _repo = repo_lock::write(&cwd);
-    let mut cmd = git_cmd();
+    let mut cmd = git_literal_cmd();
     cmd.arg("add").arg("--").current_dir(&cwd);
     for p in &paths {
         cmd.arg(p);
@@ -59,7 +59,7 @@ pub(crate) async fn git_stage(cwd: String, paths: Vec<String>) -> Result<(), Str
 #[tauri::command]
 pub(crate) async fn git_unstage(cwd: String, paths: Vec<String>) -> Result<(), String> {
     let _repo = repo_lock::write(&cwd);
-    let mut cmd = git_cmd();
+    let mut cmd = git_literal_cmd();
     cmd.arg("reset").arg("HEAD").arg("--").current_dir(&cwd);
     for p in &paths {
         cmd.arg(p);
@@ -1489,7 +1489,7 @@ pub(crate) async fn git_discard(
         &format!("Discard {} file(s)", paths.len()),
     );
     if untracked {
-        let mut cmd = git_cmd();
+        let mut cmd = git_literal_cmd();
         cmd.arg("clean").arg("-f").arg("--").current_dir(&cwd);
         for p in &paths {
             cmd.arg(p);
@@ -1502,7 +1502,7 @@ pub(crate) async fn git_discard(
             return Err(format!("git clean failed: {}", stderr));
         }
     } else {
-        let mut cmd = git_cmd();
+        let mut cmd = git_literal_cmd();
         cmd.arg("checkout").arg("--").current_dir(&cwd);
         for p in &paths {
             cmd.arg(p);
@@ -1523,7 +1523,7 @@ pub(crate) async fn git_discard(
         let sub_paths = declared_submodule_paths(&cwd);
         let to_reset: Vec<&String> = paths.iter().filter(|p| sub_paths.contains(*p)).collect();
         if !to_reset.is_empty() {
-            let mut cmd = git_cmd();
+            let mut cmd = git_literal_cmd();
             cmd.args(["submodule", "update", "--force", "--"])
                 .current_dir(&cwd);
             for p in &to_reset {
@@ -2770,7 +2770,7 @@ pub(crate) async fn git_submodule_update_one(cwd: String, path: String) -> Resul
     let _repo = repo_lock::write(&cwd);
     submodules::submodule_dir(&cwd, &path)?;
 
-    let output = git_cmd()
+    let output = git_literal_cmd()
         .args([
             "submodule",
             "update",
@@ -2800,7 +2800,7 @@ pub(crate) async fn git_submodule_add(
 ) -> Result<(), String> {
     check_new_folder_name(&path)?;
     let _repo = repo_lock::write(&cwd);
-    let output = git_cmd()
+    let output = git_literal_cmd()
         .args(["submodule", "add", "--", &url, &path])
         .current_dir(&cwd)
         .output()
@@ -4738,9 +4738,10 @@ pub(crate) async fn get_tree_conflicts(
 
 // ─── Tree conflict resolution ────────────────────────────────
 
-/// Run a git command (args array, no shell interpolation) in `cwd`, mapping failure to a message.
+/// Run a git command (args array, no shell interpolation, paths taken literally)
+/// in `cwd`, mapping failure to a message.
 fn run_git_checked(cwd: &str, args: &[&str], what: &str) -> Result<(), String> {
-    let output = git_cmd()
+    let output = git_literal_cmd()
         .args(args)
         .current_dir(cwd)
         .output()

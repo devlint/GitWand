@@ -4123,9 +4123,9 @@ async function handleRequest(req, res) {
         if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr || ""}`);
       };
       try {
-        if (choice === "ours") { run(["checkout", "--ours", "--", path]); run(["add", "--", path]); }
-        else if (choice === "theirs") { run(["checkout", "--theirs", "--", path]); run(["add", "--", path]); }
-        else if (choice === "delete") { run(["rm", "-f", "--", path]); }
+        if (choice === "ours") { run(["--literal-pathspecs", "checkout", "--ours", "--", path]); run(["--literal-pathspecs", "add", "--", path]); }
+        else if (choice === "theirs") { run(["--literal-pathspecs", "checkout", "--theirs", "--", path]); run(["--literal-pathspecs", "add", "--", path]); }
+        else if (choice === "delete") { run(["--literal-pathspecs", "rm", "-f", "--", path]); }
         else return jsonResponse(req, res, { error: `unknown choice: ${choice}` }, 400);
       } catch (e) {
         return jsonResponse(req, res, { error: String(e.message || e) }, 500);
@@ -5249,10 +5249,11 @@ async function handleRequest(req, res) {
       if (!cwd || !paths) return jsonResponse(req, res, { error: "Missing cwd or paths" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
+        // `--literal-pathspecs`, here and below: see `git_literal_cmd` in git/cmd.rs.
         // Remove stale index.lock if present (can happen after a crash)
         const lockFile = `${resolvedCwd}/.git/index.lock`;
         try { rmSync(lockFile, { force: true }); } catch { /* ignore */ }
-        execFileSync(GIT, ["add", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
+        execFileSync(GIT, ["--literal-pathspecs", "add", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         const detail = err.stderr?.toString().trim() || err.stdout?.toString().trim() || err.message;
@@ -5266,7 +5267,7 @@ async function handleRequest(req, res) {
       if (!cwd || !paths) return jsonResponse(req, res, { error: "Missing cwd or paths" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        execFileSync(GIT, ["reset", "HEAD", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
+        execFileSync(GIT, ["--literal-pathspecs", "reset", "HEAD", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         const detail = err.stderr?.toString().trim() || err.stdout?.toString().trim() || err.message;
@@ -6503,10 +6504,10 @@ async function handleRequest(req, res) {
         const snapshot = snapshotBefore(resolvedCwd, snapshotsEnabled, "discard", `Discard ${paths.length} file(s)`);
         if (untracked) {
           // Fichiers non-suivis → git clean -f
-          execFileSync(GIT, ["clean", "-f", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
+          execFileSync(GIT, ["--literal-pathspecs", "clean", "-f", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
         } else {
           // Fichiers suivis modifiés → git restore
-          execFileSync(GIT, ["restore", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
+          execFileSync(GIT, ["--literal-pathspecs", "restore", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
           // A submodule pointer change is not reset by `git restore`; reset the
           // submodule's working HEAD to the index SHA for any declared submodule.
           const subPaths = new Set(
@@ -6514,7 +6515,7 @@ async function handleRequest(req, res) {
           );
           const toReset = paths.filter((p) => subPaths.has(p));
           if (toReset.length) {
-            const r = spawnSync(GIT, ["submodule", "update", "--force", "--", ...toReset], {
+            const r = spawnSync(GIT, ["--literal-pathspecs", "submodule", "update", "--force", "--", ...toReset], {
               cwd: resolvedCwd,
               encoding: "utf-8",
             });
@@ -10823,7 +10824,7 @@ async function handleRequest(req, res) {
         // The exit code was discarded here: the route answered {} whatever git
         // did, so a failed submodule update reported success under dev:web
         // while the Rust command propagated the error. Found by parity.
-        const r = spawnSync(GIT, ["submodule", "update", "--remote", "--rebase", "--init", "--", smPath], {
+        const r = spawnSync(GIT, ["--literal-pathspecs", "submodule", "update", "--remote", "--rebase", "--init", "--", smPath], {
           cwd: resolve(cwd),
           encoding: "utf-8",
         });
@@ -10844,7 +10845,7 @@ async function handleRequest(req, res) {
         const reserved = newFolderNameError(smPath);
         if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
         // Argument array, like the Rust command: no shell, no interpolation.
-        execFileSync(GIT, ["submodule", "add", "--", smUrl, smPath], { cwd: resolve(cwd), encoding: "utf-8" });
+        execFileSync(GIT, ["--literal-pathspecs", "submodule", "add", "--", smUrl, smPath], { cwd: resolve(cwd), encoding: "utf-8" });
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
