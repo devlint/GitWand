@@ -106,9 +106,23 @@ pub(crate) fn linked(repo: &Path) -> Result<Vec<Listed>, String> {
     Ok(all)
 }
 
+/// Refuses the place of a listed worktree whose folder is there and is not (or
+/// no longer) this repository's: git, hooks and signals would reach another
+/// repository, that nobody opened.
+pub(crate) fn check_still_linked(repo: &Path, worktree: &Path) -> Result<(), String> {
+    if crate::repo_registry::is_worktree_of(repo, worktree) {
+        return Ok(());
+    }
+    Err(format!(
+        "Not a linked worktree of this repository: {}. Git still lists it, but its folder belongs \
+         to another repository now, or lost its link to this one.",
+        crate::worktree::hooks::display_path(worktree)
+    ))
+}
+
 /// `worktree`'s porcelain entry (canonical while it exists) when it is a
 /// linked worktree of `repo`: never the main worktree, never a path git
-/// does not list.
+/// does not list, nor one where another repository is now.
 pub(crate) fn listed(repo: &Path, worktree: &Path) -> Result<Listed, String> {
     let refuse = || {
         format!(
@@ -126,6 +140,9 @@ pub(crate) fn listed(repo: &Path, worktree: &Path) -> Result<Listed, String> {
             None => Some(l.path),
         };
         if path.as_deref() == Some(wanted) {
+            if canon.is_some() {
+                check_still_linked(repo, wanted)?;
+            }
             return Ok(Listed {
                 // Without Windows' `\\?\` prefix, which git does not take
                 // as a worktree path.

@@ -667,7 +667,9 @@ mod tests {
         r.git(&["branch", "side"]);
         let wt = r.sandbox.join("wt");
         r.git(&["worktree", "add", "-q", wt.to_str().unwrap(), "side"]);
-        std::fs::write(wt.join(".git"), "gitdir: /nonexistent/gitwand\n").unwrap();
+        let state = r.path.join(".git/worktrees/wt/rebase-merge");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("head-name"), "garbage\n").unwrap();
         let s = status(&r.path, Some("main"), &[]).unwrap();
         assert_eq!(
             s.trunk.as_deref(),
@@ -676,14 +678,20 @@ mod tests {
         );
         assert!(s.layers.is_empty() && s.pending_errors.is_empty());
         assert!(!s.rebase_in_progress && s.finalized.is_none());
-        // With a layer, the same broken worktree fails closed.
+        // With a layer, the same worktree, whose rebase cannot be read, fails
+        // closed, its link broken or not.
         r.git(&["checkout", "-q", "-b", "step-1"]);
         r.commit("a.txt", "1\n", "s1");
         r.git(&["checkout", "-q", "-b", "step-2"]);
         r.commit("b.txt", "2\n", "s2");
         set_parent(&r.path, Some("main"), "step-2", "step-1").unwrap();
-        let e = status(&r.path, Some("main"), &[]).unwrap_err();
-        assert!(e.contains("cannot inspect worktree"), "{e}");
+        for link in [None, Some("gitdir: /nonexistent/gitwand\n")] {
+            if let Some(link) = link {
+                std::fs::write(wt.join(".git"), link).unwrap();
+            }
+            let e = status(&r.path, Some("main"), &[]).unwrap_err();
+            assert!(e.contains("unexpected content in"), "{e}");
+        }
     }
 
     #[test]

@@ -4,6 +4,8 @@
 
 use crate::commands::ops::list_worktrees;
 use crate::git::git_cmd;
+use crate::git::snapshot::linked_git_dir;
+use crate::repo_registry::is_worktree_of;
 use std::path::{Path, PathBuf};
 
 /// `git version 2.39.3 (Apple Git-146)` / `git version 2.45.1.windows.1`
@@ -59,10 +61,18 @@ pub(crate) fn branch_holders(repo: &Path) -> Result<Vec<Holder>, String> {
         }
         // (b) The branch it is rebasing: HEAD is detached then, the branch
         // survives only in the rebase state's `head-name`.
-        let git_dir = git_out(&worktree, &["rev-parse", "--absolute-git-dir"])
-            .map_err(|e| format!("cannot inspect worktree {}: {e}", worktree.display()))?;
+        let git_dir = if wt.is_main || is_worktree_of(repo, &worktree) {
+            git_out(&worktree, &["rev-parse", "--absolute-git-dir"]).map(PathBuf::from)
+        } else {
+            // Another repository is there now: only what this one recorded counts.
+            crate::worktree::record::common_dir(repo).and_then(|common| {
+                linked_git_dir(&common, &wt.path)
+                    .ok_or_else(|| "its git folder was not found".to_string())
+            })
+        }
+        .map_err(|e| format!("cannot inspect worktree {}: {e}", worktree.display()))?;
         for state in ["rebase-merge", "rebase-apply"] {
-            let head_name = Path::new(&git_dir).join(state).join("head-name");
+            let head_name = git_dir.join(state).join("head-name");
             let read = std::fs::read_to_string(&head_name);
             if let Some(branch) = interpret_head_name(&head_name, read)? {
                 holders.push(Holder {
@@ -168,6 +178,40 @@ mod tests {
         assert!(h.iter().any(|h| h.branch == "main" && h.current));
     }
 
+    /// Another repository's worktree is where this one's was.
+    #[test]
+    fn holders_read_nothing_from_a_repository_that_took_the_place() {
+        let r = TempRepo::new();
+        let wt = r.sandbox.join("wt");
+        r.git(&["worktree", "add", "-q", "-b", "mine", wt.to_str().unwrap()]);
+        std::fs::remove_dir_all(&wt).unwrap();
+        let other = TempRepo::new();
+        other.git(&[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "theirs",
+            wt.to_str().unwrap(),
+        ]);
+        let state = |repo: &TempRepo, branch: &str| {
+            let dir = repo.path.join(".git/worktrees/wt/rebase-merge");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("head-name"), format!("refs/heads/{branch}\n")).unwrap();
+        };
+        state(&other, "theirs");
+        let held = |rebasing: bool| -> Vec<String> {
+            let all = branch_holders(&r.path).unwrap();
+            let at = all.iter().filter(|h| h.rebasing == rebasing);
+            at.map(|h| h.branch.clone()).collect()
+        };
+        assert_eq!(held(true), Vec::<String>::new());
+        assert!(held(false).contains(&"mine".to_string()));
+        // What this repository recorded there still counts.
+        state(&r, "mine");
+        assert_eq!(held(true), ["mine"]);
+    }
+
     #[test]
     fn holders_report_a_branch_being_rebased_in_a_linked_worktree() {
         let r = TempRepo::new();
@@ -218,18 +262,18 @@ mod tests {
         assert!(interpret_head_name(p, Ok("".into())).is_err());
     }
 
+    /// What git recorded in this repository says it, without the folder's link.
     #[test]
-    fn holders_fail_closed_when_a_worktree_cannot_be_inspected() {
+    fn holders_see_a_rebase_in_a_worktree_whose_link_is_broken() {
         let r = TempRepo::new();
         let wt = step2_in_worktree(&r);
-        // Keep the admin dir (so git still lists and does not prune it) but
-        // point the linked worktree's `.git` file at nothing.
         std::fs::write(wt.join(".git"), "gitdir: /nonexistent/gitwand-guard\n").unwrap();
-        let err = branch_holders(&r.path).unwrap_err();
-        assert!(
-            err.contains("cannot inspect worktree") && err.contains(wt.to_str().unwrap()),
-            "error should name the worktree: {err}"
-        );
+        let held = || branch_holders(&r.path).unwrap();
+        assert!(held().iter().all(|h| !h.rebasing));
+        let state = r.path.join(".git/worktrees/wt/rebase-merge");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("head-name"), "refs/heads/step-2\n").unwrap();
+        assert!(held().iter().any(|h| h.rebasing && h.branch == "step-2"));
     }
 
     #[cfg(unix)]

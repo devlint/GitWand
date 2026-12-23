@@ -37,6 +37,7 @@ the design below disagree, this section describes the code.
 **Admission**
 - A home-level root does not cover the repositories below it. "Home-level" also holds for a linked
   worktree placed on the home folder.
+- A place this repository lists as a worktree counts only while its `.git` leads back here.
 - A linked worktree is also matched through the opened repository's own git folder (submodules, a
   `.git` file naming a git folder inside the repository, or one whose `core.worktree` points back).
   With `git init --separate-git-dir` and no `core.worktree`, a worktree outside the repository's folder
@@ -68,6 +69,9 @@ the design below disagree, this section describes the code.
   program it names runs, outside GitWand, the next time that tool starts.
 - In a home-level repository the raw file commands accept only tracked files, but `git add` makes a
   file tracked: `git add`, then a read, gets round the rule.
+- With `protocol.file.allow=always`, or git before 2.38.1, a `.gitmodules` the page edited can make a
+  submodule update copy a local repository.
+- A nested repository whose own `.git/config` includes another file: that file is not followed.
 - `set_git_config` takes only the full path of an existing file named `git` (or `git.exe`) that
   answers `--version` as git within 5 s; anything else falls back to the default git, in words. An
   executable the page could have placed under that name would pass: the rest is S4.

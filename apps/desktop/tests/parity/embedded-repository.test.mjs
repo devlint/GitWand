@@ -103,16 +103,19 @@ const newFiles = (files) =>
     return `diff --git a/${name} b/${name}\nnew file mode 100644\n--- /dev/null\n+++ b/${name}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}\n`).join("")}`;
   }).join("");
 
-/** Tracks `files` and checks them out with commands a page may call, and nothing else. */
+/**
+ * Tracks `files` with commands a page may call. A checkout, which a page may
+ * ask for too, would then write them: here the test does.
+ */
 async function plant(call, cwd, files) {
   for (const [command, args] of [
     ["git_stage_patch", { cwd, patch: newFiles(files) }],
     ["git_commit", { cwd, message: "x" }],
-    ["git_exec", { cwd, args: ["reset", "--hard"] }],
   ]) {
     expect((await call(command, args)).error, command).toBe(undefined);
   }
-  for (const name of Object.keys(files)) expect(existsSync(join(cwd, name)), name).toBe(true);
+  put(cwd, files);
+  expect(git(cwd, "status", "--porcelain", "--", ...Object.keys(files))).toBe("");
 }
 
 const refusal = (dir) => ({ error: `repo-not-opened: ${dir}` });
@@ -461,6 +464,34 @@ describe("parity: git run in a submodule's folder", () => {
     await attempt(["../lib", "./lib", "https://gitwand.invalid/x.git"], /^(?!a submodule is added).*gitwand\.invalid/s);
   }, 60_000);
 });
+
+it("a submodule's relative address is resolved against the remote git chooses", async () => {
+  const [server, fork] = ["https://gitwand.invalid/a/b.git", "https://fork.invalid/a/b.git"];
+  let n = 0;
+  for (const [what, setup] of [
+    ["one remote, not named origin", [["remote", "add", "up", server]]],
+    ["two, none named origin", [["remote", "add", "up", server], ["remote", "add", "fork", fork]]],
+    ["two, one named origin", [["remote", "add", "up", server], ["remote", "add", "origin", fork]]],
+    ["the branch's", [["remote", "add", "up", server], ["remote", "add", "origin", fork], ["config", "branch.main.remote", "up"]]],
+    ["the branch follows a local one", [["remote", "add", "up", server], ["config", "branch.main.remote", "."]]],
+    ["no branch", [["remote", "add", "up", server], ["checkout", "-q", "--detach"]]],
+    ["one with a setting and no address", [["remote", "add", "up", server], ["config", "remote.other.prune", "true"]]],
+    ["one remote, of this computer", [["remote", "add", "up", box]]],
+    ["none", []],
+  ]) {
+    const repo = initRepo(at("choice", String(n++)));
+    for (const args of setup) git(repo, ...args);
+    // Asked to git itself: it names the address it could not read.
+    let answer = "";
+    try { git(repo, "submodule", "add", "../lib", "new"); } catch (e) { answer = e.stderr; }
+    const host = /(gitwand|fork)\.invalid/.exec(answer)?.[0];
+    await onBoth([repo], async (side, call) => {
+      const { error } = await call("git_submodule_add", { cwd: repo, url: "../lib", path: "new" });
+      if (host) expect(error, `${side}: ${what}`).toContain(`https://${host}/a/lib`);
+      else expect(error, `${side}: ${what}`).toMatch(/^a submodule is added from a server's address/);
+    });
+  }
+}, 60_000);
 
 it("the check starts no process", () => {
   const repo = initRepo(at("spawn"), { "a/b/c/d.txt": "d\n" });

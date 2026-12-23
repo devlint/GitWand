@@ -576,10 +576,19 @@ export function isWorktreeOf(dir, path) {
     const text = readLink(file);
     if (!text?.startsWith("gitdir: ")) return false;
     const named = canonicalize(linkTarget(dirname(file), text.slice("gitdir: ".length)));
-    return dirname(named) === join(locate(dir.path).gitDir, "worktrees");
+    return dirname(named) === join(locate(canonicalize(dir.path)).gitDir, "worktrees");
   } catch {
     return false;
   }
+}
+
+/** Mirrors `guard::check_still_linked`, which says why. */
+export function checkStillLinked(repo, worktree) {
+  if (isWorktreeOf({ path: repo }, worktree)) return;
+  throw new Error(
+    `Not a linked worktree of this repository: ${worktree}. Git still lists it, but its folder belongs `
+    + "to another repository now, or lost its link to this one.",
+  );
 }
 
 /**

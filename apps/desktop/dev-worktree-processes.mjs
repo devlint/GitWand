@@ -17,6 +17,7 @@ import { execFile } from "node:child_process";
 import { readdirSync, readlinkSync, realpathSync } from "node:fs";
 import { sep } from "node:path";
 import { promisify } from "node:util";
+import { checkStillLinked } from "./devRepoRegistry.mjs";
 
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -52,6 +53,7 @@ async function linkedWorktree(repo, worktree) {
     .filter(Boolean)
     .map(realOrNull);
   if (!linked.includes(canon)) throw refuse();
+  checkStillLinked(repo, canon);
   return canon;
 }
 

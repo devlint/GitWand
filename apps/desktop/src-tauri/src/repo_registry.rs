@@ -686,6 +686,20 @@ fn is_task_in_git_folder(dir: &Path) -> bool {
     })
 }
 
+/// Whether the `.git` file of `path` names a worktree of the repository `repo`
+/// is in. That git lists the place is not enough: when the folder was moved or
+/// deleted by hand, another repository may be there now.
+pub fn is_worktree_of(repo: &Path, path: &Path) -> bool {
+    let admin_folder = || {
+        let file = path.join(".git").canonicalize().ok()?;
+        let text = read_link_file(&file).ok()?;
+        let named = resolve_link(file.parent()?, text.strip_prefix("gitdir: ")?)?;
+        let own = locate(&repo.canonicalize().ok()?)?.git_dir;
+        Some(named.parent()? == own.join("worktrees"))
+    };
+    admin_folder().unwrap_or(false)
+}
+
 /// Reads one of git's link files. Only a regular file: reading a FIFO put in
 /// its place would never return.
 fn read_link_file(path: &Path) -> std::io::Result<String> {
@@ -1618,14 +1632,7 @@ impl RepoDir {
     /// names, in whichever repository it is. The file is resolved first: git
     /// reads a relative link from where the file really is.
     pub fn has_worktree(&self, path: &Path) -> bool {
-        let admin_folder = || {
-            let file = path.join(".git").canonicalize().ok()?;
-            let text = read_link_file(&file).ok()?;
-            let named = resolve_link(file.parent()?, text.strip_prefix("gitdir: ")?)?;
-            let own = locate(&Path::new(&self.canonical).canonicalize().ok()?)?.git_dir;
-            Some(named.parent()? == own.join("worktrees"))
-        };
-        admin_folder().unwrap_or(false)
+        is_worktree_of(Path::new(&self.canonical), path)
     }
 
     /// The place, still listed by this repository, where another worktree is

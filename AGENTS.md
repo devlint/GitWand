@@ -61,6 +61,9 @@ in repositories the user opened through a native window, listed in the registry
 - The dev-server checks `cwd`, in the query and the JSON body, before any route
   runs (`devRepoGate.mjs`), with the same `repo-not-opened: <canonical path>`. A
   route needs no check of its own unless it reads a file (`openedFileOf`).
+- A place `git worktree list` gives may hold another repository now. Before running
+  git, a hook or a signal there: `guard::listed`, `linked_worktree`, or
+  `is_worktree_of` (`checkStillLinked` / `isWorktreeOf` in the dev-server).
 - Two guards list what is left: `ipc_guard_tests.rs` (`EXEMPT`) and
   `repoGate.test.ts` (`EXEMPT_FOLDERS` of the gate). A folder under another name
   or inside a struct goes there, with a reason that names what checks it, or why

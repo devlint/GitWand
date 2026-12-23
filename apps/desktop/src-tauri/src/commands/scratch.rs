@@ -87,6 +87,8 @@ fn validate_scratch_path(cwd: &Path, scratch_path: &str) -> Result<PathBuf, Stri
         ));
     }
 
+    crate::worktree::guard::check_still_linked(cwd, &candidate)?;
+
     // Either the gitwand-scratch-* convention, or an AI task the worktree
     // service created (v3.13: `<repo>.worktrees/<name>` on `task/<name>`).
     if !name.starts_with("gitwand-scratch-") && recorded_task(cwd, &candidate).is_none() {

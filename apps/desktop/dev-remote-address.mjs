@@ -48,6 +48,16 @@ function urlDepth(url) {
   return path.split("/").filter(Boolean).length;
 }
 
+/** The only remote, which git takes since 2.51 when the branch names none, or null. */
+function onlyRemote(ask) {
+  const [major, minor] = /(\d+)\.(\d+)/.exec(ask(["--version"]) ?? "")?.slice(1).map(Number) ?? [0, 0];
+  if (major < 2 || (major === 2 && minor < 51)) return null;
+  const keys = (ask(["config", "--null", "--name-only", "--get-regexp", "^remote\\."]) ?? "").split("\0");
+  // Any setting makes a remote; a name may hold dots, not start with `/`.
+  const names = new Set(keys.map((key) => /^remote\.([^/].*)\.[^.]*$/s.exec(key)?.[1]).filter(Boolean));
+  return names.size === 1 ? [...names][0] : null;
+}
+
 /** Mirrors `submodule_base_url`: what git resolves a submodule's relative address against, or null. */
 function submoduleBaseUrl(cwd, git) {
   const ask = (args) => {
@@ -55,7 +65,7 @@ function submoduleBaseUrl(cwd, git) {
     catch { return null; }
   };
   const branch = ask(["symbolic-ref", "--short", "-q", "HEAD"]);
-  const remote = (branch && ask(["config", "--get", `branch.${branch}.remote`])) ?? "origin";
+  const remote = (branch && ask(["config", "--get", `branch.${branch}.remote`])) ?? onlyRemote(ask) ?? "origin";
   return ask(["config", "--get", `remote.${remote}.url`]);
 }
 

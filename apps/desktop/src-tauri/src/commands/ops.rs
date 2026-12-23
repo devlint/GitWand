@@ -2998,8 +2998,9 @@ fn url_depth(url: &str) -> usize {
 }
 
 /// The address git resolves a submodule's relative one against: that of the
-/// current branch's remote, or of `origin`. `None`: git takes the folder of the
-/// repository.
+/// current branch's remote, or since git 2.51 of the only remote, or of `origin`
+/// (`repo_default_remote` in git's remote.c). `None`: git takes the folder of
+/// the repository.
 fn submodule_base_url(cwd: &str) -> Option<String> {
     let ask = |args: &[&str]| {
         let out = git_cmd().args(args).current_dir(cwd).output().ok()?;
@@ -3008,6 +3009,28 @@ fn submodule_base_url(cwd: &str) -> Option<String> {
     };
     let remote = ask(&["symbolic-ref", "--short", "-q", "HEAD"])
         .and_then(|branch| ask(&["config", "--get", &format!("branch.{branch}.remote")]))
+        .or_else(|| {
+            let knows = crate::stack::guard::git_version().is_some_and(|v| v >= (2, 51));
+            let keys = ask(&[
+                "config",
+                "--null",
+                "--name-only",
+                "--get-regexp",
+                r"^remote\.",
+            ])
+            .filter(|_| knows)?;
+            // Any setting makes a remote; a name may hold dots, not start with `/`.
+            let names: HashSet<&str> = keys
+                .split('\0')
+                .filter_map(|key| Some(key.strip_prefix("remote.")?.rsplit_once('.')?.0))
+                .filter(|name| !name.starts_with('/'))
+                .collect();
+            let mut names = names.into_iter();
+            names
+                .next()
+                .filter(|_| names.next().is_none())
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| "origin".to_string());
     ask(&["config", "--get", &format!("remote.{remote}.url")])
 }
@@ -3487,6 +3510,25 @@ pub(crate) async fn git_worktree_status_all(
         .map(|wt| {
             let path = wt.path.clone();
             let name = wt.branch.trim_start_matches("refs/heads/").to_string();
+            if !wt.is_main {
+                // A folder that is gone gets the empty status it always had.
+                let folder = Path::new(&path);
+                let taken =
+                    crate::worktree::guard::check_still_linked(Path::new(cwd.as_str()), folder);
+                if let (true, Err(error)) = (folder.exists(), taken) {
+                    return WorkspaceRepoStatus {
+                        path,
+                        name,
+                        branch: String::new(),
+                        ahead: 0,
+                        behind: 0,
+                        has_upstream: false,
+                        modified: 0,
+                        conflicted: 0,
+                        error: Some(error),
+                    };
+                }
+            }
 
             let branch = git_cmd()
                 .args(["rev-parse", "--abbrev-ref", "HEAD"])
@@ -4763,6 +4805,8 @@ pub(crate) async fn agent_session_list(cwd: RepoDir) -> Result<Vec<AgentSession>
 
     let sessions: Vec<AgentSession> = worktrees
         .into_iter()
+        // Another repository may be at a place this one still lists.
+        .filter(|wt| wt.is_main || cwd.has_worktree(Path::new(&wt.path)))
         .filter_map(|wt| {
             let tool = detect_agent_tool(&wt.path)?;
 

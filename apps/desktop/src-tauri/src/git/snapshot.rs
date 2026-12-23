@@ -1026,7 +1026,7 @@ fn common_git_dir(cwd: &str) -> Result<PathBuf, String> {
 /// sides are compared through `canonical_key`: `..` folded, the nearest
 /// existing ancestor canonicalised and the missing components appended, so a
 /// folder gone or moved still matches its record.
-fn linked_git_dir(common: &Path, path: &str) -> Option<PathBuf> {
+pub(crate) fn linked_git_dir(common: &Path, path: &str) -> Option<PathBuf> {
     let want = canonical_key(&Path::new(path).join(".git").to_string_lossy());
     std::fs::read_dir(common.join("worktrees"))
         .ok()?

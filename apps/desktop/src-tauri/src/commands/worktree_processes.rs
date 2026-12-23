@@ -154,7 +154,8 @@ pub(crate) fn still_running(worktree: &Path) -> Vec<ProcInfo> {
 }
 
 /// `worktree`, canonical, when it is a linked worktree of `repo`: never the
-/// main worktree, never a path git does not list.
+/// main worktree, never a path git does not list, nor one where another
+/// repository is now.
 pub(crate) fn linked_worktree(repo: &Path, worktree: &Path) -> Result<PathBuf, String> {
     let refuse = || {
         format!(
@@ -178,11 +179,11 @@ pub(crate) fn linked_worktree(repo: &Path, worktree: &Path) -> Result<PathBuf, S
         .filter_map(|block| block.lines().find_map(|l| l.strip_prefix("worktree ")))
         .filter_map(|p| Path::new(p).canonicalize().ok())
         .any(|p| p == canon);
-    if linked {
-        Ok(canon)
-    } else {
-        Err(refuse())
+    if !linked {
+        return Err(refuse());
     }
+    crate::worktree::guard::check_still_linked(repo, &canon)?;
+    Ok(canon)
 }
 
 /// SIGTERM, then SIGKILL after `KILL_AFTER` for those still alive. Pids

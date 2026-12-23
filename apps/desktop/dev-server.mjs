@@ -31,11 +31,11 @@ import { spawnCapture } from "./dev-spawn.mjs";
 import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
 import { devHitsByRepo, devMyPrsRow, devParseGhPrList, devParseGhSearchPrs } from "./dev-gh-my-prs.mjs";
 import { devPrNumber, devPrTaskSource } from "./dev-pr-repo.mjs";
-import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devIsBranchName, devValidateBranchName } from "./dev-stack-service.mjs";
+import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devIsBranchName, devValidateBranchName, snapshotCanonicalKey, snapshotLinkedGitDir } from "./dev-stack-service.mjs";
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devRequestedPlace, devResolveBase, devSetupSpawn, devShownDir, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
-import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, isWorktreeOf, newFolder, newFolderNameError, openedFile, pathInCommits, placeTaken, UNTRACKED } from "./devRepoRegistry.mjs";
+import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, isWorktreeOf, checkStillLinked, newFolder, newFolderNameError, openedFile, pathInCommits, placeTaken, UNTRACKED } from "./devRepoRegistry.mjs";
 import { safeRepoPath } from "./dev-safe-path.mjs";
 import { createRepoGate } from "./devRepoGate.mjs";
 import { checkGitExec, checkListedRemote, checkRebaseStep, checkRevision } from "./dev-git-exec.mjs";
@@ -4118,28 +4118,6 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
 }
 
 /**
- * Mirror of `canonical_key`: `.`/`..` folded (`resolve`), then the nearest
- * existing ancestor's real path with the missing components appended, so a
- * path compares the same whether it exists or not. Absolute paths only, as in
- * Rust (where a relative one is a debug assertion): `resolve` would read a
- * relative one against the dev-server's own directory.
- */
-function snapshotCanonicalKey(path) {
-  let existing = resolve(path);
-  const missing = [];
-  for (;;) {
-    try {
-      return join(realpathSync.native(existing), ...missing.slice().reverse());
-    } catch {
-      const parent = dirname(existing);
-      if (parent === existing) return resolve(path);
-      missing.push(basename(existing));
-      existing = parent;
-    }
-  }
-}
-
-/**
  * Mirror of `refuse_branch_in_other_worktree`: throws when
  * `refs/heads/<branch>` is checked out in a worktree other than `cwd`'s, or
  * is being rebased or bisected there (its HEAD detached meanwhile).
@@ -4165,31 +4143,6 @@ function refuseBranchInOtherWorktree(cwd, branch) {
     const what = dir === null ? null : snapshotOperationOnBranch(dir, branch, wanted);
     if (what) throw new Error(`branch ${branch} is being ${what} in another worktree (${path})`);
   }
-}
-
-/**
- * Mirror of `linked_git_dir`: the `<common>/worktrees/<name>` whose `gitdir`
- * points at `<path>/.git`, never found by running git in `path` (its folder
- * may be gone, moved, or hold another repository). null when none.
- */
-function snapshotLinkedGitDir(common, path) {
-  const want = snapshotCanonicalKey(join(path, ".git"));
-  let names;
-  try {
-    names = readdirSync(join(common, "worktrees"));
-  } catch {
-    return null;
-  }
-  for (const name of names) {
-    const dir = join(common, "worktrees", name);
-    try {
-      // Relative (git >= 2.48 `--relative-paths`) means relative to this
-      // `worktrees/<name>` directory, not to the process.
-      const recorded = readFileSync(join(dir, "gitdir"), "utf-8").trim();
-      if (snapshotCanonicalKey(resolve(dir, recorded)) === want) return dir;
-    } catch { /* not a worktree record */ }
-  }
-  return null;
 }
 
 /** Mirror of `operation_on_branch`: "rebased" / "bisected" / null, from the worktree's git dir. */
@@ -11789,8 +11742,11 @@ async function handleRequest(req, res) {
         if (cur) worktrees.push(cur);
 
         const CONFLICT_CODES = new Set(["UU", "AA", "DD", "AU", "UA", "DU", "UD"]);
-        const statuses = worktrees.map(wt => {
+        const statuses = worktrees.map((wt, index) => {
           try {
+            // The first is the main one. Another repository may be at the place
+            // of a linked one: nothing runs there.
+            if (index > 0 && existsSync(wt.path)) checkStillLinked(cwd, wt.path);
             const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: wt.path, encoding: "utf-8" }).trim();
             let ahead = 0, behind = 0, has_upstream = false;
             try {
@@ -11980,7 +11936,9 @@ async function handleRequest(req, res) {
 
         const AGENT_DIRS = { claude: ".claude", cursor: ".cursor", windsurf: ".windsurf" };
         const sessions = [];
-        for (const wt of worktrees) {
+        for (const [index, wt] of worktrees.entries()) {
+          // Another repository may be at a place this one still lists.
+          if (index > 0 && !isWorktreeOf({ path: cwd }, wt.path)) continue;
           let tool = null;
           for (const [name, dir] of Object.entries(AGENT_DIRS)) {
             if (existsSync(join(wt.path, dir))) { tool = name; break; }
