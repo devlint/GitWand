@@ -709,8 +709,8 @@ const en = {
       dirty: "Commit or stash your changes first.",
       occupied: "{0} is checked out in another worktree ({1}). Restacking would leave it behind.",
       occupied_rebasing: "{0} is being rebased in another worktree ({1}). Finish or abort that rebase first.",
-      occupied_missing: "{0} is still held by the worktree {1}, which cannot be found. If it moved: git worktree repair <new folder>. If its disk is not connected, connect it: pruning would forget it. If you deleted it: git worktree prune, after git worktree unlock if it is locked.",
-      occupied_replaced: "{0} is still held by the worktree {1}, but that folder no longer leads to it or cannot be read. If it moved: git worktree repair <new folder>. If its link is broken: git worktree repair. If you deleted it: move away what took its place, then git worktree prune, after git worktree unlock if it is locked.",
+      occupied_missing: "{0} is still held by the worktree {1}, which cannot be found. If it moved: git worktree repair <new folder>. If its disk is not connected, connect it: pruning would forget it. If you deleted it: git worktree remove <that folder>, after git worktree unlock if it is locked.",
+      occupied_replaced: "{0} is still held by the worktree {1}, but that folder no longer leads to it or cannot be read. If it moved: git worktree repair <new folder>. If its link is broken: git worktree repair. If you deleted it: move away what is there, then git worktree remove <that folder>, after git worktree unlock if it is locked.",
       parent_behind: "{0} is {1} commit(s) behind its remote. Pull it first.",
       no_remote_trunk: "No origin branch for the trunk: fetch from origin first.",
       merged_work_missing: "The merged work is not in {0} yet: update {0} first.",
@@ -2342,6 +2342,7 @@ const en = {
     // Custom automation
     automationRun: "Run automation",
     automationRunning: "Running\u2026",
+    automationStopped: "The automation stopped and nothing was committed. Settle these files in the merge editor, then run the automation again: {0}. They are in conflict, or a line in them looks like a conflict marker.",
     // Resolution memory
     memoryApply: "Memory",
     memoryBannerHint: "Saved rule: {0}",
@@ -2614,6 +2615,9 @@ const en = {
     prunable: "Stale",
     prunableTooltip: "This worktree's directory no longer exists on disk",
     prunableAlert: "Some worktrees have stale metadata. Prune them to clean up.",
+    pruneConfirmTitle: "Forget these worktrees?",
+    pruneConfirmMessage: "The folders of these worktrees cannot be found:\n\n{0}\n\nForgetting them loses what Git keeps about them: staged changes, and commits that are on no branch. One on a disk that is not connected would be lost too. If that may be the case, cancel and connect the disk first. The same goes for one you moved by hand: run git worktree repair <new folder> first.",
+    pruneConfirmAction: "Forget them",
     noUpstream: "No remote configured for this branch",
     noUpstreamShort: "no remote",
     conflicted: "Files in conflict",

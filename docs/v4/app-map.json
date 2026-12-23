@@ -1,5 +1,5 @@
 {
- "generatedFrom": "b56acb56",
+ "generatedFrom": "fda77c1b",
  "domains": {
   "repository": {
    "title": "Repository & status",
@@ -134,7 +134,7 @@
     {
      "path": "components/RestackDialog.vue",
      "kind": "component",
-     "loc": 149,
+     "loc": 152,
      "test": true,
      "eager": [],
      "lazy": [
@@ -434,7 +434,7 @@
     {
      "path": "composables/useAbsorb.ts",
      "kind": "composable",
-     "loc": 507,
+     "loc": 508,
      "test": true,
      "eager": [
       "components/RepoSidebar.vue"
@@ -561,7 +561,7 @@
     {
      "path": "composables/useGitRepo.ts",
      "kind": "composable",
-     "loc": 2096,
+     "loc": 2133,
      "test": true,
      "eager": [
       "App.vue",
@@ -722,6 +722,16 @@
      "eager": [
       "App.vue",
       "components/StashManager.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "composables/useSubmoduleTabs.ts",
+     "kind": "composable",
+     "loc": 94,
+     "test": true,
+     "eager": [
+      "App.vue"
      ],
      "lazy": []
     },
@@ -922,7 +932,7 @@
     {
      "path": "utils/restackRefusal.ts",
      "kind": "other",
-     "loc": 43,
+     "loc": 47,
      "test": false,
      "eager": [
       "components/RestackDialog.vue"
@@ -1011,6 +1021,14 @@
      "registry": "route",
      "callers": [
       "utils/backend-pr.ts",
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "git_check_embedded_repo",
+     "module": "commands/ops.rs",
+     "registry": "route",
+     "callers": [
       "utils/backend.ts"
      ]
     },
@@ -1521,12 +1539,12 @@
    ],
    "totals": {
     "components": 28,
-    "composables": 32,
+    "composables": 33,
     "others": 12,
-    "commands": 72,
+    "commands": 73,
     "commandsWithoutRoute": 1,
     "filesWithoutTest": 28,
-    "loc": 22438
+    "loc": 22577
    },
    "importsFrom": {
     "history": 2,
@@ -1536,7 +1554,7 @@
     "worktrees": 1,
     "settings": 14,
     "shell": 2,
-    "shared": 55
+    "shared": 56
    }
   },
   "history": {
@@ -1750,7 +1768,7 @@
      "path": "composables/useBlameContext.ts",
      "kind": "composable",
      "loc": 167,
-     "test": false,
+     "test": true,
      "eager": [
       "components/FileHistoryViewer.vue"
      ],
@@ -2161,7 +2179,7 @@
     "others": 5,
     "commands": 25,
     "commandsWithoutRoute": 0,
-    "filesWithoutTest": 17,
+    "filesWithoutTest": 16,
     "loc": 13766
    },
    "importsFrom": {
@@ -2802,7 +2820,7 @@
    "title": "Merge & resolution",
    "tests": {
     "unit": "MergeEditor-*, MergePreviewPanel-*, useGitWand-* (bulk, races, reset, base recovery), useMergePreview-*, useApplyFromPreview, useAiHunkQueue, useConflictHistory, coreEngine, llm-fallback-integration, mergeEditor-cwd-wiring; real-repo mergeAbort.git and operationAction.git. The engine itself is tested in packages/core.",
-    "parity": "preview-merge, preview-rebase, preview-cherry-pick, apply-from-preview, auto-merge-refusal, git-operation-action.",
+    "parity": "preview-merge, preview-rebase, preview-cherry-pick, apply-from-preview, auto-merge-refusal, git-operation-action, leftover-conflict-markers.",
     "devWeb": "Conflicts on a real repository, merge preview and apply, the merge editor, resolution with the engine in its Web Worker.",
     "devWebCannot": "AI hunk resolution and explanations: the dev-server spawns the provider with spawnSync, so a batch runs serialized and blocks every other request (measured 10.1 s); git_conflict_check and shell_exec (a custom automation's shell step) have no route.",
     "packagedOnly": "The AI hunk queue's responsiveness while a real batch runs (Real-machine checklist, issue #196)."
@@ -2867,7 +2885,7 @@
     {
      "path": "components/MergeEditor.vue",
      "kind": "component",
-     "loc": 2419,
+     "loc": 2422,
      "test": true,
      "eager": [],
      "lazy": [
@@ -2991,6 +3009,16 @@
    ],
    "composables": [
     {
+     "path": "composables/rebaseAutoResolve.ts",
+     "kind": "composable",
+     "loc": 55,
+     "test": false,
+     "eager": [],
+     "lazy": [
+      "App.vue"
+     ]
+    },
+    {
      "path": "composables/useAcceptedReports.ts",
      "kind": "composable",
      "loc": 51,
@@ -3013,7 +3041,7 @@
     {
      "path": "composables/useApplyFromPreview.ts",
      "kind": "composable",
-     "loc": 397,
+     "loc": 418,
      "test": true,
      "eager": [
       "App.vue",
@@ -3050,9 +3078,19 @@
      "lazy": []
     },
     {
+     "path": "composables/useConflictSave.ts",
+     "kind": "composable",
+     "loc": 50,
+     "test": false,
+     "eager": [
+      "App.vue"
+     ],
+     "lazy": []
+    },
+    {
      "path": "composables/useCustomAutomations.ts",
      "kind": "composable",
-     "loc": 174,
+     "loc": 191,
      "test": false,
      "eager": [
       "components/AutomationsPanel.vue",
@@ -3063,13 +3101,15 @@
     {
      "path": "composables/useGitWand.ts",
      "kind": "composable",
-     "loc": 1330,
+     "loc": 1399,
      "test": true,
      "eager": [
       "App.vue",
       "components/FileList.vue",
       "components/MergeEditor.vue",
-      "composables/useApplyFromPreview.ts"
+      "composables/rebaseAutoResolve.ts",
+      "composables/useApplyFromPreview.ts",
+      "composables/useConflictSave.ts"
      ],
      "lazy": []
     },
@@ -3201,6 +3241,20 @@
      ]
     },
     {
+     "path": "utils/conflictSettled.ts",
+     "kind": "other",
+     "loc": 37,
+     "test": false,
+     "eager": [
+      "components/MergeEditor.vue",
+      "composables/rebaseAutoResolve.ts",
+      "composables/useApplyFromPreview.ts",
+      "composables/useConflictSave.ts",
+      "composables/useGitWand.ts"
+     ],
+     "lazy": []
+    },
+    {
      "path": "utils/coreEngine.ts",
      "kind": "other",
      "loc": 142,
@@ -3268,6 +3322,19 @@
      "lazy": []
     },
     {
+     "path": "utils/stageSaved.ts",
+     "kind": "other",
+     "loc": 32,
+     "test": false,
+     "eager": [
+      "composables/rebaseAutoResolve.ts",
+      "composables/useApplyFromPreview.ts",
+      "composables/useConflictSave.ts",
+      "composables/useGitWand.ts"
+     ],
+     "lazy": []
+    },
+    {
      "path": "workers/coreEngine.worker.ts",
      "kind": "other",
      "loc": 107,
@@ -3313,6 +3380,14 @@
     },
     {
      "name": "git_operation_action",
+     "module": "commands/ops.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "leftover_conflict_markers",
      "module": "commands/ops.rs",
      "registry": "route",
      "callers": [
@@ -3378,12 +3453,12 @@
    ],
    "totals": {
     "components": 12,
-    "composables": 14,
-    "others": 11,
-    "commands": 12,
+    "composables": 16,
+    "others": 13,
+    "commands": 13,
     "commandsWithoutRoute": 1,
-    "filesWithoutTest": 8,
-    "loc": 10462
+    "filesWithoutTest": 10,
+    "loc": 10746
    },
    "importsFrom": {
     "repository": 2,
@@ -3392,7 +3467,7 @@
     "ai": 6,
     "settings": 3,
     "shell": 1,
-    "shared": 23
+    "shared": 26
    }
   },
   "forges": {
@@ -6185,7 +6260,7 @@
    "title": "Worktrees & agents",
    "tests": {
     "unit": "useWorktreeCreation, useWorktreeRemoval, useWorktreeMergeBack, useWorktreeHookTrust, worktreeBase, worktreeParser, useScratchWorktree, useAiTasks, worktreeCreation-wiring, worktreeHookTrust-wiring.",
-    "parity": "worktree-guard, worktree-merge-back-check, worktree-resolve-base; the service is also checked by worktreeService, worktreeHooksTrust and worktreeProcesses .devserver.test.ts.",
+    "parity": "worktree-guard, worktree-prune, worktree-merge-back-check, worktree-resolve-base; the service is also checked by worktreeService, worktreeHooksTrust and worktreeProcesses .devserver.test.ts.",
     "devWeb": "Creation, hook trust, merge-back, removal with teardown and restore as worktree on real repositories (QA 2026-11-07).",
     "devWebCannot": "scratch_worktree_discard and scratch_worktree_merge_back have no route; process teardown is the dev-server's, not the Job Object / process-group code of Rust.",
     "packagedOnly": "Windows: hook commands through cmd /D /C, %VAR% expansion, Job Object teardown (Real-machine checklist)."
@@ -6242,8 +6317,8 @@
     {
      "path": "components/MergeBackDialog.vue",
      "kind": "component",
-     "loc": 262,
-     "test": false,
+     "loc": 263,
+     "test": true,
      "eager": [],
      "lazy": [
       "App.vue"
@@ -6274,7 +6349,7 @@
     {
      "path": "components/WorktreeManager.vue",
      "kind": "component",
-     "loc": 929,
+     "loc": 953,
      "test": false,
      "eager": [],
      "lazy": [
@@ -6641,13 +6716,13 @@
     "others": 4,
     "commands": 27,
     "commandsWithoutRoute": 2,
-    "filesWithoutTest": 6,
-    "loc": 3741
+    "filesWithoutTest": 5,
+    "loc": 3766
    },
    "importsFrom": {
     "merge": 2,
     "settings": 2,
-    "shell": 2,
+    "shell": 3,
     "shared": 16
    }
   },
@@ -6899,8 +6974,8 @@
     {
      "path": "components/SettingsPanel.vue",
      "kind": "component",
-     "loc": 5245,
-     "test": false,
+     "loc": 5259,
+     "test": true,
      "eager": [],
      "lazy": [
       "App.vue",
@@ -7104,8 +7179,8 @@
     "others": 2,
     "commands": 11,
     "commandsWithoutRoute": 1,
-    "filesWithoutTest": 4,
-    "loc": 7815
+    "filesWithoutTest": 3,
+    "loc": 7829
    },
    "importsFrom": {
     "repository": 2,
@@ -7130,7 +7205,7 @@
     {
      "path": "App.vue",
      "kind": "component",
-     "loc": 6530,
+     "loc": 6532,
      "test": false,
      "eager": [
       "main.ts"
@@ -7694,6 +7769,7 @@
      "loc": 52,
      "test": false,
      "eager": [
+      "components/WorktreeManager.vue",
       "composables/useWorktreeCreation.ts",
       "utils/worktreeDirConsent.ts",
       "workspace/WorkspaceBody.vue"
@@ -7774,7 +7850,7 @@
     "commands": 1,
     "commandsWithoutRoute": 0,
     "filesWithoutTest": 23,
-    "loc": 16799
+    "loc": 16801
    },
    "importsFrom": {
     "repository": 4,
@@ -8047,6 +8123,7 @@
       "components/header/SyncSplitButton.vue",
       "components/terminal/TerminalSurface.vue",
       "composables/bisectError.ts",
+      "composables/rebaseAutoResolve.ts",
       "composables/terminalOutput.ts",
       "composables/useAIProvider.ts",
       "composables/useAppMenu.ts",
@@ -8058,6 +8135,7 @@
       "composables/useCommitReview.ts",
       "composables/useCommitSearch.ts",
       "composables/useCommitTemplates.ts",
+      "composables/useCustomAutomations.ts",
       "composables/useFileHistoryCombine.ts",
       "composables/useGitRepo.ts",
       "composables/useGitWand.ts",
@@ -8074,10 +8152,13 @@
       "composables/useSquashSuggestion.ts",
       "composables/useStacks.ts",
       "composables/useStashMessage.ts",
+      "composables/useSubmoduleTabs.ts",
       "composables/useTagSuggestion.ts",
       "composables/useWorkspaceScope.ts",
       "utils/backend-ai.ts",
+      "utils/conflictSettled.ts",
       "utils/hunkExplanation.ts",
+      "utils/stageSaved.ts",
       "utils/workspaceStrings.ts",
       "utils/worktreeBaseLine.ts",
       "utils/worktreeDirConsent.ts",
@@ -8195,7 +8276,7 @@
     {
      "path": "locales/en.ts",
      "kind": "other",
-     "loc": 3388,
+     "loc": 3405,
      "test": false,
      "eager": [
       "components/HooksPanel.vue",
@@ -8212,7 +8293,7 @@
     {
      "path": "locales/es.ts",
      "kind": "other",
-     "loc": 3322,
+     "loc": 3339,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8222,7 +8303,7 @@
     {
      "path": "locales/fr.ts",
      "kind": "other",
-     "loc": 3332,
+     "loc": 3349,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8257,7 +8338,7 @@
     {
      "path": "locales/pt-BR.ts",
      "kind": "other",
-     "loc": 3322,
+     "loc": 3339,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8267,7 +8348,7 @@
     {
      "path": "locales/zh-CN.ts",
      "kind": "other",
-     "loc": 3331,
+     "loc": 3348,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8294,7 +8375,7 @@
     {
      "path": "utils/backend.ts",
      "kind": "other",
-     "loc": 5361,
+     "loc": 5406,
      "test": true,
      "eager": [
       "App.vue",
@@ -8443,6 +8524,7 @@
       "composables/useStacks.ts",
       "composables/useStacksFlow.ts",
       "composables/useStashMessage.ts",
+      "composables/useSubmoduleTabs.ts",
       "composables/useSupportPrompt.ts",
       "composables/useTagSuggestion.ts",
       "composables/useTerminalSessions.ts",
@@ -8491,7 +8573,7 @@
     {
      "path": "utils/commandRegistry.ts",
      "kind": "other",
-     "loc": 873,
+     "loc": 875,
      "test": true,
      "eager": [],
      "lazy": []
@@ -8705,7 +8787,7 @@
     "commands": 1,
     "commandsWithoutRoute": 0,
     "filesWithoutTest": 8,
-    "loc": 27357
+    "loc": 27489
    },
    "importsFrom": {
     "forges": 2,

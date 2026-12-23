@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from "vue";
+import { ref, onMounted, computed, inject, watch } from "vue";
 import {
   gitWorktreeList,
   gitWorktreePrune,
@@ -17,6 +17,7 @@ import type { HookTrustDecision } from "../composables/useWorktreeHookTrust";
 import { slugifyWorktreeName } from "../utils/worktreeBase";
 import { worktreeBaseLine } from "../utils/worktreeBaseLine";
 import type { GitBranch } from "../utils/backend";
+import type { ConfirmOptions } from "../workspace/useConfirmDialog";
 import { useI18n } from "../composables/useI18n";
 import BaseModal from "./BaseModal.vue";
 import WorktreeRemoveDialog from "./WorktreeRemoveDialog.vue";
@@ -173,13 +174,36 @@ const hasPrunableWorktrees = computed(() =>
   worktrees.value.some((wt) => wt.is_prunable)
 );
 
+const askConfirm = inject<((options: ConfirmOptions) => Promise<boolean>) | null>("askConfirm", null);
+
+/**
+ * Git takes a worktree on a disk that is not connected for a deleted one, and
+ * what it forgets does not come back: name them as they are now, ask, and
+ * forget those only.
+ */
 async function prune() {
+  const cwd = props.cwd;
   pruning.value = true;
-  error.value = null;
   try {
-    await gitWorktreePrune(props.cwd);
+    await loadWorktrees();
+    if (error.value) return;
+    const stale = worktrees.value.filter((wt) => wt.is_prunable);
+    if (!stale.length) return;
+    const names = stale.map((wt) => (wt.branch ? `${wt.path} (${wt.branch})` : wt.path)).join("\n");
+    const message = t("worktree.pruneConfirmMessage", names);
+    const ok = askConfirm
+      ? await askConfirm({
+          title: t("worktree.pruneConfirmTitle"),
+          message,
+          confirmLabel: t("worktree.pruneConfirmAction"),
+          danger: true,
+        })
+      : window.confirm(message);
+    if (!ok) return;
+    await gitWorktreePrune(cwd, stale.map((wt) => wt.path));
     await loadWorktrees();
   } catch (err: any) {
+    await loadWorktrees(); // some may be forgotten
     error.value = t("worktree.errorPrune").replace("{0}", String(err?.message ?? err));
   } finally {
     pruning.value = false;

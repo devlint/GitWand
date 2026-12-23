@@ -121,11 +121,11 @@ describe("RestackDialog", () => {
     ],
     [
       { code: "occupied", branch: "step-3", path: "/wt", detail: "missing" },
-      "step-3 is still held by the worktree /wt, which cannot be found. If it moved: git worktree repair <new folder>. If its disk is not connected, connect it: pruning would forget it. If you deleted it: git worktree prune, after git worktree unlock if it is locked.",
+      "step-3 is still held by the worktree /wt, which cannot be found. If it moved: git worktree repair <new folder>. If its disk is not connected, connect it: pruning would forget it. If you deleted it: git worktree remove <that folder>, after git worktree unlock if it is locked.",
     ],
     [
       { code: "occupied_rebasing", branch: "step-3", path: "/wt", detail: "replaced" },
-      "step-3 is still held by the worktree /wt, but that folder no longer leads to it or cannot be read. If it moved: git worktree repair <new folder>. If its link is broken: git worktree repair. If you deleted it: move away what took its place, then git worktree prune, after git worktree unlock if it is locked.",
+      "step-3 is still held by the worktree /wt, but that folder no longer leads to it or cannot be read. If it moved: git worktree repair <new folder>. If its link is broken: git worktree repair. If you deleted it: move away what is there, then git worktree remove <that folder>, after git worktree unlock if it is locked.",
     ],
     [{ code: "parent_behind", branch: "step-1", path: null, detail: "2" }, "step-1 is 2 commit(s) behind its remote. Pull it first."],
     [{ code: "git_too_old", branch: null, path: null, detail: "2.37" }, "Restacking needs git 2.38 or later (found 2.37)."],

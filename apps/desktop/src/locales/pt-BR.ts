@@ -698,8 +698,8 @@ const ptBR: Locale = {
       dirty: "Faça commit ou stash das suas alterações primeiro.",
       occupied: "{0} está em checkout em outro worktree ({1}). Reempilhar o deixaria para trás.",
       occupied_rebasing: "{0} está em rebase em outra worktree ({1}). Conclua ou aborte esse rebase primeiro.",
-      occupied_missing: "{0} ainda está retida pela worktree {1}, que não foi encontrada. Se ela foi movida: git worktree repair <nova pasta>. Se o disco não está conectado, conecte-o: uma limpeza a esqueceria. Se você a excluiu: git worktree prune, depois de git worktree unlock se estiver bloqueada.",
-      occupied_replaced: "{0} ainda está retida pela worktree {1}, mas essa pasta não leva mais a ela ou não pode ser lida. Se ela foi movida: git worktree repair <nova pasta>. Se o vínculo está quebrado: git worktree repair. Se você a excluiu: retire o que ocupou o lugar dela e depois git worktree prune, após git worktree unlock se estiver bloqueada.",
+      occupied_missing: "{0} ainda está retida pela worktree {1}, que não foi encontrada. Se ela foi movida: git worktree repair <nova pasta>. Se o disco não está conectado, conecte-o: uma limpeza a esqueceria. Se você a excluiu: git worktree remove <essa pasta>, depois de git worktree unlock se estiver bloqueada.",
+      occupied_replaced: "{0} ainda está retida pela worktree {1}, mas essa pasta não leva mais a ela ou não pode ser lida. Se ela foi movida: git worktree repair <nova pasta>. Se o vínculo está quebrado: git worktree repair. Se você a excluiu: retire o que está lá e depois git worktree remove <essa pasta>, após git worktree unlock se estiver bloqueada.",
       parent_behind: "{0} está {1} commit(s) atrás do remoto. Faça pull primeiro.",
       no_remote_trunk: "Não há branch origin para o tronco: faça fetch de origin primeiro.",
       merged_work_missing: "O trabalho mesclado ainda não está em {0}: atualize {0} primeiro.",
@@ -2308,6 +2308,7 @@ const ptBR: Locale = {
     // Custom automation
     automationRun: "Executar automação",
     automationRunning: "Executando…",
+    automationStopped: "A automação parou e nenhum commit foi feito. Resolva estes arquivos no editor de merge e execute a automação novamente: {0}. Eles estão em conflito, ou uma de suas linhas parece um marcador de conflito.",
     // Resolution memory
     memoryApply: "Memória",
     memoryBannerHint: "Regra salva: {0}",
@@ -2572,6 +2573,9 @@ const ptBR: Locale = {
     prunable: "Obsoleto",
     prunableTooltip: "O diretório deste worktree não existe mais no disco",
     prunableAlert: "Alguns worktrees possuem metadados obsoletos. Limpe-os.",
+    pruneConfirmTitle: "Esquecer estes worktrees?",
+    pruneConfirmMessage: "As pastas destes worktrees não foram encontradas:\n\n{0}\n\nAo esquecê-los, perde-se o que o Git guarda sobre eles: as alterações preparadas e os commits que não estão em nenhum branch. Um worktree em um disco não conectado também seria perdido. Na dúvida, cancele e conecte o disco primeiro. O mesmo vale para um que você moveu manualmente: execute antes git worktree repair <nova pasta>.",
+    pruneConfirmAction: "Esquecer",
     noUpstream: "Sem remoto configurado para este branch",
     noUpstreamShort: "sem remoto",
     conflicted: "Arquivos em conflito",

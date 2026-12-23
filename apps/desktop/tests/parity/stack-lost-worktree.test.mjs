@@ -124,11 +124,11 @@ const HINT = {
   missing:
     " That worktree cannot be found. If it moved, run `git worktree repair <new folder>`." +
     " If its disk is not connected, connect it: pruning would forget it." +
-    " If you deleted it, run `git worktree prune`, after `git worktree unlock` if it is locked.",
+    " If you deleted it, run `git worktree remove <that folder>`, after `git worktree unlock` if it is locked.",
   replaced:
     " That folder no longer leads to the worktree, or cannot be read." +
     " If it moved, run `git worktree repair <new folder>`. If its link is broken, run `git worktree repair`." +
-    " If you deleted it, move away what took its place and run `git worktree prune`," +
+    " If you deleted it, move away what is there and run `git worktree remove <that folder>`," +
     " after `git worktree unlock` if it is locked.",
 };
 /** Something is at the folder's place, or it is there and closed. */
@@ -184,12 +184,12 @@ describe.each(CASES)("%s: a worktree %s (rebase: %s)", (side, how, backend) => {
 describe.each(Object.keys(BACKENDS))("%s: a worktree deleted by hand", (side) => {
   const run = (...a) => BACKENDS[side](...a);
 
-  it("holds its branch until it is pruned", async () => {
+  it("holds its branch until it is forgotten", async () => {
     const { cwd, wt } = twoStacks("a2", null);
     rmSync(wt, { recursive: true });
     const plan = () => run("stack_restack_plan", { cwd, branch: "a2" });
     expect((await plan()).value.refusal).toMatchObject({ code: "occupied", branch: "a2", detail: "missing" });
-    git(cwd, "worktree", "prune");
+    git(cwd, "worktree", "remove", wt);
     expect((await plan()).value.refusal).toBe(null);
   });
 
@@ -214,7 +214,7 @@ describe.each(Object.keys(BACKENDS))("%s: a worktree deleted by hand", (side) =>
     expect(value.layers.filter((l) => l.actionable).map((l) => l.branch)).toEqual(["b2"]);
     expect((await run("stack_restack_plan", { cwd, branch: "b2" })).value.refusal).toBe(null);
 
-    git(cwd, "worktree", "prune");
+    git(cwd, "worktree", "remove", wt);
     const after = (await run("stack_status", { cwd })).value;
     expect(after.pending_errors).toEqual([]);
     expect(after.layers.filter((l) => l.actionable).map((l) => l.branch).sort()).toEqual(["a2", "b2"]);

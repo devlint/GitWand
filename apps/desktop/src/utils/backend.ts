@@ -148,6 +148,26 @@ export async function resolveTreeConflict(
   if (!res.ok) throw new Error(`Failed to resolve tree conflict: ${res.status}`);
 }
 
+/**
+ * Those of `paths`, named from the root of the checkout as `getConflictedFiles`
+ * does, whose file on disk still holds conflict markers, looked for in its
+ * bytes, whatever its encoding, at the lengths git uses for it. Absent
+ * files, links and submodules hold none; a file that cannot be read throws.
+ */
+export async function leftoverConflictMarkers(cwd: string, paths: string[]): Promise<string[]> {
+  if (isTauri()) {
+    return tauriInvoke<string[]>("leftover_conflict_markers", { cwd, paths });
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/leftover-conflict-markers`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd, paths }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
 export interface ReconstructedConflict {
   content: string;
   wtMatchesSide: boolean;
@@ -4491,16 +4511,16 @@ export async function snapshotRestoreAsWorktree(
   return devPost<CreatedWorktree>("/api/snapshot-restore-as-worktree", args, "Failed to restore the snapshot as a worktree");
 }
 
-/** Prune stale worktree administrative files. */
-export async function gitWorktreePrune(cwd: string): Promise<void> {
+/** Forget the worktrees of `paths` whose folder is gone, and no other. */
+export async function gitWorktreePrune(cwd: string, paths: string[]): Promise<void> {
   if (isTauri()) {
-    await tauriInvoke("git_worktree_prune", { cwd });
+    await tauriInvoke("git_worktree_prune", { cwd, paths });
     return;
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-worktree-prune`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd }),
+    body: JSON.stringify({ cwd, paths }),
   });
   if (!res.ok) throw new Error(`Failed to prune worktrees: ${res.status}`);
 }

@@ -39,11 +39,12 @@ use gitwand_desktop_lib::{
     git_commit_submodule_changes_parity, git_diff_parity, git_file_lineage_parity, git_log_parity,
     git_operation_action_parity, git_rebase_onto_parity, git_remote_info_parity, git_show_parity,
     git_stash_list_parity, git_status_libgit2_parity, git_status_parity,
-    git_submodule_branches_parity, gl_disable_auto_merge_parity, gl_enable_auto_merge_parity,
-    list_repo_dir_parity, preview_cherry_pick_parity, preview_merge_parity, preview_rebase_parity,
-    read_commit_template_parity, read_file_parity, scan_secrets_parity, snapshot_create_parity,
-    snapshot_list_parity, snapshot_prune_parity, snapshot_restore_parity, worktree_guard_parity,
-    worktree_merge_back_check_parity, worktree_resolve_base_parity,
+    git_submodule_branches_parity, git_worktree_prune_parity, gl_disable_auto_merge_parity,
+    gl_enable_auto_merge_parity, list_repo_dir_parity, preview_cherry_pick_parity,
+    preview_merge_parity, preview_rebase_parity, read_commit_template_parity, read_file_parity,
+    scan_secrets_parity, snapshot_create_parity, snapshot_list_parity, snapshot_prune_parity,
+    snapshot_restore_parity, worktree_guard_parity, worktree_merge_back_check_parity,
+    worktree_resolve_base_parity,
 };
 use serde_json::{json, Value};
 use std::io::{self, Read};
@@ -390,6 +391,15 @@ fn main() -> ExitCode {
                 Err(code) => return code,
             };
             to_json(worktree_resolve_base_parity(cwd))
+        }
+        "git-worktree-prune" => {
+            let cwd = match must_str("cwd") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let paths = input["paths"].as_array().into_iter().flatten();
+            let paths = paths.filter_map(|p| p.as_str().map(String::from)).collect();
+            to_json(git_worktree_prune_parity(cwd, paths))
         }
         "worktree-guard" => {
             let cwd = match must_str("cwd") {

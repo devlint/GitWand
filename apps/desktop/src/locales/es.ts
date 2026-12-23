@@ -697,8 +697,8 @@ const es: Locale = {
       dirty: "Primero haz commit o stash de tus cambios.",
       occupied: "{0} está extraída en otro worktree ({1}). Reapilar la dejaría atrás.",
       occupied_rebasing: "{0} se está rebasando en otro worktree ({1}). Termina o aborta ese rebase primero.",
-      occupied_missing: "{0} sigue retenida por el worktree {1}, que no se encuentra. Si se movió: git worktree repair <nueva carpeta>. Si su disco no está conectado, conéctalo: una limpieza lo olvidaría. Si lo eliminaste: git worktree prune, después de git worktree unlock si está bloqueado.",
-      occupied_replaced: "{0} sigue retenida por el worktree {1}, pero esa carpeta ya no lleva a él o no se puede leer. Si se movió: git worktree repair <nueva carpeta>. Si su enlace está roto: git worktree repair. Si lo eliminaste: aparta lo que ocupa su lugar y luego git worktree prune, después de git worktree unlock si está bloqueado.",
+      occupied_missing: "{0} sigue retenida por el worktree {1}, que no se encuentra. Si se movió: git worktree repair <nueva carpeta>. Si su disco no está conectado, conéctalo: una limpieza lo olvidaría. Si lo eliminaste: git worktree remove <esa carpeta>, después de git worktree unlock si está bloqueado.",
+      occupied_replaced: "{0} sigue retenida por el worktree {1}, pero esa carpeta ya no lleva a él o no se puede leer. Si se movió: git worktree repair <nueva carpeta>. Si su enlace está roto: git worktree repair. Si lo eliminaste: aparta lo que hay ahí y luego git worktree remove <esa carpeta>, después de git worktree unlock si está bloqueado.",
       parent_behind: "{0} va {1} commit(s) por detrás de su remoto. Haz pull primero.",
       no_remote_trunk: "No hay rama origin para el tronco: haz primero un fetch de origin.",
       merged_work_missing: "El trabajo fusionado aún no está en {0}: actualiza {0} primero.",
@@ -2308,6 +2308,7 @@ const es: Locale = {
     // Custom automation
     automationRun: "Ejecutar automatización",
     automationRunning: "Ejecutando…",
+    automationStopped: "La automatización se detuvo y no se hizo ningún commit. Resuelve estos archivos en el editor de fusión y vuelve a ejecutar la automatización: {0}. Están en conflicto, o una de sus líneas parece un marcador de conflicto.",
     // Resolution memory
     memoryApply: "Memoria",
     memoryBannerHint: "Regla guardada: {0}",
@@ -2572,6 +2573,9 @@ const es: Locale = {
     prunable: "Obsoleto",
     prunableTooltip: "El directorio de este worktree ya no existe en el disco",
     prunableAlert: "Algunos worktrees tienen metadatos obsoletos. Límpialos.",
+    pruneConfirmTitle: "¿Olvidar estos worktrees?",
+    pruneConfirmMessage: "No se encuentran las carpetas de estos worktrees:\n\n{0}\n\nAl olvidarlos se pierde lo que Git guarda de ellos: los cambios preparados y los commits que no están en ninguna rama. También se perdería uno situado en un disco no conectado. En caso de duda, cancela y conecta primero el disco. Lo mismo vale para uno que hayas movido a mano: ejecuta antes git worktree repair <nueva carpeta>.",
+    pruneConfirmAction: "Olvidarlos",
     noUpstream: "Sin remoto configurado para esta rama",
     noUpstreamShort: "sin remoto",
     conflicted: "Archivos en conflicto",

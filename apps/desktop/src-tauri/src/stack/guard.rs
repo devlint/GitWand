@@ -62,8 +62,8 @@ impl Holder {
     pub(crate) fn hint(&self) -> &'static str {
         match self.missing {
             None => "",
-            Some(MISSING) => " That worktree cannot be found. If it moved, run `git worktree repair <new folder>`. If its disk is not connected, connect it: pruning would forget it. If you deleted it, run `git worktree prune`, after `git worktree unlock` if it is locked.",
-            Some(_) => " That folder no longer leads to the worktree, or cannot be read. If it moved, run `git worktree repair <new folder>`. If its link is broken, run `git worktree repair`. If you deleted it, move away what took its place and run `git worktree prune`, after `git worktree unlock` if it is locked.",
+            Some(MISSING) => " That worktree cannot be found. If it moved, run `git worktree repair <new folder>`. If its disk is not connected, connect it: pruning would forget it. If you deleted it, run `git worktree remove <that folder>`, after `git worktree unlock` if it is locked.",
+            Some(_) => " That folder no longer leads to the worktree, or cannot be read. If it moved, run `git worktree repair <new folder>`. If its link is broken, run `git worktree repair`. If you deleted it, move away what is there and run `git worktree remove <that folder>`, after `git worktree unlock` if it is locked.",
         }
     }
 }
@@ -576,14 +576,41 @@ mod tests {
         r.git(&["worktree", "lock", wt.to_str().unwrap()]);
         lose("replaced by another repository")(&r, &wt);
         std::fs::remove_dir_all(wt.with_file_name("moved")).unwrap();
-        r.git(&["worktree", "prune"]);
         assert_eq!(state(&r), Some(Some(REPLACED)));
-        std::fs::remove_dir_all(&wt).unwrap();
-        r.git(&["worktree", "prune"]);
-        assert_eq!(state(&r), Some(Some(MISSING)));
-        r.git(&["worktree", "unlock", wt.to_str().unwrap()]);
-        r.git(&["worktree", "prune"]);
+        let away = crate::worktree::test_support::Away::new(&r.path);
+        let taken = wt.with_file_name("taken");
+        std::fs::rename(&wt, &taken).unwrap();
+        let place = wt.to_str().unwrap();
+        r.git(&["worktree", "unlock", place]);
+        r.git(&["worktree", "remove", place]);
         assert_eq!(state(&r), None);
+        assert!(taken.exists());
+        away.assert_survives();
+        // Its `.git` gone: what is there is what is left of it.
+        let r = TempRepo::new();
+        let wt = step2_in_worktree(&r);
+        lose("without its .git")(&r, &wt);
+        assert_eq!(state(&r), Some(Some(REPLACED)));
+        std::fs::rename(&wt, wt.with_file_name("taken")).unwrap();
+        r.git(&["worktree", "remove", wt.to_str().unwrap()]);
+        assert_eq!(state(&r), None);
+        // Deleted, locked or not: that folder only.
+        for locked in [false, true] {
+            let r = TempRepo::new();
+            let wt = step2_in_worktree(&r);
+            let away = crate::worktree::test_support::Away::new(&r.path);
+            let place = wt.to_str().unwrap();
+            if locked {
+                r.git(&["worktree", "lock", place]);
+            }
+            std::fs::remove_dir_all(&wt).unwrap();
+            if locked {
+                r.git(&["worktree", "unlock", place]);
+            }
+            r.git(&["worktree", "remove", place]);
+            assert_eq!(state(&r), None);
+            away.assert_survives();
+        }
     }
 
     #[test]

@@ -721,7 +721,7 @@ fn check_names(diffs: &[GitDiff], listed: &[(Option<String>, String)]) -> Result
 
 /// The working tree's toplevel of the repository `cwd` is in (`cwd` itself
 /// for a repository opened at its root).
-pub(super) fn toplevel(cwd: &str) -> Result<String, String> {
+pub(crate) fn toplevel(cwd: &str) -> Result<String, String> {
     let out = git_cmd()
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(cwd)

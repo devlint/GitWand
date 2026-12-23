@@ -1,20 +1,20 @@
 # GitWand — app map, by domain
 
-_Generated from commit `b56acb56` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
+_Generated from commit `fda77c1b` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
 
 ## Summary
 
 | Domain | Views | Composables | Commands | Commands without route | Files without test | Weight |
 | --- | --- | --- | --- | --- | --- | --- |
-| repository | 28 | 32 | 72 | 1 | 28 | 185.8 + 85.7 KB |
-| history | 10 | 18 | 25 | 0 | 17 | 14.5 + 141.2 KB |
+| repository | 28 | 33 | 73 | 1 | 28 | 185.8 + 85.7 KB |
+| history | 10 | 18 | 25 | 0 | 16 | 14.5 + 141.2 KB |
 | diff | 9 | 12 | 12 | 0 | 4 | 6.1 + 105.7 KB |
-| merge | 12 | 14 | 12 | 1 | 8 | 30.8 + 84.2 KB |
+| merge | 12 | 16 | 13 | 1 | 10 | 30.8 + 84.2 KB |
 | forges | 15 | 39 | 160 | 97 | 19 | 101.8 + 211.6 KB |
 | ai | 6 | 17 | 24 | 4 | 6 | 42.9 + 24.9 KB |
-| worktrees | 7 | 6 | 27 | 2 | 6 | 9.1 + 38.7 KB |
+| worktrees | 7 | 6 | 27 | 2 | 5 | 9.1 + 38.7 KB |
 | terminal | 3 | 2 | 4 | 0 | 1 | 3.5 + 58.6 KB |
-| settings | 3 | 2 | 11 | 1 | 4 | 5.1 + 131.3 KB |
+| settings | 3 | 2 | 11 | 1 | 3 | 5.1 + 131.3 KB |
 | shell | 18 | 11 | 1 | 0 | 23 | 181 + 25 KB |
 | shared | 4 | 9 | 1 | 0 | 8 | 151.5 + 539 KB |
 
@@ -22,11 +22,11 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 
 _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
-_Weights were measured at `84919083`; the map was generated from `b56acb56` — a file re-filed since then still counts under its old domain._
+_Weights were measured at `84919083`; the map was generated from `fda77c1b` — a file re-filed since then still counts under its old domain._
 
 ## Repository & status (`repository`)
 
-28 views, 32 composables, 12 other modules, 72 commands (1 without route), 22438 lines.
+28 views, 33 composables, 12 other modules, 73 commands (1 without route), 22577 lines.
 
 **Tests**
 
@@ -48,7 +48,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | `components/DashboardView.vue` | 2614 | 1 | yes | remove (proposed) | Loss of function, maintainer's decision: the repository view is no longer a destination and the centre always shows a task, so the dashboard's log, contributors and README panels have no v4 home in this proposal. Alternative: rehome to instrument as a repository overview. |
 | `components/MonorepoPanel.vue` | 178 | 0 | — | remove (proposed) | Nothing imports it (ScopePicker took over). |
 | `components/RepoSidebar.vue` | 3669 | 1 | — | replace → the Files mode's changed-files list and commit form (proposed) | Guess: the sidebar slot goes to the task list; the changes and the commit form move into the task's Files mode. |
-| `components/RestackDialog.vue` | 149 | 1 | yes | keep (proposed) | Guess: stacks are a v4.4 topic; the dialog may join the merge surface since it embeds the merge preview. |
+| `components/RestackDialog.vue` | 152 | 1 | yes | keep (proposed) | Guess: stacks are a v4.4 topic; the dialog may join the merge surface since it embeds the merge preview. |
 | `components/ScopePicker.vue` | 279 | 1 | — | rehome → files (proposed) | Guess: the monorepo scope narrows the Files tree. |
 | `components/SecretsFindingsModal.vue` | 153 | 1 | yes | rehome → instrument (proposed) | The secrets scan is a gate at the Git boundary; its findings are shown with the guardrails instrument. |
 | `components/StackBadge.vue` | 90 | 2 | yes | keep (proposed) |  |
@@ -73,7 +73,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 
 | Composable | Lines | Importers | Test |
 | --- | --- | --- | --- |
-| `composables/useAbsorb.ts` | 507 | 1 | yes |
+| `composables/useAbsorb.ts` | 508 | 1 | yes |
 | `composables/useAdventCard.ts` | 79 | 1 | yes |
 | `composables/useAiPromptPresets.ts` | 113 | 1 | — |
 | `composables/useArchivedBranches.ts` | 89 | 2 | — |
@@ -85,7 +85,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | `composables/useCommitTemplates.ts` | 134 | 2 | yes |
 | `composables/useFileTree.ts` | 121 | 1 | yes |
 | `composables/useForcePush.ts` | 150 | 1 | yes |
-| `composables/useGitRepo.ts` | 2096 | 8 | yes |
+| `composables/useGitRepo.ts` | 2133 | 8 | yes |
 | `composables/useIdentity.ts` | 175 | 4 | — |
 | `composables/usePinnedBranches.ts` | 91 | 3 | — |
 | `composables/useRepoPoller.ts` | 233 | 1 | yes |
@@ -98,6 +98,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | `composables/useStacks.ts` | 693 | 12 | yes |
 | `composables/useStacksFlow.ts` | 295 | 1 | — |
 | `composables/useStashMessage.ts` | 136 | 2 | — |
+| `composables/useSubmoduleTabs.ts` | 94 | 1 | yes |
 | `composables/useSyncAction.ts` | 154 | 1 | yes |
 | `composables/useTimeMachine.ts` | 238 | 4 | yes |
 | `composables/useTrackedIgnored.ts` | 223 | 2 | yes |
@@ -120,7 +121,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | `utils/pullDirtyDecision.ts` | 20 | 2 | yes |
 | `utils/refspec.ts` | 85 | 1 | yes |
 | `utils/repoStats.ts` | 140 | 1 | yes |
-| `utils/restackRefusal.ts` | 43 | 1 | — |
+| `utils/restackRefusal.ts` | 47 | 1 | — |
 | `utils/stackOnError.ts` | 27 | 1 | — |
 
 ### Commands
@@ -136,6 +137,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | `git_branch_merged` | `commands/read.rs` | route | 1 |
 | `git_branch_top_authors` | `commands/ops.rs` | route | 1 |
 | `git_branches` | `commands/ops.rs` | route | 2 |
+| `git_check_embedded_repo` | `commands/ops.rs` | route | 1 |
 | `git_clone` | `commands/ops.rs` | route | 1 |
 | `git_commit` | `commands/ops.rs` | route | 1 |
 | `git_commit_submodule_changes` | `commands/ops.rs` | route | 1 |
@@ -235,7 +237,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | `composables/releaseNotesState.ts` | 39 | 4 | — |
 | `composables/useBisectStart.ts` | 128 | 1 | yes |
 | `composables/useBisectStatus.ts` | 174 | 1 | — |
-| `composables/useBlameContext.ts` | 167 | 1 | — |
+| `composables/useBlameContext.ts` | 167 | 1 | yes |
 | `composables/useBranchPrSearch.ts` | 104 | 2 | yes |
 | `composables/useCommitActions.ts` | 462 | 1 | yes |
 | `composables/useCommitSearch.ts` | 216 | 2 | — |
@@ -375,12 +377,12 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 
 ## Merge & resolution (`merge`)
 
-12 views, 14 composables, 11 other modules, 12 commands (1 without route), 10462 lines.
+12 views, 16 composables, 13 other modules, 13 commands (1 without route), 10746 lines.
 
 **Tests**
 
 - Unit: MergeEditor-*, MergePreviewPanel-*, useGitWand-* (bulk, races, reset, base recovery), useMergePreview-*, useApplyFromPreview, useAiHunkQueue, useConflictHistory, coreEngine, llm-fallback-integration, mergeEditor-cwd-wiring; real-repo mergeAbort.git and operationAction.git. The engine itself is tested in packages/core.
-- Parity: preview-merge, preview-rebase, preview-cherry-pick, apply-from-preview, auto-merge-refusal, git-operation-action.
+- Parity: preview-merge, preview-rebase, preview-cherry-pick, apply-from-preview, auto-merge-refusal, git-operation-action, leftover-conflict-markers.
 - `dev:web` proves: Conflicts on a real repository, merge preview and apply, the merge editor, resolution with the engine in its Web Worker.
 - `dev:web` cannot prove: AI hunk resolution and explanations: the dev-server spawns the provider with spawnSync, so a batch runs serialized and blocks every other request (measured 10.1 s); git_conflict_check and shell_exec (a custom automation's shell step) have no route.
 - Packaged app only: The AI hunk queue's responsiveness while a real batch runs (Real-machine checklist, issue #196).
@@ -393,7 +395,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | `components/FileList.vue` | 239 | 0 | — | remove (proposed) | Nothing imports it. |
 | `components/LlmTracePanel.vue` | 510 | 1 | yes | keep (proposed) | Guess: lodged inside the merge surface (v4.1) with the merge editor. |
 | `components/MergeApplyReport.vue` | 105 | 1 | — | replace → the merge surface (v4.1) (proposed) |  |
-| `components/MergeEditor.vue` | 2419 | 1 | yes | replace → the merge surface (v4.1) (proposed) |  |
+| `components/MergeEditor.vue` | 2422 | 1 | yes | replace → the merge surface (v4.1) (proposed) |  |
 | `components/MergePreviewPanel.vue` | 845 | 3 | yes | replace → the merge surface (v4.1) (proposed) |  |
 | `components/MergeSuccessModal.vue` | 178 | 1 | — | replace → the merge surface (v4.1) (proposed) |  |
 | `components/RebaseProgressBanner.vue` | 383 | 1 | yes | rehome → integration (proposed) | Guess: an operation in progress is shown where the task is integrated. |
@@ -406,13 +408,15 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 
 | Composable | Lines | Importers | Test |
 | --- | --- | --- | --- |
+| `composables/rebaseAutoResolve.ts` | 55 | 1 | — |
 | `composables/useAcceptedReports.ts` | 51 | 1 | yes |
 | `composables/useAiHunkQueue.ts` | 304 | 1 | yes |
-| `composables/useApplyFromPreview.ts` | 397 | 9 | yes |
+| `composables/useApplyFromPreview.ts` | 418 | 9 | yes |
 | `composables/useConflictEditorSelection.ts` | 58 | 1 | yes |
 | `composables/useConflictHistory.ts` | 104 | 2 | yes |
-| `composables/useCustomAutomations.ts` | 174 | 2 | — |
-| `composables/useGitWand.ts` | 1330 | 4 | yes |
+| `composables/useConflictSave.ts` | 50 | 1 | — |
+| `composables/useCustomAutomations.ts` | 191 | 2 | — |
+| `composables/useGitWand.ts` | 1399 | 6 | yes |
 | `composables/useHunkExplanation.ts` | 156 | 1 | yes |
 | `composables/useMergePreview.ts` | 450 | 7 | yes |
 | `composables/useMergeRisk.ts` | 157 | 1 | — |
@@ -429,12 +433,14 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | `locales/explain/fr.ts` | 39 | 1 | — |
 | `locales/explain/pt-BR.ts` | 39 | 1 | — |
 | `locales/explain/zh-CN.ts` | 39 | 1 | — |
+| `utils/conflictSettled.ts` | 37 | 5 | — |
 | `utils/coreEngine.ts` | 142 | 2 | yes |
 | `utils/diffHighlight.ts` | 172 | 1 | yes |
 | `utils/hunkExplanation.ts` | 103 | 2 | yes |
 | `utils/llmFallbackRc.ts` | 64 | 3 | yes |
 | `utils/operationKinds.ts` | 40 | 1 | yes |
 | `utils/resolutionReport.ts` | 329 | 4 | yes |
+| `utils/stageSaved.ts` | 32 | 4 | — |
 | `workers/coreEngine.worker.ts` | 107 | 1 | — |
 
 ### Commands
@@ -446,6 +452,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | `git_conflict_check` | `commands/ops.rs` | GAP (no route) | 1 |
 | `git_merge` | `commands/ops.rs` | route | 1 |
 | `git_operation_action` | `commands/ops.rs` | route | 1 |
+| `leftover_conflict_markers` | `commands/ops.rs` | route | 1 |
 | `preview_cherry_pick` | `commands/read.rs` | route | 1 |
 | `preview_merge` | `commands/read.rs` | route | 1 |
 | `preview_rebase` | `commands/read.rs` | route | 1 |
@@ -798,12 +805,12 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 
 ## Worktrees & agents (`worktrees`)
 
-7 views, 6 composables, 4 other modules, 27 commands (2 without route), 3741 lines.
+7 views, 6 composables, 4 other modules, 27 commands (2 without route), 3766 lines.
 
 **Tests**
 
 - Unit: useWorktreeCreation, useWorktreeRemoval, useWorktreeMergeBack, useWorktreeHookTrust, worktreeBase, worktreeParser, useScratchWorktree, useAiTasks, worktreeCreation-wiring, worktreeHookTrust-wiring.
-- Parity: worktree-guard, worktree-merge-back-check, worktree-resolve-base; the service is also checked by worktreeService, worktreeHooksTrust and worktreeProcesses .devserver.test.ts.
+- Parity: worktree-guard, worktree-prune, worktree-merge-back-check, worktree-resolve-base; the service is also checked by worktreeService, worktreeHooksTrust and worktreeProcesses .devserver.test.ts.
 - `dev:web` proves: Creation, hook trust, merge-back, removal with teardown and restore as worktree on real repositories (QA 2026-11-07).
 - `dev:web` cannot prove: scratch_worktree_discard and scratch_worktree_merge_back have no route; process teardown is the dev-server's, not the Job Object / process-group code of Rust.
 - Packaged app only: Windows: hook commands through cmd /D /C, %VAR% expansion, Job Object teardown (Real-machine checklist).
@@ -815,9 +822,9 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | `components/AgentSessionsPanel.vue` | 461 | 1 | — | replace → the task sidebar (proposed) | Guess: a list of agent sessions is what the task sidebar shows. |
 | `components/AiTaskCloseModal.vue` | 153 | 1 | — | replace → closing a task from the task sidebar (proposed) | Guess: an AI task is a v4 task; its close flow joins the worktree removal of the sidebar. |
 | `components/AiTaskNameModal.vue` | 130 | 1 | — | replace → task creation (from a branch, a PR or an issue) (proposed) | Guess: naming an AI task becomes the first step of creating a task. |
-| `components/MergeBackDialog.vue` | 262 | 1 | — | replace → the merge surface (v4.1) (proposed) |  |
+| `components/MergeBackDialog.vue` | 263 | 1 | yes | replace → the merge surface (v4.1) (proposed) |  |
 | `components/WorktreeHookTrustModal.vue` | 112 | 2 | — | rehome → instrument (proposed) | Trusting a repository's worktree commands is a guardrail; asked and revisited from the guardrails instrument. |
-| `components/WorktreeManager.vue` | 929 | 1 | — | replace → the worktrees view (proposed) |  |
+| `components/WorktreeManager.vue` | 953 | 1 | — | replace → the worktrees view (proposed) |  |
 | `components/WorktreeRemoveDialog.vue` | 245 | 2 | yes | keep (proposed) |  |
 
 ### Composables
@@ -921,7 +928,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 
 ## Settings (`settings`)
 
-3 views, 2 composables, 2 other modules, 11 commands (1 without route), 7815 lines.
+3 views, 2 composables, 2 other modules, 11 commands (1 without route), 7829 lines.
 
 **Tests**
 
@@ -937,7 +944,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | --- | --- | --- | --- | --- | --- |
 | `components/AutomationsPanel.vue` | 692 | 1 | — | rehome → settings (proposed) |  |
 | `components/HooksPanel.vue` | 716 | 1 | — | rehome → settings (proposed) |  |
-| `components/SettingsPanel.vue` | 5245 | 2 | — | rehome → settings (proposed) | Cut by domain on the way (ROADMAP, 'The largest files'). |
+| `components/SettingsPanel.vue` | 5259 | 2 | yes | rehome → settings (proposed) | Cut by domain on the way (ROADMAP, 'The largest files'). |
 
 ### Composables
 
@@ -971,7 +978,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 
 ## Shell (`shell`)
 
-18 views, 11 composables, 19 other modules, 1 command (0 without route), 16799 lines.
+18 views, 11 composables, 19 other modules, 1 command (0 without route), 16801 lines.
 
 **Tests**
 
@@ -985,7 +992,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 
 | View | Lines | Importers | Test | v4 fate | Note |
 | --- | --- | --- | --- | --- | --- |
-| `App.vue` | 6530 | 1 | — | replace → the workspace shell (proposed) |  |
+| `App.vue` | 6532 | 1 | — | replace → the workspace shell (proposed) |  |
 | `components/AppDock.vue` | 885 | 1 | — | replace → the task sidebar (proposed) |  |
 | `components/AppHeader.vue` | 1343 | 1 | — | replace → the task sidebar (proposed) |  |
 | `components/EmptyState.vue` | 425 | 1 | — | replace → the workspace's no-repository screen (proposed) | The no-repository welcome survives in v4: open folder / path and clone move to the task sidebar (with FolderPicker and CloneModal), recent folders with them, fork to the palette (ForkModal). |
@@ -1037,7 +1044,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | `workspace/paths.ts` | 21 | 3 | yes |
 | `workspace/taskLabel.ts` | 9 | 2 | — |
 | `workspace/taskSummary.ts` | 26 | 4 | yes |
-| `workspace/useConfirmDialog.ts` | 52 | 3 | — |
+| `workspace/useConfirmDialog.ts` | 52 | 4 | — |
 | `workspace/useNewTask.ts` | 129 | 1 | — |
 | `workspace/useSidebarWidth.ts` | 76 | 1 | yes |
 | `workspace/useTasks.ts` | 342 | 7 | yes |
@@ -1052,7 +1059,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 
 ## Shared (`shared`)
 
-4 views, 9 composables, 25 other modules, 1 command (0 without route), 27357 lines.
+4 views, 9 composables, 25 other modules, 1 command (0 without route), 27489 lines.
 
 **Tests**
 
@@ -1077,7 +1084,7 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | --- | --- | --- | --- |
 | `composables/useAvatar.ts` | 106 | 6 | — |
 | `composables/useDraggableResizable.ts` | 309 | 2 | — |
-| `composables/useI18n.ts` | 150 | 142 | yes |
+| `composables/useI18n.ts` | 150 | 147 | yes |
 | `composables/useLogs.ts` | 125 | 8 | — |
 | `composables/useRemoteImages.ts` | 99 | 3 | yes |
 | `composables/useResizeObserver.ts` | 34 | 2 | — |
@@ -1090,15 +1097,15 @@ _Weights were measured at `84919083`; the map was generated from `b56acb56` — 
 | Module | Lines | Importers | Test |
 | --- | --- | --- | --- |
 | `directives/tooltip.ts` | 249 | 1 | yes |
-| `locales/en.ts` | 3388 | 8 | — |
-| `locales/es.ts` | 3322 | 1 | — |
-| `locales/fr.ts` | 3332 | 1 | — |
+| `locales/en.ts` | 3405 | 8 | — |
+| `locales/es.ts` | 3339 | 1 | — |
+| `locales/fr.ts` | 3349 | 1 | — |
 | `locales/index.ts` | 102 | 16 | — |
-| `locales/pt-BR.ts` | 3322 | 1 | — |
-| `locales/zh-CN.ts` | 3331 | 1 | — |
+| `locales/pt-BR.ts` | 3339 | 1 | — |
+| `locales/zh-CN.ts` | 3348 | 1 | — |
 | `utils/backend-core.ts` | 327 | 8 | — |
-| `utils/backend.ts` | 5361 | 185 | yes |
-| `utils/commandRegistry.ts` | 873 | 0 | yes |
+| `utils/backend.ts` | 5406 | 186 | yes |
+| `utils/commandRegistry.ts` | 875 | 0 | yes |
 | `utils/commandRegistryParse.ts` | 261 | 0 | — |
 | `utils/concurrentMap.ts` | 63 | 2 | yes |
 | `utils/contextMenu.ts` | 13 | 2 | — |
@@ -1127,13 +1134,13 @@ _Per domain, how many of its files import at least one file of another domain, b
 
 | Domain | Imports from |
 | --- | --- |
-| repository | history 2, merge 5, forges 5, ai 11, worktrees 1, settings 14, shell 2, shared 55 |
+| repository | history 2, merge 5, forges 5, ai 11, worktrees 1, settings 14, shell 2, shared 56 |
 | history | repository 4, diff 8, forges 3, ai 12, settings 7, shell 1, shared 27 |
 | diff | repository 3, history 2, forges 1, ai 2, settings 1, shell 1, shared 30 |
-| merge | repository 2, diff 1, forges 2, ai 6, settings 3, shell 1, shared 23 |
+| merge | repository 2, diff 1, forges 2, ai 6, settings 3, shell 1, shared 26 |
 | forges | repository 2, diff 5, merge 2, ai 9, settings 5, shell 3, shared 55 |
 | ai | diff 1, terminal 1, settings 4, shell 1, shared 16 |
-| worktrees | merge 2, settings 2, shell 2, shared 16 |
+| worktrees | merge 2, settings 2, shell 3, shared 16 |
 | terminal | ai 1, settings 3, shared 5 |
 | settings | repository 2, diff 2, merge 2, forges 1, ai 2, shell 1, shared 4 |
 | shell | repository 4, history 2, diff 1, merge 2, forges 3, ai 4, worktrees 3, terminal 9, settings 6, shared 27 |
