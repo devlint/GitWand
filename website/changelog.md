@@ -19,9 +19,13 @@ Depending on the case, a crafted name could overwrite a file or a submodule's lo
 
 A project can choose the folder of its worktrees in `.gitwandrc`. A repository could use it to have its files written anywhere you can write. Folders inside the repository or directly beside it work as before. For any other folder, GitWand now shows it and asks, once per repository and folder. Files copied into a new worktree can no longer follow a link out of it either.
 
+### Cleaning up after a merge
+
+After a merge, GitWand offers to delete the branch, and its copy on the remote too. That second part never worked: it looked for a tag of the same name instead. The branch is now really deleted from the remote, and GitWand tells you when the remote refuses.
+
 ### Are you affected?
 
-Versions 3.13.0 to 3.15.4 are affected by all of these, and some of them go back much further. The [technical changelog](https://github.com/devlint/GitWand/blob/main/CHANGELOG.md) gives the first version for each.
+Versions 3.13.0 to 3.15.4 are affected by all of the security problems above, and some of them go back much further. The [technical changelog](https://github.com/devlint/GitWand/blob/main/CHANGELOG.md) gives the first version for each.
 
 ## v3.15.4 — December 2026
 

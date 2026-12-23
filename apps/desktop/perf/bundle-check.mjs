@@ -172,7 +172,8 @@ const BUDGETS = {
   // 3.15.3: 1,018 KB — line endings written back in patches (patchBuilder)
   // and the ignored-files warning's en string; measured at 1,041,978 bytes
   // (+451).
-  main_max_kb: 1018,
+  // 3.15.5: 1,019 KB — the branch cleanup after a merge (deleteMergedBranch).
+  main_max_kb: 1019,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked

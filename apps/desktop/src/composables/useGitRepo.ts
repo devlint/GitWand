@@ -33,6 +33,7 @@ import {
   gitSwitchBranch,
   gitDeleteBranch,
   gitDeleteRemoteBranch,
+  gitRemoteInfo,
   gitDeleteTag,
   gitDeleteRemoteTag,
   gitRenameBranch,
@@ -1913,6 +1914,41 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
     }
   }
 
+  /**
+   * The remote that holds `name` under the same name, or null. A branch that
+   * tracks another one (a feature based on `origin/main`) has no copy of its
+   * own there: its upstream must never be deleted in its place.
+   */
+  async function remoteHolding(cwd: string, name: string): Promise<string | null> {
+    const upstream = branches.value.find((b) => !b.isRemote && b.name === name)?.upstream;
+    const primary = (await gitRemoteInfo(cwd).catch(() => null))?.name;
+    let remote = primary;
+    if (upstream && upstream !== `${primary}/${name}`) {
+      const slash = upstream.indexOf("/");
+      remote = upstream.slice(slash + 1) === name ? upstream.slice(0, slash) : undefined;
+    }
+    if (!remote) return null;
+    return branches.value.some((b) => b.isRemote && b.name === `${remote}/${name}`) ? remote : null;
+  }
+
+  /**
+   * Cleanup after a merge: the local branch, and its copy on the remote when
+   * asked. Throws when the local branch stays, and then leaves the remote alone.
+   */
+  async function deleteMergedBranch(name: string, alsoRemote: boolean) {
+    const cwd = folderPath.value;
+    if (!cwd) return;
+    // Read before the local branch goes, and its upstream with it.
+    const remote = alsoRemote ? await remoteHolding(cwd, name) : null;
+    await gitDeleteBranch(cwd, name, false);
+    if (!remote) return;
+    try {
+      await gitDeleteRemoteBranch(cwd, remote, name);
+    } catch (err: any) {
+      error.value = `delete remote branch: ${err?.message ?? err}`;
+    }
+  }
+
   async function deleteTag(name: string) {
     if (!folderPath.value) return;
     try {
@@ -2079,6 +2115,7 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
     carryChangesToBranch,
     deleteBranch,
     deleteRemoteBranch,
+    deleteMergedBranch,
     deleteTag,
     deleteRemoteTag,
     renameBranch,
