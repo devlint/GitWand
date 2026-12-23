@@ -22,7 +22,7 @@
 <p align="center">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-8B5CF6">
   <img alt="Tauri 2 + Rust" src="https://img.shields.io/badge/Tauri%202-Rust%20%2B%20Vue%203-3178C6">
-  <img alt="Version" src="https://img.shields.io/badge/version-3.15.5-22c55e">
+  <img alt="Version" src="https://img.shields.io/badge/version-3.15.6-22c55e">
 </p>
 <p align="center">
   <a href="https://github.com/sponsors/devlint">
