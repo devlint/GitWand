@@ -17,6 +17,7 @@ import {
   provide,
   reactive,
   ref,
+  shallowReactive,
   shallowRef,
   watch,
   watchEffect,
@@ -480,7 +481,8 @@ function setFilesRef(path: string, el: unknown) {
   else filesModes.delete(path);
 }
 type IntegrationModeHandle = IntegrationWork & { catchUp(): void };
-const integrationModes = new Map<string, IntegrationModeHandle>();
+// Reactive: the quit report sees the work of a mode mounted after it.
+const integrationModes = shallowReactive(new Map<string, IntegrationModeHandle>());
 function setIntegrationRef(path: string, el: unknown) {
   if (el) integrationModes.set(path, el as IntegrationModeHandle);
   else integrationModes.delete(path);

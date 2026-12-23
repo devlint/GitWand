@@ -31,6 +31,7 @@ import { useUndoToast } from "./useUndoToast";
 import { useTagSuggestion } from "./useTagSuggestion";
 import { useAIProvider } from "./useAIProvider";
 import { useBranchName } from "./useBranchName";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 
 // ─── Types ───────────────────────────────────────────────
 
@@ -142,6 +143,8 @@ export function useCommitActions(deps: Deps) {
     deleteTagHasLocal: false,
     deleteTagHasRemote: false,
   });
+
+  useTypedDraft(() => modal.value.type === "tag" && isTyped(modal.value.tagMessage));
 
   function closeModal() {
     modal.value = {

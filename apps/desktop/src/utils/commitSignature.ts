@@ -15,3 +15,14 @@ export function withoutSignature(description: string): string {
   }
   return description;
 }
+
+/**
+ * The message holds words of the user's: more than the signature, a commit
+ * type ("feat:") or one of their templates as inserted.
+ */
+export function isTypedMessage(summary: string, description: string, templates: readonly { subject: string; body: string }[] = []): boolean {
+  const subject = summary.trim();
+  const body = withoutSignature(description.trim()).trim();
+  if (!body && (!subject || /^[a-z]+:$/.test(subject))) return false;
+  return !templates.some((t) => t.subject.replace("${cursor}", "").trim() === subject && t.body.trim() === body);
+}

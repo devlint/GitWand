@@ -12,6 +12,7 @@ import { nextTick, onUnmounted, ref } from "vue";
 import BaseModal from "./BaseModal.vue";
 import { useI18n } from "../composables/useI18n";
 import { useAiExtraContext } from "../composables/useAiExtraContext";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 
 const props = defineProps<{
   /** Which generator the context belongs to (see useAiExtraContext). */
@@ -26,6 +27,7 @@ const { context, setContext } = useAiExtraContext(() => props.scope, () => props
 
 const open = ref(false);
 const draft = ref("");
+useTypedDraft(() => open.value && isTyped(draft.value, context.value));
 const textarea = ref<HTMLTextAreaElement | null>(null);
 
 /**

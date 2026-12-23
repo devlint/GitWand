@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onActivated, onDeactivated, onMounted, defineAsyncComponent } from "vue";
 import { gitListTags, gitDeleteTag, gitPushTags, gitDeleteRemoteTag, gitRemoteInfo, gitRetagTo, gitForcePushTag, gitUnpushedTags, type GitTag } from "../utils/backend";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { useI18n } from "../composables/useI18n";
 import BaseModal from "./BaseModal.vue";
 import AiSparkle from "./AiSparkle.vue";
@@ -45,6 +46,11 @@ const retagDialog = ref<{
   message: string;
   forcePush: boolean;
 } | null>(null);
+
+useTypedDraft(() => {
+  const d = retagDialog.value;
+  return !!d?.isAnnotated && isTyped(d.message, tags.value.find((tag) => tag.name === d.name)?.message);
+});
 
 // ─── Load ────────────────────────────────────────────────
 async function load() {

@@ -24,6 +24,8 @@ const known = [...useRepoTabs().tabs.value, ...useFolderHistory().history.value]
 void useRepoAdmission().migrateOnce(known);
 Promise.resolve(root).then((r) => {
   createGitWandApp(r).mount("#app");
+  // What typed text quitting would lose, told to Rust as it changes (lazy).
+  void import("./composables/useQuitReport").then((m) => m.useQuitReport());
   // GitWand 4 rollout: which interface this window opened in (lazy, opt-out honoured in Rust).
   void import("./utils/uiTelemetry").then((m) => m.trackUiOpened(r === App ? "classic" : "workspace"));
 });

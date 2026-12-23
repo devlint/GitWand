@@ -117,6 +117,7 @@ import { useProjectSessions } from "./composables/useProjectSessions";
 import { setTabRules, useRepoTabs } from "./composables/useRepoTabs";
 import { useRepoAdmission } from "./composables/useRepoAdmission";
 import { useRepoScreen } from "./composables/useRepoScreen";
+import { isTyped, useTypedDraft } from "./utils/unsavedWork";
 import { useConfirmDialog } from "./workspace/useConfirmDialog";
 import { useBrowserFolderPicker } from "./composables/useBrowserFolderPicker";
 import { useAiTasks } from "./composables/useAiTasks";
@@ -3368,6 +3369,8 @@ async function openLaunchpadAutoMergePr(pr: PullRequest & { repoPath?: string })
  */
 const nudgeConfirm = ref<{ pr: PullRequest & { repoPath?: string }; comment: string; busy: boolean } | null>(null);
 
+useTypedDraft(() => isTyped(nudgeConfirm.value?.comment ?? "", t("launchpad.nudge.comment")));
+
 function openLaunchpadNudgePr(pr: PullRequest & { repoPath?: string; forge?: ForgeName }) {
   if (pr.forge && pr.forge !== "github") {
     void openLaunchpadPr(pr);
@@ -3687,6 +3690,7 @@ const pendingDirtySwitchFiles = computed<DirtyFile[]>(() => {
 // ─── Stash-and-switch modal (Phase 1.3.3) ──────────────
 const pendingSwitchBranch = ref<string | null>(null);
 const switchStashMessage = ref("");
+useTypedDraft(() => pendingSwitchBranch.value !== null && isTyped(switchStashMessage.value));
 const {
   isGenerating: isGeneratingSwitchStashMessage,
   generate: generateSwitchStashMessage,

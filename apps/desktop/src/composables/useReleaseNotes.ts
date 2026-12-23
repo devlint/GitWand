@@ -3,7 +3,7 @@ import { useAIProvider } from "./useAIProvider";
 import { localeToAiLanguage } from "./prAiLocale";
 import { t } from "./useI18n";
 import { normaliseCwd } from "./useSettings";
-import { getReleaseNotesDraft, releaseNotesGeneratingCwds as generatingCwds } from "./releaseNotesState";
+import { getReleaseNotesDraft, releaseNotesGeneratingCwds as generatingCwds, setReleaseNotes } from "./releaseNotesState";
 import { getActiveTemplate } from "./useAiTemplates";
 import { applyLang, applyLangStrict, DEFAULT_TEMPLATE_PROMPTS, withExtraContext } from "./aiTemplateDefaults";
 import { checkRevision } from "../utils/revision";
@@ -222,7 +222,7 @@ export function useReleaseNotes() {
     generatingCwds.add(key);
     draft.error = null;
     try {
-      draft.markdown = await generate(cwd, draft.from, draft.to, options);
+      setReleaseNotes(cwd, await generate(cwd, draft.from, draft.to, options));
     } catch (err: unknown) {
       draft.markdown = "";
       draft.error = err instanceof Error ? err.message : String(err);

@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
   /** Mount calls already made at each restore call. */
   restoreCalls: [] as number[],
   migrations: [] as string[][],
+  /** Roots created at each start of the quit report. */
+  reports: [] as number[],
   /** createGitWandApp calls already made when the question was asked. */
   createdAtAsk: [] as number[],
   /** What the migration answers; the app does not wait for it. */
@@ -39,6 +41,8 @@ vi.mock("../composables/terminalOutput", () => ({
     return Promise.resolve();
   }),
 }));
+
+vi.mock("../composables/useQuitReport", () => ({ useQuitReport: () => void h.reports.push(h.created.length) }));
 
 // The question about the folders already known: its own rules are in
 // useRepoAdmission.test.ts; here, what it is given, and that nothing waits for it.
@@ -76,6 +80,7 @@ describe("main.ts root", () => {
     h.shellFails = false;
     h.restoreCalls.length = 0;
     h.migrations.length = 0;
+    h.reports.length = 0;
     h.createdAtAsk.length = 0;
     h.migrated = Promise.resolve();
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -93,6 +98,12 @@ describe("main.ts root", () => {
   it("starts the terminal restore once, before the app mounts", async () => {
     await runMain();
     expect(h.restoreCalls).toEqual([0]);
+  });
+
+  it.each([false, true])("starts the quit report once, over the interface (workspace: %s)", async (workspacePreview) => {
+    localStorage.setItem("gitwand-settings", JSON.stringify({ workspacePreview }));
+    await runMain();
+    await vi.waitFor(() => expect(h.reports).toEqual([1]));
   });
 
   it("mounts the workspace shell when the preview is on", async () => {

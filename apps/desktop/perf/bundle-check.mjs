@@ -256,7 +256,10 @@ const BUDGETS = {
   // measured.
   // 2026-12-23: 1050, a .gitwandrc that is not used is said (4 strings of en.ts);
   // measured, same authorisation.
-  main_max_kb: 1050,
+  // 2026-12-23: 1051, the typed texts quitting would lose, counted where the stores
+  // in main hold them (utils/unsavedWork; the report itself is lazy); measured at
+  // 1,076,691 bytes, same authorisation.
+  main_max_kb: 1051,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -458,7 +461,9 @@ const BUDGETS = {
   // measured.
   // 2026-12-23: 5864, the same 4 strings in 5 languages; measured, same
   // authorisation.
-  total_max_kb: 5_864,
+  // 2026-12-23: 5869, the 1 KB of main above, the report (useQuitReport) and the
+  // forms that count their text; no string; measured, same authorisation.
+  total_max_kb: 5_869,
 };
 
 if (!safeStatDir(DIST)) {

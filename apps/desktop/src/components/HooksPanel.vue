@@ -9,6 +9,7 @@ import {
   type HookEntry,
 } from "../utils/backend";
 import { useI18n } from "../composables/useI18n";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import type { LocaleKey } from "../locales/en";
 import BaseModal from "./BaseModal.vue";
 import {
@@ -62,6 +63,8 @@ const hookWriteBusy = computed(() => secretsHookBusy.value || reviewHookBusy.val
 const showForm = ref(false);
 const formName = ref("pre-commit");
 const formContent = ref("");
+// Cancelled, the script is there again when the form reopens.
+useTypedDraft(() => isTyped(formContent.value));
 const creating = ref(false);
 
 // Delete confirmation

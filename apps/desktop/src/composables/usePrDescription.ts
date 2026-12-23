@@ -7,6 +7,7 @@ import { maskMedia, restoreMedia } from "../utils/prBodyMedia";
 import { checkRevision } from "../utils/revision";
 import { applyLang, applyLangStrict, DEFAULT_TEMPLATE_PROMPTS, withExtraContext } from "./aiTemplateDefaults";
 import { getActiveTemplate } from "./useAiTemplates";
+import { countDrafts, isTyped } from "../utils/unsavedWork";
 
 /**
  * Generates a structured Pull Request title + body from the commits
@@ -275,6 +276,10 @@ function prKey(cwd: string, number: number): string {
   return `${cwd}\u0000${number}`;
 }
 
+/** What the model wrote, by the same key: a draft the user did not edit can be asked for again. */
+const asGenerated = new Map<string, string>();
+countDrafts(() => Object.entries(pendingUpdates.value).filter(([key, d]) => isTyped(d.body, asGenerated.get(key))).length);
+
 function omit<T>(rec: Record<string, T>, key: string): Record<string, T> {
   const { [key]: _gone, ...rest } = rec;
   return rest;
@@ -407,7 +412,7 @@ export function usePrDescription() {
       }
 
       const body = restoreMedia(text, masked.media, masked.adjacentTicks);
-      pendingUpdates.value = { ...pendingUpdates.value, [key]: { cwd, number: pr.number, body } };
+      offerUpdate(cwd, pr.number, body);
       return body;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -416,6 +421,12 @@ export function usePrDescription() {
     } finally {
       updating.value = omit(updating.value, key);
     }
+  }
+
+  /** Leaves a generated body on the PR, for the user to review. */
+  function offerUpdate(cwd: string, number: number, body: string) {
+    asGenerated.set(prKey(cwd, number), body);
+    pendingUpdates.value = { ...pendingUpdates.value, [prKey(cwd, number)]: { cwd, number, body } };
   }
 
   /** The AI draft waiting on this PR, if any. */
@@ -450,6 +461,7 @@ export function usePrDescription() {
     lastResult,
     generate,
     update,
+    offerUpdate,
     pendingUpdateFor,
     updateErrorFor,
     isUpdatingFor,

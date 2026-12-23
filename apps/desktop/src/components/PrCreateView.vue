@@ -174,7 +174,7 @@ watch(defaultBase, (v) => {
 }, { immediate: true });
 
 watch(() => props.currentBranch, (branch) => {
-  if (!p.newPrTitle.value.trim() && branch) p.newPrTitle.value = suggestTitle(branch);
+  if (!p.newPrTitle.value.trim() && branch) p.newPrTitle.value = p.newPrPrefill.value.title = suggestTitle(branch);
 }, { immediate: true });
 
 function suggestTitle(branch: string): string {
@@ -201,13 +201,13 @@ const pendingTemplate = ref<Template | null>(null);
 
 function applyTemplate(tpl: Template) {
   if (!p.newPrBody.value.trim()) {
-    p.newPrBody.value = tpl.body;
+    p.newPrBody.value = p.newPrPrefill.value.body = tpl.body;
     return;
   }
   pendingTemplate.value = tpl;
 }
 function confirmTemplate() {
-  if (pendingTemplate.value) p.newPrBody.value = pendingTemplate.value.body;
+  if (pendingTemplate.value) p.newPrBody.value = p.newPrPrefill.value.body = pendingTemplate.value.body;
   pendingTemplate.value = null;
 }
 function cancelTemplate() { pendingTemplate.value = null; }

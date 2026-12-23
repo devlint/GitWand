@@ -4,7 +4,7 @@ import { t } from "../composables/useI18n";
 import { useRepoTabs } from "../composables/useRepoTabs";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
 import { switchInterface } from "../utils/interfaceSwitchAction";
-import { holdsUnsaved, offerUnsavedWork, unsavedNow, type Unsaved } from "../utils/unsavedWork";
+import { holdsUnsaved, offerUnsavedWork, reloadAgreed, unsavedNow, type UnsavedIn } from "../utils/unsavedWork";
 import { leaveLabel, leaveWarning, sessionsLine, tw, unsavedSentences } from "../utils/workspaceStrings";
 import type { ConfirmOptions } from "./useConfirmDialog";
 import type { TaskGroup } from "./useTasks";
@@ -39,7 +39,7 @@ export function useLeaving(deps: {
   /** Tasks whose unsaved tabs the user already confirmed losing (archive, close repository). */
   const discarding = new Set<string>();
 
-  const what = (paths: readonly string[] = deps.taskPaths.value): Unsaved => ({
+  const what = (paths: readonly string[] = deps.taskPaths.value): UnsavedIn => ({
     files: paths.flatMap((p) => [...files.unsavedPaths(p), ...(deps.integrationOf(p)?.unsavedFiles() ?? [])]),
     merge: false,
     prText: paths.some((p) => deps.integrationOf(p)?.writingPr()),
@@ -88,7 +88,7 @@ export function useLeaving(deps: {
   const reloadWindow = createReloadWindow({
     unsaved: () => unsavedSentences(unsavedNow()),
     confirm: deps.confirm,
-    reload: () => window.location.reload(),
+    reload: reloadAgreed,
   });
 
   async function backToClassic() {

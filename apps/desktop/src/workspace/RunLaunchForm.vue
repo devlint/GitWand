@@ -14,6 +14,7 @@ import { useSettings } from "../composables/useSettings";
 import { runAgentInfo, type LoginKind, type RunAgentId, type RunAgentInfo } from "../utils/backend-runs";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { markInvisible } from "./actionFile";
 import RunAgentPicker from "./RunAgentPicker.vue";
 import { LEVEL_HINT_KEY, agentCaps, subscriptionKey as subscriptionKeyOf } from "./runAgents";
@@ -48,6 +49,8 @@ const preset = props.preset ?? null;
 const form = reactive(formDefaults(settings.value, null, props.resumeOf, undefined, preset));
 // The instruction comes from an Action, maybe somebody else's: hidden characters show as markers.
 form.prompt = markInvisible(form.prompt);
+const startPrompt = form.prompt;
+useTypedDraft(() => isTyped(form.prompt, startPrompt));
 /** The repository-write confirmation is showing in the footer. */
 const confirming = ref(false);
 let confirmShownAt = 0;

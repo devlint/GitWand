@@ -31,6 +31,7 @@ import type { ConfirmOptions } from "./useConfirmDialog";
 import { refreshRepository as refreshAll } from "./afterCreation";
 import { samePath } from "./paths";
 import { taskTitle } from "./taskLabel";
+import { forgetTaskDraft } from "./useTaskCommit";
 import type { ArchivedTask, Task, TaskGroup } from "./useTasks";
 
 export interface TaskArchiveDeps {
@@ -195,6 +196,7 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
     const target = removal.value;
     removal.value = null;
     if (!target) return;
+    forgetTaskDraft(target.path);
     // The teardown tab (and anything opened meanwhile) has no row left to show it.
     // Only on success: after a failed teardown the dialog stays and "Open the log" needs it.
     try {

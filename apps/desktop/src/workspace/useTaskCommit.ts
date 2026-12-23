@@ -14,7 +14,8 @@ import { commitIdentityFor } from "../composables/useIdentity";
 import { useSettings } from "../composables/useSettings";
 import type { RepoFileEntry } from "../composables/useGitRepo";
 import { planDiscard, selectDiscardEntries, summarizeDiscard } from "../utils/discardPlan";
-import { COMMIT_SIGNATURE } from "../utils/commitSignature";
+import { COMMIT_SIGNATURE, isTypedMessage } from "../utils/commitSignature";
+import { countDrafts } from "../utils/unsavedWork";
 import { tw, twCount } from "../utils/workspaceStrings";
 
 export type CommitBlocker = "nothingStaged" | "noSummary" | "committing" | "conflicts" | null;
@@ -59,13 +60,21 @@ interface Draft {
   description: Ref<string>;
   // Shared with every instance on the path, so two panels cannot commit at once.
   committing: Ref<boolean>;
+  /** Quitting no longer asks about it. */
+  uncount: () => void;
 }
 
 const drafts = new Map<string, Draft>();
 
+/** The worktree is gone: there is nothing left to commit there. */
+export function forgetTaskDraft(path: string): void {
+  drafts.get(path)?.uncount();
+  drafts.delete(path);
+}
+
 /** Test hook: forget every draft. */
 export function resetTaskCommitDrafts(): void {
-  drafts.clear();
+  for (const path of [...drafts.keys()]) forgetTaskDraft(path);
 }
 
 const { settings } = useSettings();
@@ -77,7 +86,11 @@ function descriptionDefault(): string {
 function draftFor(path: string): Draft {
   let d = drafts.get(path);
   if (!d) {
-    d = { summary: ref(""), description: ref(descriptionDefault()), committing: ref(false) };
+    const summary = ref("");
+    const description = ref(descriptionDefault());
+    // For as long as the draft itself, whatever shows it.
+    const uncount = countDrafts(() => (isTypedMessage(summary.value, description.value, settings.value.commitTemplates) ? 1 : 0));
+    d = { summary, description, committing: ref(false), uncount };
     drafts.set(path, d);
   }
   return d;

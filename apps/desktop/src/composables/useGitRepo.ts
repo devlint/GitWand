@@ -70,7 +70,8 @@ import { useWorkspaceScope } from "./useWorkspaceScope";
 import { useSettings } from "./useSettings";
 import { useUndoToast } from "./useUndoToast";
 import { commitIdentityFor } from "./useIdentity";
-import { COMMIT_SIGNATURE } from "../utils/commitSignature";
+import { COMMIT_SIGNATURE, isTypedMessage } from "../utils/commitSignature";
+import { useTypedDraft } from "../utils/unsavedWork";
 
 export type ViewMode =
   | "dashboard"
@@ -336,6 +337,7 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
   }
 
   const commitDescription = ref(getCommitSignatureDefault());
+  useTypedDraft(() => isTypedMessage(commitSummary.value, commitDescription.value, settings.value.commitTemplates));
   const isCommitting = ref(false);
   const isPushing = ref(false);
   const isPulling = ref(false);

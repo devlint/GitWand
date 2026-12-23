@@ -3,7 +3,7 @@ import { focusIsNowhere } from "../utils/focusVisible";
 import { blockedLine } from "../utils/repoBlock";
 import type { ConfirmOptions } from "../workspace/useConfirmDialog";
 import { nameFromPath } from "../utils/paths";
-import { fileNames, offerUnsavedWork, type Unsaved } from "../utils/unsavedWork";
+import { fileNames, offerUnsavedWork, type UnsavedIn } from "../utils/unsavedWork";
 import { t } from "./useI18n";
 import { useRepoAdmission } from "./useRepoAdmission";
 import { useRepoGate } from "./useRepoGate";
@@ -40,7 +40,7 @@ export function useRepoScreen(deps: Omit<Parameters<typeof useRepoGate>[0], "may
   /** The repository whose loss was agreed to in Settings: not asked again when its refusal comes. */
   let agreed: string | null = null;
   const onScreen = () => (deps.loaded.value && hasUnsaved() ? [deps.loaded.value] : []);
-  const what = (folders?: string[]): Unsaved => ({
+  const what = (folders?: string[]): UnsavedIn => ({
     files: (folders ?? deps.files.unsavedRepos()).flatMap(deps.files.unsavedPaths),
     merge: onScreen().some((path) => !folders || folders.includes(path)),
     prText: false,

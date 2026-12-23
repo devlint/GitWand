@@ -102,7 +102,8 @@ import { tw } from "../../utils/workspaceStrings";
 import { t } from "../../composables/useI18n";
 import { useFileExplorer, type FileTab } from "../../composables/useFileExplorer";
 import { switchInterface } from "../../utils/interfaceSwitchAction";
-import { unsavedWork } from "../../utils/unsavedWork";
+import { unsavedNow, unsavedWork } from "../../utils/unsavedWork";
+import { computed, effectScope } from "vue";
 
 useShellHarness();
 beforeEach(() => {
@@ -469,6 +470,19 @@ describe("WorkspaceShell — Integration mode", () => {
     expect(dialog()!.textContent).toContain(tw("unsaved.one"));
     expect(dialog()!.textContent).not.toContain(tw("unsaved.prText"));
     await no();
+  });
+
+  it("a mode mounted after the quit report started is in it", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    const scope = effectScope();
+    const seen = scope.run(() => computed(() => unsavedNow()))!;
+    expect(seen.value.prText).toBe(false);
+    fakeIntegration.writing = { [X]: true };
+    await choose("integration");
+    expect(seen.value.prText).toBe(true);
+    scope.stop();
   });
 
   it("changing interface, reloading and archiving ask about the conflicts and the pull request text too", async () => {

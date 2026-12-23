@@ -86,6 +86,8 @@ export const DOMAINS = {
       "components/OpenedReposSection.vue",
       "composables/useOpenedRepos.ts",
       "utils/unsavedWork.ts",
+      // What quitting would lose, told to Rust in advance.
+      "composables/useQuitReport.ts",
       // What keeps a repository open when no more tab fits.
       "utils/enabledBots.ts",
       // The classic tab: loads a repository once its folder may be used.

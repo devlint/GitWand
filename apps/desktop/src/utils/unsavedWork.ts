@@ -1,13 +1,18 @@
-import { getCurrentScope, onScopeDispose } from "vue";
+import { getCurrentScope, onScopeDispose, shallowReactive, shallowRef } from "vue";
 
-/** Work on screen only: a reload, or the end of what shows it, loses it. */
-export interface Unsaved {
+/** Work on screen only, in some folders: a reload, or the end of what shows it, loses it. */
+export interface UnsavedIn {
   /** Edited files, and conflicted ones with a decision or text typed in them. */
   files: string[];
   /** The classic interface's merge: conflicts partly resolved, or an editor open in one. */
   merge: boolean;
   /** A pull request being written. */
   prText: boolean;
+}
+
+export interface Unsaved extends UnsavedIn {
+  /** Other typed texts kept nowhere on disk: read by the quit report alone (`useQuitReport`). */
+  drafts: number;
 }
 
 /**
@@ -19,7 +24,7 @@ export interface UnsavedWork {
   /** The folders on screen that hold work not saved yet. */
   folders(): string[];
   /** What they hold, or these ones alone. */
-  what(folders?: string[]): Unsaved;
+  what(folders?: string[]): UnsavedIn;
   /**
    * Asks before `entry` is forgotten, which `folders` lose their access with:
    * `null` for a no, else what to call once the removal is over.
@@ -32,20 +37,51 @@ const NAMED = 5;
 export const fileNames = (paths: string[]): string =>
   paths.slice(0, NAMED).join(", ") + (paths.length > NAMED ? `, … (+${paths.length - NAMED})` : "");
 
-let offered: UnsavedWork | null = null;
+const offered = shallowRef<UnsavedWork | null>(null);
 
-export const unsavedWork = (): UnsavedWork | null => offered;
+export const unsavedWork = (): UnsavedWork | null => offered.value;
 
-/** What would be lost now, in all the folders or in these. */
-export const unsavedNow = (folders?: string[]): Unsaved => offered?.what(folders) ?? { files: [], merge: false, prText: false };
-export const holdsUnsaved = ({ files, merge, prText }: Unsaved): boolean => files.length > 0 || merge || prText;
+/** What would be lost now, in all the folders or in these (`drafts` belong to none). */
+export const unsavedNow = (folders?: string[]): Unsaved => ({
+  ...(offered.value?.what(folders) ?? { files: [], merge: false, prText: false }),
+  drafts: typedDrafts(),
+});
+export const holdsUnsaved = ({ files, merge, prText }: UnsavedIn): boolean => files.length > 0 || merge || prText;
 
 /** Until the interface that offers it goes away. */
 export function offerUnsavedWork(work: UnsavedWork): void {
-  offered = work;
+  offered.value = work;
   if (getCurrentScope()) {
     onScopeDispose(() => {
-      if (offered === work) offered = null;
+      if (offered.value === work) offered.value = null;
     });
   }
+}
+
+const drafts = shallowReactive(new Set<() => number>());
+
+/** Words are there, and not the ones the field started with. */
+export const isTyped = (text: string, start = ""): boolean => text.trim() !== "" && text.trim() !== start.trim();
+
+/** Typed texts that are neither in a folder's work nor on disk. */
+export const typedDrafts = (): number => [...drafts].reduce((n, count) => n + count(), 0);
+
+/** Texts a store keeps, whatever shows them, until the returned function is called. */
+export function countDrafts(count: () => number): () => void {
+  drafts.add(count);
+  return () => void drafts.delete(count);
+}
+
+/** A text lost on quit: counted while `typed` says so, for as long as its component (or scope) lives. */
+export function useTypedDraft(typed: () => boolean): void {
+  const stop = countDrafts(() => (typed() ? 1 : 0));
+  if (getCurrentScope()) onScopeDispose(stop);
+}
+
+let agreed = false;
+export const reloadIsAgreed = (): boolean => agreed;
+/** Reloads the window once the user agreed to what is lost: `beforeunload` (dev:web) does not ask again. */
+export function reloadAgreed(): void {
+  agreed = true;
+  window.location.reload();
 }

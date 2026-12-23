@@ -375,12 +375,12 @@ describe("what would be lost, told to whoever asks", () => {
   it("files by name and the merge on screen, everywhere or in some folders", async () => {
     const s = await screen();
     const { unsavedNow } = await import("../../utils/unsavedWork");
-    expect(unsavedNow()).toEqual({ files: [], merge: false, prText: false });
+    expect(unsavedNow()).toEqual({ files: [], merge: false, prText: false, drafts: 0 });
     s.work.editors = [null, { editing: true }];
     s.edits["/b"] = ["y.ts"];
-    expect(unsavedNow()).toEqual({ files: ["y.ts"], merge: true, prText: false });
-    expect(unsavedNow(["/b"])).toEqual({ files: ["y.ts"], merge: false, prText: false });
-    expect(unsavedNow(["/a"])).toEqual({ files: [], merge: true, prText: false });
+    expect(unsavedNow()).toEqual({ files: ["y.ts"], merge: true, prText: false, drafts: 0 });
+    expect(unsavedNow(["/b"])).toEqual({ files: ["y.ts"], merge: false, prText: false, drafts: 0 });
+    expect(unsavedNow(["/a"])).toEqual({ files: [], merge: true, prText: false, drafts: 0 });
   });
 });
 

@@ -8,6 +8,7 @@ import { createApp, ref, nextTick, type App } from "vue";
 import PrDetailView from "../PrDetailView.vue";
 import { PR_PANEL_KEY } from "../../composables/usePrPanel";
 import { useI18n } from "../../composables/useI18n";
+import { typedDrafts } from "../../utils/unsavedWork";
 
 const noop = () => {};
 // Functions the render reads (called or passed as handlers).
@@ -133,4 +134,34 @@ describe("PrDetailView pane (conversation threads)", () => {
       expect(has(c, t("pr.comment.unresolveThread"))).toBe(true);
     });
   }
+});
+
+describe("PrDetailView: texts lost on quit", () => {
+  const type = async (el: HTMLInputElement | HTMLTextAreaElement, text: string) => {
+    el.value = text;
+    el.dispatchEvent(new Event("input"));
+    await nextTick();
+  };
+
+  it("counts a title and a description once they differ, and a reply", async () => {
+    const panel = fakePanel({ tab: "info" });
+    panel.forgeSupportsEdit.value = true;
+    const c = await mountView({}, panel);
+    const click = async (sel: string) => {
+      c.querySelector<HTMLElement>(sel)!.click();
+      await nextTick();
+      await nextTick();
+    };
+    await click(".pdv-edit-btn--title");
+    await click(".pdv-edit-btn:not(.pdv-edit-btn--title)");
+    await click(".pdv-thread-btn--reply");
+    expect(typedDrafts()).toBe(0);
+    await type(c.querySelector(".pdv-title-edit input")!, "Fix it all");
+    expect(typedDrafts()).toBe(1);
+    for (const area of c.querySelectorAll("textarea")) await type(area, "words");
+    expect([c.querySelectorAll("textarea").length, typedDrafts()]).toEqual([2, 3]);
+    app!.unmount();
+    app = null;
+    expect(typedDrafts()).toBe(0);
+  });
 });

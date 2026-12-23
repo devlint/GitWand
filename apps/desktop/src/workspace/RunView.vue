@@ -10,6 +10,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { defaultTabTitle, type TerminalTab } from "../composables/useTerminalSessions";
 import { tw } from "../utils/workspaceStrings";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import type { RunAgentId } from "../utils/backend-runs";
 import { deniedText, durationText, endSentence, exitText, limitText, originLine, stepIcon, usageText, type StepIcon } from "./runChrome";
@@ -63,6 +64,7 @@ const canContinue = computed(() => !props.tab.alive && record.value !== null && 
 
 // ── Follow-up ─────────────────────────────────────────────
 const draft = ref("");
+useTypedDraft(() => props.tab.alive && isTyped(draft.value));
 const sending = ref(false);
 const sendError = ref<string | null>(null);
 const canSend = computed(() => idle.value && !sending.value && draft.value.trim() !== "");

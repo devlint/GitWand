@@ -14,6 +14,7 @@
 import { ref, computed } from "vue";
 import type { PendingReviewComment } from "../utils/backend";
 import { useI18n } from "../composables/useI18n";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import BaseModal from "./BaseModal.vue";
 
 const { t } = useI18n();
@@ -40,6 +41,7 @@ type ReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
 
 const reviewEvent = ref<ReviewEvent>("COMMENT");
 const body = ref("");
+useTypedDraft(() => isTyped(body.value));
 
 const canSubmit = computed(() => {
   if (props.submitting) return false;

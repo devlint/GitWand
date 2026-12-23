@@ -19,6 +19,7 @@ import Avatar from "./Avatar.vue";
 import { forgeAvatarUrl } from "../composables/useAvatar";
 import PrReactions from "./PrReactions.vue";
 import { commentLineRange } from "../utils/diffRange";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 
 const { t } = useI18n();
 
@@ -55,6 +56,8 @@ const emit = defineEmits<{
 
 // ─── Compose ────────────────────────────────────────────
 const replyText = ref("");
+// Escape hides the box, and "Reply" shows its text again.
+useTypedDraft(() => isTyped(replyText.value));
 const showReply = ref(props.autoFocus ?? false);
 
 function submitReply() {
@@ -68,6 +71,7 @@ function submitReply() {
 // ─── Edit ────────────────────────────────────────────────
 const editingId = ref<number | null>(null);
 const editText = ref("");
+useTypedDraft(() => editingId.value !== null && isTyped(editText.value, props.comments.find((c) => c.id === editingId.value)?.body));
 
 function startEdit(comment: PrReviewComment) {
   editingId.value = comment.id;

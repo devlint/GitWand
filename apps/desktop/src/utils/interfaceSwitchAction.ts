@@ -1,6 +1,7 @@
 import { loadSettings, saveSettings } from "../composables/useSettings";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
 import { terminalClose } from "./backend";
+import { reloadAgreed } from "./unsavedWork";
 import { trackUiSwitched, type UiSwitchFrom } from "./uiTelemetry";
 
 /** Work the mounted interface must finish before the window reloads (a reload does not unmount). */
@@ -54,5 +55,5 @@ export async function switchInterface(workspace: boolean, from: UiSwitchFrom): P
   // confirmed closing every terminal. A failed close does not stop the switch.
   await Promise.allSettled(sessions.unclaimed.value.map((info) => terminalClose(info.id)));
   sessions.setUnclaimed([]);
-  window.location.reload();
+  reloadAgreed();
 }
