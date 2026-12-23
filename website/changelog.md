@@ -5,7 +5,7 @@ description: Release history for GitWand — the native Git client with AI confl
 
 # Changelog
 
-## Unreleased
+## v3.15.6 — December 2026
 
 ### Your other worktrees stay yours
 
