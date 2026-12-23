@@ -98,9 +98,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Worktrees on a disk that is not connected are no longer forgotten.** GitWand ran `git worktree prune`, which unregisters every worktree whose folder is absent at that moment. Git then lost what it keeps outside that folder: staged changes, a detached HEAD, the reflog. The files in the folder were untouched. It ran without a question when a scratch task was merged back or discarded (2.20.0 to 3.15.5), when a worktree or task was removed, or its creation or restore was undone after an error (3.13.0 to 3.15.5), and in `gitwand resolve` when Git could not remove the temporary folder used to regenerate a lockfile (3.9.0 to 3.15.5). GitWand now forgets only the worktree it is dealing with. Git's own automatic clean-up (`git gc`) can still forget a worktree whose folder is absent and that has not been used for about 3 months, unless it is locked.
-- **"Prune stale" asks first.** The button of the worktree manager (since 1.6.3) now names the worktrees it would forget, says that one on a disk that is not connected would be lost too, and touches only those. A locked worktree is never forgotten, as before.
-- **The advice for a branch held by a missing worktree** no longer says to run `git worktree prune`, which had the same effect: it names what forgets that worktree only.
 - **A `.gitwandrc` that cannot be read is an error**, not an empty file: Settings says so and does not save over it.
 - **A background agent never works without a tab after a reload.** One that was starting while the window reloaded either gets its tab in the new page, or is stopped before it receives its prompt.
 - **A conflicted file with a non-ASCII name is resolved like any other.** The conflicted-file list came from git C-quoted (`"caf\303\251.txt"`) while the status said `café.txt`, so GitWand never staged the file it resolved and the conflict editor could not open it. Names now come from git as they are, quotes and spaces included.
@@ -111,7 +108,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **No typed text is dropped without a question.** Text typed in an open conflict, and a pull request being written, count as unsaved when a repository closes, is forgotten or archived, when the window reloads and when you change interface. In the classic interface, closing a project names the merge being edited, and going to another tab or worktree asks first.
 - **A conflict resolution that could not be saved is no longer staged.** When a write failed (a read-only file, for instance), GitWand still staged the file, with Git's conflict markers in it, and the conflict looked settled. The file now stays in conflict and a message names it.
-- **A custom automation no longer commits the conflicts of other files.** It stages everything: run from the merge editor, it committed the other files in conflict as they were, markers included. It now does nothing while a file its trigger does not name is in conflict, and commits nothing while one that it names still holds conflict markers, whatever its encoding; a message names the files. A file its trigger names that has no markers (deleted on one side, binary, a link, a submodule) is committed as the command left it. A text with a line that looks like a conflict marker is refused too: settle it in the merge editor.
 - **The Integration mode names the conflicted files only you can settle** (deleted on one side, binary, links, submodules), and *Give the rest to the agent…* tells the agent to leave them to you.
 - **Quitting from the Dock, and the restart after an update, stop the terminals and agents** GitWand started. They could be left running.
 - **The Files panel of the classic interface could open with no size**, when nothing on screen could be measured yet.
@@ -134,6 +130,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A `.gitwandrc` GitWand does not use is said.** One that is a link out of the repository, that git does not track in a home-level repository, or that cannot be read gives no setup, teardown or worktree settings: a sentence says so when a worktree is created and before it is removed.
 - **A repair of the worktrees never takes over another repository's worktree** that now stands where an old one was.
 - **The Git path of Settings must be a git.** It could name any program, which then ran in place of git. GitWand now takes only the full path of a file named `git` that answers as git does; with any other, it says so and uses the default git. An executable made to look like git still passes.
+
+## [3.15.6] - 2026-12-24
+
+### Fixed
+
+- **Worktrees on a disk that is not connected are no longer forgotten.** GitWand ran `git worktree prune`, which unregisters every worktree whose folder is absent at that moment. Git then lost what it keeps outside that folder: staged changes, a detached HEAD, the reflog. The files in the folder were untouched. It ran without a question when a scratch task was merged back or discarded (2.20.0 to 3.15.5), when a worktree or task was removed, or its creation or restore was undone after an error (3.13.0 to 3.15.5), and in `gitwand resolve` when Git could not remove the temporary folder used to regenerate a lockfile (3.9.0 to 3.15.5). GitWand now forgets only the worktree it is dealing with. Git's own automatic clean-up (`git gc`) can still forget a worktree whose folder is absent and that has not been used for about 3 months, unless it is locked.
+- **"Prune stale" asks first.** The button of the worktree manager (since 1.6.3) now names the worktrees it would forget, says that one on a disk that is not connected would be lost too, and touches only those. A locked worktree is never forgotten, as before.
+- **The advice for a branch held by a missing worktree** no longer says to run `git worktree prune`, which had the same effect: it names what forgets that worktree only.
+- **A custom automation no longer commits the conflicts of other files.** Run from the merge editor, it staged everything and committed: the other files in conflict went in as they were, markers included, and the conflict looked settled (3.11.1 to 3.15.5). It now does nothing while a file its trigger does not name is in conflict, and commits nothing while one that it names still holds conflict markers, whatever its encoding; a message names the files. A file its trigger names that has no markers (deleted on one side, binary, a link, a submodule) is committed as the command left it. A text with a line that looks like a conflict marker is refused too: settle it in the merge editor. A rule without a commit message runs as before.
 
 ## [3.15.5] - 2026-12-23
 
@@ -2087,7 +2092,8 @@ Design-system foundations — the app header and every overlay now ride on a sha
 - CI pipeline via GitHub Actions (Node 18, 20, 22)
 - 28 tests covering all patterns + real-world scenarios (package.json, Laravel routes, Vue SFC, CSS, .env files)
 
-[Unreleased]: https://github.com/devlint/GitWand/compare/v3.15.5...HEAD
+[Unreleased]: https://github.com/devlint/GitWand/compare/v3.15.6...HEAD
+[3.15.6]: https://github.com/devlint/GitWand/compare/v3.15.5...v3.15.6
 [3.15.5]: https://github.com/devlint/GitWand/compare/v3.15.4...v3.15.5
 [3.15.4]: https://github.com/devlint/GitWand/compare/v3.15.3...v3.15.4
 [3.15.3]: https://github.com/devlint/GitWand/compare/v3.15.2...v3.15.3
