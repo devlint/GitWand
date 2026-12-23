@@ -37,10 +37,12 @@ yanked = "deny"
 unsound = "all"
 ignore = [
     # glib 0.18 (Linux only, through Tauri's gtk 0.18 stack): the
-    # `VariantStrIter` iterator impls are unsound. GitWand has no glib code
-    # of its own; the fix (glib 0.20) needs gtk-rs 0.20+, which only a Tauri
-    # move off gtk3 can bring.
-    { id = "RUSTSEC-2024-0429", reason = "glib 0.18 comes with Tauri's gtk3 stack; no GitWand code uses glib" },
+    # `VariantStrIter` iterator impls are unsound. GitWand's only gtk code is
+    # the message dialog of commands/native_prompt.rs, which reads no variant;
+    # the fix (glib 0.20) needs gtk-rs 0.20+, which only a Tauri move off gtk3
+    # can bring. (gtk 0.18 itself is maintained again: its "unmaintained"
+    # report, RUSTSEC-2024-0415, was withdrawn on 2026-08-14.)
+    { id = "RUSTSEC-2024-0429", reason = "glib 0.18 comes with Tauri's gtk3 stack; GitWand never iterates a VariantStrIter" },
     # git2 0.20: `Remote::list()` passes a null pointer to
     # `slice::from_raw_parts` when a remote advertises no refs. GitWand never
     # calls `Remote::list` (no git2 remote API is used; remotes go through the
