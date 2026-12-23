@@ -6,9 +6,11 @@
 //   - refs / head changes ask for the selected task and read its ahead again;
 //   - window focus sweeps every task and reads the ahead again;
 //   - the ahead re-read an output asks for is throttled to once per 5 s per path (trailing).
+// Nothing is read in a repository whose folder may not be used; its tasks are new again once it may.
 // An ahead answer for a previously selected task is dropped (sequence guard).
 
 import { ref, watch, type Ref, type ShallowRef } from "vue";
+import { useRepoAdmission } from "../composables/useRepoAdmission";
 import { taskChanges, type TaskChanges } from "../utils/backend-task-changes";
 import { gitAheadBehind, type RefStanding } from "../utils/backend-integration";
 import { readAhead } from "./taskAhead";
@@ -47,6 +49,10 @@ export function useTaskStats(opts: {
   const aheadAt = new Map<string, number>();
   let aheadTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const { blockOf } = useRepoAdmission();
+  /** The groups to read: a folder's state changes before its tasks are listed again. */
+  const usable = (): readonly TaskGroup[] => opts.groups.value.filter((g) => !blockOf(g.repoPath));
+
   const sweep = { minAgeMs: STATS_SWEEP_MIN_AGE_MS, trailing: false };
   const targeted = { minAgeMs: STATS_TASK_MIN_AGE_MS, trailing: true };
 
@@ -71,7 +77,7 @@ export function useTaskStats(opts: {
   /** The eligible task paths of each repository, as of the previous listing. */
   let known = new Map<string, string>();
   const stopGroups = watch(
-    opts.groups,
+    usable,
     (groups) => {
       const next = new Map<string, string>();
       const changed: string[] = [];
@@ -137,7 +143,7 @@ export function useTaskStats(opts: {
       scope,
       setTimeout(() => {
         debounces.delete(scope);
-        if (stopped || !statTargets(opts.groups.value).includes(scope)) return;
+        if (stopped || !statTargets(usable()).includes(scope)) return;
         core.request([scope], targeted);
         // An agent's commit moves no ref the watcher sees: output in the selected task re-reads its ahead.
         if (scope === opts.selectedPath.value) readSelectedAheadThrottled(scope);
@@ -148,13 +154,13 @@ export function useTaskStats(opts: {
   function onRefs(): void {
     if (stopped) return;
     const path = opts.selectedPath.value;
-    if (path !== null) core.request([path], targeted);
+    if (path !== null && statTargets(usable()).includes(path)) core.request([path], targeted);
     readSelectedAhead();
   }
 
   function onFocus(): void {
     if (stopped) return;
-    core.request(statTargets(opts.groups.value), sweep);
+    core.request(statTargets(usable()), sweep);
     readSelectedAhead();
   }
 

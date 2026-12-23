@@ -43,6 +43,8 @@ export function mergeBlock(
   if (pr.state !== "open") return null;
   if (local.push === null) return { kind: "unknown" };
   if (hasUnpushed(local.push)) return { kind: "unpushed" };
+  // Pushed to an address: only the same head says that the PR holds the task's work.
+  if (local.push.kind === "unchecked" && local.head !== pr.headOid) return { kind: "unknown" };
   if (local.head !== null && local.head !== pr.headOid) return { kind: "pr-ahead" };
   if (pr.ci?.kind === "failing") return { kind: "ci-failing" };
   if (pr.ci?.kind === "running") return { kind: "ci-running" };

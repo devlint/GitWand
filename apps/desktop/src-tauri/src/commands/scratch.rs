@@ -87,6 +87,8 @@ fn validate_scratch_path(cwd: &Path, scratch_path: &str) -> Result<PathBuf, Stri
         ));
     }
 
+    crate::worktree::guard::check_still_linked(cwd, &candidate)?;
+
     // Either the gitwand-scratch-* convention, or an AI task the worktree
     // service created (v3.13: `<repo>.worktrees/<name>` on `task/<name>`).
     if !name.starts_with("gitwand-scratch-") && recorded_task(cwd, &candidate).is_none() {
@@ -349,7 +351,8 @@ pub(crate) async fn scratch_worktree_merge_back(
 /// The worktree service's guards (spec §7.1), for the scratch paths:
 /// nothing merges back into or discards an untouchable worktree. A
 /// worktree whose teardown must run first is refused when this path
-/// would remove it: the removal flow runs teardown, these do not.
+/// would remove it: the removal flow runs teardown, these do not. So is one
+/// whose config is not used: the removal dialog says it, these do not.
 fn guard_scratch(repo_root: &Path, scratch: &Path, removes: bool) -> Result<(), String> {
     let report = crate::worktree::guard::guard(repo_root, scratch)?;
     crate::worktree::guard::refuse_untouchable(&report, scratch)?;
@@ -358,6 +361,12 @@ fn guard_scratch(repo_root: &Path, scratch: &Path, removes: bool) -> Result<(), 
             "teardown: this worktree has a teardown hook; remove it from the removal dialog so teardown runs."
                 .to_string(),
         );
+    }
+    if let (true, Some(refused)) = (removes, &report.refused_config) {
+        return Err(format!(
+            "teardown: {} is not used, so no teardown runs; remove this worktree from the removal dialog.",
+            refused.file
+        ));
     }
     Ok(())
 }
@@ -1018,6 +1027,19 @@ mod tests {
         let err = scratch_worktree_discard_impl(repo.cwd(), created.path.clone()).unwrap_err();
         assert!(err.starts_with("teardown:"), "{err}");
         assert!(Path::new(&created.path).exists());
+
+        // The config is no longer used: only the removal dialog says so.
+        #[cfg(unix)]
+        {
+            let other = TempRepo::new();
+            let out = Path::new(&other.cwd()).join("rc");
+            let rc = Path::new(&repo.cwd()).join(".gitwandrc");
+            std::fs::rename(&rc, &out).unwrap();
+            std::os::unix::fs::symlink(&out, &rc).unwrap();
+            let err = scratch_worktree_discard_impl(repo.cwd(), created.path.clone()).unwrap_err();
+            assert!(err.contains(".gitwandrc is not used"), "{err}");
+            assert!(Path::new(&created.path).exists());
+        }
     }
 
     #[test]

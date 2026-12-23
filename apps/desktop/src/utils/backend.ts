@@ -28,7 +28,7 @@ export { isTauri };
 // PullRequest is defined in backend-pr.ts but used by workspacePrsAll here.
 import type { PullRequest, AutoMergeState } from './backend-pr';
 import { CLOSED_AUTO_MERGE } from './backend-pr';
-import { wordRows } from './repoRefusal';
+import { repoNotOpenedPath, wordRows } from './repoRefusal';
 // v3.5.0 — Secrets scanner IPC shapes, imported from @gitwand/core to avoid drift
 // between the frontend, the Rust command, and the dev-server route.
 import type { SecretFinding, SecretsScanConfig } from '@gitwand/core';
@@ -66,11 +66,10 @@ export function registerBrowserFolderPicker(
 export type PickPurpose = RepoOpenPurpose | "parent";
 
 /**
- * Pick a folder, for one purpose: `repo` and `workspace-dir` open it for the
- * backend, `scope` opens nothing, `parent` allows a clone or a fork into it
- * until the app quits. The backend shows the native window; in the browser it
- * is the FolderPicker modal. `null` when cancelled; throws when the folder
- * could not be opened.
+ * Pick a folder, for one purpose: `repo` opens it for the backend, `scope`
+ * opens nothing, `parent` allows a clone or a fork into it until the app quits.
+ * The backend shows the native window; in the browser it is the FolderPicker
+ * modal. `null` when cancelled; throws when the folder could not be opened.
  */
 export async function pickFolder(purpose: PickPurpose, startDir?: string): Promise<string | null> {
   const locale = useI18n().locale.value;
@@ -101,7 +100,7 @@ async function pickFolderInBrowser(startDir?: string): Promise<string | null> {
 // picker stands in for it, and a listed folder is opened without a question.
 
 /** `scope`: a sub-folder of an opened repository, registers nothing. */
-export type RepoOpenPurpose = "repo" | "workspace-dir" | "scope";
+export type RepoOpenPurpose = "repo" | "scope";
 
 export interface PickedFolder {
   path: string;
@@ -117,8 +116,6 @@ export interface ListedAnswer {
   leftOut: string[];
   /** Those whose disk did not answer in time: in no question. */
   noAnswer: string[];
-  /** Repositories the question had no room for: ask again for those. */
-  remaining: number;
   /** Why this ends when the app quits: the grants, or the fact that the migration ran. */
   sessionOnly: string | null;
 }
@@ -135,6 +132,7 @@ export interface AdmissionReport {
 
 export interface RegistryRow {
   path: string;
+  /** `workspace-dir`, and `via` `workspace-file`: from an older version, opens nothing by itself. */
   kind: "repo" | "workspace-dir";
   /** Home-level: raw file access is limited to the files git tracks. */
   broad: boolean;
@@ -199,13 +197,11 @@ export async function repoPickParentDialog(locale?: string, startDir?: string): 
 }
 
 /**
- * Ask to open several folders: those known before the registry existed
- * (`migration`, accepted a single time, at most 25; a long list takes several
- * questions in a row), or the repositories named by the workspace file of an
- * opened workspace folder, which the backend reads (one question per call).
+ * Ask to open the folders known before the registry existed: accepted a single
+ * time, at most 25; a long list takes several questions in a row.
  */
 export async function repoAdmitListed(
-  request: { reason: "migration"; paths: string[] } | { reason: "workspace-file"; dir: string },
+  request: { reason: "migration"; paths: string[] },
   locale?: string,
 ): Promise<ListedAnswer> {
   if (isTauri()) {
@@ -527,38 +523,6 @@ export async function listDir(dirPath?: string): Promise<ListDirResult> {
   return res.json();
 }
 
-export interface RepoTreeNode {
-  path: string;
-  name: string;
-  kind: "folder" | "file";
-  children: RepoTreeNode[];
-}
-
-export interface RepoTreeResult {
-  root: RepoTreeNode;
-  truncated: boolean;
-}
-
-/**
- * List the full repo file tree (tracked + untracked, `.gitignore`-aware)
- * for the File Explorer panel.
- */
-export async function listRepoTree(cwd: string): Promise<RepoTreeResult> {
-  if (isTauri()) {
-    return tauriInvoke<RepoTreeResult>("list_repo_tree", { cwd });
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/list-repo-tree`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd }),
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`list_repo_tree failed: ${body || res.statusText}`);
-  }
-  return res.json();
-}
-
 // ─── One working-tree directory (Files view, v3.11.2) ────────────────
 
 /** One entry of `listRepoDir`. `path` is repo-relative with `/` separators. */
@@ -626,6 +590,11 @@ export interface GitStatus {
   mainCommitCount: number;
   /** Push remote when it differs from upstream (fork / triangular workflow). */
   pushRemote: string | null;
+  /**
+   * The branch pushes to an address instead of a remote (`gh pr checkout` of a
+   * fork), or its remotes could not be read: what it has there is not known.
+   */
+  pushToAddress?: boolean;
   /** Commits ahead of the push remote (relevant when pushRemote differs from remote). */
   aheadPush: number;
   staged: FileChange[];
@@ -653,6 +622,7 @@ export async function getGitStatus(cwd: string, pathspec?: string): Promise<GitS
       behind: number;
       main_commit_count: number;
       push_remote: string | null;
+      push_to_address: boolean;
       ahead_push: number;
       staged: Array<{ path: string; status: string; old_path?: string }>;
       unstaged: Array<{ path: string; status: string; old_path?: string }>;
@@ -668,6 +638,7 @@ export async function getGitStatus(cwd: string, pathspec?: string): Promise<GitS
       behind: raw.behind,
       mainCommitCount: raw.main_commit_count,
       pushRemote: raw.push_remote ?? null,
+      pushToAddress: raw.push_to_address,
       aheadPush: raw.ahead_push ?? 0,
       staged: raw.staged.map((f) => ({
         path: f.path,
@@ -2430,25 +2401,21 @@ export async function shellExec(cwd: string, command: string): Promise<string> {
 
 /**
  * Read the .gitwandrc configuration from a repository root (Phase 7.4).
- * Returns the raw JSON string, or "" if not found.
+ * Returns the raw JSON string, or "" if not found. Rejects when it could not be read.
  * Searches: .gitwandrc → .gitwandrc.json → package.json#gitwand
  */
 export async function readGitwandrc(cwd: string): Promise<string> {
   if (isTauri()) {
     return (await tauriInvoke("read_gitwandrc", { cwd })) as string;
   }
-  // In browser dev mode, try to fetch from a potential dev endpoint
-  try {
-    const res = await devFetch(`${DEV_SERVER}/api/read-gitwandrc`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd }),
-    });
-    if (res.ok) return await res.text();
-  } catch {
-    // ignore — no .gitwandrc in dev mode is fine
-  }
-  return "";
+  const res = await devFetch(`${DEV_SERVER}/api/read-gitwandrc`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd }),
+  });
+  // The route answers 200 and "" when there is none: anything else is a failed read.
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Failed to read .gitwandrc: ${res.status}`);
+  return res.text();
 }
 
 /**
@@ -3460,6 +3427,20 @@ function applyGiteaAccountOverride(info: RemoteInfo): RemoteInfo {
 }
 
 /**
+ * Whether what git's configuration calls a remote is an address instead of one
+ * of the repository's remotes: the same rule as the status's `pushToAddress`.
+ * Throws when it cannot be read.
+ */
+export async function gitRemoteIsAddress(cwd: string, remote: string): Promise<boolean> {
+  if (isTauri()) return tauriInvoke<boolean>("git_remote_is_address", { cwd, remote });
+  const q = new URLSearchParams({ cwd, remote });
+  const res = await devFetch(`${DEV_SERVER}/api/git-remote-is-address?${q}`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `Failed to read the remote: ${res.status}`);
+  return data;
+}
+
+/**
  * Get remote info (provider, owner, repo).
  */
 export async function gitRemoteInfo(cwd: string): Promise<RemoteInfo> {
@@ -3474,7 +3455,8 @@ export async function gitRemoteInfo(cwd: string): Promise<RemoteInfo> {
       return { name: "origin", url: "", provider: "unknown", owner: "", repo: "" };
     }
     return applyGiteaAccountOverride((await res.json()) as RemoteInfo);
-  } catch {
+  } catch (err) {
+    if (repoNotOpenedPath(err) !== null) throw err;
     return { name: "origin", url: "", provider: "unknown", owner: "", repo: "" };
   }
 }
@@ -3584,7 +3566,7 @@ export async function getCommandLog(): Promise<CmdLogEntry[]> {
 // ghPrFileHistory, setCredential, getCredential, deleteCredential
 //
 // REMOVED — moved to backend-gitlab.ts:
-// detectGlab, glListMrs, glMrCount, glGetMr, glMrDiff, glMrPipelines,
+// glListMrs, glMrCount, glGetMr, glMrDiff, glMrPipelines,
 // glCreateMr, glMergeMr, glCheckoutMr, glConvertDraftToReady, glMrNotes,
 // glMrCreateNote, glMrUpdateNote, glMrDeleteNote, glApproveMr, glListReviews,
 // glCurrentUser, glReviewerCandidates, glMrFiles
@@ -3928,7 +3910,7 @@ export interface WorkspaceRepoPrs {
 }
 
 /**
- * A GitHub issue as returned by `workspace_issues_all`.
+ * An issue of a forge, as returned by `gh_list_issues` and its siblings.
  * All fields are camelCase — the Rust `Issue` struct uses `rename_all = "camelCase"`.
  */
 export interface Issue {
@@ -3958,7 +3940,7 @@ export interface WorkspaceRepoIssues {
   error: string | null;
 }
 
-/** Read a .gitwand-workspace.json from the given directory. */
+/** Read the `.gitwand-workspace.json` an older version left in an opened repository. */
 export async function workspaceRead(path: string): Promise<WorkspaceConfig> {
   if (isTauri()) {
     return tauriInvoke<WorkspaceConfig>("workspace_read", { path });
@@ -3966,19 +3948,6 @@ export async function workspaceRead(path: string): Promise<WorkspaceConfig> {
   const res = await devFetch(`${DEV_SERVER}/api/workspace-read?path=${encodeURIComponent(path)}`);
   if (!res.ok) throw new Error(`Failed to read workspace: ${res.status}`);
   return res.json();
-}
-
-/** Write a .gitwand-workspace.json to the given directory. */
-export async function workspaceWrite(path: string, workspace: WorkspaceConfig): Promise<void> {
-  if (isTauri()) {
-    return tauriInvoke("workspace_write", { path, workspace });
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-write`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path, workspace }),
-  });
-  if (!res.ok) throw new Error(`Failed to write workspace: ${res.status}`);
 }
 
 /**
@@ -3995,51 +3964,10 @@ export async function pathExists(cwd: string, rel: string): Promise<boolean> {
   const res = await devFetch(
     `${DEV_SERVER}/api/path-exists?cwd=${encodeURIComponent(cwd)}&rel=${encodeURIComponent(rel)}`,
   );
-  if (!res.ok) return false;
+  // As the command: a folder that cannot be read is an error, not a "no".
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `path-exists failed: ${res.status}`);
   const data = await res.json();
   return typeof data === "boolean" ? data : !!data.exists;
-}
-
-/** Get the status of all repos in a workspace. */
-export async function workspaceStatusAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
-  if (isTauri()) {
-    return wordRows(await tauriInvoke<WorkspaceRepoStatus[]>("workspace_status_all", { repos }));
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-status-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repos }),
-  });
-  if (!res.ok) throw new Error(`Failed to get workspace status: ${res.status}`);
-  return wordRows(await res.json());
-}
-
-/** Fetch all repos in a workspace and return updated statuses. */
-export async function workspaceFetchAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
-  if (isTauri()) {
-    return wordRows(await tauriInvoke<WorkspaceRepoStatus[]>("workspace_fetch_all", { repos }, IPC_TIMEOUT.NETWORK));
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-fetch-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repos }),
-  });
-  if (!res.ok) throw new Error(`Failed to fetch workspace: ${res.status}`);
-  return wordRows(await res.json());
-}
-
-/** Pull all repos in a workspace and return updated statuses. */
-export async function workspacePullAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
-  if (isTauri()) {
-    return wordRows(await tauriInvoke<WorkspaceRepoStatus[]>("workspace_pull_all", { repos }, IPC_TIMEOUT.NETWORK));
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-pull-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repos }),
-  });
-  if (!res.ok) throw new Error(`Failed to pull workspace: ${res.status}`);
-  return wordRows(await res.json());
 }
 
 /** Get detailed WIP status (staged/unstaged/untracked/last-commit/upstream) for all repos. */
@@ -4129,36 +4057,6 @@ export async function workspacePrsAll(repos: WorkspaceRepo[]): Promise<Workspace
     repoPath: (item.repo_path as string) ?? "",
     repoName: (item.repo_name as string) ?? "",
     prs: ((item.prs as Array<Record<string, unknown>>) ?? []).map(mapRawPr),
-    error: (item.error as string | null) ?? null,
-  })));
-}
-
-/**
- * Aggregate open GitHub Issues from all repos in a workspace (requires `gh` CLI).
- * @param filter — "" (all), "assigned", "mentioned", or "created"
- */
-export async function workspaceIssuesAll(
-  repos: WorkspaceRepo[],
-  filter: string,
-): Promise<WorkspaceRepoIssues[]> {
-  if (isTauri()) {
-    // Both outer fields (repoPath, repoName) and inner Issue fields are camelCase —
-    // Issue struct has rename_all = "camelCase". Direct cast, no mapping needed.
-    return wordRows(await tauriInvoke<WorkspaceRepoIssues[]>("workspace_issues_all", { repos, filter }));
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-issues-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repos, filter }),
-  });
-  if (!res.ok) throw new Error(`Failed to get workspace issues: ${res.status}`);
-  const raw = (await res.json()) as Array<Record<string, unknown>>;
-  // Dev-server uses snake_case for outer fields; issues array is already camelCase.
-  return wordRows(raw.map((item) => ({
-    repoPath: (item.repo_path as string) ?? "",
-    repoName: (item.repo_name as string) ?? "",
-    issues: ((item.issues as Issue[]) ?? []),
-    filter: (item.filter as string) ?? "",
     error: (item.error as string | null) ?? null,
   })));
 }
@@ -4404,6 +4302,14 @@ export interface WorktreeHooks {
   url: string | null;
 }
 
+/** A GitWand configuration that is there and that the backend does not use. */
+export interface RefusedConfig {
+  /** `.gitwandrc` or `.gitwandrc.json`. */
+  file: string;
+  /** A link out of the repository, or not tracked in a home-level one. */
+  reason: "outside" | "untracked" | "unreadable";
+}
+
 export interface HookTrustStatus {
   hooks: WorktreeHooks;
   /** SHA-256 of the hooks; null when the repo defines none. */
@@ -4412,6 +4318,8 @@ export interface HookTrustStatus {
   trusted: boolean;
   /** Canonical main worktree root, the key of the trust store. */
   repoRoot: string;
+  /** Said once a worktree is created: its hooks and settings did not apply. */
+  refusedConfig?: RefusedConfig | null;
 }
 
 /** v3.13 — Whether the user trusts this repository's worktree hooks. */
@@ -4649,6 +4557,8 @@ export interface WorktreeGuard {
   recorded: boolean;
   /** The repo defines `teardown` and this worktree is recorded. */
   teardown_required: boolean;
+  /** Its teardown, if any, does not run. Null for a worktree not recorded. */
+  refused_config?: RefusedConfig | null;
   branch: string | null;
   lock_reason: string | null;
   /**
@@ -4809,7 +4719,11 @@ export async function gitWorktreeRepair(cwd: string, paths?: string[]): Promise<
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cwd, paths: paths ?? [] }),
   });
-  if (!res.ok) throw new Error(`Failed to repair worktrees: ${res.status}`);
+  if (!res.ok) {
+    // 400: a refusal, said as Rust says it. Anything else is git's failure.
+    const refusal = res.status === 400 ? (await res.json().catch(() => null))?.error : null;
+    throw new Error(refusal ?? `Failed to repair worktrees: ${res.status}`);
+  }
 }
 
 // ─── Agent Sessions ───────────────────────────────────────

@@ -20,7 +20,7 @@
 
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
@@ -757,14 +757,22 @@ describe("parity: stacked branches, the paths that rewrite branches", () => {
       if (halted.status === 0) throw new Error("the rebase should halt on a conflict");
     };
     const { rustCwd, nodeCwd } = twoFixtures("moved", prep);
-    const r = await planBoth(dev, rustCwd, nodeCwd, "step-2", "occupied_rebasing");
-    expect(r.value.refusal).toEqual({
+    const refusal = {
       code: "occupied_rebasing",
       message: "backup is being rebased in another worktree (<cwd>-wt).",
       branch: "backup",
       path: "<cwd>-wt",
       detail: null,
-    });
+    };
+    const r = await planBoth(dev, rustCwd, nodeCwd, "step-2", "occupied_rebasing");
+    expect(r.value.refusal).toEqual(refusal);
+    // Another repository at that place says nothing: what this one recorded does.
+    for (const cwd of [rustCwd, nodeCwd]) {
+      rmSync(`${cwd}-wt`, { recursive: true });
+      execFileSync("git", ["init", "--quiet", `${cwd}-wt`]);
+    }
+    const taken = await planBoth(dev, rustCwd, nodeCwd, "step-2", "occupied_rebasing, place taken");
+    expect(taken.value.refusal).toEqual(refusal);
   }, 60_000);
 
   it("the delete offer follows the PR head, and the delete is a compare-and-swap (wave 2, items 1 and 3)", async () => {

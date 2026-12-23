@@ -52,7 +52,6 @@ export const DOMAINS = {
       "components/TimeMachinePanel.vue",
       "components/TrackedIgnoredNotice.vue",
       "components/UndoToast.vue",
-      "components/WorkspacePanel.vue",
       // Branch pickers and sync live in the header folder but are repository
       // features, not frame.
       "components/header/BranchDeleteModal.vue",
@@ -111,7 +110,6 @@ export const DOMAINS = {
       "composables/useWatcherRefreshQueue.ts",
       // Monorepo scope of the sidebar; the File Explorer reads it too.
       "composables/useWorkspaceScope.ts",
-      "composables/workspaceAdmission.ts",
       "utils/branchSort.ts",
       "utils/branchSwitchDecision.ts",
       "utils/cloneName.ts",
@@ -122,6 +120,7 @@ export const DOMAINS = {
       "utils/discardPlan.ts",
       "utils/fetchRefresh.ts",
       "utils/pullDirtyDecision.ts",
+      "utils/listedRemote.ts",
       "utils/refspec.ts",
       "utils/repoBlock.ts",
       "utils/repoRefusal.ts",
@@ -171,6 +170,7 @@ export const DOMAINS = {
       "git_push",
       "git_push_branch",
       "git_remote_info",
+      "git_remote_is_address",
       "git_rename_branch",
       "git_shortlog",
       "git_stage",
@@ -200,13 +200,9 @@ export const DOMAINS = {
       "git_rev_count",
       "git_status",
       "read_commit_template",
-      // commands/workspace.rs — the multi-repository workspace and its scope
+      // commands/workspace.rs — the scope
       "path_exists",
-      "workspace_fetch_all",
-      "workspace_pull_all",
       "workspace_read",
-      "workspace_status_all",
-      "workspace_write",
     ],
     tests: {
       unit: "useGitRepo-*, useRepoPoller, useRepoWatcher, useStacks*, useTimeMachine*, useSnapshots, useSyncAction, useForcePush, StashManager-date, the Stack* components; real-repo suites discardPlan.git, pullAutostash.git, upstreamRewrite.git.",
@@ -362,7 +358,6 @@ export const DOMAINS = {
       // commands/files.rs
       "folder_diff",
       "list_repo_dir",
-      "list_repo_tree",
       "read_file",
       "read_file_at_revision",
       "write_file",
@@ -522,7 +517,6 @@ export const DOMAINS = {
       "gh_fork",
       "pr_files",
       // commands/workspace.rs — the Launchpad's cross-repository reads
-      "workspace_issues_all",
       "workspace_prs_all",
       "workspace_wip_all",
     ],
@@ -609,6 +603,8 @@ export const DOMAINS = {
       // The base line of a creation form, shared by the worktree manager and the
       // workspace's new-task dialog.
       "utils/worktreeBaseLine.ts",
+      // The sentence about a .gitwandrc the backend does not use.
+      "utils/refusedConfig.ts",
       // The question about a folder the repository's settings chose (lazy).
       "utils/worktreeDirConsent.ts",
       "utils/worktreeParser.ts",
@@ -909,6 +905,7 @@ export const DOMAINS = {
       "workspace/useTaskArchive.ts",
       "workspace/useTaskStats.ts",
       "workspace/useRestoreCount.ts",
+      "workspace/fetchListedRemote.ts",
       "workspace/useTaskUpdate.ts",
       "workspace/useResidual.ts",
       "workspace/usePermissionRequests.ts",
@@ -1278,7 +1275,6 @@ export const FATES = {
   "components/TrackedIgnoredNotice.vue": { fate: "keep", note: "Follows the changed-files list.", reviewed: false },
   "components/UndoToast.vue": { fate: "keep", reviewed: false },
   "components/UpdateModal.vue": { fate: "keep", reviewed: false },
-  "components/WorkspacePanel.vue": { fate: "remove", note: "Nothing imports it.", reviewed: false },
   "components/WorktreeHookTrustModal.vue": {
     fate: "rehome",
     to: "instrument",

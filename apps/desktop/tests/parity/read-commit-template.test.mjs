@@ -218,18 +218,19 @@ describe("parity: read-commit-template", () => {
     const rust = probe("relative/repo");
     const node = await nodeReadTemplate(dev, "relative/repo");
     expect(rust.ok).toBe(false);
-    expect(rust.error).toBe("invalid cwd: cwd must be absolute (got: relative/repo)");
+    expect(rust.error).toBe("cwd must be absolute (got: relative/repo)");
     expect(node.error).toBe(rust.error);
   });
 
   // POSIX wording (Windows' io errors are worded and numbered otherwise).
-  it.skipIf(process.platform === "win32")("refuses a cwd that does not exist with the same message", async () => {
+  it.skipIf(process.platform === "win32")("refuses a cwd that does not exist on both sides", async () => {
     const missing = join(home, `gw-no-such-repo-${process.pid}`);
     const rust = probe(missing);
     const node = await nodeReadTemplate(dev, missing);
     expect(rust.ok).toBe(false);
-    expect(rust.error).toMatch(/^invalid cwd: cwd does not resolve: /);
-    expect(node.error).toBe(rust.error);
+    // The rest is the OS error, worded differently by Rust and Node.
+    expect(rust.error).toMatch(/^cwd does not resolve: /);
+    expect(node.error).toMatch(/^cwd does not resolve: /);
   });
 
   it("refuses a cwd that is a file with the same message", async () => {
@@ -239,7 +240,7 @@ describe("parity: read-commit-template", () => {
     const rust = probe(file);
     const node = await nodeReadTemplate(dev, file);
     expect(rust.ok).toBe(false);
-    expect(rust.error).toBe("invalid cwd: not a directory");
+    expect(rust.error).toBe("not a directory");
     expect(node.error).toBe(rust.error);
   });
 
@@ -269,22 +270,29 @@ describe("parity: read-commit-template", () => {
     const rust = probe("   ");
     const node = await nodeReadTemplate(dev, "   ");
     expect(rust.ok).toBe(false);
-    expect(rust.error).toBe("invalid cwd: cwd must not be empty");
+    expect(rust.error).toBe("cwd must not be empty");
     expect(node.error).toBe(rust.error);
   });
 
   it.skipIf(process.platform === "win32")("joins a relative template onto a bare repository's own directory", async () => {
-    const bare = realpathSync(mkdtempSync(join(tmpdir(), "gw-commit-template-bare-")));
+    const bare = realpathSync(mkdtempSync(join(box, "bare-")));
     repos.push(bare);
     execFileSync("git", ["init", "-q", "--bare", bare]);
     execFileSync("git", ["-C", bare, "config", "commit.template", "missing.txt"]);
     const prefix = `Failed to read commit template ${bare}/missing.txt: `;
-    // From a subfolder of it too: the repository's directory, not the cwd.
-    for (const at of [bare, join(bare, "hooks")]) {
-      const rust = probe(at);
-      const node = await nodeReadTemplate(dev, at);
-      expect(rust.error.startsWith(prefix), rust.error).toBe(true);
-      expect(node.error.startsWith(prefix), node.error).toBe(true);
+    // Opened by itself: the folder that holds it does not open it.
+    const opened = { ...env(), GITWAND_DEV_OPEN_REPOS: bare };
+    const own = await startDevServer({ env: opened, inherit: false });
+    try {
+      // From a subfolder of it too: the repository's directory, not the cwd.
+      for (const at of [bare, join(bare, "hooks")]) {
+        const rust = runProbe("read-commit-template", { cwd: at }, opened, { inherit: false });
+        const node = await nodeReadTemplate(own, at);
+        expect(rust.error.startsWith(prefix), rust.error).toBe(true);
+        expect(node.error.startsWith(prefix), node.error).toBe(true);
+      }
+    } finally {
+      await own.stop();
     }
   });
 
@@ -298,7 +306,7 @@ describe("parity: read-commit-template", () => {
   });
 
   it.skipIf(process.platform === "win32")("reads the template of a repository whose folder name ends with a space", async () => {
-    const parent = realpathSync(mkdtempSync(join(tmpdir(), "gw-commit-template-space-")));
+    const parent = realpathSync(mkdtempSync(join(box, "space-")));
     repos.push(parent);
     const cwd = join(parent, "proj ");
     mkdirSync(cwd);

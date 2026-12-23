@@ -286,7 +286,9 @@ export function useCommitReview(opts: UseCommitReviewOptions = {}): CommitReview
         resolved = parsed?.commitReview ?? {};
       }
     } catch {
-      // No .gitwandrc, or unreadable — fall back to app settings only.
+      // Unreadable this time: app settings, not cached, so the repository's own
+      // settings apply as soon as they can be read.
+      return resolved;
     }
 
     gitwandrcCommitReviewCache.set(cwd, resolved);

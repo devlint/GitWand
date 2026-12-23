@@ -20,9 +20,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, sep } from "node:path";
-import { isGitFolderName, keptIn, newFolder } from "./devRepoRegistry.mjs";
+import { checkStillLinked, isGitFolderName, keptIn, newFolder } from "./devRepoRegistry.mjs";
 import { devIsBranchName } from "./dev-stack-service.mjs";
-import { devAssertTrusted, devHooksFromRcText, mainWorktreeRoot, readRcText } from "./dev-worktree-trust.mjs";
+import { devAssertTrusted, devHooksFromRcText, mainWorktreeRoot, readRcText, refusedRc } from "./dev-worktree-trust.mjs";
 import {
   devLiftIfStale,
   devTasksArchiveRemoved,
@@ -724,6 +724,7 @@ export function devHookVars(cwd, path) {
     .filter(Boolean)
     .some((p) => real(p) === wt);
   if (!linked) throw refuse();
+  checkStillLinked(cwd, wt);
   const main = mainWorktreeRoot(cwd);
   const name = devSlugify(basename(wt));
   if (!name) throw new Error(`Cannot derive a worktree name from ${wt}`);
@@ -805,7 +806,9 @@ export function devListedWorktree(repo, worktree) {
   const wanted = exists ? real(worktree) : worktree;
   for (const l of devListLinked(repo)) {
     const path = exists ? real(l.path) : l.path;
-    if (path === wanted) return { path: wanted, branch: l.branch, locked: l.locked };
+    if (path !== wanted) continue;
+    if (exists) checkStillLinked(repo, wanted);
+    return { path: wanted, branch: l.branch, locked: l.locked };
   }
   throw refuse();
 }
@@ -835,13 +838,16 @@ export function devWorktreeGuard(repo, worktree) {
   // Ignored on a recorded worktree, like guard.rs: the file comes from setup.
   if (!recorded && existsSync(join(entry.path, KEEP_FILE))) reasons.push("keep-file");
   if (!recorded && inOtherToolDir(entry.path)) reasons.push("other-tool");
-  const teardownRequired = recorded && !!devHooksFromRcText(readRcText(mainWorktreeRoot(repo))).teardown;
+  // Hooks run for a recorded worktree only.
+  const main = recorded ? mainWorktreeRoot(repo) : null;
+  const teardownRequired = recorded && !!devHooksFromRcText(readRcText(main)).teardown;
   return {
     untouchable: reasons.length > 0,
     reasons,
     owned,
     recorded,
     teardown_required: teardownRequired,
+    refused_config: recorded ? refusedRc(main) : null,
     branch: entry.branch,
     lock_reason: entry.locked ? entry.locked : null,
   };

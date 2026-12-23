@@ -26,4 +26,9 @@ describe("the classic error banner", () => {
     const source = readFileSync(resolve(__dirname, "../App.vue"), "utf-8");
     expect(source.match(/\n\.error-toast \{([^}]*)\}/)![1]).toMatch(/background: .*, var\(--color-bg\);/);
   });
+
+  it("shows a long message whole: its end says what to do", () => {
+    const source = readFileSync(resolve(__dirname, "../App.vue"), "utf-8");
+    expect(source.match(/\n\.error-toast-text \{([^}]*)\}/)![1]).not.toMatch(/nowrap|ellipsis/);
+  });
 });

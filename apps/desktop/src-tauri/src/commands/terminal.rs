@@ -13,6 +13,7 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 
 use crate::git::safe_repo_path;
+use crate::page::Page;
 use crate::repo_registry::RepoDir;
 use crate::types::CLAUDE_AUTH_OVERRIDE_ENV;
 
@@ -756,11 +757,41 @@ impl SessionRecord {
 #[derive(Default)]
 struct Registry {
     records: HashMap<u64, Arc<SessionRecord>>,
+    /// The last page that listed the sessions (`terminal_list`). It lists them
+    /// once, on load: it never sees a session added later for another page.
+    listed_by: Option<Page>,
     /// Records whose session ended with no page attached, oldest first.
     ended: Vec<(u64, Instant)>,
 }
 
+/// A session whose page was reloaded before it was added.
+const PAGE_GONE: &str = "the page that asked for this session was reloaded";
+
 impl Registry {
+    /// Whether a page would find a session `page` asked for: `page` itself, or
+    /// the one that replaced it, unless it has already listed the sessions.
+    fn would_be_found(&self, page: Option<&Page>) -> bool {
+        page.is_none_or(Page::is_current) || !self.listed_by.as_ref().is_some_and(Page::is_current)
+    }
+
+    /// Adds a session `page` asked for, or answers false: no page would find
+    /// it, and its program would run with no tab. Without its page it is added
+    /// with no sink, as `detach_all` leaves the others.
+    ///
+    /// The registry's lock is the one `detach_all` takes after
+    /// `page::replaced`: it finds this session, or the page is gone here.
+    fn add(&mut self, id: u64, record: &Arc<SessionRecord>, page: Option<&Page>) -> bool {
+        if !self.would_be_found(page) {
+            return false;
+        }
+        if !page.is_none_or(Page::is_current) {
+            // Not in the registry yet, so nobody else holds this lock.
+            record.output().sink = None;
+        }
+        self.records.insert(id, Arc::clone(record));
+        true
+    }
+
     fn remove(&mut self, id: u64) -> Option<Arc<SessionRecord>> {
         self.ended.retain(|(e, _)| *e != id);
         self.records.remove(&id)
@@ -904,8 +935,16 @@ fn shown_cwd(shown: Option<String>, cwd: &std::path::Path) -> String {
 
 /// Every session a page can attach to, live or ended, in id order.
 pub(crate) fn list_sessions() -> Vec<TerminalSessionInfo> {
+    list_sessions_for(None)
+}
+
+/// `list_sessions`, for the page that asks.
+pub(crate) fn list_sessions_for(page: Option<Page>) -> Vec<TerminalSessionInfo> {
     let mut records: Vec<(u64, Arc<SessionRecord>)> = {
         let mut registry = lock_registry();
+        if page.is_some() {
+            registry.listed_by = page;
+        }
         registry.prune(Instant::now());
         registry
             .records
@@ -936,7 +975,24 @@ pub(crate) fn list_sessions() -> Vec<TerminalSessionInfo> {
 /// chunks, then exactly one `Exit`, last — unless the sink is dropped
 /// (detach) or gone, in which case the output waits in the session's buffer
 /// for an attach.
+///
+/// For no page: a command uses `spawn_session_for`.
 pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, String> {
+    spawn_session_for(None, spec, sink)
+}
+
+/// `spawn_session` for the page that asked. If it was reloaded meanwhile, the
+/// session waits for the new page like those the reload detached, or is
+/// refused (and its program stopped) when that page would not find it.
+pub(crate) fn spawn_session_for(
+    page: Option<&Page>,
+    spec: SpawnSpec,
+    sink: EventSink,
+) -> Result<u64, String> {
+    // Asked again when it is added: this one starts nothing in vain.
+    if !lock_registry().would_be_found(page) {
+        return Err(PAGE_GONE.to_string());
+    }
     if let Some(key) = spec
         .env
         .keys()
@@ -971,7 +1027,8 @@ pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, Str
                 "vibe" => super::ai::resolve_vibe_binary()
                     .ok_or_else(|| "Binaire `vibe` introuvable. Installez-le avec `curl -LsSf https://mistral.ai/vibe/install.sh | bash`.".to_string())?,
                 // Unknown agent names keep the historical behavior: a shell.
-                _ => return spawn_session(
+                _ => return spawn_session_for(
+                    page,
                     SpawnSpec { kind: SpawnKind::Shell(None), ..spec },
                     sink,
                 ),
@@ -1101,21 +1158,23 @@ pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, Str
             exit: None,
         }),
     });
-    lock_registry().records.insert(id, Arc::clone(&record));
-    lock_sessions().insert(
-        id,
-        SessionHandle {
-            io: SessionIo::Pty {
-                master: master_arc,
-                writer: writer_arc,
-                child,
-            },
-            cwd: spec.cwd,
-            leader,
-            #[cfg(windows)]
-            job,
+    let handle = SessionHandle {
+        io: SessionIo::Pty {
+            master: master_arc,
+            writer: writer_arc,
+            child,
         },
-    );
+        cwd: spec.cwd,
+        leader,
+        #[cfg(windows)]
+        job,
+    };
+    if !lock_registry().add(id, &record, page) {
+        close_sessions(vec![handle], true);
+        super::agent_permissions::session_ended(id);
+        return Err(PAGE_GONE.to_string());
+    }
+    lock_sessions().insert(id, handle);
 
     // Thread lecteur : pousse les chunks vers le frontend.
     std::thread::spawn(move || {
@@ -1209,6 +1268,8 @@ const STDERR_MAX_LINES: usize = 200;
 /// What a pipe session starts from. `cmd` carries the program, its argument
 /// array and its environment (built by the caller, secrets stripped).
 pub(crate) struct PipeSpec {
+    /// The page that asked, as `spawn_session_for`'s.
+    pub page: Option<Page>,
     /// Allocated by `next_session_id`: the hook environment needs it.
     pub id: u64,
     /// Already validated and canonical.
@@ -1616,8 +1677,11 @@ pub(crate) fn deliver_line(id: u64, line: String) -> bool {
 ///
 /// A per-turn session (`spec.turns`) outlives its process: see `end_turn`
 /// and `start_next_turn`.
+///
+/// If the page that asked was reloaded meanwhile: as `spawn_session_for`.
 pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), String> {
     let PipeSpec {
+        page,
         id,
         cwd,
         shown,
@@ -1630,6 +1694,10 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
         mut turns,
         stdout_private,
     } = spec;
+    // As in `spawn_session_for`: asked again when the session is added.
+    if !lock_registry().would_be_found(page.as_ref()) {
+        return Err(PAGE_GONE.to_string());
+    }
     if let Some(t) = turns.as_mut() {
         t.stdout_private = stdout_private;
     }
@@ -1658,24 +1726,27 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
             exit: None,
         }),
     });
-    lock_registry().records.insert(id, Arc::clone(&record));
+    let handle = SessionHandle {
+        io: SessionIo::Pipe {
+            stdin: Arc::clone(&kept_stdin),
+            child: Some(child),
+            turns,
+        },
+        cwd,
+        leader: Some(pid),
+        #[cfg(windows)]
+        job: job.clone(),
+    };
+    if !lock_registry().add(id, &record, page.as_ref()) {
+        // The instruction was not written yet: the agent has done nothing.
+        close_sessions(vec![handle], true);
+        super::agent_permissions::session_ended(id);
+        return Err(PAGE_GONE.to_string());
+    }
     if let Some(line) = preamble {
         deliver_chunk(&record, line);
     }
-    lock_sessions().insert(
-        id,
-        SessionHandle {
-            io: SessionIo::Pipe {
-                stdin: Arc::clone(&kept_stdin),
-                child: Some(child),
-                turns,
-            },
-            cwd,
-            leader: Some(pid),
-            #[cfg(windows)]
-            job: job.clone(),
-        },
-    );
+    lock_sessions().insert(id, handle);
     start_turn_io(
         id,
         &record,
@@ -2051,8 +2122,10 @@ fn session_cwd(cwd: &RepoDir) -> Result<PathBuf, String> {
     safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn terminal_open(
+    page: Page,
     cwd: RepoDir,
     shell: Option<String>,
     agent: Option<String>,
@@ -2064,7 +2137,8 @@ pub(crate) fn terminal_open(
         Some(a) => SpawnKind::Agent(a.to_string()),
         None => SpawnKind::Shell(shell),
     };
-    spawn_session(
+    spawn_session_for(
+        Some(&page),
         SpawnSpec {
             cwd: session_cwd(&cwd)?,
             shown: Some(cwd.given().to_string()),
@@ -2080,8 +2154,8 @@ pub(crate) fn terminal_open(
 /// Every session a page can attach to: live ones, and those that ended with
 /// no page attached (kept `ENDED_MAX` at most, `ENDED_TTL` each).
 #[tauri::command]
-pub(crate) fn terminal_list() -> Vec<TerminalSessionInfo> {
-    list_sessions()
+pub(crate) fn terminal_list(page: Page) -> Vec<TerminalSessionInfo> {
+    list_sessions_for(Some(page))
 }
 
 /// Streams a session to a new page: its buffer as one `replay` event, then
@@ -2514,7 +2588,7 @@ pub(crate) fn agent_args(
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     use std::io::BufRead;
@@ -2656,6 +2730,93 @@ mod tests {
         let (out, code) = run("env", sh("printf %s \"$GITWAND_WORKTREE_NAME\""), env);
         assert!(out.contains("fix login"), "output: {out:?}");
         assert_eq!(code, Some(0));
+    }
+
+    fn live_record() -> Arc<SessionRecord> {
+        Arc::new(SessionRecord {
+            cwd: "/repo".to_string(),
+            kind: "shell".to_string(),
+            size: Mutex::new((80, 24)),
+            output: Mutex::new(SessionOutput {
+                buffer: ReplayBuffer::default(),
+                sink: Some(Box::new(|_| true)),
+                exit: None,
+            }),
+        })
+    }
+
+    /// `terminal_open` runs off the main thread: a reload may come before its
+    /// session is added, and `detach_all` has then already run.
+    #[test]
+    fn a_session_added_after_a_reload_waits_for_the_new_page() {
+        let label = "terminal-reload-add";
+        let mut registry = Registry::default();
+        let old = Page::of(label);
+        registry.listed_by = Some(old.clone());
+        let (before, after) = (live_record(), live_record());
+        assert!(registry.add(1, &before, Some(&old)));
+        assert!(before.output().sink.is_some());
+
+        crate::page::replaced(label);
+        // The old page listed the sessions, the new one has not yet.
+        assert!(registry.add(2, &after, Some(&old)));
+        assert!(after.output().sink.is_none(), "the old page's channel");
+        assert!(registry.records.contains_key(&2));
+    }
+
+    #[test]
+    fn a_session_no_page_would_find_is_not_added() {
+        let label = "terminal-reload-listed";
+        let mut registry = Registry::default();
+        let old = Page::of(label);
+        crate::page::replaced(label);
+        let new = Page::of(label);
+        registry.listed_by = Some(new.clone());
+        assert!(!registry.add(1, &live_record(), Some(&old)));
+        assert!(registry.records.is_empty());
+        assert!(registry.add(2, &live_record(), Some(&new)));
+        assert!(registry.add(3, &live_record(), None));
+    }
+
+    /// The registry is global and remembers one listing page: a test that lists
+    /// for a page holds this, and starts with none.
+    pub(crate) fn page_listing() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        let guard = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        lock_registry().listed_by = None;
+        guard
+    }
+
+    /// The two outcomes with real programs, and the reload in the middle of
+    /// the spawn.
+    #[test]
+    fn a_reload_during_a_spawn_leaves_no_program_without_a_tab() {
+        let _listing = page_listing();
+        let label = "terminal-reload-spawn";
+        let dir = scratch_dir("reload-spawn");
+        let sleep = || spec(&dir, sh("sleep 30"), HashMap::new());
+        let open = |page: &Page| spawn_session_for(Some(page), sleep(), Box::new(|_| true));
+
+        let old = Page::of(label);
+        crate::page::replaced(label);
+        let waiting = open(&old).unwrap();
+        assert!(find_record(waiting).unwrap().output().sink.is_none());
+        let new = Page::of(label);
+        assert!(list_sessions_for(Some(new.clone()))
+            .iter()
+            .any(|s| s.id == waiting));
+
+        // Listed: too late for the old page, whenever its session comes.
+        assert_eq!(open(&old).unwrap_err(), PAGE_GONE);
+        for sid in recorded_sessions_under(&dir) {
+            let kept = lock_sessions().values().any(|h| h.leader == Some(sid));
+            assert!(kept || unsafe { libc::kill(sid as libc::pid_t, 0) } != 0);
+        }
+        let live = open(&new).unwrap();
+        assert!(find_record(live).unwrap().output().sink.is_some());
+
+        close_session_ids(&[waiting, live]);
+        assert!(sessions_under(&dir).is_empty());
     }
 
     #[test]
@@ -3444,6 +3605,7 @@ mod tests {
         (
             id,
             PipeSpec {
+                page: None,
                 id,
                 cwd: dir.to_path_buf(),
                 shown: None,
@@ -3470,6 +3632,58 @@ mod tests {
                 TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => chunks.push(data),
                 TerminalEvent::Exit { code } => return (chunks, code),
             }
+        }
+    }
+
+    /// The page is reloaded, and the new one lists the sessions, while the
+    /// program is being launched: past the first check, before it is added.
+    #[test]
+    fn a_reload_during_a_pipe_launch_stops_the_program() {
+        use std::io::{Read, Write};
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use std::os::unix::process::CommandExt;
+
+        let _listing = page_listing();
+        let label = "terminal-reload-pipe";
+        let dir = scratch_dir("reload-pipe");
+        let (id, mut s) = pipe_spec(&dir, "exec sleep 30", None);
+        s.page = Some(Page::of(label));
+
+        // The child waits before its exec, and the launch waits for the exec.
+        let (mut ours, theirs) = UnixStream::pair().unwrap();
+        let fd = theirs.as_raw_fd();
+        // SAFETY: read and write are async-signal-safe; `theirs` outlives the spawn.
+        unsafe {
+            s.cmd.pre_exec(move || {
+                let mut byte = [0u8; 1];
+                libc::write(fd, byte.as_ptr().cast(), 1);
+                libc::read(fd, byte.as_mut_ptr().cast(), 1);
+                Ok(())
+            });
+        }
+        let reload = std::thread::spawn(move || {
+            let mut byte = [0u8; 1];
+            ours.read_exact(&mut byte).unwrap();
+            crate::page::replaced(label);
+            let listed = list_sessions_for(Some(Page::of(label)));
+            ours.write_all(&byte).unwrap();
+            listed.iter().any(|s| s.id == id)
+        });
+        let (sink, _, _rx) = collecting_sink();
+        let started = spawn_pipe_session(s, sink);
+        assert!(!reload.join().unwrap(), "listed before it was added");
+        drop(theirs);
+
+        let left = sessions_under(&dir);
+        close_session_ids(&left);
+        assert_eq!(started.unwrap_err(), PAGE_GONE);
+        assert!(left.is_empty());
+        assert!(find_record(id).is_none());
+        let spawned = recorded_sessions_under(&dir);
+        assert_eq!(spawned.len(), 1, "the program was started");
+        for pid in spawned {
+            assert_ne!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0);
         }
     }
 
@@ -3775,6 +3989,7 @@ mod pipe_windows_tests {
         });
         spawn_pipe_session(
             PipeSpec {
+                page: None,
                 id,
                 cwd: dir,
                 shown: None,
@@ -3874,6 +4089,7 @@ mod per_turn_tests {
         );
         spawn_pipe_session(
             PipeSpec {
+                page: None,
                 id,
                 cwd: dir.to_path_buf(),
                 shown: None,
@@ -4347,6 +4563,7 @@ mod driver_seam_tests {
         (
             id,
             PipeSpec {
+                page: None,
                 id,
                 cwd: dir.to_path_buf(),
                 shown: None,
@@ -4430,6 +4647,7 @@ mod driver_seam_tests {
         crate::repo_registry::seed_in_memory(&dir).unwrap();
         spawn_pipe_session(
             PipeSpec {
+                page: None,
                 id,
                 cwd: dir.clone(),
                 shown: None,
@@ -4506,6 +4724,7 @@ mod driver_seam_tests {
         let (sink, _, rx) = tests::collecting_sink();
         spawn_pipe_session(
             PipeSpec {
+                page: None,
                 id,
                 cwd: dir.clone(),
                 shown: None,

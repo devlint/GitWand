@@ -803,8 +803,8 @@ describe("parity: task-changes", () => {
   }
 
   it("both refuse a cwd that is not a directory of a repository", async () => {
-    await assertBothRefuse(changesCall("relative/path"), "invalid cwd", 400);
-    await assertBothRefuse(changesCall("   "), "invalid cwd", 400);
+    await assertBothRefuse(changesCall("relative/path"), "cwd must be absolute", 400);
+    await assertBothRefuse(changesCall("   "), "cwd must not be empty", 400);
   });
 
   it("both refuse a cwd that does not exist (the OS wording differs, the rest does not)", async () => {
@@ -815,7 +815,7 @@ describe("parity: task-changes", () => {
     expect(res.status).toBe(400);
     const { error } = await res.json();
     for (const message of [probe.error, error]) {
-      expect(message).toContain("invalid cwd: cwd does not resolve");
+      expect(message).toContain("cwd does not resolve");
     }
   });
 
@@ -1214,7 +1214,7 @@ describe("parity: task-file-diff", () => {
   });
 
   it("both refuse a cwd that is not a repository directory", async () => {
-    await assertBothRefuse(diffCall("relative/path", "f.txt", "0".repeat(40)), "invalid cwd", 400);
+    await assertBothRefuse(diffCall("relative/path", "f.txt", "0".repeat(40)), "cwd must be absolute", 400);
   });
 
   it("the diff of every row the list reports, listed like the viewer does", async () => {

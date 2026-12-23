@@ -11,7 +11,8 @@
  * via localStorage — same shape and lifecycle as useArchivedBranches.
  */
 
-import { gitExec, gitFetch } from "../utils/backend";
+import { gitExec, gitFetch, gitRemoteIsAddress } from "../utils/backend";
+import { isListedRemote } from "../utils/listedRemote";
 import { remoteBranchOf, trackingRefOf } from "../utils/refspec";
 import { loadSettings, normaliseCwd, saveSettings } from "./useSettings";
 
@@ -195,11 +196,33 @@ async function pushRefs(
     "--format=%(refname)%09%(push:remotename)%09%(push)%09%(upstream:remotename)",
     ref,
   ]);
-  if (out.exitCode !== 0) return null;
+  if (out.exitCode !== 0) throw new Error(out.stderr);
   const line = out.stdout.split("\n").find((l) => l.startsWith(`${ref}\t`));
   if (line === undefined) return null;
   const [, pushRemote = "", pushRef = "", upstreamRemote = ""] = line.split("\t");
   return { pushRemote, pushRef, upstreamRemote };
+}
+
+/**
+ * Whether the checked-out branch is linked to no address, to push and to
+ * fetch. False when git's configuration holds one instead of a remote's name
+ * (`gh pr checkout` of a fork writes one), or when that cannot be read. Git then reports no upstream, which reads as a branch to publish: a
+ * push would send it to origin, not where it comes from. `.` is this
+ * repository (a stacked branch), and a branch linked to nothing is fine; so
+ * is the name of a remote this repository does not have, unless git makes an
+ * address of it (`url.<address>.insteadOf`): it is published to origin.
+ */
+export async function linkedToRemotes(cwd: string): Promise<boolean> {
+  try {
+    const refs = await pushRefs(cwd);
+    if (!refs) return true;
+    for (const remote of new Set([refs.pushRemote, refs.upstreamRemote])) {
+      if (await gitRemoteIsAddress(cwd, remote)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -208,17 +231,22 @@ async function pushRefs(
  * the upstream's remote; a destination on another remote (`remote.pushDefault`,
  * `branch.<b>.pushRemote`) is fetched here. Best-effort: offline, the last
  * fetched state is what the user is shown, and the push itself will fail.
+ *
+ * False when the branch is not `linkedToRemotes`, or pushes to a remote this
+ * repository does not have: nothing is contacted, and nothing can be said of
+ * what a force push would replace.
  */
-export async function fetchPushRemote(cwd: string): Promise<void> {
+export async function fetchPushRemote(cwd: string): Promise<boolean> {
+  if (!(await linkedToRemotes(cwd))) return false;
   try {
     const refs = await pushRefs(cwd);
-    if (!refs || !refs.pushRemote || refs.pushRemote === refs.upstreamRemote) return;
-    if (refs.pushRemote.startsWith("-")) return;
+    if (refs?.pushRemote && refs.pushRemote !== "." && !(await isListedRemote(cwd, refs.pushRemote))) return false;
     // The app's fetch command (repo lock, prune), on that remote.
-    await gitFetch(cwd, undefined, refs.pushRemote);
+    if (refs?.pushRemote && refs.pushRemote !== refs.upstreamRemote) await gitFetch(cwd, undefined, refs.pushRemote);
   } catch {
     /* best-effort */
   }
+  return true;
 }
 
 /**

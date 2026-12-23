@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { devFetch, devPtyStream, devWatchRepoOpen, tauriInvoke, _cb } from "../backend-core";
 import {
-  repoAdmissionCheck, workspaceFetchAll, workspaceIssuesAll, workspacePrsAll, workspacePullAll, workspaceStatusAll, workspaceWipAll,
+  gitRemoteInfo, pathExists, readGitwandrc, repoAdmissionCheck, workspacePrsAll, workspaceWipAll,
 } from "../backend";
 import { ghMyPrs } from "../backend-my-prs";
 import { onRepoRefused, repoNotOpenedPath, RepoNotOpenedError } from "../repoRefusal";
@@ -54,12 +54,8 @@ describe("a view over several repositories", () => {
   const row = { prs: [], issues: [], authored: [], reviewRequested: [], assigned: [], changed_files: [] };
   const rows = [{ ...row, error: "repo-not-opened: /r" }, { ...row, error: null }];
   const views: [string, () => Promise<{ error?: string | null }[]>][] = [
-    ["status", () => workspaceStatusAll(repos)],
-    ["fetch", () => workspaceFetchAll(repos)],
-    ["pull", () => workspacePullAll(repos)],
     ["wip", () => workspaceWipAll(repos)],
     ["prs", () => workspacePrsAll(repos)],
-    ["issues", () => workspaceIssuesAll(repos, "")],
     ["my prs", () => ghMyPrs(["/r", "/s"], [])],
   ];
   it.each(views)("words and reports the refused row, and keeps the others (%s)", async (_name, view) => {
@@ -109,6 +105,32 @@ describe("in dev:web", () => {
     expect((err as Error).message).toBe(WORDED("/r"));
     expect(calls.filter(([p]) => p === "/api/x")).toHaveLength(2);
     expect(refused).toHaveBeenCalledTimes(1);
+  });
+
+  it("the remote and the .gitwandrc let a refusal through; a .gitwandrc that could not be read is not an absent one", async () => {
+    server(false);
+    for (const read of [gitRemoteInfo, readGitwandrc]) {
+      expect(await caught(read("/r")), read.name).toBeInstanceOf(RepoNotOpenedError);
+    }
+    const none = { name: "origin", url: "", provider: "unknown", owner: "", repo: "" };
+    const failures = [
+      async () => Response.json({ error: "cwd does not resolve: /r" }, { status: 400 }),
+      async () => Promise.reject(new Error("away")),
+    ];
+    for (const failure of failures) {
+      vi.stubGlobal("fetch", failure);
+      expect(await gitRemoteInfo("/r")).toEqual(none);
+      expect(await caught(readGitwandrc("/r"))).toBeInstanceOf(Error);
+    }
+    vi.stubGlobal("fetch", async () => new Response(""));
+    expect(await readGitwandrc("/r")).toBe("");
+  });
+
+  it("whether a path exists: a failed answer is not a no", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ error: "cwd does not resolve: /r" }, { status: 400 }));
+    expect(String(await caught(pathExists("/r", "src")))).toContain("cwd does not resolve: /r");
+    vi.stubGlobal("fetch", async () => Response.json(false));
+    expect(await pathExists("/r", "src")).toBe(false);
   });
 
   it("another failed answer reaches the caller unread", async () => {

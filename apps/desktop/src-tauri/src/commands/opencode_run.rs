@@ -599,6 +599,12 @@ fn oc_run(id: u64) -> Option<Arc<OcRun>> {
     oc_runs().get(&id).cloned()
 }
 
+#[cfg(test)]
+pub(crate) fn has_run_in(cwd: &Path) -> bool {
+    let cwd = cwd.canonicalize().unwrap();
+    oc_runs().values().any(|run| run.cwd.starts_with(&cwd))
+}
+
 pub(crate) fn is_opencode_run(id: u64) -> bool {
     oc_runs().contains_key(&id)
 }
@@ -675,6 +681,7 @@ pub(crate) fn start_opencode(
     oc_runs().insert(id, Arc::clone(&run));
     let spawned = terminal::spawn_pipe_session(
         PipeSpec {
+            page: spec.page.clone(),
             id,
             cwd,
             shown: spec.shown.clone(),
@@ -2076,6 +2083,7 @@ mod driver_tests {
 
     fn oc_spec(binary: &str, task: &Path, prompt: &str, max_turns: u32) -> StartSpec {
         StartSpec {
+            page: None,
             binary: binary.to_string(),
             task_path: task.to_string_lossy().into_owned(),
             shown: None,
@@ -3145,6 +3153,7 @@ mod driver_tests {
         let (sink, rx) = collecting();
         terminal::spawn_pipe_session(
             PipeSpec {
+                page: None,
                 id,
                 cwd: r.task.clone(),
                 shown: None,

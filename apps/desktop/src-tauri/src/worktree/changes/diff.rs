@@ -4,6 +4,7 @@
 use super::{base_mode, git_run, link_text, restored_base_file, write_private, PrivateTempDir};
 use crate::commands::read::{repo_relative_path, truncate_diff_output};
 use crate::git::{git_cmd, parse::parse_diff_hunks, safe_repo_path, PATCH_CONFIG, PATCH_FLAGS};
+use crate::repo_registry::RepoDir;
 use crate::types::GitDiff;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -88,7 +89,7 @@ fn no_index_diff(root: &Path, old: &OsStr, new: &OsStr) -> Result<Vec<u8>, Strin
 /// the list reported a rename. A file git does not track has no blob at the
 /// merge-base: it is shown as a whole-file addition.
 pub(crate) fn task_file_diff_at(
-    root: &Path,
+    dir: &RepoDir,
     path: &str,
     merge_base: &str,
     old_path: Option<&str>,
@@ -96,12 +97,12 @@ pub(crate) fn task_file_diff_at(
     if !is_object_id(merge_base) {
         return Err("invalid merge base: expected a full object id".to_string());
     }
-    let cwd = root.to_string_lossy();
-    let root = root
+    let cwd = dir.as_str();
+    let root = Path::new(cwd)
         .canonicalize()
         .map_err(|e| format!("cwd does not resolve: {e}"))?;
-    let git_path = guarded_rel(&root, &cwd, path)?;
-    let git_old = old_path.map(|p| guarded_rel(&root, &cwd, p)).transpose()?;
+    let git_path = guarded_rel(&root, cwd, path)?;
+    let git_old = old_path.map(|p| guarded_rel(&root, cwd, p)).transpose()?;
 
     // Untracked: on disk and listed by git status, so not ignored (an ignored
     // file the task untracked is a deletion in the list). A file gone from
@@ -121,6 +122,10 @@ pub(crate) fn task_file_diff_at(
             ],
         )?
         .is_empty();
+    if untracked {
+        // Read from the disk, not from git: the rules of `read_file`.
+        dir.file(path)?;
+    }
     // Deleted by a task commit, then recreated: the list shows it against its
     // blob at the merge-base, so the diff does too. The temp file only names
     // the old side; hunks carry no paths.
@@ -248,7 +253,7 @@ mod tests {
     }
 
     fn diff(repo: &TempRepo, mb: &str, path: &str) -> GitDiff {
-        task_file_diff_at(&repo.path, path, mb, None).unwrap()
+        task_file_diff_at(&RepoDir::opened_for_test(&repo.path), path, mb, None).unwrap()
     }
 
     fn lines_of(d: &GitDiff, kind: &str) -> Vec<String> {
@@ -300,7 +305,8 @@ mod tests {
         repo.git(&["checkout", "-q", "-b", "task"]);
         repo.git(&["mv", "a", "b"]);
         repo.write("b", &format!("{body}extra\n"));
-        let d = task_file_diff_at(&repo.path, "b", &mb, Some("a")).unwrap();
+        let d =
+            task_file_diff_at(&RepoDir::opened_for_test(&repo.path), "b", &mb, Some("a")).unwrap();
         assert_eq!(d.status.as_deref(), Some("renamed"));
         assert_eq!(d.old_path.as_deref(), Some("a"));
         assert_eq!(lines_of(&d, "add"), vec!["extra"]);
@@ -330,16 +336,25 @@ mod tests {
     #[test]
     fn path_outside_repo_is_refused() {
         let (repo, mb) = task_repo();
-        assert!(task_file_diff_at(&repo.path, "../x", &mb, None).is_err());
-        assert!(task_file_diff_at(&repo.path, "f.txt", &mb, Some("../x")).is_err());
-        assert!(task_file_diff_at(&repo.path, ".", &mb, None).is_err());
+        assert!(
+            task_file_diff_at(&RepoDir::opened_for_test(&repo.path), "../x", &mb, None).is_err()
+        );
+        assert!(task_file_diff_at(
+            &RepoDir::opened_for_test(&repo.path),
+            "f.txt",
+            &mb,
+            Some("../x")
+        )
+        .is_err());
+        assert!(task_file_diff_at(&RepoDir::opened_for_test(&repo.path), ".", &mb, None).is_err());
     }
 
     #[test]
     fn non_hex_merge_base_is_refused() {
         let (repo, _mb) = task_repo();
         for bad in ["HEAD; rm", "HEAD", "--output=x", "abc", ""] {
-            let e = task_file_diff_at(&repo.path, "f.txt", bad, None).unwrap_err();
+            let e = task_file_diff_at(&RepoDir::opened_for_test(&repo.path), "f.txt", bad, None)
+                .unwrap_err();
             assert!(e.contains("merge base"), "{bad:?}: {e}");
         }
     }
@@ -377,7 +392,13 @@ mod tests {
         assert_eq!(lines_of(&d, "add"), vec!["a", "b"]);
         let d = diff(&repo, &mb, "dir with space/new é.txt");
         assert_eq!(lines_of(&d, "add"), vec!["n"]);
-        let e = task_file_diff_at(&repo.path, "dir with space/", &mb, None).unwrap_err();
+        let e = task_file_diff_at(
+            &RepoDir::opened_for_test(&repo.path),
+            "dir with space/",
+            &mb,
+            None,
+        )
+        .unwrap_err();
         assert!(e.contains("directory"), "{e}");
     }
 
@@ -452,7 +473,13 @@ mod tests {
         repo.git(&["rm", "-q", "old.txt"]);
         repo.write("new.txt", "nothing\nin\ncommon\nat all\n");
         repo.git(&["add", "new.txt"]);
-        let d = task_file_diff_at(&repo.path, "new.txt", &mb, Some("old.txt")).unwrap();
+        let d = task_file_diff_at(
+            &RepoDir::opened_for_test(&repo.path),
+            "new.txt",
+            &mb,
+            Some("old.txt"),
+        )
+        .unwrap();
         assert_eq!(d.status.as_deref(), Some("added"));
         assert_eq!(
             lines_of(&d, "add"),
@@ -485,7 +512,8 @@ mod tests {
     fn untracked_directory_without_slash_is_an_error() {
         let (repo, mb) = task_repo();
         repo.write("dir/inner.txt", "x\n");
-        let e = task_file_diff_at(&repo.path, "dir", &mb, None).unwrap_err();
+        let e =
+            task_file_diff_at(&RepoDir::opened_for_test(&repo.path), "dir", &mb, None).unwrap_err();
         assert!(e.contains("git diff failed"), "{e}");
     }
 
@@ -660,7 +688,7 @@ mod tests {
         let row = c.files.iter().find(|f| f.path == "f").unwrap();
         assert_eq!((row.additions, row.deletions), (0, 0));
         assert_eq!(row.status, "M");
-        assert!(task_file_diff_at(&repo.path, "f", &mb, None).is_err());
+        assert!(task_file_diff_at(&RepoDir::opened_for_test(&repo.path), "f", &mb, None).is_err());
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
     }
 

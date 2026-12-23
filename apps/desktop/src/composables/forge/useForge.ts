@@ -25,6 +25,7 @@
  */
 
 import { gitRemoteInfo } from "../../utils/backend";
+import { repoNotOpenedPath } from "../../utils/repoRefusal";
 import type { ForgeProvider, ForgeName } from "./types";
 import { githubProvider } from "./GitHubProvider";
 import { useAccounts } from "../useAccounts";
@@ -75,12 +76,15 @@ export function getProviderByUrl(remoteUrl: string): ForgeProvider {
  * quand RemoteInfo n'est pas encore disponible dans le contexte.
  *
  * Si `gitRemoteInfo` échoue (repo sans remote), retourne githubProvider en fallback.
+ * Rejette seulement quand le backend refuse un dossier jamais ouvert : ce dépôt
+ * n'est pas pour autant sur GitHub.
  */
 export async function useForge(cwd: string): Promise<ForgeProvider> {
   try {
     const info = await gitRemoteInfo(cwd);
     return getProviderByName(info.provider);
-  } catch {
+  } catch (err) {
+    if (repoNotOpenedPath(err) !== null) throw err;
     return githubProvider;
   }
 }

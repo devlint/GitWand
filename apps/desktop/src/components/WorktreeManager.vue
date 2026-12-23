@@ -329,8 +329,16 @@ onActivated(() => {
 onMounted(async () => {
   // Répare silencieusement les liens administratifs cassés (idempotent,
   // < 5 ms si tout va bien). Couvre le cas "repo déplacé manuellement".
-  try { await gitWorktreeRepair(props.cwd); } catch { /* best-effort */ }
+  // Best-effort : un échec de git reste muet, un refus de GitWand se dit.
+  let refused: string | null = null;
+  try {
+    await gitWorktreeRepair(props.cwd);
+  } catch (err: any) {
+    const reason = String(err?.message ?? err);
+    if (!/^(git worktree repair failed|Failed to repair worktrees): /.test(reason)) refused = reason;
+  }
   await loadWorktrees();
+  if (refused !== null && error.value === null) error.value = t("worktree.errorRepair").replace("{0}", refused);
   emit("load-branches");
   if (props.suggestedBranch) {
     formBranch.value = props.suggestedBranch;

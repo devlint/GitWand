@@ -35,6 +35,9 @@ pub struct GuardReport {
     /// The repo defines `teardown` and this worktree is recorded: removal
     /// waits for teardown, or for the user to skip or override it.
     pub teardown_required: bool,
+    /// The repo's config is there and not used, so a teardown it may define
+    /// does not run. `None` when this worktree is not recorded.
+    pub refused_config: Option<crate::commands::ops::RefusedConfig>,
     /// The checked-out branch, `None` when detached.
     pub branch: Option<String>,
     /// The reason given to `git worktree lock --reason`, if any.
@@ -103,9 +106,23 @@ pub(crate) fn linked(repo: &Path) -> Result<Vec<Listed>, String> {
     Ok(all)
 }
 
+/// Refuses the place of a listed worktree whose folder is there and is not (or
+/// no longer) this repository's: git, hooks and signals would reach another
+/// repository, that nobody opened.
+pub(crate) fn check_still_linked(repo: &Path, worktree: &Path) -> Result<(), String> {
+    if crate::repo_registry::is_worktree_of(repo, worktree) {
+        return Ok(());
+    }
+    Err(format!(
+        "Not a linked worktree of this repository: {}. Git still lists it, but its folder belongs \
+         to another repository now, or lost its link to this one.",
+        crate::worktree::hooks::display_path(worktree)
+    ))
+}
+
 /// `worktree`'s porcelain entry (canonical while it exists) when it is a
 /// linked worktree of `repo`: never the main worktree, never a path git
-/// does not list.
+/// does not list, nor one where another repository is now.
 pub(crate) fn listed(repo: &Path, worktree: &Path) -> Result<Listed, String> {
     let refuse = || {
         format!(
@@ -123,6 +140,9 @@ pub(crate) fn listed(repo: &Path, worktree: &Path) -> Result<Listed, String> {
             None => Some(l.path),
         };
         if path.as_deref() == Some(wanted) {
+            if canon.is_some() {
+                check_still_linked(repo, wanted)?;
+            }
             return Ok(Listed {
                 // Without Windows' `\\?\` prefix, which git does not take
                 // as a worktree path.
@@ -192,14 +212,14 @@ pub(crate) fn guard(repo: &Path, worktree: &Path) -> Result<GuardReport, String>
         reasons.push("other-tool".to_string());
     }
 
-    let teardown_required = recorded && {
+    let (mut teardown_required, mut refused_config) = (false, None);
+    if recorded {
         let main = crate::commands::worktree_trust::main_worktree_root(&repo.to_string_lossy())?;
-        crate::commands::worktree_trust::hooks_from_rc_text(
-            &crate::commands::ops::read_gitwandrc_text(&main),
-        )
-        .teardown
-        .is_some()
-    };
+        let text = crate::commands::ops::read_gitwandrc_text(&main);
+        let hooks = crate::commands::worktree_trust::hooks_from_rc_text(&text);
+        teardown_required = hooks.teardown.is_some();
+        refused_config = crate::commands::ops::refused_gitwandrc(&main);
+    }
 
     Ok(GuardReport {
         untouchable: !reasons.is_empty(),
@@ -207,6 +227,7 @@ pub(crate) fn guard(repo: &Path, worktree: &Path) -> Result<GuardReport, String>
         owned,
         recorded,
         teardown_required,
+        refused_config,
         branch: entry.branch,
         lock_reason: entry.locked.filter(|r| !r.is_empty()),
         ignored: None,

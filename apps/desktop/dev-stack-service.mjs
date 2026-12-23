@@ -14,10 +14,11 @@
 // before the next starts — the dev-server's stand-in for `repo_lock::write`.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveBin } from "./dev-bin.mjs";
+import { isWorktreeOf } from "./devRepoRegistry.mjs";
 
 /** The git dev-server.mjs spawns (`resolveBin`), not whatever is first on PATH. */
 const GIT = resolveBin("git");
@@ -381,12 +382,59 @@ function gitOut(dir, args) {
   fail(trimmed(out.stderr));
 }
 
+/**
+ * Mirror of `canonical_key`: `.`/`..` folded (`resolve`), then the nearest
+ * existing ancestor's real path with the missing components appended, so a
+ * path compares the same whether it exists or not. Absolute paths only, as in
+ * Rust (where a relative one is a debug assertion): `resolve` would read a
+ * relative one against the dev-server's own directory.
+ */
+export function snapshotCanonicalKey(path) {
+  let existing = resolve(path);
+  const missing = [];
+  for (;;) {
+    try {
+      return join(realpathSync.native(existing), ...missing.slice().reverse());
+    } catch {
+      const parent = dirname(existing);
+      if (parent === existing) return resolve(path);
+      missing.push(basename(existing));
+      existing = parent;
+    }
+  }
+}
+
+/**
+ * Mirror of `linked_git_dir`: the `<common>/worktrees/<name>` whose `gitdir`
+ * points at `<path>/.git`, never found by running git in `path` (its folder
+ * may be gone, moved, or hold another repository). null when none.
+ */
+export function snapshotLinkedGitDir(common, path) {
+  const want = snapshotCanonicalKey(join(path, ".git"));
+  let names;
+  try {
+    names = readdirSync(join(common, "worktrees"));
+  } catch {
+    return null;
+  }
+  for (const name of names) {
+    const dir = join(common, "worktrees", name);
+    try {
+      // Relative (git >= 2.48 `--relative-paths`) means relative to this
+      // `worktrees/<name>` directory, not to the process.
+      const recorded = readFileSync(join(dir, "gitdir"), "utf-8").trim();
+      if (snapshotCanonicalKey(resolve(dir, recorded)) === want) return dir;
+    } catch { /* not a worktree record */ }
+  }
+  return null;
+}
+
 /** Branches held by a worktree: checked out there, or being rebased there.
  *  `{ branch, worktree, rebasing, current }`. Fails closed. */
 function branchHolders(repo) {
   const top = canonical(gitOut(repo, ["rev-parse", "--show-toplevel"]));
   const holders = [];
-  for (const wt of listWorktrees(repo)) {
+  for (const [index, wt] of listWorktrees(repo).entries()) {
     if (wt.is_bare || wt.is_prunable) continue;
     const worktree = wt.path;
     const current = canonical(worktree) === top;
@@ -398,7 +446,13 @@ function branchHolders(repo) {
     // only in the rebase state's `head-name`.
     let gitDir;
     try {
-      gitDir = gitOut(worktree, ["rev-parse", "--absolute-git-dir"]);
+      if (index === 0 || isWorktreeOf({ path: repo }, worktree)) {
+        gitDir = gitOut(worktree, ["rev-parse", "--absolute-git-dir"]);
+      } else {
+        // Another repository is there now: only what this one recorded counts.
+        gitDir = snapshotLinkedGitDir(gitOut(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), worktree);
+        if (gitDir === null) fail("its git folder was not found");
+      }
     } catch (e) {
       fail(`cannot inspect worktree ${worktree}: ${e.message}`);
     }

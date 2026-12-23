@@ -24,9 +24,9 @@ export class RepoNotOpenedError extends Error {
   }
 }
 
-let refused: (() => void) | undefined;
+let refused: ((path: string) => void) | undefined;
 /** Who reads the folders' states again after a refusal (`useRepoAdmission`). */
-export function onRepoRefused(fn: () => void): void {
+export function onRepoRefused(fn: (path: string) => void): void {
   refused = fn;
 }
 
@@ -37,7 +37,7 @@ export function onRepoRefused(fn: () => void): void {
 export function wordRefusal(err: unknown): unknown {
   const path = repoNotOpenedPath(err);
   if (path === null || err instanceof RepoNotOpenedError) return err;
-  refused?.();
+  refused?.(path);
   return new RepoNotOpenedError(path);
 }
 

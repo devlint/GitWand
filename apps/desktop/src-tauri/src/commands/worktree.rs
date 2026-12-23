@@ -166,9 +166,10 @@ pub(crate) async fn worktree_create(
 /// Runs the repository's `setup` or `teardown` hook for `path` in a PTY session streamed on
 /// `on_output`, like `terminal_open` (spec §5.4). Refuses unless the hooks
 /// still hash to `hash` and that hash is trusted for the repo.
-#[tauri::command]
+#[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn worktree_run_hook(
+    page: crate::page::Page,
     cwd: RepoDir,
     path: String,
     hook: String,
@@ -196,7 +197,11 @@ pub(crate) fn worktree_run_hook(
         shown: Some(path),
         ..spec
     };
-    super::terminal::spawn_session(spec, Box::new(move |event| on_output.send(event).is_ok()))
+    super::terminal::spawn_session_for(
+        Some(&page),
+        spec,
+        Box::new(move |event| on_output.send(event).is_ok()),
+    )
 }
 
 /// How long `url` may run (spec §10.1).

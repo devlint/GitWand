@@ -232,6 +232,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   git_push_tags: { route: "/api/git-push-tags" },
   git_rebase_onto: { route: "/api/git-rebase-onto" },
   git_remote_info: { route: "/api/git-remote-info" },
+  git_remote_is_address: { route: "/api/git-remote-is-address" },
   git_rename_branch: { route: "/api/git-rename-branch" },
   git_repo_state: { route: "/api/git-repo-state" },
   git_reset_to_commit: { route: "/api/git-reset-to-commit" },
@@ -296,7 +297,6 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   gl_disable_auto_merge: { route: "/api/gl-disable-auto-merge" },
   gl_enable_auto_merge: { route: "/api/gl-enable-auto-merge" },
   gl_list_issues: { route: "/api/gl-list-issues" },
-  list_repo_tree: { route: "/api/list-repo-tree" },
   list_repo_dir: { route: "/api/list-repo-dir" },
   path_exists: { route: "/api/path-exists" },
   pr_files: {
@@ -369,14 +369,9 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   terminal_write: { route: "/api/terminal-write" },
   tray_set_tasks: { route: "/api/tray-set-tasks" },
   watch_repo_stop: { route: "/api/watch-repo-stop" },
-  workspace_fetch_all: { route: "/api/workspace-fetch-all" },
-  workspace_issues_all: { route: "/api/workspace-issues-all" },
   workspace_prs_all: { route: "/api/workspace-prs-all" },
-  workspace_pull_all: { route: "/api/workspace-pull-all" },
   workspace_read: { route: "/api/workspace-read" },
-  workspace_status_all: { route: "/api/workspace-status-all" },
   workspace_wip_all: { route: "/api/workspace-wip-all" },
-  workspace_write: { route: "/api/workspace-write" },
   worktree_hooks_trust: { route: "/api/worktree-hooks-trust" },
   worktree_hooks_trust_set: { route: "/api/worktree-hooks-trust-set" },
   worktree_create: { route: "/api/worktree-create" },
@@ -660,10 +655,6 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   // each of these, and dev-server.mjs serves no gl-* MR route beyond the two
   // auto-merge ones. `gl_merge_mr` is the case AGENTS.md § IPC cites: its
   // broken glab flag survived because nothing under dev:web ran it.
-  detect_glab: {
-    desktopOnly:
-      "GAP: no dev-server route for detecting the glab CLI; the wrapper answers false, so GitLab UI never shows under dev:web.",
-  },
   gl_add_reaction: {
     desktopOnly:
       "GAP: no dev-server mock for adding an award emoji to a GitLab MR note.",

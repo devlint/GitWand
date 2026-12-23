@@ -957,6 +957,18 @@ describe("useCommitReview", () => {
       expect(readGitwandrcMock).toHaveBeenCalledTimes(1);
     });
 
+    it("a .gitwandrc that could not be read is read again: its own settings apply at the next run", async () => {
+      enableCommitReview();
+      readGitwandrcMock.mockRejectedValueOnce(new Error("away"));
+      readGitwandrcMock.mockResolvedValue(JSON.stringify({ commitReview: { enabled: false } }));
+      setDiffDefaultResponse(gitExecOk(diffFor("a.ts")));
+      rawPromptMock.mockResolvedValue("[]");
+
+      const review = useCommitReview();
+      expect(await review.run("/repo", "en")).toBe(true);
+      expect(await review.run("/repo", "en")).toBe(false);
+    });
+
     it("two different repos resolve independently — no stale cross-repo cache entry", async () => {
       enableCommitReview(); // app default: enabled true
       setDiffDefaultResponse(gitExecOk(diffFor("a.ts")));

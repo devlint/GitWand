@@ -5,8 +5,9 @@
  * Lifted from the Browse view, removed in the same release.
  * With a scope active the tree is rooted at the scope folder. A root that
  * fails to list is either gone or merely unreadable: only a folder that no
- * longer exists clears the scope (spec §8), and an unreadable one keeps it,
- * so the tree shows its error row with Retry.
+ * longer exists clears the scope (spec §8), and an unreadable one, or one
+ * whose check fails (a repository refused or gone), keeps it, so the tree
+ * shows its error row with Retry.
  *
  * One addition the keyed Browse view never needed: the panel lives in a
  * KeepAlive and is not remounted on a repo switch, so an existence check that
@@ -34,13 +35,8 @@ export function useTreeScopeRoot(repoPath: Readonly<Ref<string>>) {
     const scope = root.value;
     const repo = repoPath.value;
     if (!scope || !repo) return;
-    let exists = false;
-    try {
-      exists = await pathExists(repo, scope);
-    } catch {
-      exists = false;
-    }
-    if (exists || root.value !== scope || repoPath.value !== repo) return;
+    const kept = await pathExists(repo, scope).catch(() => true);
+    if (kept || root.value !== scope || repoPath.value !== repo) return;
     goneScope.value = scope;
     await clearScope();
   }

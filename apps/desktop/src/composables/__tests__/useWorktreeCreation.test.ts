@@ -23,7 +23,7 @@ const status = (setup: string | null, url: string | null = null): HookTrustStatu
 });
 
 function deps(decision: HookTrustDecision, exitCode: number | null = 0) {
-  const calls = { create: 0, runSetup: 0, url: 0, restore: 0 };
+  const calls = { create: 0, runSetup: 0, url: 0, restore: 0, warned: [] as string[] };
   const d: WorktreeCreationDeps = {
     ensureTrusted: async () => decision,
     create: async () => {
@@ -43,11 +43,40 @@ function deps(decision: HookTrustDecision, exitCode: number | null = 0) {
       return created;
     },
     confirm: () => null,
+    warn: (text) => void calls.warned.push(text),
   };
   return { d, calls };
 }
 
 describe("useWorktreeCreation", () => {
+  it.each([
+    ["outside", "worktree.configOutside"],
+    ["untracked", "worktree.configUntracked"],
+    ["unreadable", "worktree.configUnreadable"],
+  ] as const)("says that a refused configuration (%s) was not used, once the worktree is made", async (reason, key) => {
+    const refusedConfig = { file: ".gitwandrc", reason };
+    const { d, calls } = deps({ choice: "run", status: { ...status(null), refusedConfig } });
+    const flow = createWorktreeCreation(d);
+    const text = t("worktree.configRefused", ".gitwandrc", t(key));
+    expect(text).toContain(".gitwandrc");
+    expect(text).toContain("teardown");
+    await flow.create("/repo", { name: "x", kind: "task" });
+    expect(calls.warned).toEqual([text]);
+    await flow.restore("/repo", "1-ab");
+    await flow.retrySetup("/repo", "/repo", "/wt/x", "x");
+    expect(calls.warned).toEqual([text, text, text]);
+  });
+
+  it("says nothing of a configuration when there is none, or when nothing was made", async () => {
+    const quiet = deps({ choice: "run", status: { ...status(null), refusedConfig: null } });
+    await createWorktreeCreation(quiet.d).create("/repo", { name: "x", kind: "task" });
+    expect(quiet.calls.warned).toEqual([]);
+    const failing = deps({ choice: "run", status: { ...status(null), refusedConfig: { file: ".gitwandrc", reason: "outside" } } });
+    failing.d.create = async () => Promise.reject(new Error("no"));
+    await expect(createWorktreeCreation(failing.d).create("/repo", { name: "x", kind: "task" })).rejects.toThrow("no");
+    expect(failing.calls.warned).toEqual([]);
+  });
+
   it("cancel at the trust prompt creates nothing", async () => {
     const { d, calls } = deps({ choice: "cancel", status: status("up") });
     const flow = createWorktreeCreation(d);

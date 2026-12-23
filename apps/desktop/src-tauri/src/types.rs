@@ -56,6 +56,9 @@ pub struct GitStatus {
     pub behind: i32,
     pub main_commit_count: i32,
     pub push_remote: Option<String>,
+    /// The branch pushes to an address, not to a remote: what it
+    /// has there is not known. See `pushes_to_address`.
+    pub push_to_address: bool,
     pub ahead_push: i32,
     pub staged: Vec<FileChange>,
     pub unstaged: Vec<FileChange>,
@@ -260,29 +263,6 @@ pub struct RawFileChange {
     pub additions: u32,
     pub deletions: u32,
     pub binary: bool,
-}
-
-// ─── Repo tree types (File Explorer panel) ─────────────────────────
-
-/// One node in the full repo file tree (File Explorer panel). Unlike
-/// `FolderDiffNode` this carries no diff-specific fields — it's a plain
-/// tracked + untracked (`.gitignore`-aware) directory listing.
-#[derive(Serialize, Default, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoTreeNode {
-    pub path: String,
-    pub name: String,
-    pub kind: String, // "folder" | "file"
-    pub children: Vec<RepoTreeNode>,
-}
-
-/// Result of `list_repo_tree`. `truncated` is set when the repo has more
-/// than `MAX_REPO_TREE_ENTRIES` trackable paths and the list was capped.
-#[derive(Serialize, Default, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoTreeResult {
-    pub root: RepoTreeNode,
-    pub truncated: bool,
 }
 
 // ─── One working-tree directory (Files view, v3.11.2) ─────────────
@@ -1099,16 +1079,6 @@ pub struct GhIssueRaw {
     #[serde(rename = "updatedAt")]
     pub updated_at: String,
     pub milestone: Option<GhIssueMilestone>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceRepoIssues {
-    pub repo_path: String,
-    pub repo_name: String,
-    pub issues: Vec<Issue>,
-    pub filter: String,
-    pub error: Option<String>,
 }
 
 /// Detailed view of a single GitHub issue (body + comment count) — backs the

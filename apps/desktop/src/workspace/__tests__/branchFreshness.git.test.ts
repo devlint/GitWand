@@ -126,6 +126,7 @@ const actionDeps: IntegrationActionDeps = {
     const r = run(cwd, "config", "--get", `branch.${branch}.remote`);
     return r.ok && r.out && r.out !== "." ? r.out : null;
   },
+  isListedRemote: async (cwd, remote) => git(cwd, "remote").split("\n").includes(remote),
   fetch: async (cwd, remote) => {
     const r = run(cwd, "fetch", "-q", remote);
     return { success: r.ok, message: r.out };

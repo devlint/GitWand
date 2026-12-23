@@ -32,6 +32,7 @@
 
 use super::curl_util::{auth_header_config, curl_with_status};
 use crate::git::{hidden_cmd, parse_remote_owner_repo};
+use crate::repo_registry::RepoDir;
 use crate::types::*;
 
 /// Keychain service for a Settings-managed Gitea token.
@@ -116,14 +117,13 @@ fn origin_url(cwd: &str) -> Result<String, String> {
 /// host.
 fn gitea_ctx(cwd: &str) -> Result<GiteaCtx, String> {
     let url = origin_url(cwd)?;
-    let host = crate::git::extract_remote_host(&url)
-        .ok_or_else(|| format!("Could not read a host from the remote URL: {}", url))?;
+    // The address is not repeated: it may hold a password or a token.
+    let not_understood =
+        || "The address of 'origin' has no host, owner and repository.".to_string();
+    let host = crate::git::extract_remote_host(&url).ok_or_else(not_understood)?;
     let (owner, repo) = parse_remote_owner_repo(&url);
     if owner.is_empty() || repo.is_empty() {
-        return Err(format!(
-            "Could not read owner/repo from the remote URL: {}",
-            url
-        ));
+        return Err(not_understood());
     }
     let cred = gitea_token_for_host(&host)?;
     // The account's own validated base URL is the source of truth: it is the
@@ -256,8 +256,8 @@ fn gitea_curl(
 
 /// Login of the authenticated user on the server behind this repo's remote.
 #[tauri::command]
-pub(crate) async fn gitea_current_user(cwd: String) -> Result<String, String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_current_user(cwd: RepoDir) -> Result<String, String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let v = gitea_curl("GET", &format!("{}/api/v1/user", ctx.base), None, &ctx.auth)?;
     Ok(v.get("login")
         .and_then(|s| s.as_str())
@@ -550,12 +550,12 @@ fn needs_another_page(collected: usize, want: usize, last_page_len: usize) -> bo
 
 #[tauri::command]
 pub(crate) async fn gitea_list_prs(
-    cwd: String,
+    cwd: RepoDir,
     state: String,
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Vec<PullRequest>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let per_page = limit.unwrap_or(10).max(1);
     let off = offset.unwrap_or(0).max(0);
     let want = (off + per_page) as usize;
@@ -592,8 +592,8 @@ pub(crate) async fn gitea_list_prs(
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_pr_count(cwd: String, state: String) -> Result<i64, String> {
-    let ctx = match gitea_ctx(&cwd) {
+pub(crate) async fn gitea_pr_count(cwd: RepoDir, state: String) -> Result<i64, String> {
+    let ctx = match gitea_ctx(cwd.as_str()) {
         Ok(c) => c,
         Err(_) => return Ok(0),
     };
@@ -620,8 +620,8 @@ pub(crate) async fn gitea_pr_count(cwd: String, state: String) -> Result<i64, St
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_get_pr(cwd: String, index: i64) -> Result<PullRequestDetail, String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_get_pr(cwd: RepoDir, index: i64) -> Result<PullRequestDetail, String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/pulls/{}", ctx.repo_api(), index);
     let resp = gitea_curl("GET", &url, None, &ctx.auth)?;
     let mut detail = map_pr_detail(&resp);
@@ -638,8 +638,8 @@ pub(crate) async fn gitea_get_pr(cwd: String, index: i64) -> Result<PullRequestD
 /// deployments only answer `/pulls/{index}/patch`, so fall back to it rather
 /// than surfacing a 404 as "no diff".
 #[tauri::command]
-pub(crate) async fn gitea_pr_diff(cwd: String, index: i64) -> Result<String, String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_pr_diff(cwd: RepoDir, index: i64) -> Result<String, String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     // `/pulls/{index}.diff` is the documented suffix form and the only one
     // that serves a unified diff. There used to be a fallback here to
     // `/pulls/{index}/patch`, which was invented from a docs summary and is a
@@ -656,8 +656,8 @@ pub(crate) async fn gitea_pr_diff(cwd: String, index: i64) -> Result<String, Str
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_pr_status(cwd: String, index: i64) -> Result<Vec<CICheck>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_pr_status(cwd: RepoDir, index: i64) -> Result<Vec<CICheck>, String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let pr = gitea_curl(
         "GET",
         &format!("{}/pulls/{}", ctx.repo_api(), index),
@@ -674,8 +674,8 @@ pub(crate) async fn gitea_pr_status(cwd: String, index: i64) -> Result<Vec<CIChe
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_pr_files(cwd: String, index: i64) -> Result<Vec<String>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_pr_files(cwd: RepoDir, index: i64) -> Result<Vec<String>, String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let want = GITEA_LIST_CEILING as usize;
     let collected = gitea_page_all(&ctx, want, |page| {
         format!(
@@ -759,10 +759,10 @@ fn map_issue(v: &serde_json::Value) -> Issue {
 
 #[tauri::command]
 pub(crate) async fn gitea_pr_comments(
-    cwd: String,
+    cwd: RepoDir,
     index: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let want = GITEA_LIST_CEILING as usize;
     let collected = gitea_page_all(&ctx, want, |page| {
         format!(
@@ -781,11 +781,11 @@ pub(crate) async fn gitea_pr_comments(
 
 #[tauri::command]
 pub(crate) async fn gitea_create_comment(
-    cwd: String,
+    cwd: RepoDir,
     index: i64,
     body: String,
 ) -> Result<serde_json::Value, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/issues/{}/comments", ctx.repo_api(), index);
     let payload = serde_json::json!({ "body": body }).to_string();
     let resp = gitea_curl("POST", &url, Some(&payload), &ctx.auth)?;
@@ -794,11 +794,11 @@ pub(crate) async fn gitea_create_comment(
 
 #[tauri::command]
 pub(crate) async fn gitea_update_comment(
-    cwd: String,
+    cwd: RepoDir,
     comment_id: i64,
     body: String,
 ) -> Result<(), String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/issues/comments/{}", ctx.repo_api(), comment_id);
     let payload = serde_json::json!({ "body": body }).to_string();
     gitea_curl("PATCH", &url, Some(&payload), &ctx.auth)?;
@@ -806,8 +806,8 @@ pub(crate) async fn gitea_update_comment(
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_delete_comment(cwd: String, comment_id: i64) -> Result<(), String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_delete_comment(cwd: RepoDir, comment_id: i64) -> Result<(), String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/issues/comments/{}", ctx.repo_api(), comment_id);
     gitea_curl("DELETE", &url, None, &ctx.auth)?;
     Ok(())
@@ -815,10 +815,10 @@ pub(crate) async fn gitea_delete_comment(cwd: String, comment_id: i64) -> Result
 
 #[tauri::command]
 pub(crate) async fn gitea_list_reviews(
-    cwd: String,
+    cwd: RepoDir,
     index: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let want = GITEA_LIST_CEILING as usize;
     let collected = gitea_page_all(&ctx, want, |page| {
         format!(
@@ -837,10 +837,10 @@ pub(crate) async fn gitea_list_reviews(
 
 #[tauri::command]
 pub(crate) async fn gitea_list_issues(
-    cwd: String,
+    cwd: RepoDir,
     limit: Option<i64>,
 ) -> Result<Vec<Issue>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let want = limit.unwrap_or(30).max(1) as usize;
     // `type=issues` keeps PRs out: Gitea's issue endpoint returns both.
     let collected = gitea_page_all(&ctx, want, |page| {
@@ -859,9 +859,9 @@ pub(crate) async fn gitea_list_issues(
 
 #[tauri::command]
 pub(crate) async fn gitea_reviewer_candidates(
-    cwd: String,
+    cwd: RepoDir,
 ) -> Result<Vec<ReviewerCandidate>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let want = GITEA_LIST_CEILING as usize;
     let collected = gitea_page_all(&ctx, want, |page| {
         format!(
@@ -927,17 +927,17 @@ fn gitea_default_branch(ctx: &GiteaCtx) -> Result<String, String> {
 
 #[tauri::command]
 pub(crate) async fn gitea_create_pr(
-    cwd: String,
+    cwd: RepoDir,
     title: String,
     body: String,
     source_branch: String,
     target_branch: String,
 ) -> Result<PullRequest, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let head = if source_branch.is_empty() {
         let out = hidden_cmd("git")
             .args(["rev-parse", "--abbrev-ref", "HEAD"])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("git rev-parse: {}", e))?;
         String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -981,11 +981,11 @@ fn should_retry_merge_with_legacy_field(status: i32) -> bool {
 
 #[tauri::command]
 pub(crate) async fn gitea_merge_pr(
-    cwd: String,
+    cwd: RepoDir,
     index: i64,
     method: Option<String>,
 ) -> Result<(), String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/pulls/{}/merge", ctx.repo_api(), index);
     let m = method.unwrap_or_else(|| "merge".to_string());
 
@@ -1100,13 +1100,13 @@ fn gitea_checkout_pr_inner(cwd: &str, index: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_checkout_pr(cwd: String, index: i64) -> Result<(), String> {
-    gitea_checkout_pr_inner(&cwd, index)
+pub(crate) async fn gitea_checkout_pr(cwd: RepoDir, index: i64) -> Result<(), String> {
+    gitea_checkout_pr_inner(cwd.as_str(), index)
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_convert_draft_to_ready(cwd: String, index: i64) -> Result<(), String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_convert_draft_to_ready(cwd: RepoDir, index: i64) -> Result<(), String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/pulls/{}", ctx.repo_api(), index);
     let payload = serde_json::json!({ "draft": false }).to_string();
     gitea_curl("PATCH", &url, Some(&payload), &ctx.auth)?;
@@ -1116,21 +1116,21 @@ pub(crate) async fn gitea_convert_draft_to_ready(cwd: String, index: i64) -> Res
 /// Edit a PR's title and/or body (a `None` field is left unchanged).
 #[tauri::command]
 pub(crate) async fn gitea_pr_edit(
-    cwd: String,
+    cwd: RepoDir,
     index: i64,
     title: Option<String>,
     body: Option<String>,
 ) -> Result<(), String> {
     let payload = super::pr_edit::edit_payload(&title, &body, "body")?.to_string();
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/pulls/{}", ctx.repo_api(), index);
     gitea_curl("PATCH", &url, Some(&payload), &ctx.auth)?;
     Ok(())
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_branches(cwd: String) -> Result<Vec<String>, String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_branches(cwd: RepoDir) -> Result<Vec<String>, String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let want = GITEA_LIST_CEILING as usize;
     let collected = gitea_page_all(&ctx, want, |page| {
         format!(
@@ -1856,5 +1856,33 @@ mod gitea_comment_tests {
         assert_eq!(i.assignees, vec!["erin".to_string()]);
         assert_eq!(i.labels, vec!["bug".to_string()]);
         assert_eq!(i.milestone, "v2");
+    }
+}
+
+/// The refusal goes to the interface and its reports: the address of `origin`
+/// may hold a password or a token anywhere.
+#[cfg(test)]
+mod gitea_origin_tests {
+    use crate::worktree::test_support::TempRepo;
+
+    #[test]
+    fn an_origin_that_is_not_understood_is_not_repeated() {
+        // An address that got further would ask the keychain: never the user's.
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        let repo = TempRepo::new();
+        repo.git(&["remote", "add", "origin", "x"]);
+        for address in [
+            "https://user:s3cret@127.0.0.1:9/x",
+            "https://127.0.0.1:9/?private_token=s3cret",
+            "s3cret@127.0.0.1/x",
+        ] {
+            repo.git(&["remote", "set-url", "origin", address]);
+            let refused = super::gitea_ctx(repo.path.to_str().unwrap()).err();
+            assert_eq!(
+                refused.as_deref(),
+                Some("The address of 'origin' has no host, owner and repository."),
+                "{address}"
+            );
+        }
     }
 }

@@ -22,8 +22,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 const MAX_LISTED = 25;
-/** Lines of paths in one question of the app, and of one path. */
-const MAX_LINES = 12;
+/** Lines of one path in a question of the app. */
 const MAX_LINES_OF_ONE = 4;
 const LINE_WIDTH = 50;
 const WINDOWS = process.platform === "win32";
@@ -126,6 +125,16 @@ const isGitRoot = (dir) =>
   isGitDir(dir) && (basename(dir) === ".git" || present(join(dir, ".git")) === false);
 
 /**
+ * Whether git run in `dir` may take it for a git folder, whoever wrote its
+ * files. Mirrors `git_may_take`: more than git accepts, and what cannot be
+ * looked at counts.
+ */
+export function gitMayTake(dir) {
+  const has = (name) => present(join(dir, name)) !== false;
+  return has("HEAD") && (has("commondir") || (has("objects") && has("refs")));
+}
+
+/**
  * Text of a git link file: `null` when it is absent, throws when unusable.
  * Only a regular file: reading a FIFO put in its place would never return.
  */
@@ -196,6 +205,23 @@ function coreWorktree(gitDir) {
   }
   return null;
 }
+
+/** Mirrors `works_elsewhere`: whether `gitDir` works, or may, on another folder than `top`. */
+const worksElsewhere = (gitDir, top) =>
+  ["config", "config.worktree"].some((name) => {
+    const file = join(gitDir, name);
+    if (present(file) === false) return false;
+    try {
+      if (!statSync(file).isFile()) return true;
+      // Only the path has to be readable, not a comment character or a name.
+      const text = readFileSync(file, "utf8");
+      if (text.split("\n").some((line) => /\]\s*worktree\s*$/i.test(line.split("=")[0]))) return true;
+      const named = coreWorktreeIn(text);
+      return named !== null && (named.includes("\uFFFD") || canonicalize(linkTarget(gitDir, named)) !== top);
+    } catch {
+      return true;
+    }
+  });
 
 /**
  * The checkouts, as keys, that the git folders holding `found` point back at,
@@ -281,7 +307,46 @@ function locate(dir) {
     if (dotGit === null) return null;
     if (dotGit) return fromDotGit(d);
     // A `.git` folder belongs to the folder above it.
-    if (basename(d) !== ".git" && isGitRoot(d)) return { root: d, top: d, linked: false, gitDir: d };
+    if (basename(d) !== ".git" && gitMayTake(d)) {
+      try {
+        const common = present(join(d, "commondir")) === false ? null : readLink(join(d, "commondir"));
+        return { root: d, top: d, linked: false, gitDir: common === null ? d : canonicalize(linkTarget(d, common)) };
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+/** `dir` and the folders above it, up to `root` (left out). Mirrors `up_to`. */
+function* upTo(dir, root) {
+  for (const d of ancestors(dir)) {
+    if (d === root) return;
+    yield d;
+  }
+}
+
+/** Mirrors `has_dot_git`: whether git uses the `.git` of `dir`. */
+function hasDotGit(dir) {
+  const dotGit = join(dir, ".git");
+  try {
+    return lstatSync(dotGit).isDirectory() ? gitMayTake(dotGit) : true;
+  } catch {
+    return present(dotGit) !== false;
+  }
+}
+
+/**
+ * What git run in `dir` finds before the opened `root`, which is not looked at:
+ * the checkout there, `null` for none, `false` for a folder it takes for a git
+ * folder, or that cannot be told from one. Mirrors `found_below`.
+ */
+function foundBelow(dir, root) {
+  for (const d of upTo(dir, root)) {
+    if (hasDotGit(d)) return d;
+    // A `.git` folder belongs to the folder above it.
+    if (basename(d) !== ".git" && gitMayTake(d)) return false;
   }
   return null;
 }
@@ -297,7 +362,7 @@ export function isInRepository(dir) {
  */
 const isOutsideAnyRepository = (dir) =>
   [...ancestors(dir)].every(
-    (d) => present(join(d, ".git")) === false && (basename(d) === ".git" || !isGitRoot(d)),
+    (d) => present(join(d, ".git")) === false && (basename(d) === ".git" || !gitMayTake(d)),
   );
 
 /** Mirrors `root_to_open`: a submodule's worktree is opened by its own folder. */
@@ -342,13 +407,16 @@ export function inGitFolder(path, checkout = null) {
   for (const dir of ancestors(path)) {
     if (dir === task) return false;
     if (isCheckout(dir)) checkout ??= dir;
-    else if (isGitDir(dir)) {
+    else if (gitMayTake(dir)) {
       const place = checkout === null ? null : relative(dir, checkout).split(sep)[0];
       if (place === null || gitOwn.includes(place.toLowerCase())) return true;
     }
   }
   return false;
 }
+
+/** Start of `openedFile`'s refusal of a file git does not track. */
+export const UNTRACKED = "not tracked by git in this home-level repository";
 
 /**
  * A file of an opened folder (`requireOpened`'s answer). Mirrors
@@ -357,12 +425,22 @@ export function inGitFolder(path, checkout = null) {
  * dev-server's.
  */
 export function openedFile(dir, rel, { safeRepoPath, git }) {
+  const path = pathInCommits(dir, rel, { safeRepoPath });
+  if (dir.entry.broad && !isTracked(dir, path, rel, git)) {
+    throw new Error(`${UNTRACKED}: ${rel}`);
+  }
+  return path;
+}
+
+/** `openedFile` for the main worktree git names. Mirrors `file_of_main_worktree`. */
+export const fileOfMainWorktree = (root, rel, { safeRepoPath, git, home = homedir() }) =>
+  openedFile({ path: root, entry: { broad: isBroad(root, home) } }, rel, { safeRepoPath, git });
+
+/** Mirrors `RepoDir::path_in_commits`: a name git alone looks up, in commits. */
+export function pathInCommits(dir, rel, { safeRepoPath }) {
   const path = safeRepoPath(dir.path, rel);
   if (!isUnder(path, dir.path)) throw new Error(`cwd changed since it was checked: ${dir.path}`);
   if (inGitFolder(path)) throw new Error(`inside the git folder: ${rel}`);
-  if (dir.entry.broad && !isTracked(dir, path, rel, git)) {
-    throw new Error(`not tracked by git in this home-level repository: ${rel}`);
-  }
   return path;
 }
 
@@ -488,6 +566,64 @@ export function isCheckoutOfEntry(dir) {
   return Boolean(found?.linked && found.top === dir.path && owns(dir.entry, found));
 }
 
+/**
+ * Whether the `.git` file of `path` names a worktree of the repository the
+ * opened folder `dir` is in. Mirrors `RepoDir::has_worktree`.
+ */
+export function isWorktreeOf(dir, path) {
+  try {
+    const file = canonicalize(join(path, ".git"));
+    const text = readLink(file);
+    if (!text?.startsWith("gitdir: ")) return false;
+    const named = canonicalize(linkTarget(dirname(file), text.slice("gitdir: ".length)));
+    return dirname(named) === join(locate(canonicalize(dir.path)).gitDir, "worktrees");
+  } catch {
+    return false;
+  }
+}
+
+/** Mirrors `guard::check_still_linked`, which says why. */
+export function checkStillLinked(repo, worktree) {
+  if (isWorktreeOf({ path: repo }, worktree)) return;
+  throw new Error(
+    `Not a linked worktree of this repository: ${worktree}. Git still lists it, but its folder belongs `
+    + "to another repository now, or lost its link to this one.",
+  );
+}
+
+/**
+ * The place, still listed by the repository of `dir`, where another worktree is
+ * now, or null. Mirrors `RepoDir::place_taken`, which says why.
+ */
+export function placeTaken(dir, paths) {
+  const gone = (e) => e.code === "ENOENT" || e.code === "ENOTDIR";
+  const orNull = (read) => {
+    try { return read(); } catch (e) { if (gone(e)) return null; throw e; }
+  };
+  /** The admin folder that the `.git` file at `link` names, or null. */
+  const named = (link) => {
+    const file = orNull(() => canonicalize(link));
+    if (file === null || statSync(file).isDirectory()) return null;
+    const target = readLink(file)?.match(/^gitdir: (.*?)[\r\n]*$/s)?.[1];
+    return target ? orNull(() => canonicalize(joined(dirname(file), target))) : null;
+  };
+  const own = join(locate(dir.path).gitDir, "worktrees");
+  const relinked = (paths.length ? paths : [dir.path]).map((p) => {
+    try { return named(join(String(p), ".git")); } catch { return null; }
+  });
+  for (const name of orNull(() => readdirSync(own)) ?? []) {
+    const admin = canonicalize(join(own, name));
+    if (relinked.includes(admin)) continue;
+    if (!orNull(() => statSync(join(admin, "gitdir")))?.isFile()) continue;
+    const text = readLink(join(admin, "gitdir")).replace(/[\r\n]+$/, "");
+    if (!text) continue;
+    const link = joined(admin, text);
+    const there = named(link);
+    if (there !== null && there !== admin) return tryCanonicalize(dirname(link)) ?? dirname(link);
+  }
+  return null;
+}
+
 /** Mirrors `disguises`: a path that would fake, reorder or blank a line of a list. */
 const disguises = (path) =>
   /[\p{Cc}\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/u.test(path);
@@ -497,13 +633,6 @@ export function linesOf(path) {
   let width = 0;
   for (const c of path) width += c < "\u1100" ? 1 : 2;
   return Math.ceil(width / LINE_WIDTH);
-}
-
-/** How many of `paths` the first question of the app holds. Mirrors `questions`. */
-function firstQuestion(paths) {
-  let lines = 0;
-  const end = paths.findIndex((path) => (lines += linesOf(path)) > MAX_LINES);
-  return end === -1 ? paths.length : end;
 }
 
 // ─── Registry ─────────────────────────────────────────────────
@@ -529,8 +658,59 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     return isBroad(root, home) || Boolean(top && isBroad(top, home));
   }
 
-  /** The entry that covers the canonical folder `dir`. Mirrors `admission_in`. */
-  function admission(dir) {
+  /**
+   * Whether the checkout at `top`, below the opened `root`, is as open as it.
+   * Mirrors `is_open_below`, which says why.
+   */
+  function isOpenBelow(top, root, depth = 0) {
+    try {
+      const gitDir = dotGitTarget(top);
+      if (present(join(gitDir, "commondir")) !== false) {
+        const found = fromDotGit(top);
+        return Boolean(found?.linked) && isWorktreeBelow(found, root, depth);
+      }
+      if (!gitMayTake(gitDir) || worksElsewhere(gitDir, top)) return false;
+      if (isUnder(gitDir, top)) {
+        // `git-new-workdir` links these to another repository's.
+        return ["config", "objects", "refs"].every((name) => {
+          try { return !lstatSync(join(gitDir, name)).isSymbolicLink(); } catch { return true; }
+        });
+      }
+      // A submodule: its git folder is in that of the checkout around it.
+      const around = [...upTo(dirname(top), root), root].find(hasDotGit);
+      return around !== undefined
+        && isUnder(gitDir, join(dotGitTarget(around), "modules"))
+        && (around === root || isOpenBelow(around, root, depth));
+    } catch {
+      return false;
+    }
+  }
+
+  /** Mirrors `is_worktree_below`: a linked worktree of an opened repository, or of one below it. */
+  function isWorktreeBelow(found, root, depth = 0) {
+    const isOwner = (e) => e.kind === "repo" && !e.broad && owns(e, found) && !isBroad(e.path, home);
+    if (locate(root)?.gitDir === found.gitDir || entries.some(isOwner)) return true;
+    let main = found.root;
+    if (basename(found.gitDir) !== ".git") {
+      main = coreWorktree(found.gitDir);
+      try { if (main === null || dotGitTarget(main) !== found.gitDir) return false; } catch { return false; }
+    }
+    // Worktrees that hold each other's repository would never end.
+    const opened = depth < 4 && admission(main, depth + 1);
+    return Boolean(opened) && !opened.entry.broad;
+  }
+
+  /** Mirrors `RepoDir::submodule`: the folder of a submodule, for git to run in. */
+  function submoduleOf(dir, rel, { safeRepoPath }) {
+    const path = safeRepoPath(dir.path, rel);
+    const top = locate(dir.path)?.top;
+    const below = top === undefined ? false : foundBelow(path, top);
+    if (below === null || (below && isOpenBelow(below, top)) || isAdmitted(path)) return path;
+    throw new RepoNotOpened(path);
+  }
+
+  /** The entry that covers the canonical folder `dir`. Mirrors `admission_at`. */
+  function admission(dir, depth = 0) {
     const k = key(dir);
     // The nearest root first: it answers without a home-level one's limits.
     const roots = entries
@@ -539,13 +719,20 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     const exact = roots.find((e) => key(e.path) === k);
     if (exact) return { how: "root", entry: entryAt(exact, dir) };
 
+    // What git finds between the folder and the root is not always the root's.
     // A home-level root speaks for its own checkout only, not for the
     // repositories below it.
-    const nearest = locate(dir);
     const inside = roots
       .filter((e) => isUnder(k, key(e.path)))
       .map((e) => entryAt(e, e.path))
-      .find((e) => !e.broad || (nearest && !nearest.linked && key(nearest.root) === key(e.path)));
+      .find((e) => {
+        const root = [...ancestors(dir)].find((d) => key(d) === key(e.path));
+        const below = foundBelow(dir, root);
+        if (below !== null) return below !== false && !e.broad && isOpenBelow(below, root, depth);
+        if (!e.broad) return true;
+        const own = locate(root);
+        return Boolean(own) && !own.linked && key(own.root) === key(e.path);
+      });
     if (inside) return { how: "inside", entry: inside };
 
     // Every checkout above, not only the nearest: a submodule in a task's
@@ -555,7 +742,9 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
       if (!found?.linked) continue;
       const main = roots.find((e) => key(e.path) === key(found.root)) ?? roots.find((e) => owns(e, found));
       const entry = main && entryAt(main, found.top);
-      if (entry && (!entry.broad || nearest?.top === found.top)) {
+      if (!entry) continue;
+      const below = foundBelow(dir, found.top);
+      if (below === null || (below && !entry.broad && isOpenBelow(below, found.top, depth))) {
         return { how: "linked-worktree", entry };
       }
     }
@@ -593,7 +782,11 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     const target = destination(dest);
     const root = basename(gitDir) === ".git" ? dirname(gitDir) : gitDir;
     const found = { root, top: target, linked: true, gitDir };
-    const covers = (e) => (!e.broad && isUnder(key(target), key(e.path))) || owns(e, found);
+    const holds = (e) => {
+      const opened = !e.broad && isUnder(key(target), key(e.path)) ? tryCanonicalize(e.path) : null;
+      return opened !== null && isWorktreeBelow(found, opened);
+    };
+    const covers = (e) => holds(e) || owns(e, found);
     if (entries.some((e) => e.kind === "repo" && covers(e))) return;
     // A worktree of a submodule can be opened alone: the repository that would
     // open the new one is not.
@@ -623,21 +816,6 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     const admitted = admit(cwd);
     if (!isDir(admitted.path)) throw new Error("not a directory");
     return admitted;
-  }
-
-  /**
-   * The folder of a workspace file: an opened repository's (`requireOpened`),
-   * or one opened for that file, without `entry`. Mirrors
-   * `RepoOrWorkspaceDir::parse`.
-   */
-  function requireOpenedOrWorkspace(cwd) {
-    try {
-      return requireOpened(cwd);
-    } catch (e) {
-      const isOne = (o) => o.kind === "workspace-dir" && key(o.path) === key(e.path);
-      if (e instanceof RepoNotOpened && entries.some(isOne) && isDir(e.path)) return { path: e.path };
-      throw e;
-    }
   }
 
   function register(path, kind, via) {
@@ -696,15 +874,11 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   /** Opens what the page's picker returned. Mirrors `open_picked`. */
   function open(purpose, path) {
     const answer = (registered) => ({ path, registered, sessionOnly: null });
-    if (!["repo", "workspace-dir", "scope"].includes(purpose)) {
+    if (!["repo", "scope"].includes(purpose)) {
       throw new Error(`unknown purpose: ${purpose}`);
     }
     if (typeof path !== "string" || !isAbsolute(path)) throw new Error("path must be absolute");
     if (purpose === "scope") return answer(false);
-    if (purpose === "workspace-dir") {
-      register(path, "workspace-dir", "dialog");
-      return answer(true);
-    }
     try {
       admit(path);
     } catch (e) {
@@ -717,73 +891,34 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     return answer(true);
   }
 
-  /** The repositories the workspace file of an opened workspace folder names. */
-  function workspaceRepos(dir) {
-    if (!isAbsolute(dir)) throw new Error(`dir must be absolute (got: ${dir})`);
-    let canonical;
-    try { canonical = canonicalize(dir); }
-    catch (e) { throw new Error(`cwd does not resolve: ${e.message}`); }
-    if (!entries.some((e) => e.kind === "workspace-dir" && key(e.path) === key(canonical))) {
-      throw new RepoNotOpened(canonical);
-    }
-    const file = canonicalize(join(canonical, ".gitwand-workspace.json"));
-    if (!isUnder(key(file), key(canonical))) throw new Error("the workspace file leads out of its folder");
-    let repos;
-    try { repos = JSON.parse(readFileSync(file, "utf-8")).repos.map((r) => r.path); }
-    catch (e) { throw new Error(`Failed to parse workspace: ${e.message}`); }
-    if (!repos.every((p) => typeof p === "string")) {
-      throw new Error("Failed to parse workspace: a path is not a string");
-    }
-    return repos;
-  }
-
   /** Mirrors `admit_listed`, without the question. */
-  function admitListed(reason, { paths, dir } = {}) {
-    const migration = reason === "migration";
-    let given;
-    if (migration) {
-      if (!Array.isArray(paths) || dir != null) throw new Error("migration takes paths");
-      if (migrated) throw new Error("the folders opened before were already asked about");
-      if (paths.length > MAX_LISTED) {
-        throw new Error(`too many folders: ${paths.length} (at most ${MAX_LISTED})`);
-      }
-      given = paths;
-    } else if (reason === "workspace-file") {
-      if (typeof dir !== "string" || paths != null) throw new Error("workspace-file takes dir");
-      given = workspaceRepos(dir);
-    } else {
-      throw new Error(`unknown reason: ${reason}`);
+  function admitListed(reason, paths) {
+    if (reason !== "migration") throw new Error(`unknown reason: ${reason}`);
+    if (!Array.isArray(paths)) throw new Error("migration takes paths");
+    if (migrated) throw new Error("the folders opened before were already asked about");
+    if (paths.length > MAX_LISTED) {
+      throw new Error(`too many folders: ${paths.length} (at most ${MAX_LISTED})`);
     }
 
-    /** Repositories to open, each with the given paths it covers. */
-    const roots = new Map();
-    for (const path of given) {
+    const roots = new Set();
+    for (const path of paths) {
       if (isAdmitted(path) || !isAbsolute(path) || disguises(path)) continue;
       const root = rootToOpen(path);
       if (root === null || disguises(root) || linesOf(root) > MAX_LINES_OF_ONE) continue;
       if (opensHome(root, path)) continue;
-      roots.set(root, [...(roots.get(root) ?? []), path]);
+      roots.add(root);
     }
-    const all = [...roots.keys()];
-    // The app asks a migration in several questions, a workspace file in one
-    // for each call.
-    const asked = migration ? all.length : firstQuestion(all);
-    const waiting = new Set(all.slice(asked).flatMap((root) => roots.get(root)));
-    for (const root of all.slice(0, asked)) register(root, "repo", reason);
+    for (const root of roots) register(root, "repo", reason);
 
     const answer = {
       admitted: [],
       leftOut: [],
       // Never filled here: Node looks at the folders one after the other, without a limit.
       noAnswer: [],
-      remaining: all.length - asked,
       sessionOnly: null,
     };
-    for (const path of given) {
-      if (isAdmitted(path)) answer.admitted.push(path);
-      else if (!waiting.has(path)) answer.leftOut.push(path);
-    }
-    if (migration) migrated = true;
+    for (const path of paths) (isAdmitted(path) ? answer.admitted : answer.leftOut).push(path);
+    migrated = true;
     return answer;
   }
 
@@ -834,7 +969,7 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   for (const path of seed) register(path, "repo", "dialog");
 
   return {
-    admit, checkNewWorktree, requireOpened, requireOpenedOrWorkspace, register, forget, list, check, open, admitListed,
+    admit, checkNewWorktree, requireOpened, submoduleOf, register, forget, list, check, open, admitListed,
     pickParent, cloneDestination, registerClone,
   };
 }

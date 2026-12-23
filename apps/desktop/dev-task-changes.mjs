@@ -739,7 +739,8 @@ async function noIndexDiff(root, oldSide, newSide, deps) {
  * no blob at the merge-base: it is shown as a whole-file addition.
  *
  * `deps`: `safeRepoPath`, `repoRelativePath`, `parseDiffHunks(text)` →
- * `{ hunks, status }`, `truncateDiffOutput(buffer)` → `{ text, truncatedFromBytes }`,
+ * `{ hunks, status }`, `openedFile(path)` → its path or a throw (`RepoDir::file`),
+ * `truncateDiffOutput(buffer)` → `{ text, truncatedFromBytes }`,
  * `patchConfig` and `patchFlags` (the `PATCH_CONFIG` / `PATCH_FLAGS` of
  * `dev-server.mjs`).
  */
@@ -769,6 +770,14 @@ export async function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
   // file the task untracked is a deletion in the list).
   const untracked =
     onDisk && (await gitRun(root, ["--literal-pathspecs", "ls-files", "-o", "--exclude-standard", "-z", "--", gitPath])).length > 0;
+  if (untracked) {
+    // Read from the disk, not from git: the rules of `read_file`.
+    try {
+      deps.openedFile(path);
+    } catch (e) {
+      throw invalid(e.message);
+    }
+  }
   // Deleted by a task commit, then recreated: the list shows it against its
   // blob at the merge-base, so the diff does too. The temp file only names the
   // old side; hunks carry no paths.

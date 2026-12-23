@@ -137,6 +137,8 @@ pub struct HookTrustStatus {
     pub trusted: bool,
     /// Canonical main worktree root, the key of the trust store.
     pub repo_root: String,
+    /// The config is there and not used: `hooks` is empty for that reason.
+    pub refused_config: Option<super::ops::RefusedConfig>,
 }
 
 /// The main worktree's root, canonicalized, for any checkout of the repo
@@ -183,6 +185,7 @@ fn trust_status_at(cwd: &str, store: &Path) -> Result<HookTrustStatus, String> {
         hash,
         trusted,
         repo_root,
+        refused_config: super::ops::refused_gitwandrc(&root),
     })
 }
 
@@ -225,9 +228,9 @@ pub(crate) fn assert_hooks_trusted_at(
 }
 
 #[tauri::command]
-pub(crate) async fn worktree_hooks_trust(cwd: String) -> Result<HookTrustStatus, String> {
+pub(crate) async fn worktree_hooks_trust(cwd: RepoDir) -> Result<HookTrustStatus, String> {
     let canon =
-        crate::git::safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
+        crate::git::safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
     trust_status_at(&canon.to_string_lossy(), &store_path())
 }
 

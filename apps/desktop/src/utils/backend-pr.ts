@@ -60,7 +60,7 @@ export async function ghPrFiles(repoPath: string, prNumber: number): Promise<str
     return tauriInvoke<string[]>("pr_files", { cwd: repoPath, number: prNumber });
   }
   const res = await devFetch(
-    `${DEV_SERVER}/api/pr-files?repo=${encodeURIComponent(repoPath)}&pr=${prNumber}`
+    `${DEV_SERVER}/api/pr-files?cwd=${encodeURIComponent(repoPath)}&pr=${prNumber}`
   );
   if (!res.ok) throw new Error(`Failed to get PR files: ${res.status}`);
   return res.json() as Promise<string[]>;

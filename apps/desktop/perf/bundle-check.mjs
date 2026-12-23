@@ -241,7 +241,22 @@ const BUDGETS = {
   // closed to make room; measured, same authorisation.
   // 2026-12-22: 1048, the classic interface asks before typed text is lost, a
   // refused Git path is said, a clone left without a tab; measured, same authorisation.
-  main_max_kb: 1048,
+  // 2026-12-23: 1049, one refused folder no longer stops or repeats the others
+  // (useForge, usePrPanel, useRepoAdmission, all in main already); measured at
+  // 1,073,918 bytes, same authorisation.
+  // 2026-12-23: 1050, a refused repository is not taken for GitHub, a late list
+  // read is dropped (usePrPanel, in main already); measured at 1,075,151 bytes,
+  // same authorisation.
+  // 2026-12-23: 1051, a remote is fetched by its name only (utils/listedRemote and
+  // the force push that could not be checked, in main already); measured at
+  // 1,075,920 bytes, same authorisation.
+  // 2026-12-23: 1052, the branch cleanup after a merge brought from 3.15.5
+  // (deleteMergedBranch); measured, same authorisation.
+  // 2026-12-23: down to 1049, the workspace panel's commands and strings are gone;
+  // measured.
+  // 2026-12-23: 1050, a .gitwandrc that is not used is said (4 strings of en.ts);
+  // measured, same authorisation.
+  main_max_kb: 1050,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -431,7 +446,19 @@ const BUDGETS = {
   // available, 2 strings in 5 languages; measured, same authorisation.
   // 2026-12-22: 5860, the 2 KB of main above, the unsaved-work sentences and 7
   // strings in 5 languages; measured, same authorisation.
-  total_max_kb: 5_860,
+  // 2026-12-23: 5862, the same in main and the workspace's pollers; no string;
+  // measured, same authorisation.
+  // 2026-12-23: 5863, the 1 KB of main above; measured, same authorisation.
+  // 2026-12-23: 5864, the 1 KB of main above; measured, same authorisation.
+  // 2026-12-23: 5865, an unreadable .gitwandrc in the settings, 1 string in 5
+  // languages; measured, same authorisation.
+  // 2026-12-23: 5866, a branch linked to an address, 1 string in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-23: down to 5860, the same, its strings in 5 languages included;
+  // measured.
+  // 2026-12-23: 5864, the same 4 strings in 5 languages; measured, same
+  // authorisation.
+  total_max_kb: 5_864,
 };
 
 if (!safeStatDir(DIST)) {

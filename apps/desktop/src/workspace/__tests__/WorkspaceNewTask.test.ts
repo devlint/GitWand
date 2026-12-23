@@ -317,6 +317,23 @@ describe("WorkspaceShell — new task", () => {
     expect(selectedAtSetup).toBe(NEW);
   });
 
+  it("says that a refused .gitwandrc was not used, among the shell's lines", async () => {
+    vi.mocked(worktreeHooksTrust).mockResolvedValue({
+      hooks: { setup: null, teardown: null, url: null },
+      hash: null,
+      trusted: true,
+      repoRoot: "/r1",
+      refusedConfig: { file: ".gitwandrc", reason: "outside" },
+    });
+    await mountShell();
+    await openDialog();
+    await typeName("x");
+    createButton().click();
+    const line = t("worktree.configRefused", ".gitwandrc", t("worktree.configOutside"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain(line), { timeout: 5000 });
+    expect(selectedPath()).toBe(NEW);
+  });
+
   it("cancelling at the trust prompt creates nothing and keeps the dialog open", async () => {
     vi.mocked(worktreeHooksTrust).mockResolvedValue({ ...TRUSTED, trusted: false });
     await mountShell();

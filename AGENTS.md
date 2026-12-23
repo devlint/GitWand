@@ -49,7 +49,7 @@ not inline your own path validation.
 
 `safe_repo_path()` says nothing about the folder itself. The backend works only
 in repositories the user opened through a native window, listed in the registry
-(`src-tauri/src/repo_registry.rs`). A new command declares `cwd: RepoDir`, never
+(`src-tauri/src/repo_registry.rs`). Every command declares `cwd: RepoDir`, never
 `cwd: String`: its body cannot run on a folder that was not opened.
 
 - Working directory: `cwd.as_str()`. A file: `cwd.file(rel)`, or
@@ -58,8 +58,20 @@ in repositories the user opened through a native window, listed in the registry
   `cwd.given()` only when the frontend has to match the path it sent.
 - A list of folders is checked folder by folder: a refused one keeps its row,
   with the refusal in `error`.
-- The dev-server route does the same through `openedDir`, `openedDirOfStream` or
-  `openedFileOf`, and answers the same `repo-not-opened: <canonical path>`.
+- The dev-server checks `cwd`, in the query and the JSON body, before any route
+  runs (`devRepoGate.mjs`), with the same `repo-not-opened: <canonical path>`. A
+  route needs no check of its own unless it reads a file (`openedFileOf`).
+- A place `git worktree list` gives may hold another repository now. Before running
+  git, a hook or a signal there: `guard::listed`, `linked_worktree`, or
+  `is_worktree_of` (`checkStillLinked` / `isWorktreeOf` in the dev-server).
+- Two guards list what is left: `ipc_guard_tests.rs` (`EXEMPT`) and
+  `repoGate.test.ts` (`EXEMPT_FOLDERS` of the gate). A folder under another name
+  or inside a struct goes there, with a reason that names what checks it, or why
+  it is not a folder used on disk. "Trusted" or "internal" is not a reason.
+- A command that starts something the page owns (a session, a watcher, a run)
+  takes a `Page` as its first argument and compares it under the lock where it
+  adds it: a reload may have replaced the page meanwhile.
+- A remote taken from the page is a name `git remote` lists, never an address.
 - Nothing registers a folder without a native answer: no command that takes a
   path to open, no seeding from `localStorage`. No git process runs in a folder
   before it is admitted.
@@ -69,10 +81,6 @@ in repositories the user opened through a native window, listed in the registry
   `opened-repos.json`. A Rust test uses `Registry::new` or
   `RepoDir::opened_for_test`; the harness opens its folders with
   `GITWAND_DEV_OPEN_REPOS`.
-
-About 240 older commands still declare `cwd: String` (slice S5 of
-`docs/superpowers/specs/2026-12-22-v4-ipc-scoping-removals-design.md`). Do not
-take them as a model.
 
 ### Never log secrets
 
@@ -329,9 +337,8 @@ locale files.
 One exception: a native dialog the backend shows so that the webview cannot
 draw or answer it keeps its 5 translations in Rust: the AI endpoint question and
 its refusal message (`open_endpoint_prompt` in `commands/ai_http.rs`), and in
-`commands/repo_registry.rs` the three questions about folders (keep the known
-ones, open those of a workspace file, open a home-level repository) and the
-titles of the folder pickers.
+`commands/repo_registry.rs` the two questions about folders (keep the known
+ones, open a home-level repository) and the titles of the folder pickers.
 The frontend only passes the locale code, never the text. Keep them in step
 with the locale files when a language is added. Other backend error strings
 (the `Err` of a Rust command, shown as the error detail) stay in English, as

@@ -7,9 +7,14 @@
 
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveBin } from "./dev-bin.mjs";
+import { safeRepoPath } from "./dev-safe-path.mjs";
+import { UNTRACKED, fileOfMainWorktree } from "./devRepoRegistry.mjs";
+
+const GIT = resolveBin("git");
 
 export const STALE_HOOKS = "The worktree hooks changed since you reviewed them. Review them again.";
 
@@ -69,26 +74,69 @@ export function mainWorktreeRoot(cwd) {
   if (first.includes("bare")) throw new Error("This repository is bare: it has no main worktree.");
   const line = first.find((l) => l.startsWith("worktree "));
   if (!line) throw new Error("git worktree list returned no worktree");
-  return realpathSync(line.slice("worktree ".length));
+  // `.native`, as in `safeRepoPath`: a link may spell the path in another case.
+  return realpathSync.native(line.slice("worktree ".length));
 }
 
-/** `.gitwandrc` → `.gitwandrc.json` → package.json#gitwand, as `/api/read-gitwandrc`. */
-export function readRcText(dir) {
-  for (const name of [".gitwandrc", ".gitwandrc.json"]) {
-    const p = join(dir, name);
-    if (existsSync(p)) {
-      try {
-        return readFileSync(p, "utf-8");
-      } catch {
-        /* fall through */
-      }
-    }
-  }
+/**
+ * `gitwandrcText` of a main worktree, where a config that cannot be read, or
+ * that `/api/read-gitwandrc` refuses, counts as none. Mirror of Rust's
+ * `read_gitwandrc_text`.
+ */
+export function readRcText(root) {
   try {
-    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf-8"));
-    if (pkg.gitwand) return JSON.stringify(pkg.gitwand);
+    return gitwandrcText(root, (name) => fileOfMainWorktree(root, name, { safeRepoPath, git: GIT }));
   } catch {
-    /* none */
+    return "";
+  }
+}
+
+/**
+ * The config of a main worktree that is there and that `readRcText` does not
+ * use, with why; null otherwise. Mirror of Rust's `refused_gitwandrc`.
+ */
+export function refusedRc(root) {
+  const file = [".gitwandrc", ".gitwandrc.json"].find((name) => lstatSync(join(root, name), { throwIfNoEntry: false }));
+  if (!file) return null;
+  try {
+    readRc(file, fileOfMainWorktree(root, file, { safeRepoPath, git: GIT }));
+    return null;
+  } catch (e) {
+    const reason = e.message.startsWith(UNTRACKED) ? "untracked" : e.message.startsWith("path escapes cwd") ? "outside" : "unreadable";
+    return { file, reason };
+  }
+}
+
+/** The text of the config `name`, at `path`; throws when it cannot be read. */
+function readRc(name, path) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
+  } catch (e) {
+    throw new Error(`Failed to read ${name}: ${e.message}`);
+  }
+}
+
+/**
+ * `.gitwandrc` → `.gitwandrc.json` → package.json#gitwand, "" when there is
+ * none; throws when one is there but cannot be read. `open` gives the path of
+ * one that is there, or null to pass it over. Mirror of Rust's
+ * `gitwandrc_text` (commands/ops.rs).
+ */
+export function gitwandrcText(dir, open) {
+  for (const name of [".gitwandrc", ".gitwandrc.json", "package.json"]) {
+    // The link itself: one that leads nowhere is there.
+    if (!lstatSync(join(dir, name), { throwIfNoEntry: false })) continue;
+    const path = open(name);
+    if (path === null) continue;
+    const text = readRc(name, path);
+    if (name !== "package.json") return text;
+    let config;
+    try {
+      config = JSON.parse(text).gitwand;
+    } catch {
+      /* not JSON: it configures nothing */
+    }
+    if (config) return JSON.stringify(config);
   }
   return "";
 }
@@ -98,7 +146,7 @@ export function devTrustStatus(cwd, storePath = devTrustStorePath()) {
   const hooks = devHooksFromRcText(readRcText(repoRoot));
   const hash = devHooksHash(hooks);
   const trusted = hash === null || loadStore(storePath)[repoRoot] === hash;
-  return { hooks, hash, trusted, repoRoot };
+  return { hooks, hash, trusted, repoRoot, refusedConfig: refusedRc(repoRoot) };
 }
 
 /** Throws `STALE_HOOKS` (and stores nothing) when the hooks changed. */

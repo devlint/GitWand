@@ -60,17 +60,19 @@ export function useLaunchpadPrs() {
     try {
       const results = await Promise.all(
         workspaceRepos.map(async (repo): Promise<WorkspaceRepoPrsWithForge | null> => {
-          const provider = await forgeForRepo(repo.path);
-          const forge = provider.name as ForgeName;
-          // Dropped BEFORE the connection check: `isForgeConnected` would file it
-          // under `needsConnection` and render a "connect your account" banner for a
-          // forge that has no account to connect.
-          if (!forgeSupportsPRs(forge)) return null;
-          if (!isForgeConnected(forge)) {
-            unconnected.add(forge);
-            return null;
-          }
+          // Unset while unknown: a refused repository has no forge to name.
+          let forge: ForgeName | undefined;
           try {
+            const provider = await forgeForRepo(repo.path);
+            forge = provider.name as ForgeName;
+            // Dropped BEFORE the connection check: `isForgeConnected` would file it
+            // under `needsConnection` and render a "connect your account" banner for a
+            // forge that has no account to connect.
+            if (!forgeSupportsPRs(forge)) return null;
+            if (!isForgeConnected(forge)) {
+              unconnected.add(forge);
+              return null;
+            }
             const prs = await provider.listPRs(repo.path, { state: "open", limit: 10 });
             return { repoPath: repo.path, repoName: repo.name, prs, error: null, forge };
           } catch (e) {

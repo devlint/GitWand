@@ -7,6 +7,7 @@
 
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { remoteNames } from "./dev-remote-address.mjs";
 
 const ALLOWED = JSON.parse(readFileSync(new URL("./src-tauri/src/git/exec_allowed.json", import.meta.url), "utf-8"));
 
@@ -20,11 +21,18 @@ export function checkRevision(rev) {
   return rev;
 }
 
-/** Mirrors `check_remote` in `git/parse.rs`: git would read an option. */
-export function checkRemote(remote) {
-  if (remote === "" || remote.startsWith("-")) throw new Error("invalid remote");
-  return remote;
+/**
+ * Mirrors `listed_remote` in `commands/ops.rs`: a remote by its name. git would
+ * also take an address, a folder or a program to run (`ext::…`), and read a
+ * listed name that starts with `-` as an option.
+ */
+export function checkListedRemote(cwd, remote, git) {
+  if (remote !== "" && !remote.startsWith("-") && remoteNames(cwd, git).includes(remote)) return;
+  throw new Error(`not a remote of this repository: ${shownRemote(remote)}`);
 }
+
+/** Mirrors `shown_remote`: an address, which may hold a password or a token, is not repeated. */
+const shownRemote = (given) => (/^[A-Za-z0-9._/-]*$/.test(given) ? given : "it is an address, not a name");
 
 /**
  * Mirrors `check_rebase_step` in `commands/ops.rs`: a line of the interactive

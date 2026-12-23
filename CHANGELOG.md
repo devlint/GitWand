@@ -87,8 +87,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **At most 10 repositories open, and none closes with work in it.** Opening an eleventh closes the oldest one that is not on screen and has no terminal, agent, Bot turned on, unsaved change or pull request being written, its worktrees included; GitWand names the one it closed. When each one holds something, nothing opens or closes and GitWand says so. The classic interface used to close the oldest one whatever it held; the workspace preview refused at 10.
 - **Today and Team name the repositories they could not read**, instead of leaving them out or saying that nothing needs your action.
 
+### Removed
+
+- **The workspace panel**, which nothing opened any more, and its commands. The Launchpad covers several repositories.
+
 ### Fixed
 
+- **A `.gitwandrc` that cannot be read is an error**, not an empty file: Settings says so and does not save over it.
+- **A background agent never works without a tab after a reload.** One that was starting while the window reloaded either gets its tab in the new page, or is stopped before it receives its prompt.
 - **A conflicted file with a non-ASCII name is resolved like any other.** The conflicted-file list came from git C-quoted (`"caf\303\251.txt"`) while the status said `café.txt`, so GitWand never staged the file it resolved and the conflict editor could not open it. Names now come from git as they are, quotes and spaces included.
 - **The Settings switch to the workspace asks before dropping unsaved file tabs.** Turning *Start in the workspace* on or off reloaded the window and dropped file tabs with unsaved changes without a word; it now asks first, with their count, as it already did for terminal sessions.
 - **The file explorer no longer marks keystrokes typed during a save as saved.** A save recorded the buffer as it was after the write, so text typed while the write was in flight looked saved and could be lost; it now stays unsaved.
@@ -101,13 +107,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **GitWand works in the repositories you opened, and a page cannot open one.** Until now, code running in GitWand's window could name any folder of the machine. A folder is now opened by a window of the system only, one that GitWand's own page can neither draw nor answer, and GitWand keeps the list on this machine, outside any repository. The commands that read and write files, start a terminal, an agent or a background run, create or remove worktrees, restore snapshots or change a repository's hooks refuse any other folder.
+- **GitWand works in the repositories you opened, and a page cannot open one.** Until now, code running in GitWand's window could name any folder of the machine. A folder is now opened by a window of the system only, one that GitWand's own page can neither draw nor answer, and GitWand keeps the list on this machine, outside any repository. Every command that takes a folder refuses any other one: files, git, pull requests and issues, terminals, agents and background runs, worktrees, snapshots, hooks.
   - **At the first launch, one question** lists the repositories of your tabs and your recent folders, each with its full path: **Keep** or **Not now**. A long list is asked in several numbered questions. It is asked once. Not listed, so to be opened by hand: a folder that is missing, one that is not in a repository, one whose name could not be shown faithfully, and your home folder or one above it. A folder whose disk does not answer within a few seconds is left out too, and holds up no other.
   - **Opening, cloning and forking go through the system's folder window.** The destination of a clone or a fork is chosen with Browse and no longer typed. Opening a repository also opens the folders inside it and its worktrees, wherever they are.
+  - **Some folders inside a repository are opened by themselves**: one whose files git takes for a repository of its own, and one whose `.git` leads to another repository. GitWand refuses them until you choose them in the system's folder window. A submodule is added from a server's address, no longer from a folder of this computer.
+  - **A worktree's folder another repository took over is left alone.** When a worktree was moved or deleted by hand and another repository is at its place, its row stays, with a warning, and removing it or merging it back stops with a message. Nothing runs or changes there.
   - **A folder GitWand may not use keeps its tab, or its place in the workspace's sidebar.** It says why (never opened, missing, no repository in it, no answer from its disk) and offers **Open…** (also for one that moved) or **Try again**. Terminals still running there can be shown and stopped, and unsaved text is kept. The workspace's Files and Integration say it too, and load again by themselves once the folder is opened. Forgetting or closing a repository also asks about a pull request being written.
   - **Settings › Git › Opened repositories** lists them, how each was added, and **Forget**. Forget deletes nothing on disk and asks first when something is unsaved. Terminals and agents already running there go on until you stop them; new ones are refused.
   - **A repository on your home folder, or above it** (dotfiles), asks a second question. In it, GitWand's file commands read and write only the files git tracks, and the other repositories below it are not opened with it.
-  - **What this does not stop.** Code running in GitWand's window can still open a terminal in a repository you opened, and a terminal is not confined to its folder. It can still add an entry to the MCP configuration files GitWand manages: the program named there runs the next time that tool (Claude, Cursor…) starts. In a home-level repository, a file added with `git add` counts as tracked. About 240 git and pull request commands do not check the folder yet. Through them, that code can still read a repository you never opened or that you forgot, but also change it (stage a patch, discard changes, commit, delete a branch) and run its hooks. Checking the folder in these too is planned after 4.0.
+  - **What this does not stop.** Code running in GitWand's window can still open a terminal in a repository you opened, and a terminal is not confined to its folder. It can still add an entry to the MCP configuration files GitWand manages: the program named there runs the next time that tool (Claude, Cursor…) starts. In a home-level repository, a file added with `git add` counts as tracked. A repository of this machine can be cloned into a folder you pick.
+- **A push goes to a remote of the repository, not to an address.** A branch can be linked to an address instead of a remote (`gh pr checkout` of a fork does it). GitWand no longer contacts that address to see what is there: publishing or force pushing such a branch stops, with a message that says what to do. Pull is still offered.
+- **A `.gitwandrc` GitWand does not use is said.** One that is a link out of the repository, that git does not track in a home-level repository, or that cannot be read gives no setup, teardown or worktree settings: a sentence says so when a worktree is created and before it is removed.
+- **A repair of the worktrees never takes over another repository's worktree** that now stands where an old one was.
 - **The Git path of Settings must be a git.** It could name any program, which then ran in place of git. GitWand now takes only the full path of a file named `git` that answers as git does; with any other, it says so and uses the default git. An executable made to look like git still passes.
 
 ## [3.15.5] - 2026-12-23
@@ -122,6 +133,11 @@ Names chosen by a repository or its remote could reach git as options. Where git
 - **A remote branch named `-f`.** Choosing it in the branch list ran `git checkout -f` and dropped uncommitted changes to tracked files (1.0.1 to 3.15.4). Since 3.8.0 a snapshot is taken first, unless snapshots are turned off, so they can be restored from the Time Machine.
 - **Where new worktrees go.** The `worktree.dir` of a repository's `.gitwandrc` could place them in any folder you can write to. GitWand now asks before using a folder that is neither inside the repository nor directly beside it, remembers your answer for that repository and that folder, and never uses a git folder (3.13.0 to 3.15.4).
 - **Files copied into a new worktree** (`worktree.include`) no longer follow a link of the repository out of it: a copy of an ignored file such as `.env` could land elsewhere (3.13.0 to 3.15.4).
+
+### Fixed
+
+- **"Also delete from remote", offered after a merge, now deletes the branch.** It asked the remote to delete a tag of that name and showed nothing when that failed: the branch stayed, and a tag called like the branch would have been deleted instead. It now deletes the branch on the remote it tracks, never one of another name, and shows a refusal.
+- **The AI settings no longer overwrite a `.gitwandrc` they did not read.** When the file was not valid JSON, or the repository changed while it was being read, "Save" could replace it with these settings alone, or with those of the previous repository, and its policy, hooks and secret patterns were lost. The panel now says that it could not read the file and saves nothing, and it only ever writes the settings of the repository on screen.
 
 ## [3.15.4] - 2026-12-22
 

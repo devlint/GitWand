@@ -167,8 +167,8 @@ import {
   type SettingsSectionTarget,
 } from "./composables/branchPickerBridge";
 import { openInExternalEditor } from "./utils/openInExternalEditor";
-import { gitStash, gitStashPop, gitStashList, gitDiscard, gitAddToGitignore, gitDeleteBranch, gitDeleteTag, gitDeleteRemoteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
-import { useWorktreeCreation, registerCreationConfirm, registerSetupRunner } from "./composables/useWorktreeCreation";
+import { gitStash, gitStashPop, gitStashList, gitDiscard, gitAddToGitignore, gitDeleteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
+import { useWorktreeCreation, registerCreationConfirm, registerCreationWarning, registerSetupRunner } from "./composables/useWorktreeCreation";
 import { registerRemovalHost } from "./composables/useWorktreeRemoval";
 import { registerMergeBackHost } from "./composables/useWorktreeMergeBack";
 import { registerRestackHost, useStacks } from "./composables/useStacks";
@@ -340,6 +340,7 @@ const {
   carryChangesToBranch,
   deleteBranch,
   deleteRemoteBranch,
+  deleteMergedBranch,
   deleteTag,
   deleteRemoteTag,
   renameBranch: doRenameBranch,
@@ -835,14 +836,7 @@ async function onMergeSuccessDeleteBranch(branch: string, alsoRemote: boolean) {
   const cwd = repoFolderPath.value;
   if (!cwd || !branch) return;
   try {
-    await gitDeleteBranch(cwd, branch, false);
-    if (alsoRemote) {
-      // git push <remote> --delete <branch> — same command as for tags
-      const remoteInfo = await gitRemoteInfo(cwd);
-      if (remoteInfo?.name) {
-        await gitDeleteRemoteTag(cwd, remoteInfo.name, branch).catch(() => {/* best-effort */ });
-      }
-    }
+    await deleteMergedBranch(branch, alsoRemote);
     showMergeSuccess.value = false;
     lastMergedBranch.value = null;
     await loadBranches();
@@ -1924,6 +1918,7 @@ const {
   fetch: () => (repoFolderPath.value ? gitFetch(repoFolderPath.value) : Promise.resolve()),
   refresh: () => repoRefresh(true),
   requireOnline: () => requireOnline("push"),
+  couldNotCheck: () => (repoError.value = t("header.pushToAddress")),
   push: (leaseSha) => handlePush(true, leaseSha),
 });
 
@@ -2198,6 +2193,7 @@ watch(() => repoFolderPath.value ?? (blocked.value ? activeRepoPath.value : null
 // it ends on a ✓/✗ line. Registered once: useWorktreeCreation calls it.
 const worktreeCreation = useWorktreeCreation();
 registerCreationConfirm(askConfirmLater);
+registerCreationWarning((text) => showDetailToast(text, null, 0, { key: "refused-config" }));
 
 // The hook runners show the panel; output is buffered by the router
 // (terminalOutput.ts) even if the panel never mounts.
@@ -3178,12 +3174,12 @@ const showCommandLog = ref(false);
 
 const stashCount = computed(() => stashes.value.length);
 watch(repoFolderPath, () => {
-  if (repoFolderPath.value) loadStashes();
+  if (liveFolder.value) loadStashes();
 }, { immediate: true });
 watch(
   () => repoStats.value.staged + repoStats.value.unstaged + repoStats.value.untracked + repoStats.value.conflicted,
   () => {
-    if (repoFolderPath.value) loadStashes();
+    if (liveFolder.value) loadStashes();
   },
 );
 
@@ -4377,15 +4373,19 @@ useAppMenu(
     },
     openOnForge: async () => {
       if (!repoFolderPath.value) return;
-      const info = await gitRemoteInfo(repoFolderPath.value);
-      if (!info.owner || !info.repo) return;
-      const url =
-        info.provider === "gitlab"
-          ? `https://gitlab.com/${info.owner}/${info.repo}`
-          : info.provider === "bitbucket"
-            ? `https://bitbucket.org/${info.owner}/${info.repo}`
-            : `https://github.com/${info.owner}/${info.repo}`;
-      void openExternalUrl(url);
+      try {
+        const info = await gitRemoteInfo(repoFolderPath.value);
+        if (!info.owner || !info.repo) return;
+        const url =
+          info.provider === "gitlab"
+            ? `https://gitlab.com/${info.owner}/${info.repo}`
+            : info.provider === "bitbucket"
+              ? `https://bitbucket.org/${info.owner}/${info.repo}`
+              : `https://github.com/${info.owner}/${info.repo}`;
+        void openExternalUrl(url);
+      } catch (err: any) {
+        repoError.value = err?.message ?? String(err);
+      }
     },
     toggleTheme,
     checkForUpdates: runUpdateCheck,
@@ -5797,9 +5797,10 @@ onUnmounted(() => {
 
 .error-toast-text {
   flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* Whole: the end of a message says what to do. A long git output scrolls. */
+  max-height: 6em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
 .error-toast-logs {

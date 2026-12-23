@@ -94,6 +94,12 @@ afterEach(() => {
 });
 
 describe("IntegrationPublish", () => {
+  it("a branch pushed to an address: could not be checked, no Push", async () => {
+    await mount({ push: { kind: "unchecked" } });
+    expect(host.textContent).toContain(tw("freshness.state.failed"));
+    expect([...host.querySelectorAll("button")].map((b) => b.textContent?.trim())).not.toContain(tw("integration.push"));
+  });
+
   it("unpublished shows Push", async () => {
     await mount({ push: { kind: "unpublished" } });
     expect(text()).toContain(tw("integration.pushUnpublished"));

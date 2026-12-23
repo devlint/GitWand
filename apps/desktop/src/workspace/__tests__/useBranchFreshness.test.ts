@@ -169,6 +169,28 @@ describe("useBranchFreshness", () => {
     m.stop();
   });
 
+  // `gh pr checkout` of a fork may leave a real upstream and an address to push to.
+  it("a branch pushed to an address still pulls from its upstream", async () => {
+    const r = fakeReaders({ "/a": st({ behind: 2, pushToAddress: true }) });
+    const m = mount(r);
+    await settle();
+    await m.f.refresh();
+    expect(m.f.remote.value.kind).toBe("unknown");
+    expect(m.f.push.value.offered).toBe(false);
+    expect(m.f.pull.value).toEqual({ offer: { kind: "ff" }, refusal: null });
+    await m.f.doPull();
+    expect(r.fastForward).toHaveBeenCalledWith("/a");
+    m.stop();
+  });
+
+  it("before a fetch has succeeded, a branch pushed to an address offers no pull", async () => {
+    noFetch.mockResolvedValueOnce({ success: false, message: "unreachable" });
+    const m = mount(fakeReaders({ "/a": st({ behind: 2, pushToAddress: true }) }));
+    await settle();
+    expect(m.f.pull.value.offer).toBeNull();
+    m.stop();
+  });
+
   it("pull waits for the in-flight fetch", async () => {
     const r = fakeReaders({ "/a": st({ behind: 1 }) });
     const m = mount(r);

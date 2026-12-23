@@ -351,11 +351,8 @@ fn owner_repo(cwd: &str) -> Result<(String, String), String> {
             if !output.status.success() {
                 return Err("No 'origin' remote found in this repo.".to_string());
             }
-            let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            return Err(format!(
-                "Could not parse GitHub owner/repo from remote URL: {}",
-                redact_url_userinfo(&url)
-            ));
+            // The address is not repeated: it may hold a password or a token.
+            return Err("The address of 'origin' is not a GitHub repository.".to_string());
         }
     };
     // `with_rest` sends Enterprise origins to `gh` (`token_for_repo`), but the
@@ -372,23 +369,6 @@ fn owner_repo(cwd: &str) -> Result<(String, String), String> {
         .split_once('/')
         .ok_or_else(|| "Could not parse GitHub owner/repo from origin".to_string())?;
     Ok((owner.to_string(), name.to_string()))
-}
-
-/// `url` without the `user[:password]@` of a `scheme://` URL, which can carry
-/// a token (`https://oauth2:glpat-…@host/…`): safe to show in an error.
-fn redact_url_userinfo(url: &str) -> String {
-    match url.split_once("://") {
-        Some((scheme, rest)) => {
-            let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-            let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-            if path.is_empty() && !rest.contains('/') {
-                format!("{}://{}", scheme, host)
-            } else {
-                format!("{}://{}/{}", scheme, host, path)
-            }
-        }
-        None => url.to_string(),
-    }
 }
 
 /// Current branch name (`git rev-parse --abbrev-ref HEAD`).
@@ -3984,23 +3964,28 @@ mod checkout_pr_head_tests {
     }
 }
 
+/// The refusal goes to the interface and its reports: the address of `origin`
+/// may hold a password or a token anywhere.
 #[cfg(test)]
-mod redact_url_tests {
-    use super::redact_url_userinfo;
+mod gh_origin_tests {
+    use crate::worktree::test_support::TempRepo;
 
     #[test]
-    fn a_remote_url_shows_without_its_credentials() {
-        assert_eq!(
-            redact_url_userinfo("https://oauth2:glpat-SECRET@gitlab.example/team/app.git"),
-            "https://gitlab.example/team/app.git"
-        );
-        assert_eq!(
-            redact_url_userinfo("https://github.com/me/app.git"),
-            "https://github.com/me/app.git"
-        );
-        assert_eq!(
-            redact_url_userinfo("git@host:me/app.git"),
-            "git@host:me/app.git"
-        );
+    fn an_origin_that_is_not_understood_is_not_repeated() {
+        for address in [
+            "https://user:s3cret@127.0.0.1:9/x",
+            "https://127.0.0.1:9/?private_token=s3cret",
+            "s3cret@127.0.0.1/x",
+        ] {
+            // Its own repository each: the origin of one is cached.
+            let repo = TempRepo::new();
+            repo.git(&["remote", "add", "origin", address]);
+            let refused = super::owner_repo(repo.path.to_str().unwrap()).err();
+            assert_eq!(
+                refused.as_deref(),
+                Some("The address of 'origin' is not a GitHub repository."),
+                "{address}"
+            );
+        }
     }
 }

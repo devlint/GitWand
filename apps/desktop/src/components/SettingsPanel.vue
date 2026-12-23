@@ -1340,6 +1340,8 @@ const llmFallbackLoading = ref(false);
 const llmFallbackSaving = ref(false);
 const llmFallbackSaveError = ref<string | null>(null);
 const llmFallbackSaveSuccess = ref(false);
+// The .gitwandrc could not be read: saving would drop whatever else it holds.
+const llmFallbackUnread = ref(false);
 // The full parsed .gitwandrc — needed so that Save round-trips the rest
 // of the user's config (policy, structural, refmerge, …) unchanged.
 const llmFallbackRcCache = ref<Record<string, unknown>>({});
@@ -1355,18 +1357,32 @@ const llmFallbackPolicyConflict = computed(() => {
   return p === "prefer-safety" || p === "strict";
 });
 
+// The last read asked for, and the folder whose .gitwandrc the cache holds
+// (null while it is read): an answer for another folder is dropped, and Save
+// writes only where the cache comes from.
+let llmFallbackLoad = 0;
+let llmFallbackFolder: string | null = null;
+
 async function loadLlmFallback() {
+  const load = ++llmFallbackLoad;
+  const folder = props.cwd ?? "";
+  llmFallbackFolder = null;
+  llmFallbackUnread.value = false;
+  // A save still running is for the folder shown before.
+  llmFallbackSaving.value = false;
+  llmFallbackSaveError.value = null;
+  llmFallbackSaveSuccess.value = false;
   if (!llmFallbackHasRepo.value) {
     llmFallback.value = { ...DEFAULT_LLM_FALLBACK };
     llmFallbackRcCache.value = {};
     llmFallbackPolicy.value = null;
+    llmFallbackLoading.value = false;
     return;
   }
   llmFallbackLoading.value = true;
-  llmFallbackSaveError.value = null;
-  llmFallbackSaveSuccess.value = false;
   try {
-    const raw = await readGitwandrc(props.cwd!);
+    const raw = await readGitwandrc(folder);
+    if (load !== llmFallbackLoad) return;
     let parsed: Record<string, unknown> = {};
     if (raw && raw.trim()) {
       try {
@@ -1374,16 +1390,14 @@ async function loadLlmFallback() {
       } catch {
         // .gitwandrc may be JSONC with comments — best-effort strip
         // single-line comments, then retry once. If that still fails,
-        // we surface an error rather than silently overwrite.
-        try {
-          const stripped = raw
-            .replace(/\/\*[\s\S]*?\*\//g, "")
-            .replace(/(^|[^:])\/\/.*$/gm, "$1");
-          parsed = JSON.parse(stripped) as Record<string, unknown>;
-        } catch {
-          llmFallbackSaveError.value = t("settings.ai.fallback.warning");
-          parsed = {};
-        }
+        // it counts as unread, below.
+        const stripped = raw
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .replace(/(^|[^:])\/\/.*$/gm, "$1");
+        parsed = JSON.parse(stripped) as Record<string, unknown>;
+      }
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw new Error("not a JSON object");
       }
     }
     llmFallbackRcCache.value = parsed;
@@ -1408,18 +1422,24 @@ async function loadLlmFallback() {
 
     const policy = parsed.policy;
     llmFallbackPolicy.value = typeof policy === "string" ? policy : null;
+    llmFallbackFolder = folder;
   } catch (e) {
-    // No .gitwandrc yet (most common case) → keep defaults silently.
+    if (load !== llmFallbackLoad) return;
+    // No .gitwandrc yet (most common case) reads as "": this one is there.
+    llmFallbackUnread.value = true;
+    llmFallbackSaveError.value = t("settings.ai.fallback.unread", (e as Error).message || String(e));
     llmFallback.value = { ...DEFAULT_LLM_FALLBACK };
     llmFallbackRcCache.value = {};
     llmFallbackPolicy.value = null;
   } finally {
-    llmFallbackLoading.value = false;
+    if (load === llmFallbackLoad) llmFallbackLoading.value = false;
   }
 }
 
 async function saveLlmFallback() {
-  if (!llmFallbackHasRepo.value) return;
+  const load = llmFallbackLoad;
+  const folder = llmFallbackFolder;
+  if (folder === null || folder !== props.cwd) return;
   llmFallbackSaving.value = true;
   llmFallbackSaveError.value = null;
   llmFallbackSaveSuccess.value = false;
@@ -1437,7 +1457,8 @@ async function saveLlmFallback() {
         minMode: llmFallback.value.minMode,
       }),
     };
-    await writeGitwandrc(props.cwd!, next);
+    await writeGitwandrc(folder, next);
+    if (load !== llmFallbackLoad) return;
     llmFallbackRcCache.value = next;
     llmFallbackSaveSuccess.value = true;
     // Auto-dismiss the success message after 2s, same UX as the
@@ -1446,9 +1467,9 @@ async function saveLlmFallback() {
       llmFallbackSaveSuccess.value = false;
     }, 2000);
   } catch (e) {
-    llmFallbackSaveError.value = (e as Error).message || String(e);
+    if (load === llmFallbackLoad) llmFallbackSaveError.value = (e as Error).message || String(e);
   } finally {
-    llmFallbackSaving.value = false;
+    if (load === llmFallbackLoad) llmFallbackSaving.value = false;
   }
 }
 
@@ -3732,7 +3753,7 @@ function openAiTemplateKind(kind: AiTemplateKind) {
 
             <!-- Save button (always visible when a repo is open) -->
             <div class="sp-row">
-              <button class="bm-btn bm-btn--primary sp-llm-save-btn" :disabled="llmFallbackSaving || llmFallbackLoading"
+              <button class="bm-btn bm-btn--primary sp-llm-save-btn" :disabled="llmFallbackSaving || llmFallbackLoading || llmFallbackUnread"
                 @click="saveLlmFallback">
                 {{ llmFallbackSaving ? t('common.loading') : t('settings.ai.fallback.save.button') }}
               </button>

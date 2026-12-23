@@ -8,6 +8,7 @@
 //! frontend translates (`bisect.errors.<code>`); git's errors pass through.
 
 use crate::git::*;
+use crate::repo_registry::RepoDir;
 use crate::types::{BisectCommit, BisectStatus};
 use std::collections::HashSet;
 use std::process::Output;
@@ -357,9 +358,9 @@ fn is_full_hash(s: &str) -> bool {
 
 /// The bisect in progress, read from git's state.
 #[tauri::command]
-pub(crate) async fn git_bisect_status(cwd: String) -> Result<BisectStatus, String> {
-    let _repo = repo_lock::read(&cwd);
-    read_status(&cwd)
+pub(crate) async fn git_bisect_status(cwd: RepoDir) -> Result<BisectStatus, String> {
+    let _repo = repo_lock::read(cwd.as_str());
+    read_status(cwd.as_str())
 }
 
 /// Start a bisect between two commits, one an ancestor of the other: the
@@ -370,7 +371,7 @@ pub(crate) async fn git_bisect_status(cwd: String) -> Result<BisectStatus, Strin
 /// operation, or when neither is an ancestor of the other.
 #[tauri::command]
 pub(crate) async fn git_bisect_start(
-    cwd: String,
+    cwd: RepoDir,
     bad: String,
     good: String,
     keep_order: Option<bool>,
@@ -380,14 +381,17 @@ pub(crate) async fn git_bisect_start(
     }
     // git prints object ids in lowercase: compare them as such.
     let (bad, good) = (bad.to_ascii_lowercase(), good.to_ascii_lowercase());
-    let _repo = repo_lock::write(&cwd);
-    if other_operation(&cwd)? || is_bisecting(&cwd)? {
+    let _repo = repo_lock::write(cwd.as_str());
+    if other_operation(cwd.as_str())? || is_bisecting(cwd.as_str())? {
         return Err(
             "bisect:busy: Another operation is in progress; finish it before starting a bisect."
                 .to_string(),
         );
     }
-    let dirty = run_ok(&cwd, &["status", "--porcelain", "--untracked-files=no"])?;
+    let dirty = run_ok(
+        cwd.as_str(),
+        &["status", "--porcelain", "--untracked-files=no"],
+    )?;
     if !dirty.trim().is_empty() {
         return Err(
             "bisect:dirty: Commit or stash your uncommitted changes before starting a bisect."
@@ -397,20 +401,20 @@ pub(crate) async fn git_bisect_start(
     // "Bisect from here" names HEAD as the bad end, read from the loaded
     // Git Tree: refused once HEAD has moved since.
     if keep_order == Some(true) {
-        let head = run_ok(&cwd, &["rev-parse", "--verify", "HEAD"])?;
+        let head = run_ok(cwd.as_str(), &["rev-parse", "--verify", "HEAD"])?;
         if head.trim() != bad {
             return Err(
                 "bisect:headMoved: HEAD has moved since the Git Tree was loaded.".to_string(),
             );
         }
     }
-    let (bad, good) = if is_ancestor(&cwd, &good, &bad)? {
+    let (bad, good) = if is_ancestor(cwd.as_str(), &good, &bad)? {
         (bad, good)
     } else if keep_order == Some(true) {
         return Err(
             "bisect:notInHead: The good commit is not in the history of the bad one.".to_string(),
         );
-    } else if is_ancestor(&cwd, &bad, &good)? {
+    } else if is_ancestor(cwd.as_str(), &bad, &good)? {
         (good, bad)
     } else {
         return Err(
@@ -418,8 +422,8 @@ pub(crate) async fn git_bisect_start(
                 .to_string(),
         );
     };
-    run_ok(&cwd, &["bisect", "start", &bad, &good])?;
-    read_status(&cwd)
+    run_ok(cwd.as_str(), &["bisect", "start", &bad, &good])?;
+    read_status(cwd.as_str())
 }
 
 /// Mark the commit under test: `good`, `bad` (mapped to the bisect's own
@@ -429,35 +433,35 @@ pub(crate) async fn git_bisect_start(
 /// when the commit under test is another one by now (a terminal moved it).
 #[tauri::command]
 pub(crate) async fn git_bisect_mark(
-    cwd: String,
+    cwd: RepoDir,
     verdict: String,
     expected: Option<String>,
 ) -> Result<BisectStatus, String> {
-    let _repo = repo_lock::write(&cwd);
-    let (bad_term, good_term) = terms(&cwd)?;
+    let _repo = repo_lock::write(cwd.as_str());
+    let (bad_term, good_term) = terms(cwd.as_str())?;
     let term = match verdict.as_str() {
         "good" => good_term,
         "bad" => bad_term,
         "skip" | "next" => verdict.clone(),
         _ => return Err(format!("bisect:verdict: Unknown bisect verdict: {verdict}")),
     };
-    if !is_bisecting(&cwd)? {
+    if !is_bisecting(cwd.as_str())? {
         return Err("bisect:notBisecting: No bisect is in progress.".to_string());
     }
     if let Some(expected) = expected.filter(|_| verdict != "next") {
-        let current = under_test(&cwd, &resolve_git_dir(&cwd)?);
+        let current = under_test(cwd.as_str(), &resolve_git_dir(cwd.as_str())?);
         if current.as_deref() != Some(expected.to_ascii_lowercase().as_str()) {
             return Err(
                 "bisect:moved: The commit under test has changed since it was shown.".to_string(),
             );
         }
     }
-    if let Err(err) = run_ok(&cwd, &["bisect", &term]) {
+    if let Err(err) = run_ok(cwd.as_str(), &["bisect", &term]) {
         // git exits non-zero when only skipped commits are left: the mark is
         // recorded and the candidates are known, which is a result, not a
         // failure.
         // A status that cannot be read does not hide git's own error.
-        let Ok(status) = read_status(&cwd) else {
+        let Ok(status) = read_status(cwd.as_str()) else {
             return Err(err);
         };
         if status.candidates.is_empty() {
@@ -465,21 +469,21 @@ pub(crate) async fn git_bisect_mark(
         }
         return Ok(status);
     }
-    read_status(&cwd)
+    read_status(cwd.as_str())
 }
 
 /// End the bisect and check out what it started from; with `stay`, end it
 /// on the current commit (`git bisect reset HEAD`), the way out when the
 /// start branch is gone or cannot be checked out.
 #[tauri::command]
-pub(crate) async fn git_bisect_reset(cwd: String, stay: Option<bool>) -> Result<(), String> {
-    let _repo = repo_lock::write(&cwd);
+pub(crate) async fn git_bisect_reset(cwd: RepoDir, stay: Option<bool>) -> Result<(), String> {
+    let _repo = repo_lock::write(cwd.as_str());
     if stay == Some(true) {
-        run_ok(&cwd, &["bisect", "reset", "HEAD"])?;
+        run_ok(cwd.as_str(), &["bisect", "reset", "HEAD"])?;
     } else {
-        run_ok(&cwd, &["bisect", "reset"])?;
+        run_ok(cwd.as_str(), &["bisect", "reset"])?;
     }
-    if is_bisecting(&cwd)? {
+    if is_bisecting(cwd.as_str())? {
         return Err("bisect:resetFailed: git could not end the bisect.".to_string());
     }
     Ok(())
@@ -536,6 +540,10 @@ mod tests {
             self.path.to_str().unwrap().to_string()
         }
 
+        fn opened(&self) -> RepoDir {
+            RepoDir::opened_for_test(&self.path)
+        }
+
         fn git(&self, args: &[&str]) -> String {
             let out = Command::new(git_binary())
                 .args(args)
@@ -579,14 +587,20 @@ mod tests {
     }
 
     fn status(repo: &TempRepo) -> BisectStatus {
-        block(git_bisect_status(repo.cwd())).expect("status")
+        block(git_bisect_status(repo.opened())).expect("status")
     }
 
     #[test]
     fn status_counts_and_estimate() {
         let repo = TempRepo::linear(8);
         let (c1, c8) = (repo.sha("c1"), repo.sha("c8"));
-        let st = block(git_bisect_start(repo.cwd(), c8.clone(), c1.clone(), None)).expect("start");
+        let st = block(git_bisect_start(
+            repo.opened(),
+            c8.clone(),
+            c1.clone(),
+            None,
+        ))
+        .expect("start");
         let vars = repo.git(&["rev-list", "--bisect-vars", &c8, "--not", &c1]);
         let var = |k: &str| -> u32 {
             vars.lines()
@@ -615,9 +629,9 @@ mod tests {
     fn remaining_leaves_out_skipped_commits() {
         let repo = TempRepo::linear(8);
         let (c1, c8) = (repo.sha("c1"), repo.sha("c8"));
-        let st = block(git_bisect_start(repo.cwd(), c8, c1, None)).expect("start");
+        let st = block(git_bisect_start(repo.opened(), c8, c1, None)).expect("start");
         let before = st.remaining.unwrap();
-        let st = block(git_bisect_mark(repo.cwd(), "skip".to_string(), None)).expect("skip");
+        let st = block(git_bisect_mark(repo.opened(), "skip".to_string(), None)).expect("skip");
         assert_eq!(st.remaining, Some(before - 1));
     }
 
@@ -625,7 +639,7 @@ mod tests {
     fn status_describes_the_commit_under_test_and_the_culprit() {
         let repo = TempRepo::linear(8);
         let (c1, c8) = (repo.sha("c1"), repo.sha("c8"));
-        let st = block(git_bisect_start(repo.cwd(), c8, c1, None)).expect("start");
+        let st = block(git_bisect_start(repo.opened(), c8, c1, None)).expect("start");
         let head = repo.head();
         let subject = repo.git(&["log", "-1", "--format=%s", &head]);
         let info = st
@@ -645,7 +659,7 @@ mod tests {
         // "Bisect from here" on c8 with HEAD at c1: c8 is not in HEAD's
         // history, so it cannot be the good end of a bisect ending at HEAD.
         repo.git(&["checkout", "-q", &c1]);
-        let err = block(git_bisect_start(repo.cwd(), c1, c8, Some(true))).unwrap_err();
+        let err = block(git_bisect_start(repo.opened(), c1, c8, Some(true))).unwrap_err();
         assert!(err.starts_with("bisect:notInHead:"), "{err}");
         assert!(!repo.bisecting());
     }
@@ -655,7 +669,7 @@ mod tests {
         let repo = TempRepo::linear(8);
         let (c1, c7) = (repo.sha("c1"), repo.sha("c7"));
         // The Git Tree still shows c7 as HEAD; HEAD is c8 now.
-        let err = block(git_bisect_start(repo.cwd(), c7, c1, Some(true))).unwrap_err();
+        let err = block(git_bisect_start(repo.opened(), c7, c1, Some(true))).unwrap_err();
         assert!(err.starts_with("bisect:headMoved:"), "{err}");
         assert!(!repo.bisecting());
     }
@@ -679,7 +693,7 @@ mod tests {
         }
         repo.write("build.cfg", "local\n");
         let (c1, c8) = (repo.sha("c1"), repo.sha("c8"));
-        assert!(block(git_bisect_start(repo.cwd(), c8.clone(), c1, None)).is_err());
+        assert!(block(git_bisect_start(repo.opened(), c8.clone(), c1, None)).is_err());
         assert!(!repo.bisecting());
         assert_eq!(repo.head(), c8);
     }
@@ -690,7 +704,13 @@ mod tests {
         let (c1, c8) = (repo.sha("c1"), repo.sha("c8"));
         // Passed the wrong way round (as a Git Tree whose rows are out of
         // order would): the ancestor is still the good end.
-        let st = block(git_bisect_start(repo.cwd(), c1.clone(), c8.clone(), None)).expect("start");
+        let st = block(git_bisect_start(
+            repo.opened(),
+            c1.clone(),
+            c8.clone(),
+            None,
+        ))
+        .expect("start");
         assert_eq!(st.bad.as_deref(), Some(c8.as_str()));
         assert_eq!(st.good, vec![c1]);
     }
@@ -699,18 +719,18 @@ mod tests {
     fn a_mark_whose_checkout_fails_is_kept_and_next_moves_on() {
         let repo = TempRepo::linear(8);
         let (c1, c8) = (repo.sha("c1"), repo.sha("c8"));
-        block(git_bisect_start(repo.cwd(), c8, c1, None)).expect("start");
+        block(git_bisect_start(repo.opened(), c8, c1, None)).expect("start");
         let tested = repo.head();
         // A tracked edit every other commit's a.txt would overwrite.
         repo.write("a.txt", "local edit\n");
-        let err = block(git_bisect_mark(repo.cwd(), "good".to_string(), None)).unwrap_err();
+        let err = block(git_bisect_mark(repo.opened(), "good".to_string(), None)).unwrap_err();
         assert!(!err.is_empty());
         let st = status(&repo);
         assert!(st.good.contains(&tested), "the mark was recorded");
         assert_eq!(repo.head(), tested);
         assert!(st.pending_checkout, "HEAD is a commit already marked");
         repo.git(&["checkout", "--", "a.txt"]);
-        let st = block(git_bisect_mark(repo.cwd(), "next".to_string(), None)).expect("next");
+        let st = block(git_bisect_mark(repo.opened(), "next".to_string(), None)).expect("next");
         assert_ne!(st.current.as_deref(), Some(tested.as_str()));
         assert!(!st.pending_checkout);
     }
@@ -731,7 +751,7 @@ mod tests {
     fn mark_until_culprit() {
         let repo = TempRepo::linear(8);
         let (c1, c5, c8) = (repo.sha("c1"), repo.sha("c5"), repo.sha("c8"));
-        let mut st = block(git_bisect_start(repo.cwd(), c8, c1, None)).expect("start");
+        let mut st = block(git_bisect_start(repo.opened(), c8, c1, None)).expect("start");
         for _ in 0..10 {
             if st.candidates.len() == 1 {
                 break;
@@ -745,7 +765,7 @@ mod tests {
                 .unwrap()
                 .success();
             let verdict = if is_bad { "bad" } else { "good" };
-            st = block(git_bisect_mark(repo.cwd(), verdict.to_string(), None)).expect("mark");
+            st = block(git_bisect_mark(repo.opened(), verdict.to_string(), None)).expect("mark");
         }
         assert_eq!(st.candidates, vec![c5]);
     }
@@ -759,12 +779,12 @@ mod tests {
             repo.sha("c3"),
             repo.sha("c4"),
         );
-        let mut st = block(git_bisect_start(repo.cwd(), c4.clone(), c1, None)).expect("start");
+        let mut st = block(git_bisect_start(repo.opened(), c4.clone(), c1, None)).expect("start");
         for _ in 0..5 {
             if !st.candidates.is_empty() {
                 break;
             }
-            st = block(git_bisect_mark(repo.cwd(), "skip".to_string(), None)).expect("skip");
+            st = block(git_bisect_mark(repo.opened(), "skip".to_string(), None)).expect("skip");
         }
         assert!(st.candidates.len() > 1, "{:?}", st.candidates);
         for c in [&c2, &c3, &c4] {
@@ -780,15 +800,15 @@ mod tests {
     fn remaining_ignores_skips_that_later_marks_left_out_of_the_range() {
         let repo = TempRepo::linear(8);
         let (c1, c8) = (repo.sha("c1"), repo.sha("c8"));
-        block(git_bisect_start(repo.cwd(), c8.clone(), c1, None)).expect("start");
+        block(git_bisect_start(repo.opened(), c8.clone(), c1, None)).expect("start");
         let skipped = repo.head();
-        let mut st = block(git_bisect_mark(repo.cwd(), "skip".to_string(), None)).expect("skip");
+        let mut st = block(git_bisect_mark(repo.opened(), "skip".to_string(), None)).expect("skip");
         let mut left_out = false;
         for _ in 0..3 {
             if !st.candidates.is_empty() {
                 break;
             }
-            st = block(git_bisect_mark(repo.cwd(), "good".to_string(), None)).expect("good");
+            st = block(git_bisect_mark(repo.opened(), "good".to_string(), None)).expect("good");
             let mut args = vec!["rev-list", c8.as_str(), "--not"];
             args.extend(st.good.iter().map(String::as_str));
             let range = repo.git(&args);
@@ -829,7 +849,7 @@ mod tests {
             if !st.candidates.is_empty() {
                 break;
             }
-            st = block(git_bisect_mark(repo.cwd(), "bad".to_string(), None)).expect("bad");
+            st = block(git_bisect_mark(repo.opened(), "bad".to_string(), None)).expect("bad");
         }
         assert_eq!(st.candidates, vec![c6]);
         assert_eq!(st.remaining, Some(0));
@@ -852,7 +872,7 @@ mod tests {
         let (c1, c6, c8) = (repo.sha("c1"), repo.sha("c6"), repo.sha("c8"));
         repo.git(&["bisect", "start", &c8, &c1, "--", "b.txt"]);
         assert_eq!(repo.head(), c6);
-        assert!(block(git_bisect_mark(repo.cwd(), "good".to_string(), None)).is_err());
+        assert!(block(git_bisect_mark(repo.opened(), "good".to_string(), None)).is_err());
         let st = status(&repo);
         assert!(st.candidates.is_empty(), "{:?}", st.candidates);
         assert_eq!(st.remaining, Some(0));
@@ -879,7 +899,7 @@ mod tests {
         let st = status(&repo);
         // The side branch is not walked: only c2 is left to test.
         assert_eq!(st.remaining, Some(1));
-        let st = block(git_bisect_mark(repo.cwd(), "bad".to_string(), None)).expect("bad");
+        let st = block(git_bisect_mark(repo.opened(), "bad".to_string(), None)).expect("bad");
         assert_eq!(st.candidates, vec![c2]);
     }
 
@@ -898,7 +918,7 @@ mod tests {
         let repo = TempRepo::linear(4);
         let c1 = repo.sha("c1");
         let missing = "0123456789abcdef0123456789abcdef01234567".to_string();
-        let err = block(git_bisect_start(repo.cwd(), missing, c1, None)).unwrap_err();
+        let err = block(git_bisect_start(repo.opened(), missing, c1, None)).unwrap_err();
         assert!(!err.contains("separate branches"), "{err}");
         assert!(!is_bisecting(&repo.cwd()).unwrap());
     }
@@ -944,7 +964,7 @@ mod tests {
             &c1,
         ]);
         let head = repo.head();
-        block(git_bisect_mark(repo.cwd(), "good".to_string(), None)).expect("mark");
+        block(git_bisect_mark(repo.opened(), "good".to_string(), None)).expect("mark");
         assert_eq!(
             repo.git(&["rev-parse", &format!("refs/bisect/fixed-{head}")]),
             head
@@ -956,12 +976,18 @@ mod tests {
         let repo = TempRepo::linear(4);
         let (c1, c4) = (repo.sha("c1"), repo.sha("c4"));
         repo.write("a.txt", "dirty\n");
-        let err = block(git_bisect_start(repo.cwd(), c4.clone(), c1.clone(), None)).unwrap_err();
+        let err = block(git_bisect_start(
+            repo.opened(),
+            c4.clone(),
+            c1.clone(),
+            None,
+        ))
+        .unwrap_err();
         assert!(err.contains("uncommitted"), "{err}");
         assert!(!repo.bisecting());
         repo.git(&["checkout", "--", "a.txt"]);
         repo.write("untracked.txt", "x");
-        block(git_bisect_start(repo.cwd(), c4, c1, None)).expect("untracked alone is fine");
+        block(git_bisect_start(repo.opened(), c4, c1, None)).expect("untracked alone is fine");
     }
 
     #[test]
@@ -974,7 +1000,7 @@ mod tests {
         repo.git(&["commit", "-q", "-m", "side"]);
         let side = repo.head();
         repo.git(&["checkout", "-q", "main"]);
-        let err = block(git_bisect_start(repo.cwd(), c8, side, None)).unwrap_err();
+        let err = block(git_bisect_start(repo.opened(), c8, side, None)).unwrap_err();
         assert!(err.contains("ancestor"), "{err}");
         assert!(!repo.bisecting());
     }
@@ -984,7 +1010,7 @@ mod tests {
         let repo = TempRepo::linear(4);
         let (c1, c4) = (repo.sha("c1"), repo.sha("c4"));
         repo.git(&["bisect", "start"]);
-        assert!(block(git_bisect_start(repo.cwd(), c4, c1, None)).is_err());
+        assert!(block(git_bisect_start(repo.opened(), c4, c1, None)).is_err());
     }
 
     #[test]
@@ -992,7 +1018,7 @@ mod tests {
         let repo = TempRepo::linear(4);
         let c4 = repo.sha("c4");
         assert!(block(git_bisect_start(
-            repo.cwd(),
+            repo.opened(),
             c4.clone(),
             "--foo".to_string(),
             None,
@@ -1000,7 +1026,7 @@ mod tests {
         .is_err());
         // A prefix could name a branch or tag: only full hashes are taken.
         let err = block(git_bisect_start(
-            repo.cwd(),
+            repo.opened(),
             c4,
             repo.sha("c1")[..12].to_string(),
             None,
@@ -1014,7 +1040,7 @@ mod tests {
     fn status_after_the_bisect_ended_is_inactive() {
         let repo = TempRepo::linear(4);
         let (c1, c4) = (repo.sha("c1"), repo.sha("c4"));
-        let st = block(git_bisect_start(repo.cwd(), c4, c1, None)).expect("start");
+        let st = block(git_bisect_start(repo.opened(), c4, c1, None)).expect("start");
         assert!(st.active);
         repo.git(&["bisect", "reset"]);
         let st = status(&repo);
@@ -1026,9 +1052,9 @@ mod tests {
     fn mark_rejects_unknown_verdict() {
         let repo = TempRepo::linear(4);
         let (c1, c4) = (repo.sha("c1"), repo.sha("c4"));
-        block(git_bisect_start(repo.cwd(), c4, c1, None)).expect("start");
+        block(git_bisect_start(repo.opened(), c4, c1, None)).expect("start");
         let head = repo.head();
-        assert!(block(git_bisect_mark(repo.cwd(), "maybe".to_string(), None)).is_err());
+        assert!(block(git_bisect_mark(repo.opened(), "maybe".to_string(), None)).is_err());
         assert_eq!(repo.head(), head);
     }
 
@@ -1036,9 +1062,9 @@ mod tests {
     fn reset_returns_to_start_branch() {
         let repo = TempRepo::linear(8);
         let (c1, c8) = (repo.sha("c1"), repo.sha("c8"));
-        block(git_bisect_start(repo.cwd(), c8, c1, None)).expect("start");
-        block(git_bisect_mark(repo.cwd(), "good".to_string(), None)).expect("mark");
-        block(git_bisect_reset(repo.cwd(), None)).expect("reset");
+        block(git_bisect_start(repo.opened(), c8, c1, None)).expect("start");
+        block(git_bisect_mark(repo.opened(), "good".to_string(), None)).expect("mark");
+        block(git_bisect_reset(repo.opened(), None)).expect("reset");
         assert!(!repo.bisecting());
         assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]), "main");
     }
@@ -1048,13 +1074,13 @@ mod tests {
         let repo = TempRepo::linear(8);
         let (c1, c8) = (repo.sha("c1"), repo.sha("c8"));
         repo.git(&["checkout", "-q", "-b", "tmp"]);
-        block(git_bisect_start(repo.cwd(), c8, c1, None)).expect("start");
+        block(git_bisect_start(repo.opened(), c8, c1, None)).expect("start");
         repo.git(&["update-ref", "-d", "refs/heads/tmp"]);
-        assert!(block(git_bisect_reset(repo.cwd(), None)).is_err());
+        assert!(block(git_bisect_reset(repo.opened(), None)).is_err());
         assert!(repo.bisecting());
         // The way out: end it on the current commit.
         let head = repo.head();
-        block(git_bisect_reset(repo.cwd(), Some(true))).expect("reset in place");
+        block(git_bisect_reset(repo.opened(), Some(true))).expect("reset in place");
         assert!(!repo.bisecting());
         assert_eq!(repo.head(), head);
     }
@@ -1080,12 +1106,12 @@ mod tests {
     fn mark_refuses_once_the_commit_under_test_changed() {
         let repo = TempRepo::linear(8);
         let (c1, c8) = (repo.sha("c1"), repo.sha("c8"));
-        block(git_bisect_start(repo.cwd(), c8, c1.clone(), None)).expect("start");
+        block(git_bisect_start(repo.opened(), c8, c1.clone(), None)).expect("start");
         let shown = repo.head();
-        let err = block(git_bisect_mark(repo.cwd(), "bad".to_string(), Some(c1))).unwrap_err();
+        let err = block(git_bisect_mark(repo.opened(), "bad".to_string(), Some(c1))).unwrap_err();
         assert!(err.starts_with("bisect:moved:"), "{err}");
         let st = block(git_bisect_mark(
-            repo.cwd(),
+            repo.opened(),
             "skip".to_string(),
             Some(shown.to_ascii_uppercase()),
         ))
@@ -1098,7 +1124,7 @@ mod tests {
         let repo = TempRepo::linear(8);
         let (c1, c8) = (repo.sha("c1"), repo.sha("c8"));
         let st = block(git_bisect_start(
-            repo.cwd(),
+            repo.opened(),
             c8.to_ascii_uppercase(),
             c1,
             Some(true),

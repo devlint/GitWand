@@ -85,13 +85,18 @@ async function post(dev, route, body, headers = {}) {
   return { status: res.status, body: await res.json() };
 }
 
+/** Commands the probe runs by an arm of their own, not by `command-parity`. */
+const OWN_ARM = new Set(["get_conflicted_files", "git_submodule_branches", "task_file_diff"]);
+
 /** Runs `fn` against a dev-server and a probe that opened exactly `repos`. */
 async function withOpened(repos, fn, extraEnv = {}) {
   const env = { ...extraEnv, GITWAND_DEV_OPEN_REPOS: repos.join(delimiter) };
   const dev = await startDevServer({ env });
   try {
     await fn(dev, (command, args = {}) => {
-      const r = runProbe("command-parity", { command, args }, env);
+      const r = OWN_ARM.has(command)
+        ? runProbe(command.replaceAll("_", "-"), args, env)
+        : runProbe("command-parity", { command, args }, env);
       if (!r.ok) throw new Error(r.error);
       return r.value;
     });
@@ -175,49 +180,24 @@ describe("parity: registry of opened repositories", () => {
   });
 
   it("the views over several repositories read only the opened ones", async () => {
-    const src = initRepo(at("views/src"));
     const [open, closed] = ["open", "closed"].map((name) => {
-      const dir = at(`views/${name}`);
-      git(box, "clone", "-q", src, dir);
-      git(dir, "config", "pull.rebase", "false");
+      const dir = initRepo(at(`views/${name}`));
       writeFileSync(join(dir, "src/a.txt"), "changed\n");
       return dir;
     });
-    git(src, "commit", "-q", "--allow-empty", "-m", "two");
-    const rev = (dir, name) => git(dir, "rev-parse", name).trim();
-    const old = rev(closed, "HEAD");
-    const fetched = rev(src, "HEAD");
     const refused = `repo-not-opened: ${closed}`;
     const repos = [closed, open].map((path) => ({ path, name: path.slice(-4) }));
-    const modified = (r) => r.modified ?? r.unstaged_count ?? r.unstagedCount;
-    const views = [
-      ["workspace_status_all", old, old],
-      ["workspace_wip_all", old, old],
-      ["workspace_fetch_all", fetched, old],
-      ["workspace_pull_all", fetched, fetched],
-    ];
-    const run = {
-      node: (dev, _probe, command) => post(dev, `/api/${command.replaceAll("_", "-")}`, { repos }).then((r) => r.body),
-      rust: async (_dev, probe, command) => probe(command, { repos }),
-    };
     await withOpened([open], async (dev, probe) => {
-      for (const side of ["node", "rust"]) {
-        git(open, "reset", "-q", "--soft", old);
-        git(open, "update-ref", "refs/remotes/origin/main", old);
-        for (const [command, remote, head] of views) {
-          const rows = await run[side](dev, probe, command);
-          const label = `${side} ${command}`;
-          expect(rows.map((r) => [r.path, r.error, modified(r)]), label).toEqual([[closed, refused, 0], [open, null, 1]]);
-          expect(rows[0].branch, label).toBe("");
-          expect([rev(open, "origin/main"), rev(open, "HEAD")], label).toEqual([remote, head]);
-          expect([rev(closed, "origin/main"), rev(closed, "HEAD")], label).toEqual([old, old]);
-        }
+      const node = (await post(dev, "/api/workspace-wip-all", { repos })).body;
+      for (const [side, rows] of [["node", node], ["rust", probe("workspace_wip_all", { repos })]]) {
+        expect(rows.map((r) => [r.path, r.error, r.branch, r.unstaged_count ?? r.unstagedCount]), side).toEqual([
+          [closed, refused, "", 0],
+          [open, null, "main", 1],
+        ]);
       }
       // The forge's: refused ones only, so that no account is read.
-      const only = { repos: [repos[0]] };
       for (const [command, body, list] of [
-        ["workspace_prs_all", only, "prs"],
-        ["workspace_issues_all", { ...only, filter: "assigned" }, "issues"],
+        ["workspace_prs_all", { repos: [repos[0]] }, "prs"],
         ["gh_my_prs", { repos: [closed], taskRepos: [closed] }, "authored"],
       ]) {
         const node = (await post(dev, `/api/${command.replaceAll("_", "-")}`, body)).body;
@@ -228,53 +208,32 @@ describe("parity: registry of opened repositories", () => {
     });
   });
 
-  it("a view over several repositories says which one git could not read or reach", async () => {
+  it("a view over several repositories says which one git could not read", async () => {
     const src = initRepo(at("said/src"));
-    const [ok, offline, broken] = ["ok", "offline", "broken"].map((name) => {
+    const [ok, broken, own, detached] = ["ok", "broken", "own", "detached"].map((name) => {
       git(box, "clone", "-q", src, at("said", name));
-      git(at("said", name), "config", "pull.rebase", "false");
       return at("said", name);
     });
     const empty = at("said/empty");
     git(box, "init", "-q", "-b", "main", empty);
-    git(offline, "remote", "set-url", "origin", at("said/nowhere"));
     rmSync(join(broken, ".git/HEAD"));
-    // No upstream (a branch of one's own, a detached HEAD): nothing to pull, nothing wrong.
-    const [own, detached, ownOffline, gone] = ["own", "detached", "own-offline", "gone"].map((name) => {
-      git(box, "clone", "-q", src, at("said", name));
-      git(at("said", name), "config", "pull.rebase", "false");
-      return at("said", name);
-    });
-    for (const dir of [own, ownOffline, gone]) git(dir, "checkout", "-q", "--no-track", "-b", "own");
+    // No upstream (a branch of one's own, a detached HEAD) is nothing wrong.
+    git(own, "checkout", "-q", "--no-track", "-b", "own");
     git(detached, "checkout", "-q", "--detach");
-    git(ownOffline, "remote", "set-url", "origin", at("said/nowhere"));
-    // An upstream that is no longer there is a failure.
-    git(gone, "config", "branch.own.remote", "origin");
-    git(gone, "config", "branch.own.merge", "refs/heads/deleted-there");
-    const all = [ok, offline, broken, empty, own, detached, ownOffline, gone];
+    const want = [[ok, null, "main"], [broken, /repository/, ""], [empty, null, ""], [own, null, "own"], [detached, null, "HEAD"]];
+    const all = want.map(([path]) => path);
     const repos = all.map((path) => ({ path, name: "r" }));
-    const noError = [null, "main"];
-    const others = [[null, "own"], [null, "HEAD"], [null, "own"], [null, "own"]];
-    const reads = [noError, noError, [/repository/, ""], [null, ""], ...others];
-    const unreachable = [/nowhere/, "main"];
     await withOpened(all, async (dev, probe) => {
-      for (const [command, want] of [
-        ["workspace_status_all", reads],
-        ["workspace_wip_all", reads],
-        ["workspace_fetch_all", [noError, unreachable, reads[2], reads[3], others[0], others[1], [/nowhere/, "own"], others[3]]],
-        ["workspace_pull_all", [noError, unreachable, reads[2], reads[3], others[0], others[1], [/nowhere/, "own"], [/deleted-there/, "own"]]],
-      ]) {
-        const node = (await post(dev, `/api/${command.replaceAll("_", "-")}`, { repos })).body;
-        for (const [side, rows] of [["node", node], ["rust", probe(command, { repos })]]) {
-          rows.forEach((row, i) => {
-            const label = `${side} ${command} ${all[i]}`;
-            const [error, branch] = want[i];
-            if (error) expect(row.error, label).toMatch(error);
-            else expect(row.error, label).toBeNull();
-            expect(row.error ?? "", label).not.toMatch(/Command failed/);
-            expect(row.branch, label).toBe(branch);
-          });
-        }
+      const node = (await post(dev, "/api/workspace-wip-all", { repos })).body;
+      for (const [side, rows] of [["node", node], ["rust", probe("workspace_wip_all", { repos })]]) {
+        rows.forEach((row, i) => {
+          const [path, error, branch] = want[i];
+          const label = `${side} ${path}`;
+          if (error) expect(row.error, label).toMatch(error);
+          else expect(row.error, label).toBeNull();
+          expect(row.error ?? "", label).not.toMatch(/Command failed/);
+          expect(row.branch, label).toBe(branch);
+        });
       }
     });
   });
@@ -288,35 +247,12 @@ describe("parity: registry of opened repositories", () => {
     writeFileSync(join(lost, ".git/refs/heads/main"), `${"12".repeat(20)}\n`);
     const repos = [lost, unborn].map((path) => ({ path, name: "r" }));
     await withOpened([lost, unborn], async (dev, probe) => {
-      for (const command of ["workspace_status_all", "workspace_wip_all"]) {
-        const node = (await post(dev, `/api/${command.replaceAll("_", "-")}`, { repos })).body;
-        for (const [side, rows] of [["node", node], ["rust", probe(command, { repos })]]) {
-          const label = `${side} ${command}`;
-          expect(rows[0].error, label).toMatch(/bad object HEAD/);
-          expect([rows[0].branch, rows[0].modified ?? rows[0].staged_count ?? rows[0].stagedCount], label).toEqual(["", 0]);
-          expect(rows[1].error, label).toBeNull();
-          expect(rows[1].modified ?? rows[1].staged_count ?? rows[1].stagedCount, label).toBe(1);
-        }
-      }
-    });
-  });
-
-  it("pull without an upstream reads every remote when git would not know which one", async () => {
-    const src = initRepo(at("remotes/src"));
-    const dir = at("remotes/clone");
-    git(box, "clone", "-q", "-o", "one", src, dir);
-    git(dir, "remote", "add", "two", src);
-    git(dir, "checkout", "-q", "--no-track", "-b", "own");
-    const before = git(dir, "rev-parse", "one/main").trim();
-    git(src, "commit", "-q", "--allow-empty", "-m", "two");
-    const after = git(src, "rev-parse", "HEAD").trim();
-    const repos = [{ path: dir, name: "r" }];
-    await withOpened([dir], async (dev, probe) => {
-      for (const side of ["node", "rust"]) {
-        git(dir, "update-ref", "refs/remotes/one/main", before);
-        const rows = side === "node" ? (await post(dev, "/api/workspace-pull-all", { repos })).body : probe("workspace_pull_all", { repos });
-        expect(rows[0].error, side).toBeNull();
-        expect(["one", "two"].map((r) => git(dir, "rev-parse", `${r}/main`).trim()), side).toEqual([after, after]);
+      const node = (await post(dev, "/api/workspace-wip-all", { repos })).body;
+      for (const [side, rows] of [["node", node], ["rust", probe("workspace_wip_all", { repos })]]) {
+        const staged = (row) => row.staged_count ?? row.stagedCount;
+        expect(rows[0].error, side).toMatch(/bad object HEAD/);
+        expect([rows[0].branch, staged(rows[0])], side).toEqual(["", 0]);
+        expect([rows[1].error, staged(rows[1])], side).toEqual([null, 1]);
       }
     });
   });
@@ -540,7 +476,7 @@ describe("parity: registry of opened repositories", () => {
       expectStates(dev, probe, [
         [repo, "admitted"],
         [join(repo, "refs"), "admitted"],
-        [fake, "admitted"],
+        [fake, "not-opened"],
         [victim, "not-opened"],
         [bareWt, "not-opened"],
         [fifo, "not-opened"],
@@ -705,7 +641,6 @@ describe("parity: raw file commands", () => {
         // A file that is not there: a wrong answer must open no window.
         ["reveal_in_file_manager", { cwd: repo, path: "src/absent" }],
         ["workspace_read", { path: repo }, true],
-        ["workspace_write", { path: repo, workspace: { name: "w", repos: [] } }],
       ], `repo-not-opened: ${repo}`));
     expect(tree(repo)).toEqual(before);
     expect(readFileSync(join(repo, "src/a.txt"), "utf-8")).toBe("a\n");
@@ -721,12 +656,11 @@ describe("parity: raw file commands", () => {
       const node = (await post(dev, "/api/read-file-at-revision", at_)).body;
       expect([node.absent, node.bytesBase64]).toEqual([false, "YQo="]);
       expect(probe("read_file_at_revision", at_)).toMatchObject({ absent: false, bytes_base64: "YQo=" });
-      const workspace = { name: "w", repos: [{ path: repo, name: "r" }] };
-      expect((await post(dev, "/api/workspace-write", { path: repo, workspace })).status).toBe(200);
+      const workspace = { name: "w", repos: [{ path: repo, name: "r" }], scope: "src" };
+      writeFileSync(join(repo, ".gitwand-workspace.json"), JSON.stringify(workspace));
       expect(probe("workspace_read", { path: repo })).toEqual(workspace);
-      probe("workspace_write", { path: repo, workspace: { ...workspace, name: "v" } });
       const back = await dev.fetch(`/api/workspace-read?${new URLSearchParams({ path: repo })}`);
-      expect((await back.json()).name).toBe("v");
+      expect(await back.json()).toEqual(workspace);
     });
   });
 
@@ -787,6 +721,375 @@ describe("parity: raw file commands", () => {
       await expectRefused(dev, probe, [["write_gitwandrc", rc]],
         "refusing to write through a symlink that does not resolve: .gitwandrc");
       expect(existsSync(at("files-rc-elsewhere"))).toBe(false);
+    });
+  });
+});
+
+describe("parity: the .gitwandrc of a repository", () => {
+  /** What both sides answer: `{ text }`, or `{ error }` up to the system's own words. */
+  async function readRc(dev, probe, cwd) {
+    const res = await dev.fetch("/api/read-gitwandrc", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd }),
+    });
+    const cut = (error) => ({ error: error.replace(/^(Failed to read \S+:).*/s, "$1") });
+    const node = res.ok ? { text: await res.text() } : cut((await res.json()).error);
+    let rust;
+    try { rust = { text: probe("read_gitwandrc", { cwd }) }; } catch (e) { rust = cut(e.message); }
+    expect(node).toEqual(rust);
+    return rust;
+  }
+
+  it("is empty when there is none, and read where it is", async () => {
+    const repo = initRepo(at("rc-places"));
+    await withOpened([repo], async (dev, probe) => {
+      expect(await readRc(dev, probe, repo)).toEqual({ text: "" });
+      writeFileSync(join(repo, "package.json"), '{"name":"x"}');
+      expect(await readRc(dev, probe, repo)).toEqual({ text: "" });
+      writeFileSync(join(repo, "package.json"), '{"gitwand":{"a":1}}');
+      expect(await readRc(dev, probe, repo)).toEqual({ text: '{"a":1}' });
+      writeFileSync(join(repo, ".gitwandrc.json"), '{"b":1}');
+      expect(await readRc(dev, probe, repo)).toEqual({ text: '{"b":1}' });
+      writeFileSync(join(repo, ".gitwandrc"), '{"c":1}');
+      expect(await readRc(dev, probe, repo)).toEqual({ text: '{"c":1}' });
+    });
+  });
+
+  it.each([".gitwandrc", ".gitwandrc.json", "package.json"])("a %s that is there but cannot be read is an error", async (name) => {
+    const repo = initRepo(at(`rc-unread-${name}`));
+    // Read after it, so a failure taken for an absence shows.
+    if (name === ".gitwandrc") writeFileSync(join(repo, ".gitwandrc.json"), '{"b":1}');
+    const failed = { error: `Failed to read ${name}:` };
+    await withOpened([repo], async (dev, probe) => {
+      writeFileSync(join(repo, name), Buffer.from([0x7b, 0xff, 0x7d]));
+      expect(await readRc(dev, probe, repo), "not UTF-8").toEqual(failed);
+      rmSync(join(repo, name));
+      mkdirSync(join(repo, name));
+      expect(await readRc(dev, probe, repo), "a folder").toEqual(failed);
+      if (process.platform === "win32") return;
+      rmSync(join(repo, name), { recursive: true });
+      symlinkSync("nowhere", join(repo, name));
+      expect(await readRc(dev, probe, repo), "a link that leads nowhere").toEqual(failed);
+    });
+  });
+});
+
+describe("parity: the reads of an opened repository", () => {
+  const getJson = async (dev, route, args) => {
+    const res = await dev.fetch(`${route}?${new URLSearchParams(args)}`);
+    const body = await res.json();
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    return body;
+  };
+  const put = (repo, files) => {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(join(repo, name, ".."), { recursive: true });
+      writeFileSync(join(repo, name), text);
+    }
+  };
+  const asHome = (home) => ({ HOME: home, USERPROFILE: home });
+  const untracked = (name) => `not tracked by git in this home-level repository: ${name}`;
+
+  it("show the diff of tracked files only in a home-level repository", async () => {
+    const home = initRepo(at("reads-home-diff"));
+    put(home, { "gone.txt": "g\n" });
+    git(home, "add", "gone.txt");
+    git(home, "commit", "-q", "-m", "gone");
+    const base = git(home, "rev-parse", "HEAD").trim();
+    put(home, { "src/a.txt": "b\n" });
+    git(home, "commit", "-q", "-am", "b");
+    const tip = git(home, "rev-parse", "HEAD").trim();
+    put(home, { secret: "s\n" });
+    git(home, "rm", "-q", "gone.txt");
+    await withOpened([home], async (dev, probe) => {
+      // The two backends name the revisions differently.
+      const diff = (path) => ({ cwd: home, path, from: base, to: tip, fromHash: base, toHash: tip });
+      const task = (path) => ({ cwd: home, path, mergeBase: base });
+      await expectRefused(dev, probe, [["task_file_diff", task("secret"), true]], untracked("secret"));
+      // Reads commits only, and none has it.
+      await expectRefused(dev, probe, [["git_file_diff", diff("secret"), true]], "secret not found at either commit");
+      await expectRefused(dev, probe, [["git_file_diff", diff(".git/config"), true]], "inside the git folder: .git/config");
+      for (const [command, args] of [
+        ["git_file_diff", diff("src/a.txt")],
+        ["task_file_diff", task("src/a.txt")],
+        // Deleted by the task: its blob is git's.
+        ["task_file_diff", task("gone.txt")],
+      ]) {
+        const node = await getJson(dev, `/api/${command.replaceAll("_", "-")}`, args);
+        expect(node.hunks, `${command} ${args.path}`).toHaveLength(1);
+        expect(probe(command, args).hunks.map((h) => h.header)).toEqual(node.hunks.map((h) => h.header));
+      }
+    }, asHome(home));
+  });
+
+  it("show the diff of a file gone from the index of a home-level repository, never what is there since", async () => {
+    const home = initRepo(at("reads-home-gone"));
+    put(home, { "gone.txt": "first\n", "again.txt": "first\n" });
+    git(home, "add", "-A");
+    git(home, "commit", "-q", "-m", "first");
+    const base = git(home, "rev-parse", "HEAD").trim();
+    put(home, { "gone.txt": "second\n", "again.txt": "second\n" });
+    git(home, "commit", "-q", "-am", "second");
+    const tip = git(home, "rev-parse", "HEAD").trim();
+    git(home, "rm", "-q", "gone.txt", "again.txt");
+    put(home, { "again.txt": "private\n" });
+    await withOpened([home], async (dev, probe) => {
+      const both = async (command, args) => {
+        const node = await getJson(dev, `/api/${command.replaceAll("_", "-")}`, args);
+        const rust = probe(command, args);
+        const lines = ({ hunks }) => hunks.flatMap((h) => h.lines.map((l) => `${l.type} ${l.content}`));
+        expect(lines(rust), `${command} ${args.path}`).toEqual(lines(node));
+        return lines(node);
+      };
+      for (const path of ["gone.txt", "again.txt"]) {
+        const args = { cwd: home, path, from: base, to: tip, fromHash: base, toHash: tip };
+        expect(await both("git_file_diff", args)).toEqual(["delete first", "add second"]);
+        expect(await both("git_diff", { cwd: home, path, staged: true })).toEqual(["delete second"]);
+      }
+      expect(await both("git_diff", { cwd: home, path: "gone.txt", staged: false })).toEqual([]);
+      await expectRefused(dev, probe, [["git_diff", { cwd: home, path: "again.txt", staged: false }, true]], untracked("again.txt"));
+      await expectRefused(dev, probe, [["task_file_diff", { cwd: home, path: "again.txt", mergeBase: base }, true]], untracked("again.txt"));
+    }, asHome(home));
+  });
+
+  it.each([
+    ["npm", { "package.json": '{"workspaces":["packages/*"]}', "packages/one/package.json": '{"name":"one"}' },
+      { "packages/two/package.json": '{"name":"two"}', "yarn.lock": "", "nx.json": "{}", "go.work": "use ./src\n", "pnpm-workspace.yaml": "packages:\n  - 'src/*'\n" }],
+    ["pnpm", { "pnpm-workspace.yaml": "packages:\n  - 'packages/*'\n", "packages/one/package.json": '{"name":"one"}' },
+      { "packages/two/package.json": '{"name":"two"}' }],
+    ["cargo", { "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n', "crates/one/Cargo.toml": '[package]\nname = "one"\n' },
+      { "crates/two/Cargo.toml": '[package]\nname = "two"\n' }],
+    ["nx", { "nx.json": "{}", "apps/one/project.json": '{"name":"one"}' },
+      { "apps/two/project.json": '{"name":"two"}', "apps/one/package.json": '{"name":"one","version":"9.9.9"}' }],
+    ["turbo", { "turbo.json": "{}", "package.json": '{"workspaces":["packages/*"]}', "packages/one/package.json": '{"name":"one"}' },
+      { "packages/two/package.json": '{"name":"two"}' }],
+  ])("find the %s packages git tracks in a home-level repository, all of them in another", async (manager, tracked, others) => {
+    const detect = async (repo, env) => {
+      let found;
+      await withOpened([repo], async (dev, probe) => {
+        found = await getJson(dev, "/api/detect-monorepo", { cwd: repo });
+        expect(probe("detect_monorepo", { cwd: repo })).toEqual(found);
+      }, env);
+      return { manager: found.manager, packages: found.packages.map((p) => `${p.name}@${p.version}`) };
+    };
+    const home = initRepo(at(`reads-home-${manager}`));
+    put(home, tracked);
+    git(home, "add", "-A");
+    git(home, "commit", "-q", "-m", manager);
+    put(home, others);
+    expect(await detect(home, asHome(home))).toEqual({ manager, packages: ["one@"] });
+    // The same folder, not at the home level.
+    if (manager !== "npm") {
+      const all = await detect(home, {});
+      expect(all.packages).toEqual([manager === "nx" ? "one@9.9.9" : "one@", "two@"]);
+    }
+  });
+
+  it("read the .gitwandrc git tracks in a home-level repository", async () => {
+    const home = initRepo(at("reads-home-rc"));
+    put(home, { "package.json": '{"gitwand":{"a":1}}' });
+    await withOpened([home], async (dev, probe) => {
+      const read = async () => {
+        const res = await dev.fetch("/api/read-gitwandrc", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd: home }),
+        });
+        const node = await res.text();
+        expect(res.status, node).toBe(200);
+        expect(probe("read_gitwandrc", { cwd: home })).toBe(node);
+        return node;
+      };
+      // Many homes have one, which says nothing about GitWand.
+      expect(await read()).toBe("");
+      git(home, "add", "package.json");
+      expect(await read()).toBe('{"a":1}');
+      for (const name of [".gitwandrc.json", ".gitwandrc"]) {
+        put(home, { [name]: '{"b":1}' });
+        await expectRefused(dev, probe, [["read_gitwandrc", { cwd: home }]], untracked(name));
+        git(home, "add", name);
+        expect(await read()).toBe('{"b":1}');
+      }
+    }, asHome(home));
+  });
+
+  it("start git only for the package files that exist in a home-level repository", async () => {
+    const home = initRepo(at("reads-home-cost"));
+    put(home, { "package.json": '{"workspaces":["packages/*"]}', "packages/one/package.json": '{"name":"one"}' });
+    git(home, "add", "-A");
+    git(home, "commit", "-q", "-m", "one");
+    for (let i = 0; i < 12; i++) put(home, { [`packages/empty${i}/notes.txt`]: "" });
+    put(home, { "packages/private/package.json": '{"name":"private"}' });
+    const trace = at("reads-home-cost.trace");
+    await withOpened([home], async (dev, probe) => {
+      for (const detect of [
+        () => getJson(dev, "/api/detect-monorepo", { cwd: home }),
+        () => probe("detect_monorepo", { cwd: home }),
+      ]) {
+        rmSync(trace, { force: true });
+        expect((await detect()).packages.map((p) => p.name)).toEqual(["one"]);
+        // The root's package.json (twice in the dev-server), that of `one` and
+        // that of `private`; none for the twelve others.
+        expect(readFileSync(trace, "utf-8").split("\n").filter((l) => l.includes("ls-files")).length).toBeLessThanOrEqual(4);
+      }
+    }, { ...asHome(home), GIT_TRACE: trace });
+  });
+
+  describe("the worktree part of the .gitwandrc", () => {
+    const hooks = { setup: "echo setup", teardown: "echo teardown", url: "http://localhost:1" };
+    const none = { hooks: { setup: null, teardown: null, url: null }, hash: null, trusted: true };
+    const status = async (dev, probe, cwd) => {
+      const { status, body } = await post(dev, "/api/worktree-hooks-trust", { cwd });
+      expect(status, JSON.stringify(body)).toBe(200);
+      expect(probe("worktree_hooks_trust", { cwd })).toEqual(body);
+      return body;
+    };
+    /** What a removal says of the configuration, on both sides. */
+    const refusedAtRemoval = async (dev, probe, cwd, path) => {
+      const { body } = await post(dev, "/api/worktree-guard", { cwd, path });
+      expect(probe("worktree_guard", { cwd, path })).toEqual(body);
+      return body.refused_config;
+    };
+    /** A new worktree on each side, in `dir`. */
+    const create = async (dev, probe, cwd, dir) => {
+      const node = await post(dev, "/api/worktree-create", { cwd, name: "one", kind: "task" });
+      expect([node.status, node.body.path]).toEqual([200, join(dir, "one")]);
+      expect(probe("worktree_create", { cwd, name: "two", kind: "task" }).path).toBe(join(dir, "two"));
+    };
+
+    it.each([".gitwandrc", ".gitwandrc.json", "package.json"])("counts in a home-level repository only when git tracks %s", async (name) => {
+      const home = initRepo(at(`hooks-home-${name}/me`));
+      const worktree = { ...hooks, dir: "../elsewhere" };
+      put(home, { [name]: JSON.stringify(name === "package.json" ? { gitwand: { worktree } } : { worktree }) });
+      await withOpened([home], async (dev, probe) => {
+        // Many homes have a package.json: it is not said to configure GitWand.
+        const refusedConfig = name === "package.json" ? null : { file: name, reason: "untracked" };
+        expect(await status(dev, probe, home)).toMatchObject({ ...none, refusedConfig });
+        await create(dev, probe, home, `${home}.worktrees`);
+        const one = join(`${home}.worktrees`, "one");
+        expect(await refusedAtRemoval(dev, probe, home, one)).toEqual(refusedConfig);
+        // Asked from a linked worktree, it is still the main one's.
+        expect(await status(dev, probe, one)).toMatchObject({ ...none, refusedConfig });
+        git(home, "add", name);
+        expect(await status(dev, probe, home)).toMatchObject({ hooks, trusted: false, refusedConfig: null });
+        expect(await refusedAtRemoval(dev, probe, home, one)).toBe(null);
+      }, asHome(home));
+    });
+
+    it.skipIf(process.platform === "win32")("does not count through a link out of the repository", async () => {
+      const repo = initRepo(at("hooks-link"));
+      put(at("hooks-link-out"), { rc: JSON.stringify({ worktree: { ...hooks, dir: "../elsewhere" } }) });
+      symlinkSync(at("hooks-link-out/rc"), join(repo, ".gitwandrc"));
+      await withOpened([repo], async (dev, probe) => {
+        const refusedConfig = { file: ".gitwandrc", reason: "outside" };
+        expect(await status(dev, probe, repo)).toMatchObject({ ...none, refusedConfig });
+        await create(dev, probe, repo, `${repo}.worktrees`);
+        expect(await refusedAtRemoval(dev, probe, repo, join(`${repo}.worktrees`, "one"))).toEqual(refusedConfig);
+        // Its hooks run for no worktree made outside GitWand: nothing to say.
+        git(repo, "worktree", "add", "-q", "-b", "other", at("hooks-link-other"));
+        expect(await refusedAtRemoval(dev, probe, repo, at("hooks-link-other"))).toBe(null);
+        unlinkSync(join(repo, ".gitwandrc"));
+        expect(await status(dev, probe, repo)).toMatchObject({ ...none, refusedConfig: null });
+        symlinkSync("gone", join(repo, ".gitwandrc"));
+        expect(await status(dev, probe, repo)).toMatchObject({ ...none, refusedConfig: { file: ".gitwandrc", reason: "unreadable" } });
+        // A link inside it does.
+        unlinkSync(join(repo, ".gitwandrc"));
+        put(repo, { "conf/rc": JSON.stringify({ worktree: hooks }) });
+        symlinkSync("conf/rc", join(repo, ".gitwandrc"));
+        expect(await status(dev, probe, repo)).toMatchObject({ hooks, trusted: false, refusedConfig: null });
+      });
+    }, 60_000);
+
+    it.runIf(process.platform === "darwin")("counts from a worktree whose .git file spells the repository in another case", async () => {
+      const repo = initRepo(at("hooks-case"));
+      put(repo, { ".gitwandrc": JSON.stringify({ worktree: hooks }) });
+      const task = at("hooks-case-task");
+      git(repo, "worktree", "add", "-q", "-b", "task", task);
+      const link = readFileSync(join(task, ".git"), "utf-8");
+      writeFileSync(join(task, ".git"), link.replace("hooks-case/", "HOOKS-Case/"));
+      expect(git(task, "worktree", "list")).toContain("HOOKS-Case");
+      await withOpened([repo], async (dev, probe) => {
+        expect(await status(dev, probe, task)).toMatchObject({ hooks, repoRoot: repo });
+      });
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("answer the same through a symlinked spelling of the folder", async () => {
+    const inner = initRepo(at("reads-spelling-inner"));
+    const repo = initRepo(at("reads-spelling"));
+    git(repo, "submodule", "add", "-q", inner, "libs/inner");
+    git(repo, "commit", "-q", "-m", "submodule");
+    const task = at("reads-spelling-task");
+    git(repo, "worktree", "add", "-q", "-b", "task", task);
+    mkdirSync(join(task, ".claude"));
+    git(repo, "checkout", "-q", "-b", "side");
+    put(repo, { "src/a.txt": "side\n" });
+    git(repo, "commit", "-q", "-am", "side");
+    git(repo, "checkout", "-q", "main");
+    put(repo, { "src/a.txt": "main\n" });
+    git(repo, "commit", "-q", "-am", "main");
+    expect(() => git(repo, "merge", "-q", "side")).toThrow();
+    const link = at("reads-spelling-link");
+    symlinkSync(repo, link);
+    await withOpened([link], async (dev, probe) => {
+      for (const cwd of [link, repo]) {
+        const sessions = await getJson(dev, "/api/agent-session-list", { cwd });
+        // As `git worktree list` spells it, what the frontend matches.
+        expect(sessions.map((s) => s.path), cwd).toEqual([task]);
+        expect(probe("agent_session_list", { cwd }).map((s) => s.path), cwd).toEqual([task]);
+        const modules = await getJson(dev, "/api/git-submodule-list", { cwd });
+        expect(modules.map((m) => m.path), cwd).toEqual(["libs/inner"]);
+        expect(probe("git_submodule_list", { cwd }), cwd).toEqual(modules);
+        const { files } = await getJson(dev, "/api/conflicted-files", { cwd });
+        expect(files, cwd).toEqual(["src/a.txt"]);
+        expect(probe("get_conflicted_files", { cwd }), cwd).toEqual(files);
+      }
+    });
+  });
+
+  it("no conflict is guessed from the markers in a file", async () => {
+    const bare = at("markers.git");
+    git(box, "init", "-q", "--bare", bare);
+    writeFileSync(join(bare, "notes"), "<<<<<<< ours\n");
+    await withOpened([bare], async (dev, probe) => {
+      expect((await getJson(dev, "/api/conflicted-files", { cwd: bare })).files).toEqual([]);
+      expect(probe("get_conflicted_files", { cwd: bare })).toEqual([]);
+    });
+  });
+
+  it("a path that is gone or leads out of the repository does not exist, and is no error", async () => {
+    const repo = initRepo(at("exists"));
+    if (process.platform !== "win32") symlinkSync(box, join(repo, "out"));
+    await withOpened([repo], async (dev, probe) => {
+      for (const [rel, there] of [["src", true], ["src/a.txt", true], ["gone", false], ["..", false], ["../exists/src", true], [box, false], ["out", false]]) {
+        expect(await getJson(dev, "/api/path-exists", { cwd: repo, rel }), rel).toBe(there);
+        expect(probe("path_exists", { cwd: repo, rel }), rel).toBe(there);
+      }
+      await expectFails(dev, probe, [["path_exists", { cwd: join(repo, "gone"), rel: "x" }, true]], /^cwd does not resolve: /);
+    });
+  });
+
+  it("list the branches of a submodule, and of no other repository", async () => {
+    const inner = initRepo(at("branches-inner"));
+    const repo = initRepo(at("branches"));
+    git(repo, "submodule", "add", "-q", inner, "libs/inner");
+    const nested = initRepo(join(repo, "nested"));
+    git(nested, "branch", "hidden");
+    initRepo(at("branches-next"));
+    await withOpened([repo], async (dev, probe) => {
+      const args = (path) => ({ cwd: repo, path });
+      const own = await getJson(dev, "/api/git-submodule-branches", args("libs/inner"));
+      expect(own).toEqual([{ name: "main", isCurrent: true }]);
+      expect(probe("git_submodule_branches", args("libs/inner"))).toEqual([{ name: "main", is_current: true }]);
+      // Declared, and not checked out here.
+      expect(await getJson(dev, "/api/git-submodule-branches", args("libs/gone"))).toEqual([]);
+      expect(probe("git_submodule_branches", args("libs/gone"))).toEqual([]);
+      const call = (path) => [["git_submodule_branches", args(path), true]];
+      await expectFails(dev, probe, call("nested"), /^not a submodule of this repository: nested$/);
+      await expectFails(dev, probe, call("src"), /^not a submodule of this repository: src$/);
+      await expectFails(dev, probe, call("libs"), /^not a submodule of this repository: libs$/);
+      await expectFails(dev, probe, call("../branches-next"), /escapes cwd|traversal|\.\./);
     });
   });
 });
@@ -950,11 +1253,122 @@ describe("parity: processes, worktrees and snapshots", () => {
         expect((await post(dev, "/api/git-worktree-repair", { cwd })).status).toBe(200);
         probe("git_worktree_repair", { cwd, paths: [] });
       }
-      for (const inside of [join(repo, "src"), join(within, "src"), planted, plantedWt, liar]) {
+      for (const inside of [join(repo, "src"), join(within, "src")]) {
         await expectRefused(dev, probe, [["git_worktree_repair", { cwd: inside, paths: [] }]],
           `worktrees are repaired from the repository or one of its worktrees, not from a folder in it: ${inside}`);
       }
+      for (const inside of [planted, plantedWt, liar]) {
+        await expectRefused(dev, probe, [["git_worktree_repair", { cwd: inside, paths: [] }]], `repo-not-opened: ${inside}`);
+      }
     });
+  });
+
+  it("repair a worktree the user moved, never one of another repository", async () => {
+    const repo = initRepo(at("repair-moved/repo"));
+    // Same names on both sides: git looks a worktree up by its name too.
+    const other = initRepo(at("repair-moved/deep/repo"));
+    const otherWt = at("repair-moved/deep/x");
+    git(other, "worktree", "add", "-q", otherWt);
+    for (const name of ["x", "rel", "rust", "rust-rel"]) git(repo, "worktree", "add", "-q", at(`repair-moved/${name}`));
+    const move = (name, link) => {
+      const to = at(`repair-moved/${name}-moved`);
+      renameSync(at(`repair-moved/${name}`), to);
+      if (link) writeFileSync(join(to, ".git"), `gitdir: ${link}\n`);
+      return to;
+    };
+    const node = [move("x"), move("rel", "../repo/.git/worktrees/rel")];
+    const rust = [move("rust"), move("rust-rel", "../repo/.git/worktrees/rust-rel")];
+
+    // Another repository's worktree, moved too, and the ways to name it.
+    const lost = at("repair-moved/deep/lost");
+    renameSync(otherWt, lost);
+    const admin = join(other, ".git/worktrees/x");
+    const named = forge(join(repo, "named"), admin);
+    const relative = forge(join(repo, "relative"), "../../deep/repo/.git/worktrees/x");
+    const broken = forge(join(repo, "broken"), at("repair-moved/gone/.git/worktrees/x"));
+    const strangers = [lost, named, relative, broken, other, repo, join(repo, "src"), at("repair-moved/nowhere")];
+    if (process.platform !== "win32") {
+      symlinkSync(lost, at("repair-moved/link"));
+      // Read from the folder of the link, this names our own worktree; git
+      // reads it from the folder of the file.
+      mkdirSync(at("repair-moved/deep/er"));
+      writeFileSync(at("repair-moved/deep/er/file"), "gitdir: ../repo/.git/worktrees/x\n");
+      mkdirSync(at("repair-moved/trap"));
+      symlinkSync(at("repair-moved/deep/er/file"), at("repair-moved/trap/.git"));
+      strangers.push(at("repair-moved/link"), at("repair-moved/trap"));
+    }
+    const links = () => [join(admin, "gitdir"), ...[lost, named, relative, broken].map((dir) => join(dir, ".git"))].map((f) => readFileSync(f, "utf-8"));
+    const before = links();
+    await withOpened([repo], async (dev, probe) => {
+      for (const path of strangers) {
+        const args = { cwd: repo, paths: [node[0], path] };
+        const { status, body } = await post(dev, "/api/git-worktree-repair", args);
+        const error = `not a worktree of this repository: ${path}`;
+        expect({ status, error: body.error }, path).toEqual({ status: 400, error });
+        expect(refusal(probe, "git_worktree_repair", args), path).toBe(error);
+      }
+      expect(links()).toEqual(before);
+
+      expect((await post(dev, "/api/git-worktree-repair", { cwd: repo, paths: node })).status).toBe(200);
+      probe("git_worktree_repair", { cwd: repo, paths: rust });
+    });
+    const listed = git(repo, "worktree", "list", "--porcelain");
+    for (const path of [...node, ...rust]) expect(listed).toContain(`worktree ${path}\n`);
+  });
+
+  /** `stale` still lists `place`, where `owner` has made a worktree since. */
+  function takenPlace(name, owner) {
+    const stale = initRepo(at(`${name}/stale`));
+    const place = at(`${name}/wt`);
+    git(stale, "worktree", "add", "-q", "-b", "mine", place);
+    // Moved by hand, as in a file manager: git still lists the old place.
+    const moved = at(`${name}/wt-moved`);
+    renameSync(place, moved);
+    const by = owner === "itself" ? stale : initRepo(at(`${name}/owner`));
+    // Refused for a place it lists itself, unless forced.
+    git(by, "worktree", "add", "-q", "-f", "-b", "theirs", place);
+    return { stale, place, moved, by };
+  }
+
+  it.each(["another repository", "itself"])("repair never takes over a worktree of %s", async (owner) => {
+    const name = owner === "itself" ? "takeover-self" : "takeover";
+    const { stale, place, moved } = takenPlace(name, owner);
+    if (owner === "itself") {
+      // git dropped the first entry for the second: write it again, as a copy would.
+      const admin = join(stale, ".git/worktrees/wt");
+      expect(readFileSync(join(place, ".git"), "utf-8")).toContain(admin);
+      const old = join(stale, ".git/worktrees/old");
+      mkdirSync(old);
+      for (const file of ["HEAD", "commondir", "gitdir"]) writeFileSync(join(old, file), readFileSync(join(admin, file)));
+      writeFileSync(join(moved, ".git"), `gitdir: ${old}\n`);
+    }
+    const link = readFileSync(join(place, ".git"), "utf-8");
+    const error = `another worktree is now at a place this repository still lists, repairing would take it over: ${place}`;
+    await withOpened([stale], async (dev, probe) => {
+      await expectRefused(dev, probe, [["git_worktree_repair", { cwd: stale, paths: [] }]], error);
+      expect(readFileSync(join(place, ".git"), "utf-8")).toBe(link);
+      // Naming where the stale one went frees the place: git relinks it first.
+      expect((await post(dev, "/api/git-worktree-repair", { cwd: stale, paths: [moved] })).status).toBe(200);
+      expect(probe("git_worktree_repair", { cwd: stale, paths: [moved] })).toEqual({ ok: true });
+      expect(readFileSync(join(place, ".git"), "utf-8")).toBe(link);
+    });
+    expect(git(stale, "worktree", "list", "--porcelain")).toContain(`worktree ${moved}\n`);
+    expect(git(moved, "rev-parse", "--git-dir").trim()).toContain(join(stale, ".git/worktrees"));
+  });
+
+  it("repair follows the main repository where it moved", async () => {
+    for (const side of ["node", "rust"]) {
+      const old = initRepo(at(`main-moved/${side}`));
+      const wt = at(`main-moved/${side}-wt`);
+      git(old, "worktree", "add", "-q", wt);
+      const repo = at(`main-moved/${side}-elsewhere`);
+      renameSync(old, repo);
+      await withOpened([repo], async (dev, probe) => {
+        if (side === "node") expect((await post(dev, "/api/git-worktree-repair", { cwd: repo })).status).toBe(200);
+        else expect(probe("git_worktree_repair", { cwd: repo, paths: [] })).toEqual({ ok: true });
+      });
+      expect(readFileSync(join(wt, ".git"), "utf-8"), side).toContain(join(repo, ".git/worktrees"));
+    }
   });
 
   it.skipIf(process.platform === "win32")("a session keeps the folder as the page spelled it", async () => {
@@ -1173,8 +1587,9 @@ describe("parity: worktrees of submodules and of separate git folders", () => {
     await withOpened([sup], (dev, probe) =>
       expectFails(dev, probe, [
         ["read_file", { cwd: join(store, "in.worktrees/plain"), path: "f" }],
-        ["read_file", { cwd: join(store, "in"), path: "config" }],
       ], /git folder/));
+    await withOpened([sup], (dev, probe) =>
+      expectFails(dev, probe, [["read_file", { cwd: join(store, "in"), path: "config" }]], /^repo-not-opened: /));
     // They can be written to and removed.
     const second = linked(sub, join(store, "in.worktrees/w"));
     rmSync(bare, { recursive: true });
@@ -1238,7 +1653,7 @@ describe("parity: rebase, tags, log and the refs of other commands", () => {
         ["git_unpushed_tags", { cwd, remote: x }, true],
         ["git_delete_remote_tag", { cwd, remote: x, name: "v1" }],
         ["git_delete_remote_branch", { cwd, remote: x, name: "main" }],
-      ], /^invalid remote$/);
+      ], /^not a remote of this repository: it is an address, not a name$/);
       await expectFails(dev, probe, [
         ["git_push_tags", { cwd, remote: "origin", mode: "single", tagName: x }],
         ["git_delete_remote_branch", { cwd, remote: "origin", name: x }],
@@ -1516,20 +1931,11 @@ describe("parity: a hostile argument on an opened repository", () => {
 
   it.skipIf(process.platform === "win32")("a workspace file is not reached through a link out of the folder", async () => {
     const repo = initRepo(at("ws-link/repo"));
-    const file = join(repo, ".gitwand-workspace.json");
     const outside = at("ws-link/outside.json");
-    const workspace = { name: "w", repos: [] };
-    await withOpened([repo], async (dev, probe) => {
-      const write = ["workspace_write", { path: repo, workspace }];
-      const read = ["workspace_read", { path: repo }, true];
-      symlinkSync(outside, file);
-      await expectFails(dev, probe, [write], /through a symlink that does not resolve/);
-      expect(existsSync(outside)).toBe(false);
-      const text = JSON.stringify({ name: "secret", repos: [] });
-      writeFileSync(outside, text);
-      await expectFails(dev, probe, [write, read], /outside/);
-      expect(readFileSync(outside, "utf-8")).toBe(text);
-    });
+    writeFileSync(outside, JSON.stringify({ name: "secret", repos: [] }));
+    symlinkSync(outside, join(repo, ".gitwand-workspace.json"));
+    await withOpened([repo], (dev, probe) =>
+      expectFails(dev, probe, [["workspace_read", { path: repo }, true]], /outside/));
   });
 
   it("a worktree is not made in a git folder nor over git's settings", async () => {
@@ -1935,26 +2341,18 @@ describe("parity: git_exec", () => {
 });
 
 describe("parity: workspace files", () => {
-  it("only in a folder opened for one, and no folder is created", async () => {
+  it("are read in an opened repository only, and open no folder", async () => {
     const dir = at("ws-dir");
-    mkdirSync(join(dir, "below"), { recursive: true });
-    const workspace = { name: "w", repos: [] };
+    mkdirSync(dir);
+    writeFileSync(join(dir, ".gitwand-workspace.json"), JSON.stringify({ name: "w", repos: [{ path: dir, name: "x" }] }));
     await withOpened([], async (dev, probe) => {
-      const write = (path) => ["workspace_write", { path, workspace }];
-      await expectRefused(dev, probe, [write(dir), ["workspace_read", { path: dir }, true]], `repo-not-opened: ${dir}`);
-      const absent = at("ws-absent");
-      expect(refusal(probe, ...write(absent))).toMatch(/^cwd does not resolve: /);
-      const res = await post(dev, "/api/workspace-write", write(absent)[1]);
-      expect([res.status, res.body.error]).toEqual([400, expect.stringMatching(/^cwd does not resolve: /)]);
-      expect(existsSync(absent)).toBe(false);
-
-      await post(dev, "/api/repo-open", { purpose: "workspace-dir", path: dir });
-      expect((await post(dev, "/api/workspace-write", write(dir)[1])).status).toBe(200);
-      const below = await post(dev, "/api/workspace-write", write(join(dir, "below"))[1]);
-      expect(below.body.error).toBe(`repo-not-opened: ${join(dir, "below")}`);
-      expect((await post(dev, "/api/read-file", { cwd: dir, path: ".gitwand-workspace.json" })).status).toBe(400);
+      const open = await post(dev, "/api/repo-open", { purpose: "workspace-dir", path: dir });
+      expect(open).toEqual({ status: 400, body: { error: "unknown purpose: workspace-dir" } });
+      const listed = await post(dev, "/api/repo-admit-listed", { reason: "workspace-file", dir });
+      expect(listed).toEqual({ status: 400, body: { error: "unknown reason: workspace-file" } });
+      await expectRefused(dev, probe, [["workspace_read", { path: dir }, true]], `repo-not-opened: ${dir}`);
+      expect(await listOf(dev)).toEqual([]);
     });
-    expect(tree(dir)).toEqual([".gitwand-workspace.json", "below"]);
   });
 });
 
@@ -2041,19 +2439,18 @@ describe("devRepoRegistry", () => {
     const repo = initRepo(at("mig"));
     const odd = initRepo(at("mig\u202ex"));
     const r = registry([], home);
-    expect(() => r.admitListed("migration", { paths: Array(26).fill(repo) })).toThrow(/^too many folders: 26/);
-    expect(() => r.admitListed("migration", { dir: repo })).toThrow("migration takes paths");
-    expect(() => r.admitListed("other", { paths: [] })).toThrow("unknown reason: other");
+    expect(() => r.admitListed("migration", Array(26).fill(repo))).toThrow(/^too many folders: 26/);
+    expect(() => r.admitListed("migration")).toThrow("migration takes paths");
+    expect(() => r.admitListed("other", [])).toThrow("unknown reason: other");
     const src = join(repo, "src");
-    expect(r.admitListed("migration", { paths: [home, src, odd, at("absent"), repo] })).toEqual({
+    expect(r.admitListed("migration", [home, src, odd, at("absent"), repo])).toEqual({
       admitted: [src, repo],
       leftOut: [home, odd, at("absent")],
       noAnswer: [],
-      remaining: 0,
       sessionOnly: null,
     });
     expect(r.list().map((e) => [e.path, e.via])).toEqual([[repo, "migration"]]);
-    expect(() => r.admitListed("migration", { paths: [] })).toThrow(/already asked/);
+    expect(() => r.admitListed("migration", [])).toThrow(/already asked/);
   });
 
   it("a clone never lands in a git folder", () => {
@@ -2143,7 +2540,7 @@ describe("devRepoRegistry", () => {
     const odd = [
       ..."\u200b\u200c\u200d\u2060\ufeff\u00ad\u2800\u3164\u034f\u115f\u1160\u180b\u180f\u2061\u2064\u206a\u206f\uffa0\u{e0041}\u{e007f}",
     ].map((c, i) => initRepo(at(`odd${i}${c}x`)));
-    expect(r.admitListed("migration", { paths: odd })).toMatchObject({ admitted: [], leftOut: odd });
+    expect(r.admitListed("migration", odd)).toMatchObject({ admitted: [], leftOut: odd });
   });
 
   it("estimates the lines of a path like the backend", () => {
@@ -2160,37 +2557,17 @@ describe("devRepoRegistry", () => {
       expect(linesOf(path), path).toBe(lines);
     }
     const long = initRepo(join(at("b".repeat(100)), "c".repeat(100)));
-    expect(registry().admitListed("migration", { paths: [long] }).leftOut).toEqual([long]);
+    expect(registry().admitListed("migration", [long]).leftOut).toEqual([long]);
   });
 
-  it("a workspace file is read from an opened workspace folder, 12 lines at a time", () => {
-    const dir = at("ws");
-    mkdirSync(dir);
-    const repos = Array.from({ length: 27 }, (_, i) => {
-      const p = join(dir, `r${i}`);
-      mkdirSync(p);
-      git(p, "init", "-q");
-      return p;
-    });
-    writeFileSync(
-      join(dir, ".gitwand-workspace.json"),
-      JSON.stringify({ name: "w", repos: repos.map((path) => ({ path, name: "x" })) }),
-    );
+  it("a folder kept for its workspace file admits nothing", () => {
+    const dir = initRepo(at("ws"));
     const r = registry();
-    const ask = () => r.admitListed("workspace-file", { dir });
-    expect(message(ask)).toBe(`repo-not-opened: ${dir}`);
     r.register(dir, "workspace-dir", "dialog");
-    expect(() => r.admitListed("workspace-file", { dir, paths: repos })).toThrow("workspace-file takes dir");
-    for (let opened = 0; opened < repos.length; ) {
-      let lines = 0;
-      while (opened < repos.length && (lines += linesOf(repos[opened])) <= 12) opened++;
-      expect(ask()).toMatchObject({
-        admitted: repos.slice(0, opened),
-        leftOut: [],
-        noAnswer: [],
-        remaining: repos.length - opened,
-      });
-    }
+    expect(r.list()).toMatchObject([{ path: dir, kind: "workspace-dir" }]);
+    expect(message(() => r.requireOpened(dir))).toBe(`repo-not-opened: ${dir}`);
+    r.register(dir, "repo", "dialog");
+    expect(r.requireOpened(dir).path).toBe(dir);
   });
 
   it("a list leaves out a worktree on the home directory, the picker opens it", () => {
@@ -2198,7 +2575,7 @@ describe("devRepoRegistry", () => {
     const home = at("list-home");
     git(dot, "worktree", "add", "-q", home);
     const r = registry([], home);
-    expect(r.admitListed("migration", { paths: [home] }).leftOut).toEqual([home]);
+    expect(r.admitListed("migration", [home]).leftOut).toEqual([home]);
     expect(r.open("repo", home).registered).toBe(true);
     expect(r.requireOpened(home)).toMatchObject({ how: "linked-worktree", entry: { broad: true } });
     // The entry itself is not home-level.

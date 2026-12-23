@@ -1,8 +1,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{mpsc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 // ─── Transparent command log ──────────────────────────────────
 // A bounded ring buffer (cap = 200) records every git write-command
@@ -216,39 +216,90 @@ fn is_absent(path: &Path, canonicalize_err: &std::io::Error) -> bool {
         && matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
-static GIT_BINARY: OnceLock<Mutex<String>> = OnceLock::new();
+static GIT: GitChoice = GitChoice::new();
 
 /// How long a chosen git has to say its version.
 const GIT_WAIT: Duration = Duration::from_secs(5);
 
+/// How long git commands wait for a check in progress, counted from its start.
+/// At launch the first ones start with it, and the default git may be missing.
+const GIT_GRACE: Duration = Duration::from_secs(1);
+
+/// The git every command runs.
+struct GitChoice {
+    /// Empty: the default one.
+    path: Mutex<String>,
+    /// When commands stop waiting for the check in progress, if there is one.
+    checking: Mutex<Option<Instant>>,
+    checked: Condvar,
+    /// Held during a check, so that the last choice wins.
+    choosing: Mutex<()>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl GitChoice {
+    const fn new() -> Self {
+        Self {
+            path: Mutex::new(String::new()),
+            checking: Mutex::new(None),
+            checked: Condvar::new(),
+            choosing: Mutex::new(()),
+        }
+    }
+
+    fn current(&self) -> String {
+        let mut checking = locked(&self.checking);
+        while let Some(left) =
+            checking.and_then(|until| until.checked_duration_since(Instant::now()))
+        {
+            checking = self
+                .checked
+                .wait_timeout(checking, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        drop(checking);
+        match locked(&self.path).as_str() {
+            "" => "git".to_string(),
+            path => path.to_string(),
+        }
+    }
+
+    fn choose(&self, path: &str, wait: Duration, grace: Duration) -> Result<(), String> {
+        let _one_at_a_time = locked(&self.choosing);
+        let path = match path.trim() {
+            "git" => "",
+            path => path,
+        };
+        if path.is_empty() || path == *locked(&self.path) {
+            *locked(&self.path) = path.to_string();
+            return Ok(());
+        }
+        *locked(&self.checking) = Some(Instant::now() + grace);
+        // On its own thread: a dead network disk may never answer.
+        let (tx, rx) = mpsc::channel();
+        let asked = path.to_string();
+        std::thread::spawn(move || tx.send(check_git(&asked, wait)));
+        let answer = rx
+            .recv_timeout(wait + Duration::from_secs(1))
+            .unwrap_or_else(|_| Err("it did not answer in time".to_string()));
+        *locked(&self.path) = if answer.is_ok() { path } else { "" }.to_string();
+        *locked(&self.checking) = None;
+        self.checked.notify_all();
+        answer
+    }
+}
+
 /// Uses the git the user chose in Settings, or the default one for an empty
 /// path. The webview gives the path, so it may not name any program: only a
 /// file called `git` that answers as git does. Anything else is refused with
-/// the reason, and the default git is used.
+/// the reason, and the default git is used. During the check, commands wait
+/// `GIT_GRACE` at most, then run the git they ran before.
 pub(crate) fn choose_git(path: &str) -> Result<(), String> {
-    let current = GIT_BINARY.get_or_init(|| Mutex::new("git".to_string()));
-    choose_git_in(current, path, GIT_WAIT)
-}
-
-fn choose_git_in(current: &Mutex<String>, path: &str, wait: Duration) -> Result<(), String> {
-    let path = path.trim();
-    // Held during the check: a git command waits for the git it must run.
-    let mut current = current.lock().unwrap_or_else(|e| e.into_inner());
-    if path == *current {
-        return Ok(());
-    }
-    *current = "git".to_string();
-    if path.is_empty() || path == "git" {
-        return Ok(());
-    }
-    // On its own thread: a dead network disk may never answer.
-    let (tx, rx) = mpsc::channel();
-    let asked = path.to_string();
-    std::thread::spawn(move || tx.send(check_git(&asked, wait)));
-    rx.recv_timeout(wait + Duration::from_secs(1))
-        .unwrap_or_else(|_| Err("it did not answer in time".to_string()))?;
-    *current = path.to_string();
-    Ok(())
+    GIT.choose(path, GIT_WAIT, GIT_GRACE)
 }
 
 /// Whether `path` is a git: by its name before anything runs, then by what it
@@ -297,11 +348,7 @@ fn check_git(path: &str, wait: Duration) -> Result<(), String> {
 }
 
 pub(crate) fn git_binary() -> String {
-    GIT_BINARY
-        .get_or_init(|| Mutex::new("git".to_string()))
-        .lock()
-        .unwrap()
-        .clone()
+    GIT.current()
 }
 
 /// Environment variables an AppImage's `AppRun` rewrites to point at the
@@ -1295,6 +1342,12 @@ mod chosen_git_tests {
 
     const WAIT: Duration = Duration::from_secs(10);
 
+    fn using(path: &str) -> GitChoice {
+        let git = GitChoice::new();
+        *git.path.lock().unwrap() = path.to_string();
+        git
+    }
+
     fn program(dir: &Path, name: &str, script: &str) -> String {
         let file = dir.join(name);
         std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -1307,19 +1360,20 @@ mod chosen_git_tests {
         let repo = TempRepo::new();
         let dir = repo.sandbox.as_path();
         let wrapper = program(dir, "git", "exec git \"$@\"");
-        let current = Mutex::new("git".to_string());
-        choose_git_in(&current, &format!("  {wrapper} "), WAIT).unwrap();
-        assert_eq!(*current.lock().unwrap(), wrapper);
+        let git = using("");
+        git.choose(&format!("  {wrapper} "), WAIT, GIT_GRACE)
+            .unwrap();
+        assert_eq!(git.current(), wrapper);
         // A link named git, as package managers make.
         let link = dir.join("bin");
         std::fs::create_dir(&link).unwrap();
         let link = link.join("git");
         std::os::unix::fs::symlink(&wrapper, &link).unwrap();
-        choose_git_in(&current, link.to_str().unwrap(), WAIT).unwrap();
-        assert_eq!(*current.lock().unwrap(), link.to_str().unwrap());
+        git.choose(link.to_str().unwrap(), WAIT, GIT_GRACE).unwrap();
+        assert_eq!(git.current(), link.to_str().unwrap());
         for default in ["", "  ", "git"] {
-            choose_git_in(&current, default, WAIT).unwrap();
-            assert_eq!(*current.lock().unwrap(), "git");
+            git.choose(default, WAIT, GIT_GRACE).unwrap();
+            assert_eq!(git.current(), "git");
         }
     }
 
@@ -1343,12 +1397,55 @@ mod chosen_git_tests {
                 "does not answer as git",
             ),
         ] {
-            let current = Mutex::new("/before/git".to_string());
-            let said = choose_git_in(&current, &path, WAIT).unwrap_err();
+            let git = using("/before/git");
+            let said = git.choose(&path, WAIT, GIT_GRACE).unwrap_err();
             assert!(said.contains(why), "{path}: {said}");
-            assert_eq!(*current.lock().unwrap(), "git", "{path}");
+            assert_eq!(git.current(), "git", "{path}");
         }
         assert!(!ran.exists());
+    }
+
+    /// Runs `during` while `git` is asked about a program that says its
+    /// version after `secs`.
+    fn while_checked(git: &GitChoice, secs: &str, grace: Duration, during: impl FnOnce(&str)) {
+        let repo = TempRepo::new();
+        let dir = repo.sandbox.as_path();
+        let asked = dir.join("asked");
+        let script = format!(
+            "touch '{}'; sleep {secs}; echo git version 2",
+            asked.display()
+        );
+        let slow = program(dir, "git", &script);
+        std::thread::scope(|s| {
+            let choice = s.spawn(|| git.choose(&slow, Duration::from_secs(2), grace));
+            while !asked.exists() && !choice.is_finished() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            during(&slow);
+        });
+    }
+
+    #[test]
+    fn a_check_without_an_answer_holds_up_no_git_command() {
+        let git = using("/before/git");
+        let grace = Duration::from_millis(200);
+        while_checked(&git, "30", grace, |_| {
+            let start = Instant::now();
+            for _ in 0..20 {
+                assert_eq!(git.current(), "/before/git");
+            }
+            // Together: the wait is counted from the start of the check.
+            assert!(start.elapsed() < Duration::from_secs(1));
+        });
+        assert_eq!(git.current(), "git");
+    }
+
+    #[test]
+    fn the_first_commands_run_the_git_being_checked() {
+        let git = using("");
+        while_checked(&git, "0.3", WAIT, |chosen| {
+            assert_eq!(git.current(), chosen);
+        });
     }
 
     #[test]
@@ -1356,9 +1453,11 @@ mod chosen_git_tests {
         let repo = TempRepo::new();
         let dir = repo.sandbox.as_path();
         let slow = program(dir, "git", "exec sleep 30");
-        let current = Mutex::new("git".to_string());
+        let git = using("");
         let start = std::time::Instant::now();
-        let said = choose_git_in(&current, &slow, Duration::from_millis(300)).unwrap_err();
+        let said = git
+            .choose(&slow, Duration::from_millis(300), GIT_GRACE)
+            .unwrap_err();
         assert!(said.contains("did not answer"), "{said}");
         assert!(start.elapsed() < Duration::from_secs(5));
     }

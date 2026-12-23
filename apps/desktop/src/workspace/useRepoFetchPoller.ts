@@ -1,8 +1,10 @@
 // useRepoFetchPoller.ts — keeps the shown task's repository fresh for Session's status bar:
 // fetch on show, then every 30 s, one shared in-flight fetch per repository, none while the
-// window is hidden. Lazy: lives in the workspace chunk, never imported from the main chunk.
+// window is hidden or the repository's folder may not be used. Lazy: lives in the workspace
+// chunk, never imported from the main chunk.
 
 import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
+import { useRepoAdmission } from "../composables/useRepoAdmission";
 import { gitExec, gitFetch, type GitPushPullResult } from "../utils/backend";
 import type { FetchMeta } from "./branchFreshness";
 
@@ -217,6 +219,9 @@ export function useRepoFetchPoller(opts: {
   const deps: RepoFetchDeps = { online: opts.online, now: opts.now, readRemotes: opts.readRemotes };
   const empty: FetchMeta = { lastOk: null, lastError: null, hasRemote: true };
   let timer: ReturnType<typeof setTimeout> | null = null;
+  const { blockOf } = useRepoAdmission();
+  /** The repository to fetch: none while its folder may not be used, and shown again once it may. */
+  const usable = computed(() => (opts.repo.value && !blockOf(opts.repo.value) ? opts.repo.value : null));
 
   const stop = () => {
     if (timer !== null) clearTimeout(timer);
@@ -224,13 +229,13 @@ export function useRepoFetchPoller(opts: {
   };
   const remotesNow = () => (opts.remotes ? opts.remotes() : []);
   const fetchOnce = (): Promise<void> => {
-    const repo = opts.repo.value;
+    const repo = usable.value;
     const remotes = remotesNow();
     return repo && remotes !== null ? repoFetch(repo, opts.fetch, deps, remotes) : Promise.resolve();
   };
   /** A tick's fetch: skipped while a pull or push holds the repository (`holdRepoTicks`). */
   const tick = (): Promise<void> => {
-    const repo = opts.repo.value;
+    const repo = usable.value;
     return repo && entry(repo).holds > 0 ? Promise.resolve() : fetchOnce();
   };
   // A manual fetch pushes the next tick 30 s past itself.
@@ -248,7 +253,7 @@ export function useRepoFetchPoller(opts: {
 
   // A new repo, or the same repo shown again, is checked for a remote afresh and fetched at once.
   watch(
-    opts.repo,
+    usable,
     (repo) => {
       stop();
       if (!repo) return;
@@ -260,7 +265,7 @@ export function useRepoFetchPoller(opts: {
     { immediate: true },
   );
   watch(visible, (v) => {
-    const repo = opts.repo.value;
+    const repo = usable.value;
     if (!repo) return;
     if (!v) return stop();
     const last = entry(repo).lastAttempt;
@@ -277,7 +282,7 @@ export function useRepoFetchPoller(opts: {
       return r === null ? null : [...r].sort().join("\u0000");
     },
     (key, old) => {
-      if (key === null || key === old || !opts.repo.value || !visible.value) return;
+      if (key === null || key === old || !usable.value || !visible.value) return;
       schedule(0);
     },
   );

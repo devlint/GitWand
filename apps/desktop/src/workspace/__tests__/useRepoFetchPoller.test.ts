@@ -155,6 +155,12 @@ describe("useRepoFetchPoller", () => {
     expect(repoFetchMeta("/a").value).toMatchObject({ lastOk: 1000, lastError: "offline" });
   });
 
+  it("a remote the backend refuses (no longer one of the repository's) could not be checked", async () => {
+    const fetch = vi.fn(async () => Promise.reject(new Error("not a remote of this repository: gone")));
+    await repoFetch("/a", fetch, { readRemotes, online }, ["gone"]);
+    expect(repoFetchMeta("/a").value).toMatchObject({ lastOk: null, lastError: "failed" });
+  });
+
   it("classifies by the error text: network causes are offline, a 403 is failed", async () => {
     const msg = (m: string, thrown: boolean) => async (): Promise<GitPushPullResult> => {
       if (thrown) throw new Error(m);

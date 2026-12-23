@@ -87,6 +87,8 @@ async function clearScope(): Promise<void> {
  * the first time, then validates that the path still exists on disk (via
  * `pathExists` → Rust `safe_repo_path`). On an invalid / deleted path, falls
  * back to whole repo (`null`) and surfaces a one-time non-blocking notice.
+ * A check that fails (a folder refused or gone) says nothing of the scope: the
+ * whole repo is shown, and the scope stays saved for the next time.
  * Never throws.
  */
 async function loadScope(repoPath: string): Promise<void> {
@@ -101,16 +103,13 @@ async function loadScope(repoPath: string): Promise<void> {
   }
 
   // Validate the persisted scope still exists.
-  let exists = false;
-  try {
-    exists = await pathExists(repoPath, persisted);
-  } catch {
-    exists = false;
-  }
+  const exists = await pathExists(repoPath, persisted).catch(() => null);
   // The repo may have changed while the check ran.
   if (scopeRepoPath.value !== repoPath) return;
 
-  if (exists) {
+  if (exists === null) {
+    activeScope.value = null;
+  } else if (exists) {
     activeScope.value = persisted;
     persistScope(repoPath, persisted);
   } else {

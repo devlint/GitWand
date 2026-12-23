@@ -39,6 +39,7 @@ import { gitRemoteInfo } from "../utils/backend";
 import { ghBranchPr, ghPrChecks, ghPrDetail, openExternalUrl } from "../utils/backend-pr";
 import { usePrDescription } from "../composables/usePrDescription";
 import { useAIProvider } from "../composables/useAIProvider";
+import { useRepoAdmission } from "../composables/useRepoAdmission";
 import { focusIsNowhere } from "../utils/focusVisible";
 import { getTemplateLang } from "../composables/useAiTemplates";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
@@ -127,10 +128,12 @@ function localHead(): string | null | undefined {
   return (s.standing ? s.standing.headOid : s.head) ?? null;
 }
 
+const { blockOf } = useRepoAdmission();
 const pr = createPrStanding({
   repoPath: () => props.repoPath,
   branch: () => props.branch,
   shown,
+  blocked: () => blockOf(props.repoPath) !== null,
   isGithub: async (repoPath) => (await gitRemoteInfo(repoPath))?.provider === "github",
   branchPr: ghBranchPr,
   checks: ghPrChecks,

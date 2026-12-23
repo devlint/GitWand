@@ -62,7 +62,6 @@ vi.mock("../../utils/backend", async (importOriginal) => ({
   workspaceRead: vi.fn(async () => {
     throw new Error("no workspace file");
   }),
-  workspaceWrite: vi.fn(async () => {}),
 }));
 vi.mock("../../utils/backend-task-changes", () => ({
   taskChanges: vi.fn(async () => state.changes),

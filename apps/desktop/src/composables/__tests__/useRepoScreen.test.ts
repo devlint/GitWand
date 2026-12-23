@@ -410,6 +410,15 @@ describe("App.vue", () => {
     expect(app).toMatch(/full: \(open\) => \{ repoError\.value = tooManyLine\(open, cloning\); \}/);
   });
 
+  it("reads the stashes of a folder that may be used only", () => {
+    expect(app.match(/if \(\w+\.value\) loadStashes\(\);/g)).toEqual(Array(2).fill("if (liveFolder.value) loadStashes();"));
+  });
+
+  it("Open on the forge: a remote that cannot be read is said in the error line", () => {
+    const open = app.match(/openOnForge: async \(\) => \{[\s\S]*?\n    \},/)![0];
+    expect(open).toMatch(/try \{\s*const info = await gitRemoteInfo\([\s\S]*\} catch \(err: any\) \{\s*repoError\.value = err\?\.message \?\? String\(err\);\s*\}/);
+  });
+
   it("both the empty tab and the notice open and try again", () => {
     const uses = app.match(/<RepoNotOpened\b[\s\S]*?\/>/g)!;
     expect(uses).toHaveLength(2);

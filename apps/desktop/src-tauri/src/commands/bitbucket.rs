@@ -21,6 +21,7 @@
 
 use super::curl_util::{auth_header_config, curl_with_status};
 use crate::git::hidden_cmd;
+use crate::repo_registry::RepoDir;
 use crate::types::*;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use rayon::prelude::*;
@@ -105,10 +106,8 @@ fn parse_workspace_slug(cwd: &str) -> Result<(String, String), String> {
     let slug = parts.next().unwrap_or("").to_string();
 
     if workspace.is_empty() || slug.is_empty() {
-        return Err(format!(
-            "Could not parse Bitbucket workspace/slug from remote URL: {}",
-            url
-        ));
+        // The address is not repeated: it may hold a password or a token.
+        return Err("The address of 'origin' is not a Bitbucket repository.".to_string());
     }
     Ok((workspace, slug))
 }
@@ -540,13 +539,13 @@ where
 /// `state` accepts "OPEN" (default), "MERGED", "DECLINED", "ALL".
 #[tauri::command]
 pub(crate) async fn bb_list_prs(
-    cwd: String,
+    cwd: RepoDir,
     state: String,
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Vec<PullRequest>, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let st = match state.to_uppercase().as_str() {
@@ -623,9 +622,9 @@ pub(crate) async fn bb_list_prs(
 
 /// Count PRs for a given state.
 #[tauri::command]
-pub(crate) async fn bb_pr_count(cwd: String, state: String) -> Result<i64, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_pr_count(cwd: RepoDir, state: String) -> Result<i64, String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let st = match state.to_uppercase().as_str() {
@@ -646,9 +645,9 @@ pub(crate) async fn bb_pr_count(cwd: String, state: String) -> Result<i64, Strin
 
 /// Get detailed PR info.
 #[tauri::command]
-pub(crate) async fn bb_get_pr(cwd: String, pr_id: i64) -> Result<PullRequestDetail, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_get_pr(cwd: RepoDir, pr_id: i64) -> Result<PullRequestDetail, String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let url = format!("{}/pullrequests/{}", repo_api(&workspace, &slug), pr_id);
@@ -662,9 +661,9 @@ pub(crate) async fn bb_get_pr(cwd: String, pr_id: i64) -> Result<PullRequestDeta
 
 /// Get the diff of a PR as a unified diff string.
 #[tauri::command]
-pub(crate) async fn bb_pr_diff(cwd: String, pr_id: i64) -> Result<String, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_pr_diff(cwd: RepoDir, pr_id: i64) -> Result<String, String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     // Bitbucket /diff endpoint returns plain-text unified diff — not JSON.
@@ -690,22 +689,22 @@ pub(crate) async fn bb_pr_diff(cwd: String, pr_id: i64) -> Result<String, String
 /// `git rev-parse --abbrev-ref HEAD` (mirrors the `glab mr create` convention).
 #[tauri::command]
 pub(crate) async fn bb_create_pr(
-    cwd: String,
+    cwd: RepoDir,
     title: String,
     body: String,
     source_branch: String,
     target_branch: String,
     reviewers: Option<Vec<String>>,
 ) -> Result<PullRequest, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     // Resolve source branch from HEAD if not provided.
     let source_branch = if source_branch.is_empty() {
         let out = hidden_cmd("git")
             .args(["rev-parse", "--abbrev-ref", "HEAD"])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("git rev-parse: {}", e))?;
         String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -737,9 +736,9 @@ pub(crate) async fn bb_create_pr(
 ///
 /// `method` accepts "merge" (default), "squash", "fast_forward".
 #[tauri::command]
-pub(crate) async fn bb_merge_pr(cwd: String, pr_id: i64, method: String) -> Result<(), String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_merge_pr(cwd: RepoDir, pr_id: i64, method: String) -> Result<(), String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let merge_strategy = match method.as_str() {
@@ -768,9 +767,9 @@ pub(crate) async fn bb_merge_pr(cwd: String, pr_id: i64, method: String) -> Resu
 /// 1. Fetch the source branch from origin
 /// 2. Switch to it (create tracking branch if needed)
 #[tauri::command]
-pub(crate) async fn bb_checkout_pr(cwd: String, pr_id: i64) -> Result<(), String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_checkout_pr(cwd: RepoDir, pr_id: i64) -> Result<(), String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     // Fetch PR detail to get the source branch name.
@@ -784,7 +783,7 @@ pub(crate) async fn bb_checkout_pr(cwd: String, pr_id: i64) -> Result<(), String
         ));
     }
 
-    checkout_branch(&cwd, &branch)
+    checkout_branch(cwd.as_str(), &branch)
 }
 
 /// The git half of `bb_checkout_pr`: fetch the PR's branch, switch to it.
@@ -836,9 +835,9 @@ pub(super) fn checkout_branch(cwd: &str, branch: &str) -> Result<(), String> {
 
 /// List comments on a PR. Returns raw JSON array for TypeScript parsing.
 #[tauri::command]
-pub(crate) async fn bb_pr_comments(cwd: String, pr_id: i64) -> Result<serde_json::Value, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_pr_comments(cwd: RepoDir, pr_id: i64) -> Result<serde_json::Value, String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let url = format!(
@@ -856,12 +855,12 @@ pub(crate) async fn bb_pr_comments(cwd: String, pr_id: i64) -> Result<serde_json
 /// Create a comment on a PR.
 #[tauri::command]
 pub(crate) async fn bb_create_comment(
-    cwd: String,
+    cwd: RepoDir,
     pr_id: i64,
     body: String,
 ) -> Result<serde_json::Value, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let payload = serde_json::json!({ "content": { "raw": body } });
@@ -876,13 +875,13 @@ pub(crate) async fn bb_create_comment(
 /// Update a comment on a PR.
 #[tauri::command]
 pub(crate) async fn bb_update_comment(
-    cwd: String,
+    cwd: RepoDir,
     pr_id: i64,
     comment_id: i64,
     body: String,
 ) -> Result<(), String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let payload = serde_json::json!({ "content": { "raw": body } });
@@ -899,12 +898,12 @@ pub(crate) async fn bb_update_comment(
 /// Delete a comment on a PR.
 #[tauri::command]
 pub(crate) async fn bb_delete_comment(
-    cwd: String,
+    cwd: RepoDir,
     pr_id: i64,
     comment_id: i64,
 ) -> Result<(), String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let url = format!(
@@ -923,11 +922,11 @@ pub(crate) async fn bb_delete_comment(
 /// the frontend `PrReview` interface. Participants with no recorded action are omitted.
 #[tauri::command]
 pub(crate) async fn bb_list_reviews(
-    cwd: String,
+    cwd: RepoDir,
     pr_id: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let url = format!("{}/pullrequests/{}", repo_api(&workspace, &slug), pr_id);
@@ -993,9 +992,9 @@ pub(crate) async fn bb_list_reviews(
 
 /// Approve a PR (current user).
 #[tauri::command]
-pub(crate) async fn bb_approve_pr(cwd: String, pr_id: i64) -> Result<(), String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_approve_pr(cwd: RepoDir, pr_id: i64) -> Result<(), String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let url = format!(
@@ -1009,9 +1008,9 @@ pub(crate) async fn bb_approve_pr(cwd: String, pr_id: i64) -> Result<(), String>
 
 /// List files changed in a PR.
 #[tauri::command]
-pub(crate) async fn bb_pr_files(cwd: String, pr_id: i64) -> Result<Vec<String>, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_pr_files(cwd: RepoDir, pr_id: i64) -> Result<Vec<String>, String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let url = format!(
@@ -1044,8 +1043,12 @@ pub(crate) async fn bb_pr_files(cwd: String, pr_id: i64) -> Result<Vec<String>, 
 
 /// Get the current Bitbucket user (the one whose credentials are stored).
 #[tauri::command]
-pub(crate) async fn bb_current_user(cwd: String) -> Result<String, String> {
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_current_user(cwd: RepoDir) -> Result<String, String> {
+    current_user(cwd.as_str())
+}
+
+fn current_user(cwd: &str) -> Result<String, String> {
+    let (username, app_password) = get_bb_creds(cwd)?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let resp = bb_curl(
@@ -1064,9 +1067,9 @@ pub(crate) async fn bb_current_user(cwd: String) -> Result<String, String> {
 
 /// List reviewer candidates (repo members with write access).
 #[tauri::command]
-pub(crate) async fn bb_reviewer_candidates(cwd: String) -> Result<Vec<ReviewerCandidate>, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_reviewer_candidates(cwd: RepoDir) -> Result<Vec<ReviewerCandidate>, String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let url = format!(
@@ -1115,9 +1118,9 @@ pub(crate) async fn bb_reviewer_candidates(cwd: String) -> Result<Vec<ReviewerCa
 /// List branch names for the repo via the Bitbucket refs API. Follows `next`
 /// page links (capped), deduped, case-insensitively sorted.
 #[tauri::command]
-pub(crate) async fn bb_branches(cwd: String) -> Result<Vec<String>, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_branches(cwd: RepoDir) -> Result<Vec<String>, String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let mut names: Vec<String> = Vec::new();
@@ -1201,9 +1204,9 @@ fn bb_rollup_for_sha(workspace: &str, slug: &str, sha: &str, auth_config: &str) 
 /// Endpoint: GET /2.0/repositories/{ws}/{slug}/commit/{sha}/statuses
 /// The head commit SHA is read from the PR's `source.commit.hash` field.
 #[tauri::command]
-pub(crate) async fn bb_pr_ci_checks(cwd: String, pr_id: i64) -> Result<Vec<CICheck>, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_pr_ci_checks(cwd: RepoDir, pr_id: i64) -> Result<Vec<CICheck>, String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     // Step 1: get the PR to find the head commit SHA.
@@ -1278,9 +1281,18 @@ pub(crate) async fn bb_pr_ci_checks(cwd: String, pr_id: i64) -> Result<Vec<CIChe
 /// Severity mapping: CRITICAL|HIGH → failure, MEDIUM → warning, LOW → notice.
 /// Non-fatal everywhere: no reports → `[]`.
 #[tauri::command]
-pub(crate) fn bb_pr_annotations(cwd: String, pr_id: i64) -> Result<Vec<CIAnnotation>, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_pr_annotations(
+    cwd: RepoDir,
+    pr_id: i64,
+) -> Result<Vec<CIAnnotation>, String> {
+    tauri::async_runtime::spawn_blocking(move || bb_pr_annotations_inner(cwd.as_str(), pr_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn bb_pr_annotations_inner(cwd: &str, pr_id: i64) -> Result<Vec<CIAnnotation>, String> {
+    let (workspace, slug) = parse_workspace_slug(cwd)?;
+    let (username, app_password) = get_bb_creds(cwd)?;
     let auth = basic_auth_config(&username, &app_password);
 
     // 1. Head commit SHA.
@@ -1433,19 +1445,19 @@ fn bb_urlenc(s: &str) -> String {
 
 #[tauri::command]
 pub(crate) async fn bb_list_issues(
-    cwd: String,
+    cwd: RepoDir,
     filter: String,
     limit: Option<i64>,
 ) -> Result<Vec<crate::types::Issue>, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
     let pagelen = limit.unwrap_or(100).max(1);
 
     // Open Bitbucket issue states are "new" and "open".
     // Resolve "me" once for assigned/created filters.
     let me = match filter.as_str() {
-        "assigned" | "created" => bb_current_user(cwd.clone()).await.unwrap_or_default(),
+        "assigned" | "created" => current_user(cwd.as_str()).unwrap_or_default(),
         _ => String::new(),
     };
     // Build the BIQL query first, then percent-encode the whole `q` value.
@@ -1495,9 +1507,9 @@ pub(crate) async fn bb_list_issues(
 /// Bitbucket has no native draft concept — the convention is a "Draft: " title
 /// prefix. This command strips it via a PUT update on the PR.
 #[tauri::command]
-pub(crate) async fn bb_convert_draft_to_ready(cwd: String, pr_id: i64) -> Result<(), String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_convert_draft_to_ready(cwd: RepoDir, pr_id: i64) -> Result<(), String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     // Step 1: get current title.
@@ -1532,14 +1544,14 @@ pub(crate) async fn bb_convert_draft_to_ready(cwd: String, pr_id: i64) -> Result
 /// sent back for whatever the edit does not change.
 #[tauri::command]
 pub(crate) async fn bb_pr_edit(
-    cwd: String,
+    cwd: RepoDir,
     pr_id: i64,
     title: Option<String>,
     body: Option<String>,
 ) -> Result<(), String> {
     super::pr_edit::edit_fields(&title, &body, "description")?;
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let pr_url = format!("{}/pullrequests/{}", repo_api(&workspace, &slug), pr_id);
@@ -1857,5 +1869,31 @@ mod bb_http_error_tests {
         assert!(bb_is_forbidden_or_missing(&bb_http_error(404, "HTTP 404")));
         assert!(!bb_is_forbidden_or_missing(&bb_http_error(500, "boom")));
         assert!(!bb_is_forbidden_or_missing(&bb_http_error(429, "HTTP 429")));
+    }
+}
+
+/// The refusal goes to the interface and its reports: the address of `origin`
+/// may hold a password or a token anywhere.
+#[cfg(test)]
+mod bb_origin_tests {
+    use crate::worktree::test_support::TempRepo;
+
+    #[test]
+    fn an_origin_that_is_not_understood_is_not_repeated() {
+        let repo = TempRepo::new();
+        repo.git(&["remote", "add", "origin", "x"]);
+        for address in [
+            "https://user:s3cret@127.0.0.1:9/x",
+            "https://127.0.0.1:9/?private_token=s3cret",
+            "s3cret@127.0.0.1/x",
+        ] {
+            repo.git(&["remote", "set-url", "origin", address]);
+            let refused = super::parse_workspace_slug(repo.path.to_str().unwrap()).err();
+            assert_eq!(
+                refused.as_deref(),
+                Some("The address of 'origin' is not a Bitbucket repository."),
+                "{address}"
+            );
+        }
     }
 }

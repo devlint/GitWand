@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { branchPublished, hasUnpushed, pushStanding, needsUpstream } from "../pushStanding";
+import { branchPublished, canPush, hasUnpushed, pushStanding, needsUpstream } from "../pushStanding";
 import type { GitStatus } from "../../utils/backend";
 
 const status = (o: Partial<GitStatus> = {}): GitStatus => ({
@@ -23,6 +23,13 @@ const status = (o: Partial<GitStatus> = {}): GitStatus => ({
 });
 
 describe("pushStanding", () => {
+  it("unchecked: it pushes to an address, whatever the counts say of another branch", () => {
+    for (const over of [{}, { ahead: 2 }, { behind: 1 }, { remote: null }, { remote: null, remoteBranchExists: false }]) {
+      const p = pushStanding(status({ ...over, pushToAddress: true }));
+      expect(p).toEqual({ kind: "unchecked" });
+      expect([needsUpstream(p), canPush(p), hasUnpushed(p)]).toEqual([false, false, false]);
+    }
+  });
   it("unpublished: no upstream, no remote branch", () => {
     const p = pushStanding(status({ remote: null, remoteBranchExists: false, ahead: 3 }));
     expect(p).toEqual({ kind: "unpublished" });

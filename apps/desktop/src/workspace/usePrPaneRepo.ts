@@ -16,6 +16,7 @@
  */
 import { effectScope, ref, shallowRef, type EffectScope, type Ref, type ShallowRef } from "vue";
 import { usePrPanel, type PrPanelState } from "../composables/usePrPanel";
+import type { BlockedState } from "../composables/useRepoAdmission";
 import { CLOSED_AUTO_MERGE, ghPrDetail, type PullRequest, type PullRequestDetail } from "../utils/backend-pr";
 
 /** The light-list row `selectPr` takes, from a detail (the pane has no list). */
@@ -44,7 +45,10 @@ export function prFromDetail(d: PullRequestDetail): PullRequest {
   };
 }
 
-export function usePrPaneRepo(): {
+export function usePrPaneRepo(
+  /** Why the repository of the task at this path may not be used for now, `null` when it may. Reactive. */
+  blocked: (taskPath: string) => BlockedState | null = () => null,
+): {
   /** The live instance, or null when no pane is shown. */
   panel: Readonly<ShallowRef<PrPanelState | null>>;
   /** Why the last `open` could not read the pull request (null: it could, or none was asked). */
@@ -83,7 +87,7 @@ export function usePrPaneRepo(): {
     if (panel.value) return panel.value;
     // Detached: the instance lives until the path changes, not with the caller's scope.
     const s = effectScope(true);
-    const inst = s.run(() => usePrPanel(ref(path)))!;
+    const inst = s.run(() => usePrPanel(ref(path), { blocked: () => blocked(path) }))!;
     scope = s;
     panel.value = inst;
     return inst;
@@ -116,7 +120,7 @@ export function usePrPaneRepo(): {
 
   async function refresh(): Promise<void> {
     const inst = panel.value;
-    if (!inst || !inst.selectedPr.value) return;
+    if (!inst || !inst.selectedPr.value || blocked(inst.cwd.value)) return;
     await inst.revalidateOpenDetail();
   }
 

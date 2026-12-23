@@ -8,9 +8,11 @@
 // progress, detached HEAD) and merge blocks are the caller's, decided before calling.
 
 import { ref, type Ref } from "vue";
-import { getGitStatus, gitExec, gitFetch, gitPush, type GitStatus } from "../utils/backend";
+import { getGitStatus, gitExec, gitPush, type GitStatus } from "../utils/backend";
 import { gitAheadBehind } from "../utils/backend-integration";
 import { ghBranchPr, ghCreatePr, ghForkInfo, ghMergePr, ghPrChecks, ghPrDetail, ghPrReady } from "../utils/backend-pr";
+import { isListedRemote } from "../utils/listedRemote";
+import { fetchListedRemote } from "./fetchListedRemote";
 import { hasUnpushed, needsUpstream, pushStanding } from "./pushStanding";
 import { mergeBlock, type MergeBlock } from "./mergeBlock";
 import { ciRollup, type CiRollup } from "./usePrStanding";
@@ -25,6 +27,8 @@ export interface IntegrationActionDeps {
   pushRemoteOf(cwd: string, branch: string): Promise<string | null>;
   /** The remote of the branch's upstream (`branch.<b>.remote`), null for none or ".". */
   upstreamRemote(cwd: string, branch: string): Promise<string | null>;
+  /** Whether `remote` is the name of one of the repository's remotes, not an address. */
+  isListedRemote(cwd: string, remote: string): Promise<boolean>;
   fetch(cwd: string, remote: string): Promise<{ success: boolean; message: string }>;
   push(cwd: string, setUpstream: boolean): Promise<{ success: boolean; message: string }>;
   branchPr: typeof ghBranchPr;
@@ -115,6 +119,7 @@ export function createIntegrationActions(
     readHead: (cwd) => (live(), deps.readHead(cwd)),
     pushRemoteOf: (cwd, b) => (live(), deps.pushRemoteOf(cwd, b)),
     upstreamRemote: (cwd, b) => (live(), deps.upstreamRemote(cwd, b)),
+    isListedRemote: (cwd, r) => (live(), deps.isListedRemote(cwd, r)),
     fetch: (cwd, r) => (live(), deps.fetch(cwd, r)),
     push: (cwd, up) => (live(), deps.push(cwd, up)),
     branchPr: (cwd, b, s) => (live(), deps.branchPr(cwd, b, s)),
@@ -149,7 +154,8 @@ export function createIntegrationActions(
    *
    * A push that has to set the upstream publishes to origin (`gitPush`'s publish): when the
    * branch's configured push remote is another one, it stops instead (`push-remote`, push
-   * from a terminal) rather than publish where the user does not push.
+   * from a terminal) rather than publish where the user does not push. So does a branch
+   * pushed to an address rather than to a remote: what it holds cannot be checked.
    */
   function push(): Promise<ActionOutcome> {
     return run("push", async () => {
@@ -158,7 +164,10 @@ export function createIntegrationActions(
       const configured = await d.pushRemoteOf(cwd, status.branch);
       const elsewhere = (st: GitStatus) => needsUpstream(pushStanding(st)) && configured !== null && configured !== "origin";
       if (elsewhere(status)) return { kind: "stopped", reason: "push-remote" };
-      const remote = await fetchRemoteFor(cwd, status, configured);
+      const upstream = await d.upstreamRemote(cwd, status.branch);
+      const destination = configured ?? upstream;
+      if (destination !== null && !(await d.isListedRemote(cwd, destination))) return { kind: "stopped", reason: "push-remote" };
+      const remote = fetchRemoteFor(status, configured, upstream);
       if (remote) {
         const fetched = await d.fetch(cwd, remote);
         if (!fetched.success) {
@@ -179,8 +188,7 @@ export function createIntegrationActions(
     });
   }
 
-  async function fetchRemoteFor(cwd: string, status: GitStatus, configured: string | null): Promise<string | null> {
-    const upstream = await d.upstreamRemote(cwd, status.branch);
+  function fetchRemoteFor(status: GitStatus, configured: string | null, upstream: string | null): string | null {
     // `@{push}` is `<remote>/<branch>`: the remote is named by the config, not cut from it.
     if (status.pushRemote) return configured ?? upstream ?? "origin";
     if (upstream) return upstream;
@@ -285,7 +293,8 @@ export function backendIntegrationActionDeps(): IntegrationActionDeps {
       return null;
     },
     upstreamRemote: async (cwd, branch) => (await gitAheadBehind(cwd, branch)).remote,
-    fetch: (cwd, remote) => gitFetch(cwd, undefined, remote),
+    isListedRemote,
+    fetch: fetchListedRemote,
     push: (cwd, setUpstream) => gitPush(cwd, setUpstream),
     branchPr: ghBranchPr,
     detail: ghPrDetail,
