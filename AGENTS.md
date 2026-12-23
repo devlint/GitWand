@@ -1,7 +1,10 @@
 # AGENTS.md — GitWand AI Agent Rules
 
 This file is read by all AI agents (Claude, Codex, Cursor, etc.) working on this repository.
-Follow every rule below exactly. When in doubt, ask rather than guess.
+These rules bind every change. Instructions given in the current conversation come
+first; the security rules below hold unless the maintainer names the exception. Settle
+reversible doubts yourself and report them. Ask before anything irreversible or
+published, and when a doubt changes the scope.
 
 ---
 
@@ -366,11 +369,11 @@ user-facing text directly in components.
 
 ## Roadmap
 
-`roadmap.md` at the repo root is the canonical product roadmap.
+`ROADMAP.md` at the repo root is the canonical product roadmap.
 
 ### Before starting any non-trivial feature
 
-Read `roadmap.md` first. Locate the relevant section (Shipped, In Progress, or
+Read `ROADMAP.md` first. Locate the relevant section (Shipped, In Progress, or
 Planned) to understand the intended scope, the already-decided design choices,
 and what has already been done. Do not re-design something that is already
 specified there.

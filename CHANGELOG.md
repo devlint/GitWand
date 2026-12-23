@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 ### Added
 
 - **Integration mode in the workspace preview.** A third mode, next to Session and Files (`Ctrl+Cmd+3` on macOS, `Ctrl+Shift+3` elsewhere), shows where a task stands against its target: commits behind and ahead, and what merging the target in would do. **Update from the target** fetches, takes a Time Machine snapshot, merges the target into the task's worktree, lets GitWand resolve what it can, and leaves the rest in the conflict editor inside the mode, to finish or abort. A merge already in progress (started in a terminal, or before a reload) shows the same way. The task's pull request and CI state are shown read-only for GitHub. Pushing, opening and merging the PR from the mode come later.
@@ -111,6 +112,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The Git path of Settings must be a git.** It could name any program, which then ran in place of git. GitWand now takes only the full path of a file named `git` that answers as git does; with any other, it says so and uses the default git. An executable made to look like git still passes.
 
 ## [3.15.5] - 2026-12-22
+||||||| 8623382d
+## [3.15.5] - 2026-12-22
+=======
+## [3.15.5] - 2026-12-23
+>>>>>>> chore/agent-rules
 
 ### Security
 
