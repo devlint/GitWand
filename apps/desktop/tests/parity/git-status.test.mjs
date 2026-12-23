@@ -18,6 +18,7 @@
 
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
+import { readFileSync, rmSync } from "node:fs";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { assertParity } from "./harness.mjs";
 import { runProbe } from "./probe.mjs";
@@ -102,4 +103,43 @@ describe("parity: git-status", () => {
       git("config", "--unset", key);
     }
   }, 60_000); // 19 states, two probes each
+
+  it("un nom sans remote est une adresse si git en fait une, sans process de plus sinon", async () => {
+    const cwd = fixtureClean();
+    const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf-8" });
+    git("remote", "add", "origin", "https://example.invalid/a.git");
+    const trace = `${cwd}.trace`;
+    const read = async () => {
+      const { rust, node } = await assertParity(dev, {
+        command: "git-status",
+        args: { cwd },
+        httpPath: `/api/git-status?cwd=${encodeURIComponent(cwd)}`,
+      });
+      rmSync(trace, { force: true });
+      // The app's own status, and the git commands it starts.
+      const fast = runProbe("git-status-fast", { cwd }, { GIT_TRACE: trace }).value.push_to_address;
+      expect([node.pushToAddress, fast]).toEqual([rust.pushToAddress, rust.pushToAddress]);
+      const started = readFileSync(trace, "utf-8").split("\n").filter((l) => l.includes("built-in: git "));
+      return { address: fast, processes: started.length };
+    };
+    const ordinary = await read();
+    expect(ordinary.address).toBe(false);
+    git("config", "remote.pushDefault", "origin");
+    expect(await read()).toEqual(ordinary);
+    git("config", "remote.pushDefault", "https://example.invalid/f.git");
+    expect(await read()).toEqual({ ...ordinary, address: true });
+    // Only for the plain name of no remote: one more.
+    git("config", "remote.pushDefault", "mine");
+    const one = ordinary.processes + 1;
+    expect(await read()).toEqual({ address: false, processes: one });
+    git("config", "url.https://example.invalid/.insteadOf", "mine");
+    expect(await read()).toEqual({ address: true, processes: one });
+    git("config", "--unset", "url.https://example.invalid/.insteadOf");
+    git("config", "url.https://example.invalid/.pushInsteadOf", "mine");
+    expect((await read()).address).toBe(true);
+    git("config", "--unset", "url.https://example.invalid/.pushInsteadOf");
+    git("init", "-q", "mine");
+    expect((await read()).address).toBe(true);
+    rmSync(trace, { force: true });
+  }, 60_000);
 });

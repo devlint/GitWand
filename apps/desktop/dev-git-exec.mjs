@@ -5,9 +5,9 @@
  * a program, for a list of forbidden ones to hold.
  */
 
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { remoteNames } from "./dev-remote-address.mjs";
 
 const ALLOWED = JSON.parse(readFileSync(new URL("./src-tauri/src/git/exec_allowed.json", import.meta.url), "utf-8"));
 
@@ -20,14 +20,6 @@ export function checkRevision(rev) {
   if (rev.startsWith("-") || leavesRepository(rev)) throw new Error(`not a revision: ${rev}`);
   return rev;
 }
-
-/** The names of the repository's remotes. Mirrors `remote_names`. */
-export function remoteNames(cwd, git = "git") {
-  return execFileSync(git, ["remote"], { cwd, encoding: "utf-8" }).split("\n").filter(Boolean);
-}
-
-/** Mirrors `may_be_address` in `commands/read.rs`: not the plain name of a remote. */
-export const mayBeAddress = (remote) => remote === ".." || /[\\/:]/.test(remote);
 
 /**
  * Mirrors `listed_remote` in `commands/ops.rs`: a remote by its name. git would

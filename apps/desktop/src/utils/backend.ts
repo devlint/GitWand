@@ -3427,6 +3427,20 @@ function applyGiteaAccountOverride(info: RemoteInfo): RemoteInfo {
 }
 
 /**
+ * Whether what git's configuration calls a remote is an address instead of one
+ * of the repository's remotes: the same rule as the status's `pushToAddress`.
+ * Throws when it cannot be read.
+ */
+export async function gitRemoteIsAddress(cwd: string, remote: string): Promise<boolean> {
+  if (isTauri()) return tauriInvoke<boolean>("git_remote_is_address", { cwd, remote });
+  const q = new URLSearchParams({ cwd, remote });
+  const res = await devFetch(`${DEV_SERVER}/api/git-remote-is-address?${q}`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `Failed to read the remote: ${res.status}`);
+  return data;
+}
+
+/**
  * Get remote info (provider, owner, repo).
  */
 export async function gitRemoteInfo(cwd: string): Promise<RemoteInfo> {

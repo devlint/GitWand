@@ -11,8 +11,8 @@
  * via localStorage — same shape and lifecycle as useArchivedBranches.
  */
 
-import { gitExec, gitFetch } from "../utils/backend";
-import { isAddress, isListedRemote } from "../utils/listedRemote";
+import { gitExec, gitFetch, gitRemoteIsAddress } from "../utils/backend";
+import { isListedRemote } from "../utils/listedRemote";
 import { remoteBranchOf, trackingRefOf } from "../utils/refspec";
 import { loadSettings, normaliseCwd, saveSettings } from "./useSettings";
 
@@ -209,14 +209,15 @@ async function pushRefs(
  * (`gh pr checkout` of a fork writes one), or when that cannot be read. Git then reports no upstream, which reads as a branch to publish: a
  * push would send it to origin, not where it comes from. `.` is this
  * repository (a stacked branch), and a branch linked to nothing is fine; so
- * is the name of a remote this repository does not have: git publishes then.
+ * is the name of a remote this repository does not have, unless git makes an
+ * address of it (`url.<address>.insteadOf`): it is published to origin.
  */
 export async function linkedToRemotes(cwd: string): Promise<boolean> {
   try {
     const refs = await pushRefs(cwd);
     if (!refs) return true;
     for (const remote of new Set([refs.pushRemote, refs.upstreamRemote])) {
-      if (await isAddress(cwd, remote)) return false;
+      if (await gitRemoteIsAddress(cwd, remote)) return false;
     }
     return true;
   } catch {

@@ -543,6 +543,7 @@ const READS = {
   git_stash_show: { args: () => ({ index: 0 }) },
   detect_monorepo: {},
   git_remote_info: {},
+  git_remote_is_address: { args: () => ({ remote: "mine" }) },
   git_autocomplete: { args: () => ({ partial: "switch s" }) },
   git_get_user: {},
   path_exists: { args: () => ({ rel: "src" }) },
@@ -607,7 +608,7 @@ describe("a read in a repository nobody opened", () => {
     rmSync(join(box, "tools-ran"), { force: true });
   });
 
-  it("is every command of the plan's list", () => expect(Object.keys(READS)).toHaveLength(50));
+  it("is every command of the plan's list", () => expect(Object.keys(READS)).toHaveLength(51));
 
   it.each(Object.keys(READS))("%s is refused, and nothing changes or runs", async (command) => {
     const { args: argsOf = () => ({}), post: isPost, route = COMMAND_REGISTRY[command].route } = READS[command];

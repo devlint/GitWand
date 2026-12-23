@@ -977,6 +977,10 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::workspace::path_exists(dir("cwd")?, s("rel")?))
                 .and_then(parity_json)
         }
+        "git_remote_is_address" => tauri::async_runtime::block_on(
+            commands::read::git_remote_is_address(dir("cwd")?, s("remote")?),
+        )
+        .and_then(parity_json),
         "worktree_hooks_trust" => tauri::async_runtime::block_on(
             commands::worktree_trust::worktree_hooks_trust(dir("cwd")?),
         )
@@ -2050,6 +2054,7 @@ pub fn run() {
             commands::ops::git_stash_show,
             commands::ops::detect_monorepo,
             commands::ops::git_remote_info,
+            commands::read::git_remote_is_address,
             commands::gh::gh_list_prs,
             commands::gh::gh_my_prs,
             commands::gh::gh_pr_count,

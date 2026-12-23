@@ -232,6 +232,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   git_push_tags: { route: "/api/git-push-tags" },
   git_rebase_onto: { route: "/api/git-rebase-onto" },
   git_remote_info: { route: "/api/git-remote-info" },
+  git_remote_is_address: { route: "/api/git-remote-is-address" },
   git_rename_branch: { route: "/api/git-rename-branch" },
   git_repo_state: { route: "/api/git-repo-state" },
   git_reset_to_commit: { route: "/api/git-reset-to-commit" },

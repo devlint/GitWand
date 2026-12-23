@@ -370,7 +370,8 @@ fn compute_push_remote_via_cli(cwd: &str, upstream: Option<&str>) -> (Option<Str
 /// remotes (`gh pr checkout` of a fork writes one): git keeps no copy of what
 /// is there, so its counts would describe another branch. True as well when
 /// the configuration cannot be read. The plain name of a remote this
-/// repository does not have (a global `remote.pushDefault`) is no address.
+/// repository does not have (a global `remote.pushDefault`) is no address,
+/// unless git makes one of it (`plain_name_is_address`).
 fn pushes_to_address(cwd: &str, branch: &str) -> bool {
     match git2::Repository::open(cwd) {
         Ok(repo) => libgit2_pushes_to_address(&repo, branch),
@@ -378,7 +379,8 @@ fn pushes_to_address(cwd: &str, branch: &str) -> bool {
     }
 }
 
-/// `pushes_to_address` without a git process: the status runs all the time.
+/// `pushes_to_address` without a git process, but for the plain name of no
+/// remote: the status runs all the time.
 fn libgit2_pushes_to_address(repo: &git2::Repository, branch: &str) -> bool {
     read_push_address(repo, branch).unwrap_or(true)
 }
@@ -405,7 +407,7 @@ fn read_push_address(repo: &git2::Repository, branch: &str) -> Result<bool, git2
             Err(e) => return Err(e),
         }
     }
-    let Some(to) = to.filter(|to| may_be_address(to)) else {
+    let Some(to) = to.filter(|to| !matches!(to.as_str(), "" | ".")) else {
         return Ok(false);
     };
     // A remote may be named `team/eu`. As `git remote`, any key names it.
@@ -417,7 +419,10 @@ fn read_push_address(repo: &git2::Repository, branch: &str) -> Result<bool, git2
             .and_then(|key| key.strip_prefix(&prefix))
             .is_some_and(|variable| !variable.contains('.'));
     })?;
-    Ok(!named || to.starts_with('/'))
+    if may_be_address(&to) {
+        return Ok(!named || to.starts_with('/'));
+    }
+    Ok(!named && plain_name_is_address(repo, &to))
 }
 
 /// `pushes_to_address` as git itself reads the configuration: the reference,
@@ -431,13 +436,64 @@ fn pushes_to_address_via_cli(cwd: &str, branch: &str) -> bool {
     let Ok(out) = out else { return true };
     let to = String::from_utf8_lossy(&out.stdout);
     let to = to.trim_end_matches(['\n', '\r']);
-    may_be_address(to)
-        && !super::ops::remote_names(cwd).is_ok_and(|names| names.iter().any(|n| n == to))
+    remote_is_address(cwd, to).unwrap_or(true)
+}
+
+/// Whether what git's configuration calls a remote is an address: no remote
+/// has that name, and git would go somewhere with it.
+fn remote_is_address(cwd: &str, remote: &str) -> Result<bool, String> {
+    if matches!(remote, "" | ".") || super::ops::remote_names(cwd)?.iter().any(|n| n == remote) {
+        return Ok(false);
+    }
+    Ok(may_be_address(remote)
+        || git2::Repository::discover(cwd)
+            .map_or(true, |repo| plain_name_is_address(&repo, remote)))
+}
+
+/// Whether git makes an address of a plain name no remote has: through
+/// `url.<address>.insteadOf` (`git ls-remote --get-url` contacts nothing) or
+/// `pushInsteadOf`, or because a repository of that name is in the worktree,
+/// where git pushes from. True when it cannot be read.
+fn plain_name_is_address(repo: &git2::Repository, name: &str) -> bool {
+    let top = repo.workdir().unwrap_or_else(|| repo.path());
+    let is_repository = |dir: std::path::PathBuf| {
+        dir.join(".git").exists() || (dir.join("HEAD").exists() && dir.join("objects").exists())
+    };
+    if is_repository(top.join(name)) || is_repository(top.join(format!("{name}.git"))) {
+        return true;
+    }
+    let rewritten_to_push = || -> Result<bool, git2::Error> {
+        let config = repo.config()?.snapshot()?;
+        let mut found = false;
+        config
+            .entries(Some(r"^url\..*\.pushinsteadof$"))?
+            .for_each(|e| found |= e.value().is_some_and(|start| name.starts_with(start)))?;
+        Ok(found)
+    };
+    if rewritten_to_push().unwrap_or(true) {
+        return true;
+    }
+    let out = git_cmd()
+        .args(["ls-remote", "--get-url", "--", name])
+        .current_dir(top)
+        .output();
+    !out.is_ok_and(|out| {
+        out.status.success()
+            && String::from_utf8_lossy(&out.stdout).trim_end_matches(['\n', '\r']) == name
+    })
+}
+
+/// Whether a push or a fetch to `remote`, as git's configuration names it,
+/// goes to an address instead of a remote of the repository.
+#[tauri::command]
+pub(crate) async fn git_remote_is_address(cwd: RepoDir, remote: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || remote_is_address(cwd.as_str(), &remote))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Whether what git's configuration calls a remote may be an address: not the
-/// plain name of one. Mirrored by `mayBeAddress` (dev-git-exec.mjs and
-/// utils/listedRemote.ts).
+/// plain name of one. Mirrored by `mayBeAddress` (dev-remote-address.mjs).
 fn may_be_address(remote: &str) -> bool {
     remote == ".." || remote.contains(['/', '\\', ':'])
 }
@@ -4283,6 +4339,27 @@ mod pathspec_tests {
         }
         repo.git(&["config", "--add", keys[2], "origin"]);
         assert!(!both("the last value"));
+        // What git makes of a plain name that no remote has.
+        repo.git(&["config", "--unset-all", keys[2]]);
+        repo.git(&["config", keys[2], "mine"]);
+        assert!(!both("no remote"));
+        std::fs::create_dir(repo.path.join("mine")).unwrap();
+        assert!(!both("an ordinary folder"));
+        for (key, value) in [
+            ("url.https://example.invalid/.insteadOf", "mi"),
+            ("url.https://example.invalid/.pushInsteadOf", "mine"),
+        ] {
+            repo.git(&["config", key, value]);
+            assert!(both(key));
+            repo.git(&["config", key, "other"]);
+            assert!(!both(key));
+        }
+        repo.git(&["init", "-q", "mine"]);
+        assert!(both("a repository of that name"));
+        std::fs::remove_dir_all(repo.path.join("mine")).unwrap();
+        repo.git(&["init", "-q", "--bare", "mine.git"]);
+        assert!(both("a bare one"));
+        std::fs::remove_dir_all(repo.path.join("mine.git")).unwrap();
         // A worktree's own configuration and an included file.
         repo.git(&["config", "--unset-all", keys[2]]);
         repo.git(&["config", "extensions.worktreeConfig", "true"]);

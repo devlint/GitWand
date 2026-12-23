@@ -170,6 +170,7 @@ export const DOMAINS = {
       "git_push",
       "git_push_branch",
       "git_remote_info",
+      "git_remote_is_address",
       "git_rename_branch",
       "git_shortlog",
       "git_stage",

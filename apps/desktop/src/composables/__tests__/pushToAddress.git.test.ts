@@ -28,7 +28,9 @@ let unreadable = false;
 vi.mock("../../utils/backend");
 vi.mock("../../utils/networkGuard", () => ({ requireOnline: async () => true }));
 
-import { getGitBranches, getGitLog, getGitStatus, gitExec, gitFetch, gitPush } from "../../utils/backend";
+import { getGitBranches, getGitLog, getGitStatus, gitExec, gitFetch, gitPush, gitRemoteIsAddress } from "../../utils/backend";
+// @ts-expect-error — plain ESM module without types, shared with dev-server.mjs
+import { remoteIsAddress } from "../../../dev-remote-address.mjs";
 import { fetchPushRemote } from "../useBranchUpdatePrompt";
 import { useForcePush } from "../useForcePush";
 import { useGitRepo } from "../useGitRepo";
@@ -42,6 +44,10 @@ beforeEach(() => {
   unreadable = false;
   vi.mocked(gitExec).mockImplementation(async (cwd, args) =>
     unreadable && args[0] === "remote" ? { stdout: "", stderr: "fatal", exitCode: 128 } : run(cwd, args));
+  vi.mocked(gitRemoteIsAddress).mockImplementation(async (cwd, remote) => {
+    if (unreadable) throw new Error("fatal");
+    return remoteIsAddress(cwd, remote);
+  });
   vi.mocked(gitFetch).mockReset().mockImplementation(async (cwd, _p, remote) => {
     const r = run(cwd, ["fetch", "--prune", ...(remote ? [remote] : [])]);
     return { success: r.exitCode === 0, message: r.stderr };
@@ -149,6 +155,25 @@ describe("a branch linked to an address", () => {
       expect(git(origin, "rev-parse", "patch")).toBe(git(me, "rev-parse", "HEAD"));
     },
   );
+
+  it.each([
+    ["url.<address>.insteadOf", () => git(me, "config", `url.${fork}.insteadOf`, "mine")],
+    ["url.<address>.pushInsteadOf", () => git(me, "config", `url.${fork}.pushInsteadOf`, "mi")],
+    ["a folder of that name", () => git(me, "init", "-q", "mine")],
+    ["a bare one", () => git(me, "init", "-q", "--bare", "mine.git")],
+  ])("the plain name of no remote is an address through %s", async (_, make) => {
+    git(me, "config", "remote.pushDefault", "mine");
+    make();
+    const { couldNotCheck, push } = await forcePush();
+    expect(couldNotCheck).toHaveBeenCalledTimes(1);
+    expect(push).not.toHaveBeenCalled();
+    const repo = useGitRepo();
+    repo.folderPath.value = me;
+    repo.status.value = await getGitStatus(me);
+    await repo.push();
+    expect(repo.error.value).toBe(t("header.pushToAddress"));
+    expect(vi.mocked(gitPush)).not.toHaveBeenCalled();
+  });
 
   it.each(["../fork.git", "..", "C:fork", "host:fork.git", "https://example.invalid/fork.git"])(
     "%s is an address",

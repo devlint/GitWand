@@ -46,6 +46,11 @@ vi.mock("../../utils/backend", () => ({
     });
     return { success: r.status === 0, message: r.stderr ?? "" };
   }),
+  gitRemoteIsAddress: vi.fn(async (cwd: string, remote: string) => {
+    // @ts-expect-error — plain ESM module without types, shared with dev-server.mjs
+    const { remoteIsAddress } = await import("../../../dev-remote-address.mjs");
+    return remoteIsAddress(cwd, remote);
+  }),
 }));
 
 import {

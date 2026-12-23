@@ -38,7 +38,8 @@ import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTask
 import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, isWorktreeOf, newFolder, newFolderNameError, openedFile, pathInCommits, placeTaken, UNTRACKED } from "./devRepoRegistry.mjs";
 import { safeRepoPath } from "./dev-safe-path.mjs";
 import { createRepoGate } from "./devRepoGate.mjs";
-import { checkGitExec, checkListedRemote, checkRebaseStep, checkRevision, mayBeAddress, remoteNames } from "./dev-git-exec.mjs";
+import { checkGitExec, checkListedRemote, checkRebaseStep, checkRevision } from "./dev-git-exec.mjs";
+import { remoteIsAddress, remoteNames } from "./dev-remote-address.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
@@ -5995,7 +5996,7 @@ async function handleRequest(req, res) {
           try {
             const to = await gitSpawnInput(["for-each-ref", "--format=%(push:remotename)", `refs/heads/${branch}`], resolvedCwd);
             const name = (to.stdout || "").replace(/[\r\n]+$/, "");
-            pushToAddress = mayBeAddress(name) && !remoteNames(resolvedCwd, GIT).includes(name);
+            pushToAddress = remoteIsAddress(resolvedCwd, name, GIT);
           } catch {
             pushToAddress = true;
           }
@@ -12289,6 +12290,17 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, map);
       } catch (err) {
         return jsonResponse(req, res, { error: err.message }, 500);
+      }
+    }
+
+    // GET /api/git-remote-is-address?cwd=<path>&remote=<name> — mirrors git_remote_is_address
+    if (url.pathname === "/api/git-remote-is-address" && req.method === "GET") {
+      const cwd = url.searchParams.get("cwd");
+      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      try {
+        return jsonResponse(req, res, remoteIsAddress(cwd, url.searchParams.get("remote") ?? "", GIT));
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
     }
 
