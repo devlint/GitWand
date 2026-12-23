@@ -2,6 +2,7 @@
 //! task changed since it left its target branch. Read-only.
 
 use crate::git::repo_lock;
+use crate::repo_registry::RepoDir;
 use crate::types::GitDiff;
 use crate::worktree::changes::{
     self,
@@ -16,9 +17,9 @@ fn canonical_cwd(cwd: &str) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-pub(crate) async fn task_changes(cwd: String) -> Result<TaskChanges, String> {
+pub(crate) async fn task_changes(cwd: RepoDir) -> Result<TaskChanges, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = canonical_cwd(&cwd)?;
+        let root = canonical_cwd(cwd.as_str())?;
         let _repo = repo_lock::read(&root.to_string_lossy());
         changes::task_changes_at(&root)
     })
@@ -30,15 +31,15 @@ pub(crate) async fn task_changes(cwd: String) -> Result<TaskChanges, String> {
 /// `mergeBase`) and the working tree.
 #[tauri::command]
 pub(crate) async fn task_file_diff(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     merge_base: String,
     old_path: Option<String>,
 ) -> Result<GitDiff, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = canonical_cwd(&cwd)?;
+        let root = canonical_cwd(cwd.as_str())?;
         let _repo = repo_lock::read(&root.to_string_lossy());
-        task_file_diff_at(&root, &path, &merge_base, old_path.as_deref())
+        task_file_diff_at(&cwd, &path, &merge_base, old_path.as_deref())
     })
     .await
     .map_err(|e| format!("task file diff failed: {e}"))?
@@ -47,9 +48,9 @@ pub(crate) async fn task_file_diff(
 /// A ref's standing against the task's `HEAD`: commits each side has that the
 /// other lacks, plus the upstream and remote facts of the ref.
 #[tauri::command]
-pub(crate) async fn git_ahead_behind(cwd: String, r#ref: String) -> Result<RefStanding, String> {
+pub(crate) async fn git_ahead_behind(cwd: RepoDir, r#ref: String) -> Result<RefStanding, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = canonical_cwd(&cwd)?;
+        let root = canonical_cwd(cwd.as_str())?;
         let _repo = repo_lock::read(&root.to_string_lossy());
         ref_standing_at(&root, &r#ref)
     })

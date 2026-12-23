@@ -207,7 +207,7 @@ compile_error!(
 /// parity tests must compare against the CLI implementation that the Node
 /// dev-server also uses. Don't redirect this to the libgit2 version.
 pub fn git_status_parity(cwd: String) -> Result<GitStatus, String> {
-    commands::read::git_status_cli(cwd, None)
+    commands::read::git_status_cli(RepoDir::parse(&cwd)?.as_str().to_string(), None)
 }
 
 /// Parity entry point for the home screen's read of your pull requests.
@@ -226,7 +226,7 @@ pub fn gh_my_prs_parity(
 /// The bench runs both `git_status_parity` (CLI) and this function
 /// (libgit2) on the same fixture so the delta is visible.
 pub fn git_status_libgit2_parity(cwd: String) -> Result<GitStatus, String> {
-    commands::read::git_status_libgit2(&cwd)
+    commands::read::git_status_libgit2(RepoDir::parse(&cwd)?.as_str())
 }
 
 pub fn git_log_parity(
@@ -267,7 +267,7 @@ pub fn git_diff_parity(cwd: String, path: String, staged: bool) -> Result<types:
 /// Parity entry point for `git_show` (multi-file commit diff). Same
 /// reasoning as `git_diff_parity`.
 pub fn git_show_parity(cwd: String, hash: String) -> Result<Vec<types::GitDiff>, String> {
-    tauri::async_runtime::block_on(commands::read::git_show(cwd, hash))
+    tauri::async_runtime::block_on(commands::read::git_show(RepoDir::parse(&cwd)?, hash))
 }
 
 /// `budget` overrides the 16 MB payload budget so the parity suite can
@@ -281,9 +281,16 @@ pub fn git_combined_diff_parity(
 ) -> Result<types::CombinedDiff, String> {
     match budget {
         None => tauri::async_runtime::block_on(commands::combined::git_combined_diff(
-            cwd, hashes, paths,
+            RepoDir::parse(&cwd)?,
+            hashes,
+            paths,
         )),
-        Some(b) => combined::replay::combined_diff_with_budget(&cwd, &hashes, paths.as_deref(), b),
+        Some(b) => combined::replay::combined_diff_with_budget(
+            RepoDir::parse(&cwd)?.as_str(),
+            &hashes,
+            paths.as_deref(),
+            b,
+        ),
     }
 }
 
@@ -292,11 +299,14 @@ pub fn git_file_lineage_parity(
     cwd: String,
     path: String,
 ) -> Result<Vec<types::FileLineageEntry>, String> {
-    tauri::async_runtime::block_on(commands::combined::git_file_lineage(cwd, path))
+    tauri::async_runtime::block_on(commands::combined::git_file_lineage(
+        RepoDir::parse(&cwd)?,
+        path,
+    ))
 }
 
 pub fn git_branches_parity(cwd: String) -> Result<Vec<types::GitBranch>, String> {
-    tauri::async_runtime::block_on(commands::ops::git_branches(cwd, None))
+    tauri::async_runtime::block_on(commands::ops::git_branches(RepoDir::parse(&cwd)?, None))
 }
 
 /// Parity entry point for `git_blame`. Same reasoning as `git_diff_parity`.
@@ -305,7 +315,11 @@ pub fn git_blame_parity(
     path: String,
     algorithm: Option<String>,
 ) -> Result<Vec<types::BlameLine>, String> {
-    tauri::async_runtime::block_on(commands::read::git_blame(cwd, path, algorithm))
+    tauri::async_runtime::block_on(commands::read::git_blame(
+        RepoDir::parse(&cwd)?,
+        path,
+        algorithm,
+    ))
 }
 
 /// Parity entry point for `read_file`. Exposed for the *failure* case above
@@ -324,7 +338,9 @@ pub fn read_file_parity(cwd: String, path: String) -> Result<String, String> {
 /// command's JSON (`{ content, commentPrefix, cleanup, verbose }`, or null
 /// when unset).
 pub fn read_commit_template_parity(cwd: String) -> Result<serde_json::Value, String> {
-    let found = tauri::async_runtime::block_on(commands::read::read_commit_template(cwd))?;
+    let found = tauri::async_runtime::block_on(commands::read::read_commit_template(
+        RepoDir::parse(&cwd)?,
+    ))?;
     serde_json::to_value(found).map_err(|e| e.to_string())
 }
 
@@ -727,7 +743,7 @@ pub fn command_parity(
             .map(|r| serde_json::json!({ "success": r.success, "message": r.message }))
         }
         "git_stash_show" => tauri::async_runtime::block_on(commands::ops::git_stash_show(
-            s("cwd")?,
+            dir("cwd")?,
             args.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
         ))
         .map(|d| serde_json::json!({ "diff": d })),
@@ -745,13 +761,13 @@ pub fn command_parity(
         ))
         .map(parity_ok_marker),
         "git_file_log" => tauri::async_runtime::block_on(commands::read::git_file_log(
-            s("cwd")?,
+            dir("cwd")?,
             s("path")?,
             args.get("count").and_then(|v| v.as_u64()).map(|n| n as u32),
         ))
         .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         "git_file_diff" => tauri::async_runtime::block_on(commands::read::git_file_diff(
-            s("cwd")?,
+            dir("cwd")?,
             s("path")?,
             s("fromHash")?,
             s("toHash")?,
@@ -760,7 +776,7 @@ pub fn command_parity(
         ))
         .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         "git_tracked_ignored" => tauri::async_runtime::block_on(
-            commands::tracked_ignored::git_tracked_ignored(s("cwd")?),
+            commands::tracked_ignored::git_tracked_ignored(dir("cwd")?),
         )
         .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         "git_untrack_paths" => {
@@ -855,8 +871,82 @@ pub fn command_parity(
             s("content")?,
         ))
         .map(parity_ok_marker),
+        // Reads of a repository: the command itself, where the arm of the same
+        // name in the probe calls an inner function (`git-status`).
+        "git_status" => {
+            tauri::async_runtime::block_on(commands::read::git_status(dir("cwd")?, None))
+                .and_then(parity_json)
+        }
+        "git_repo_state" => {
+            tauri::async_runtime::block_on(commands::read::git_repo_state(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "git_refs_fingerprint" => {
+            tauri::async_runtime::block_on(commands::read::git_refs_fingerprint(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "git_file_log_pickaxe" => tauri::async_runtime::block_on(
+            commands::read::git_file_log_pickaxe(dir("cwd")?, s("path")?, s("search")?, s("mode")?),
+        )
+        .and_then(parity_json),
+        "git_file_log_range" => tauri::async_runtime::block_on(commands::read::git_file_log_range(
+            dir("cwd")?,
+            s("path")?,
+            parity_arg(&args, "startLine")?,
+            parity_arg(&args, "endLine")?,
+        ))
+        .and_then(parity_json),
+        "get_tree_conflicts" => {
+            tauri::async_runtime::block_on(commands::ops::get_tree_conflicts(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "reconstruct_conflict" => tauri::async_runtime::block_on(
+            commands::ops::reconstruct_conflict(dir("cwd")?, s("path")?),
+        )
+        .and_then(parity_json),
+        "git_list_tags" => {
+            tauri::async_runtime::block_on(commands::ops::git_list_tags(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "git_submodule_list" => {
+            tauri::async_runtime::block_on(commands::ops::git_submodule_list(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "git_get_user" => tauri::async_runtime::block_on(commands::ops::git_get_user(dir("cwd")?))
+            .and_then(parity_json),
+        "git_autocomplete" => tauri::async_runtime::block_on(commands::ops::git_autocomplete(
+            dir("cwd")?,
+            s("partial")?,
+        ))
+        .and_then(parity_json),
+        "git_shortlog" => tauri::async_runtime::block_on(commands::ops::git_shortlog(dir("cwd")?))
+            .and_then(parity_json),
+        "git_author_line_stats" => {
+            tauri::async_runtime::block_on(commands::ops::git_author_line_stats(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "agent_session_list" => {
+            tauri::async_runtime::block_on(commands::ops::agent_session_list(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "detect_monorepo" => {
+            tauri::async_runtime::block_on(commands::ops::detect_monorepo(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "pr_files" => {
+            tauri::async_runtime::block_on(commands::ops::pr_files(dir("cwd")?, number()?))
+                .and_then(parity_json)
+        }
+        "path_exists" => {
+            tauri::async_runtime::block_on(commands::workspace::path_exists(dir("cwd")?, s("rel")?))
+                .and_then(parity_json)
+        }
+        "worktree_hooks_trust" => tauri::async_runtime::block_on(
+            commands::worktree_trust::worktree_hooks_trust(dir("cwd")?),
+        )
+        .and_then(parity_json),
         "read_gitwandrc" => {
-            tauri::async_runtime::block_on(commands::ops::read_gitwandrc(s("cwd")?))
+            tauri::async_runtime::block_on(commands::ops::read_gitwandrc(dir("cwd")?))
                 .and_then(parity_json)
         }
         "git_hook_read_pre_commit" => {
@@ -917,29 +1007,29 @@ pub fn command_parity(
         ))
         .and_then(parity_json),
         "git_rev_count" => tauri::async_runtime::block_on(commands::read::git_rev_count(
-            s("cwd")?,
+            dir("cwd")?,
             parity_opt(&args, "branch"),
             None,
             None,
         ))
         .and_then(parity_json),
         "git_branch_merged" => {
-            tauri::async_runtime::block_on(commands::read::git_branch_merged(s("cwd")?, None))
+            tauri::async_runtime::block_on(commands::read::git_branch_merged(dir("cwd")?, None))
                 .and_then(parity_json)
         }
         "git_merge_base" => tauri::async_runtime::block_on(commands::ops::git_merge_base(
-            s("cwd")?,
+            dir("cwd")?,
             s("ref1")?,
             s("ref2")?,
         ))
         .and_then(parity_json),
         "git_conflict_check" => tauri::async_runtime::block_on(commands::ops::git_conflict_check(
-            s("cwd")?,
+            dir("cwd")?,
             s("branch")?,
         ))
         .and_then(parity_json),
         "git_branch_top_authors" => tauri::async_runtime::block_on(
-            commands::ops::git_branch_top_authors(s("cwd")?, vec![s("branches")?], None),
+            commands::ops::git_branch_top_authors(dir("cwd")?, vec![s("branches")?], None),
         )
         .and_then(parity_json),
         "git_push_tags" => tauri::async_runtime::block_on(commands::ops::git_push_tags(
@@ -984,16 +1074,16 @@ pub fn command_parity(
                 .and_then(parity_json)
         }
         "preview_merge" => tauri::async_runtime::block_on(commands::read::preview_merge(
-            s("cwd")?,
+            dir("cwd")?,
             s("sourceBranch")?,
         ))
         .and_then(parity_json),
         "preview_rebase" => {
-            tauri::async_runtime::block_on(commands::read::preview_rebase(s("cwd")?, s("onto")?))
+            tauri::async_runtime::block_on(commands::read::preview_rebase(dir("cwd")?, s("onto")?))
                 .and_then(parity_json)
         }
         "preview_cherry_pick" => tauri::async_runtime::block_on(
-            commands::read::preview_cherry_pick(s("cwd")?, s("commit")?),
+            commands::read::preview_cherry_pick(dir("cwd")?, s("commit")?),
         )
         .and_then(parity_json),
         "git_exec" => tauri::async_runtime::block_on(commands::ops::git_exec(
@@ -1315,13 +1405,13 @@ pub fn command_parity(
         // Read commands, reachable here so a 404 found by the registry audit
         // can be pinned at parity rather than merely fixed.
         "git_config_identity" => {
-            tauri::async_runtime::block_on(commands::read::git_config_identity(s("cwd")?))
+            tauri::async_runtime::block_on(commands::read::git_config_identity(dir("cwd")?))
                 .map(|(name, email)| serde_json::json!([name, email]))
         }
         // Stacked branches. Optional `trunk`; `mergedParents` / `previewed`
         // carry the serde shapes of `MergedParentHint` / `PreviewedRestack`.
         "stack_status" => tauri::async_runtime::block_on(commands::stack::stack_status(
-            s("cwd")?,
+            dir("cwd")?,
             parity_opt(&args, "trunk"),
             parity_merged_parents(&args)?,
         ))
@@ -1343,7 +1433,7 @@ pub fn command_parity(
         }
         "stack_restack_plan" => {
             tauri::async_runtime::block_on(commands::stack::stack_restack_plan(
-                s("cwd")?,
+                dir("cwd")?,
                 s("branch")?,
                 parity_opt(&args, "trunk"),
                 parity_merged_parents(&args)?,
@@ -1375,7 +1465,7 @@ pub fn command_parity(
         ))
         .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         "preview_restack" => tauri::async_runtime::block_on(commands::read::preview_restack(
-            s("cwd")?,
+            dir("cwd")?,
             s("onto")?,
             s("upstream")?,
             s("branch")?,
@@ -1413,21 +1503,27 @@ pub fn preview_merge_parity(
     cwd: String,
     source_branch: String,
 ) -> Result<Vec<types::FileMergePreview>, String> {
-    tauri::async_runtime::block_on(commands::read::preview_merge(cwd, source_branch))
+    tauri::async_runtime::block_on(commands::read::preview_merge(
+        RepoDir::parse(&cwd)?,
+        source_branch,
+    ))
 }
 
 pub fn preview_rebase_parity(
     cwd: String,
     onto: String,
 ) -> Result<Vec<types::FileMergePreview>, String> {
-    tauri::async_runtime::block_on(commands::read::preview_rebase(cwd, onto))
+    tauri::async_runtime::block_on(commands::read::preview_rebase(RepoDir::parse(&cwd)?, onto))
 }
 
 pub fn preview_cherry_pick_parity(
     cwd: String,
     commit: String,
 ) -> Result<Vec<types::FileMergePreview>, String> {
-    tauri::async_runtime::block_on(commands::read::preview_cherry_pick(cwd, commit))
+    tauri::async_runtime::block_on(commands::read::preview_cherry_pick(
+        RepoDir::parse(&cwd)?,
+        commit,
+    ))
 }
 
 pub fn worktree_resolve_base_parity(
@@ -1461,22 +1557,22 @@ pub fn worktree_merge_back_check_parity(
 }
 
 pub fn git_remote_info_parity(cwd: String) -> Result<types::RemoteInfo, String> {
-    tauri::async_runtime::block_on(commands::ops::git_remote_info(cwd))
+    tauri::async_runtime::block_on(commands::ops::git_remote_info(RepoDir::parse(&cwd)?))
 }
 
 pub fn git_stash_list_parity(cwd: String) -> Result<Vec<types::StashEntry>, String> {
-    tauri::async_runtime::block_on(commands::ops::git_stash_list(cwd))
+    tauri::async_runtime::block_on(commands::ops::git_stash_list(RepoDir::parse(&cwd)?))
 }
 
 /// Parity entry point for `git_bisect_status` (range, skips, candidates and
 /// scope, ported to `dev-bisect.mjs`).
 pub fn git_bisect_status_parity(cwd: String) -> Result<types::BisectStatus, String> {
-    tauri::async_runtime::block_on(commands::bisect::git_bisect_status(cwd))
+    tauri::async_runtime::block_on(commands::bisect::git_bisect_status(RepoDir::parse(&cwd)?))
 }
 
 /// Parity entry point for `get_conflicted_files` (`/api/conflicted-files`).
 pub fn get_conflicted_files_parity(cwd: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::block_on(commands::ops::get_conflicted_files(cwd))
+    tauri::async_runtime::block_on(commands::ops::get_conflicted_files(RepoDir::parse(&cwd)?))
 }
 
 /// Parity entry point for `gh_enable_auto_merge`. Only a repo with no forge
@@ -1595,7 +1691,10 @@ pub fn git_submodule_branches_parity(
     cwd: String,
     submodule_path: String,
 ) -> Result<Vec<types::SubmoduleBranch>, String> {
-    tauri::async_runtime::block_on(commands::ops::git_submodule_branches(cwd, submodule_path))
+    tauri::async_runtime::block_on(commands::ops::git_submodule_branches(
+        RepoDir::parse(&cwd)?,
+        submodule_path,
+    ))
 }
 
 pub fn git_commit_submodule_changes_parity(
@@ -1616,7 +1715,10 @@ pub fn scan_secrets_parity(
 ) -> Result<Vec<types::SecretFinding>, String> {
     let config: types::SecretsScanConfig = serde_json::from_value(config)
         .map_err(|e| format!("invalid secrets scan config: {}", e))?;
-    commands::secrets::scan_staged(&cwd, &config)
+    tauri::async_runtime::block_on(commands::secrets::scan_secrets(
+        RepoDir::parse(&cwd)?,
+        config,
+    ))
 }
 
 // ─── Tauri entry point ─────────────────────────────────────
@@ -2896,7 +2998,9 @@ pub fn tasks_sync_parity(
 ///
 /// Returns the serialized value: `TaskChanges` stays crate-private.
 pub fn task_changes_parity(cwd: String) -> Result<serde_json::Value, String> {
-    let changes = tauri::async_runtime::block_on(commands::task_changes::task_changes(cwd))?;
+    let changes = tauri::async_runtime::block_on(commands::task_changes::task_changes(
+        RepoDir::parse(&cwd)?,
+    ))?;
     serde_json::to_value(changes).map_err(|e| format!("serialize failure: {e}"))
 }
 
@@ -2930,14 +3034,19 @@ pub fn task_file_diff_parity(
     old_path: Option<String>,
 ) -> Result<types::GitDiff, String> {
     tauri::async_runtime::block_on(commands::task_changes::task_file_diff(
-        cwd, path, merge_base, old_path,
+        RepoDir::parse(&cwd)?,
+        path,
+        merge_base,
+        old_path,
     ))
 }
 
 /// Parity entry point for `git_ahead_behind`.
 pub fn git_ahead_behind_parity(cwd: String, r#ref: String) -> Result<serde_json::Value, String> {
-    let standing =
-        tauri::async_runtime::block_on(commands::task_changes::git_ahead_behind(cwd, r#ref))?;
+    let standing = tauri::async_runtime::block_on(commands::task_changes::git_ahead_behind(
+        RepoDir::parse(&cwd)?,
+        r#ref,
+    ))?;
     serde_json::to_value(standing).map_err(|e| format!("serialize failure: {e}"))
 }
 

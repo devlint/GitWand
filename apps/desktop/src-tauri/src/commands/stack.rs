@@ -17,13 +17,13 @@ use std::path::Path;
 
 #[tauri::command]
 pub(crate) async fn stack_status(
-    cwd: String,
+    cwd: RepoDir,
     configured_trunk: Option<String>,
     merged_parents: Vec<MergedParentHint>,
 ) -> Result<StackReport, String> {
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     detect::status(
-        Path::new(&cwd),
+        Path::new(cwd.as_str()),
         configured_trunk.as_deref(),
         &merged_parents,
     )
@@ -50,14 +50,14 @@ pub(crate) async fn stack_unset(cwd: RepoDir, branch: String) -> Result<(), Stri
 
 #[tauri::command]
 pub(crate) async fn stack_restack_plan(
-    cwd: String,
+    cwd: RepoDir,
     branch: String,
     configured_trunk: Option<String>,
     merged_parents: Vec<MergedParentHint>,
 ) -> Result<RestackPlan, String> {
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     restack::plan(
-        Path::new(&cwd),
+        Path::new(cwd.as_str()),
         configured_trunk.as_deref(),
         &branch,
         &merged_parents,

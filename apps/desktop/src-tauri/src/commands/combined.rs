@@ -2,6 +2,7 @@
 
 use crate::combined::lineage::file_lineage;
 use crate::combined::replay::combined_diff;
+use crate::repo_registry::RepoDir;
 use crate::types::{CombinedDiff, FileLineageEntry};
 
 /// Combined diff of `hashes` (2..=50, any order), optionally limited to
@@ -24,13 +25,15 @@ use crate::types::{CombinedDiff, FileLineageEntry};
 /// view without a new request lets the current replay finish.
 #[tauri::command]
 pub(crate) async fn git_combined_diff(
-    cwd: String,
+    cwd: RepoDir,
     hashes: Vec<String>,
     paths: Option<Vec<String>>,
 ) -> Result<CombinedDiff, String> {
-    tauri::async_runtime::spawn_blocking(move || combined_diff(&cwd, &hashes, paths.as_deref()))
-        .await
-        .map_err(|e| format!("Combined diff task failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        combined_diff(cwd.as_str(), &hashes, paths.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Combined diff task failed: {e}"))?
 }
 
 /// Every commit of `path`'s `--follow` history with the file's name there,
@@ -41,10 +44,10 @@ pub(crate) async fn git_combined_diff(
 /// `MAX_LINEAGE` commits.
 #[tauri::command]
 pub(crate) async fn git_file_lineage(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
 ) -> Result<Vec<FileLineageEntry>, String> {
-    tauri::async_runtime::spawn_blocking(move || file_lineage(&cwd, &path))
+    tauri::async_runtime::spawn_blocking(move || file_lineage(cwd.as_str(), &path))
         .await
         .map_err(|e| format!("File lineage task failed: {e}"))?
 }

@@ -6,7 +6,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,7 +93,7 @@ async function refusalOf(route, res) {
 }
 
 describe("a folder nobody opened", () => {
-  it("covers the routes", () => expect(GATED.length).toBeGreaterThanOrEqual(165));
+  it("covers the routes", () => expect(GATED.length).toBeGreaterThanOrEqual(213));
 
   it.each(GATED)("%s refuses it, in the query and in the body", async (route) => {
     const want = { status: STREAM_ROUTES.has(route) ? 200 : 400, error: `repo-not-opened: ${closed}` };
@@ -154,11 +154,26 @@ const OWN_ARM = new Set([
   "gh_disable_auto_merge",
   "gl_enable_auto_merge",
   "gl_disable_auto_merge",
+  "get_conflicted_files",
+  "scan_secrets",
+  "git_bisect_status",
+  "git_show",
+  "git_combined_diff",
+  "git_file_lineage",
+  "git_branches",
+  "git_blame",
+  "git_stash_list",
+  "git_remote_info",
+  "git_submodule_branches",
+  "task_changes",
+  "task_file_diff",
+  "git_ahead_behind",
+  "read_commit_template",
 ]);
 /** What a command answers in Rust: `{ value }` or `{ error }`. */
-function rust(command, args) {
+function rust(command, args, vars = env) {
   const [arm, input] = OWN_ARM.has(command) ? [command.replaceAll("_", "-"), args] : ["command-parity", { command, args }];
-  const { ok, value, error } = runProbe(arm, input, env, { inherit: false });
+  const { ok, value, error } = runProbe(arm, input, vars, { inherit: false });
   return ok ? { value } : { error };
 }
 
@@ -387,6 +402,123 @@ describe("a forge write or checkout in a repository nobody opened", () => {
   });
 });
 
+/**
+ * The commands that read a repository's contents: the smallest arguments that
+ * make them answer in the repository below, a name the two backends spell
+ * differently given twice. `post` is a route that reads a body.
+ */
+const FILE = { path: "src/a.txt" };
+const READS = {
+  get_conflicted_files: {},
+  get_tree_conflicts: {},
+  reconstruct_conflict: { post: true, args: () => ({ path: "both.txt" }) },
+  scan_secrets: { post: true, args: () => ({ config: { enabled: true, extraPatterns: [], ignore: [], entropyThreshold: 0 } }) },
+  git_status: {},
+  git_tracked_ignored: {},
+  git_repo_state: { post: true },
+  git_bisect_status: {},
+  stack_status: { post: true, args: () => ({ trunk: "main", configuredTrunk: "main", mergedParents: [] }) },
+  stack_restack_plan: { post: true, args: () => ({ branch: "side", trunk: "main", configuredTrunk: "main", mergedParents: [] }) },
+  preview_restack: { post: true, args: () => ({ onto: "main", upstream: "main", branch: "side" }) },
+  git_show: { args: () => ({ hash: "main" }) },
+  git_combined_diff: { post: true, args: ({ main, side }) => ({ hashes: [main, side] }) },
+  git_file_lineage: { args: () => FILE },
+  git_branches: {},
+  read_gitwandrc: { post: true },
+  task_changes: {},
+  task_file_diff: { args: ({ main }) => ({ ...FILE, mergeBase: main }) },
+  git_ahead_behind: { args: () => ({ ref: "side" }) },
+  worktree_hooks_trust: { post: true },
+  preview_merge: { post: true, args: () => ({ sourceBranch: "side" }) },
+  preview_rebase: { post: true, args: () => ({ onto: "side" }) },
+  preview_cherry_pick: { post: true, args: () => ({ commit: "side" }) },
+  git_conflict_check: { args: () => ({ branch: "side" }) },
+  git_stash_list: {},
+  git_stash_show: { args: () => ({ index: 0 }) },
+  detect_monorepo: {},
+  git_remote_info: {},
+  git_autocomplete: { args: () => ({ partial: "switch s" }) },
+  git_get_user: {},
+  path_exists: { args: () => ({ rel: "src" }) },
+  agent_session_list: {},
+  git_submodule_list: {},
+  git_submodule_branches: { args: () => ({ path: "src" }) },
+  git_file_log: { args: () => FILE },
+  git_file_log_pickaxe: { args: () => ({ ...FILE, search: "a", mode: "S" }) },
+  git_file_log_range: { args: () => ({ ...FILE, startLine: 1, endLine: 1 }) },
+  git_file_diff: { args: ({ main, side }) => ({ path: "both.txt", from: main, to: side, fromHash: main, toHash: side }) },
+  git_blame: { args: () => FILE },
+  git_list_tags: {},
+  git_merge_base: { args: () => ({ ref1: "main", ref2: "side" }) },
+  git_shortlog: {},
+  git_author_line_stats: {},
+  git_branch_top_authors: { args: () => ({ branches: "side" }) },
+  pr_files: { route: "/api/pr-files", args: () => ({ pr: 1, number: 1 }) },
+  git_branch_merged: { post: true },
+  git_config_identity: { post: true },
+  read_commit_template: { post: true },
+  git_rev_count: {},
+  git_refs_fingerprint: {},
+};
+
+describe("a read in a repository nobody opened", () => {
+  let model, commits, repo, count = 0;
+  const state = () => ({
+    status: git(repo, "status", "--porcelain"),
+    refs: git(repo, "for-each-ref"),
+    head: readFileSync(join(repo, ".git/HEAD"), "utf-8"),
+    config: readFileSync(join(repo, ".git/config"), "utf-8"),
+    files: readdirSync(repo, { recursive: true }).map(String).filter((name) => !name.startsWith(".git/index")).sort(),
+    tools: toolsRan(),
+  });
+
+  // In the middle of a merge, so that every command has something to say.
+  beforeAll(() => {
+    model = initRepo(join(box, "reads-model"));
+    git(model, "config", "commit.gpgsign", "false");
+    git(model, "remote", "add", "origin", box);
+    const commit = (text) => {
+      writeFileSync(join(model, "both.txt"), text);
+      git(model, "add", ".");
+      git(model, "commit", "-qm", text);
+    };
+    git(model, "tag", "v1");
+    git(model, "checkout", "-qb", "side");
+    commit("side");
+    git(model, "checkout", "-q", "main");
+    commit("main");
+    writeFileSync(join(model, "stashed.txt"), "stashed");
+    git(model, "stash", "-qu");
+    writeFileSync(join(model, "package.json"), JSON.stringify({ workspaces: ["src/*"], gitwand: { policy: "strict" } }));
+    commits = { main: git(model, "rev-parse", "main"), side: git(model, "rev-parse", "side") };
+    try { git(model, "merge", "-q", "side"); } catch { /* the conflict */ }
+  });
+
+  // Fresh each time: a few of them finish what a restack left, and write.
+  beforeEach(() => {
+    repo = join(box, `reads-${count++}`);
+    cpSync(model, repo, { recursive: true });
+    rmSync(join(box, "tools-ran"), { force: true });
+  });
+
+  it("is every command of the plan's list", () => expect(Object.keys(READS)).toHaveLength(50));
+
+  it.each(Object.keys(READS))("%s is refused, and nothing changes or runs", async (command) => {
+    const { args: argsOf = () => ({}), post: isPost, route = COMMAND_REGISTRY[command].route } = READS[command];
+    const args = { cwd: repo, ...argsOf(commits) };
+    const before = state();
+    const refused = { error: `repo-not-opened: ${repo}` };
+    if (route) {
+      const res = await (isPost ? post(route, args) : dev.fetch(`${route}?${new URLSearchParams(args)}`));
+      const text = await res.text();
+      expect.soft({ status: res.status, text }, "dev-server").toEqual({ status: 400, text: JSON.stringify(refused) });
+    }
+    expect(PROBED.has(command)).toBe(true);
+    expect.soft(rust(command, args), "rust").toEqual(refused);
+    expect.soft(state()).toEqual(before);
+  });
+});
+
 describe("a write in a repository nobody opened", () => {
   const HOOKS = ["pre-commit", "commit-msg", "post-checkout", "post-merge"];
   let repo, sha, before;
@@ -424,12 +556,12 @@ describe("a write in a repository nobody opened", () => {
   });
 
   it("is asked of every checked command the probe knows", () => {
-    expect([...PROBED].filter((command) => CHECKED.has(command)).length).toBeGreaterThanOrEqual(74);
+    expect([...PROBED].filter((command) => CHECKED.has(command)).length).toBeGreaterThanOrEqual(124);
     // Those converted earlier are refused in the suite of the registry, but a
     // name used there for something else does not count.
     const suite = readFileSync(join(here, "repo-registry.test.mjs"), "utf-8");
     const refused = [...suite.matchAll(/expectRefused\(dev, probe,[\s\S]*?`repo-not-opened|refusal\(probe, "[a-z_]+"/g)].join("\n");
-    const missing = [...PROBED].filter((command) => CHECKED.has(command) && !(command in WRITES) && !(command in NETWORK) && !(command in FORGE) && !refused.includes(`"${command}"`));
+    const missing = [...PROBED].filter((command) => CHECKED.has(command) && !(command in WRITES) && !(command in NETWORK) && !(command in FORGE) && !(command in READS) && !refused.includes(`"${command}"`));
     expect(missing).toEqual([]);
   });
 

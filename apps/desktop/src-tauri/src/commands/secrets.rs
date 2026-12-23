@@ -13,6 +13,7 @@ use regex::Regex;
 
 use crate::git::cmd::{git_cmd, PATCH_CONFIG, PATCH_FLAGS};
 use crate::git::{parse_hunk_header, HunkBody, HunkLineKind};
+use crate::repo_registry::RepoDir;
 use crate::types::{SecretFinding, SecretsScanConfig};
 
 /// Cap on returned findings — see apps/desktop/CLAUDE.md P6.4 "IPC payloads" rule.
@@ -498,10 +499,10 @@ pub(crate) fn scan_staged(
 
 #[tauri::command]
 pub(crate) async fn scan_secrets(
-    cwd: String,
+    cwd: RepoDir,
     config: SecretsScanConfig,
 ) -> Result<Vec<SecretFinding>, String> {
-    scan_staged(&cwd, &config)
+    scan_staged(cwd.as_str(), &config)
 }
 
 #[cfg(test)]

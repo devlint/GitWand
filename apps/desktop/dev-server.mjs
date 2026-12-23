@@ -35,7 +35,7 @@ import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestac
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devRequestedPlace, devResolveBase, devSetupSpawn, devShownDir, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
-import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, isWorktreeOf, newFolder, newFolderNameError, openedFile } from "./devRepoRegistry.mjs";
+import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, isWorktreeOf, newFolder, newFolderNameError, openedFile, UNTRACKED } from "./devRepoRegistry.mjs";
 import { createRepoGate } from "./devRepoGate.mjs";
 import { checkGitExec, checkListedRemote, checkRebaseStep, checkRevision, remoteNames } from "./dev-git-exec.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
@@ -5126,11 +5126,27 @@ function tcpProbe(host, port, timeoutMs) {
 // ── Monorepo detection helpers (mirrors Rust find_workspace_packages) ────────
 
 /**
+ * `file`, a path in the opened folder, when it exists and the file commands
+ * would show it; else null. Mirrors `shown_file` (git/parse.rs): it is what
+ * hides the untracked files of a home-level repository, whose folders are
+ * only kept inside the repository below.
+ */
+function shownFile(dir, file) {
+  try {
+    const path = openedFile(dir, file, { safeRepoPath, git: GIT });
+    return existsSync(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Extract npm/yarn workspace glob patterns from package.json content and
  * expand them to MonorepoPackage entries. Mirrors `find_npm_workspace_packages`
  * and `extract_npm_workspace_globs` in `src/git/parse.rs`.
  */
-function extractNpmWorkspacePackages(cwdResolved, pkgContent) {
+function extractNpmWorkspacePackages(dir, pkgContent) {
+  const cwdResolved = dir.path;
   let globs = [];
   try {
     const pkg = JSON.parse(pkgContent);
@@ -5150,8 +5166,8 @@ function extractNpmWorkspacePackages(cwdResolved, pkgContent) {
       const entries = readdirSync(baseAbs, { withFileTypes: true });
       for (const e of entries) {
         if (!e.isDirectory()) continue;
-        const pkgJsonAbs = join(baseAbs, e.name, "package.json");
-        if (!existsSync(pkgJsonAbs)) continue;
+        const pkgJsonAbs = shownFile(dir, join(baseAbs, e.name, "package.json"));
+        if (!pkgJsonAbs) continue;
         let name = e.name, version = "";
         try {
           const meta = JSON.parse(readFileSync(pkgJsonAbs, "utf-8"));
@@ -5171,7 +5187,8 @@ function extractNpmWorkspacePackages(cwdResolved, pkgContent) {
  * Parse Cargo.toml `[workspace] members` globs and read each member's
  * Cargo.toml for name/version. Mirrors `find_cargo_packages` in parse.rs.
  */
-function findCargoPackages(cwdResolved, tomlContent) {
+function findCargoPackages(dir, tomlContent) {
+  const cwdResolved = dir.path;
   const members = parseTomlStringArray(tomlContent, "members");
   const exclude = parseTomlStringArray(tomlContent, "exclude");
   const packages = [];
@@ -5182,8 +5199,8 @@ function findCargoPackages(cwdResolved, tomlContent) {
       if (exclude.includes(dirRel)) continue;
       const absDir = join(cwdResolved, dirRel);
       if (!absDir.startsWith(cwdResolved + sep) && absDir !== cwdResolved) continue;
-      const memberToml = join(absDir, "Cargo.toml");
-      if (!existsSync(memberToml)) continue;
+      const memberToml = shownFile(dir, join(absDir, "Cargo.toml"));
+      if (!memberToml) continue;
       let name = basename(dirRel), version = "";
       try {
         const content = readFileSync(memberToml, "utf-8");
@@ -5334,7 +5351,8 @@ function goWorkDirToPackage(cwdResolved, dir) {
  * Scan apps/ and libs/ dirs (respecting nx.json workspaceLayout) for
  * subdirs with project.json or package.json. Mirrors `find_nx_packages`.
  */
-function findNxPackages(cwdResolved, nxJsonContent) {
+function findNxPackages(dir, nxJsonContent) {
+  const cwdResolved = dir.path;
   let appsDir = "apps", libsDir = "libs";
   try {
     const nxConf = JSON.parse(nxJsonContent);
@@ -5355,26 +5373,26 @@ function findNxPackages(cwdResolved, nxJsonContent) {
       for (const e of entries) {
         if (!e.isDirectory()) continue;
         const subAbs = join(dirAbs, e.name);
-        const hasProjectJson = existsSync(join(subAbs, "project.json"));
-        const hasPkgJson = existsSync(join(subAbs, "package.json"));
-        if (!hasProjectJson && !hasPkgJson) continue;
+        const projectJson = shownFile(dir, join(subAbs, "project.json"));
+        const pkgJson = shownFile(dir, join(subAbs, "package.json"));
+        if (!projectJson && !pkgJson) continue;
 
         let name = e.name, version = "";
-        if (hasProjectJson) {
+        if (projectJson) {
           try {
-            const pj = JSON.parse(readFileSync(join(subAbs, "project.json"), "utf-8"));
+            const pj = JSON.parse(readFileSync(projectJson, "utf-8"));
             if (pj.name) name = pj.name;
           } catch { /* use dirname */ }
-        } else if (hasPkgJson) {
+        } else {
           try {
-            const pkg = JSON.parse(readFileSync(join(subAbs, "package.json"), "utf-8"));
+            const pkg = JSON.parse(readFileSync(pkgJson, "utf-8"));
             if (pkg.name) name = pkg.name;
             if (pkg.version) version = pkg.version;
           } catch { /* use dirname */ }
         }
-        if (hasPkgJson) {
+        if (pkgJson) {
           try {
-            const pkg = JSON.parse(readFileSync(join(subAbs, "package.json"), "utf-8"));
+            const pkg = JSON.parse(readFileSync(pkgJson, "utf-8"));
             if (pkg.version) version = pkg.version;
           } catch { /* ignore */ }
         }
@@ -5444,18 +5462,8 @@ async function handleRequest(req, res) {
         const files = stdout.split("\0").filter(Boolean);
         return jsonResponse(req, res, { cwd: resolvedCwd, files });
       } catch {
-        // Not a git repo or no conflicts
-        // Fallback: scan for conflict markers
-        const stdout = execSync(
-          'grep -rl "^<<<<<<<" . --include="*" 2>/dev/null || true',
-          { cwd: resolvedCwd, encoding: "utf-8" },
-        );
-        const files = stdout
-          .trim()
-          .split("\n")
-          .filter(Boolean)
-          .map((f) => f.replace(/^\.\//, ""));
-        return jsonResponse(req, res, { cwd: resolvedCwd, files });
+        // No working tree to compare: no conflict, as in Rust.
+        return jsonResponse(req, res, { cwd: resolvedCwd, files: [] });
       }
     }
 
@@ -6204,6 +6212,7 @@ async function handleRequest(req, res) {
         const core = wantsDiff ? await loadDevCore() : null;
         const deps = {
           safeRepoPath,
+          openedFile: (path) => openedFile(repoRegistry.requireOpened(q("cwd")), path, { safeRepoPath, git: GIT }),
           repoRelativePath,
           patchConfig: PATCH_CONFIG,
           patchFlags: PATCH_FLAGS,
@@ -6595,14 +6604,10 @@ async function handleRequest(req, res) {
       if (!cwd || !rel) return jsonResponse(req, res, false);
 
       try {
-        const resolvedCwd = realpathSync(resolve(cwd));
-        const target = resolve(resolvedCwd, rel);
-        // Path-traversal guard: the resolved target must stay inside cwd.
-        if (target !== resolvedCwd && !target.startsWith(resolvedCwd + sep)) {
-          return jsonResponse(req, res, false);
-        }
-        return jsonResponse(req, res, existsSync(target));
+        return jsonResponse(req, res, existsSync(safeRepoPath(cwd, rel)));
       } catch {
+        // Out of the repository: it does not exist here. A refused `cwd` never
+        // comes this far, and is an error.
         return jsonResponse(req, res, false);
       }
     }
@@ -7776,7 +7781,7 @@ async function handleRequest(req, res) {
       let fromName = null;
       let toName = null;
       try {
-        const guarded = safeRepoPath(cwd, filePath);
+        const guarded = openedFile(repoRegistry.requireOpened(cwd), filePath, { safeRepoPath, git: GIT });
         const root = realpathSync.native(cwd);
         if (guarded === root) throw new Error("path must not be the repository root");
         gitPath = repoRelativePath(cwd, root, filePath, guarded);
@@ -11523,10 +11528,18 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/read-gitwandrc" && req.method === "POST") {
       try {
         const { cwd } = await readBody(req);
-        const text = gitwandrcText(resolve(cwd));
+        const text = gitwandrcText(cwd, (name) => {
+          try {
+            return openedFile(repoRegistry.requireOpened(cwd), name, { safeRepoPath, git: GIT });
+          } catch (e) {
+            // Many homes hold one, which says nothing about GitWand.
+            if (name === "package.json" && e.message.startsWith(UNTRACKED)) return null;
+            throw Object.assign(e, { refused: true });
+          }
+        });
         return res.writeHead(200, { ...corsHeaders(req), "Content-Type": "text/plain" }).end(text);
       } catch (err) {
-        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, err.refused ? 400 : 500);
       }
     }
 
@@ -12436,8 +12449,14 @@ async function handleRequest(req, res) {
       try {
         const cwd = resolve(url.searchParams.get("cwd") || "");
         const subPath = url.searchParams.get("path") || "";
-        const subDir = join(cwd, subPath);
+        // Not `openedFile`: a submodule is a folder.
+        const subDir = safeRepoPath(cwd, subPath);
         if (!existsSync(subDir)) return jsonResponse(req, res, []);
+        // Any other folder may hold a repository nobody opened (`is_gitlink`).
+        const inIndex = spawnSync(GIT, ["--literal-pathspecs", "ls-files", "-s", "-z", "--", subPath], { cwd, encoding: "utf-8" });
+        if (inIndex.status !== 0) throw new Error(`git ls-files failed: ${(inIndex.stderr || "").trim()}`);
+        const isGitlink = (entry) => entry.startsWith("160000 ") && entry.slice(entry.indexOf("\t") + 1) === subPath;
+        if (!inIndex.stdout.split("\0").some(isGitlink)) throw new Error(`not a submodule of this repository: ${subPath}`);
         // spawnSync (no shell) — the `%(HEAD)` format token contains parens
         // that break /bin/sh if passed through execSync's string form.
         const r = spawnSync(GIT, ["branch", "--format=%(HEAD)%(refname:short)"], { cwd: subDir, encoding: "utf-8" });
@@ -13211,46 +13230,18 @@ async function handleRequest(req, res) {
       const cwdParam = url.searchParams.get("cwd");
       if (!cwdParam) return jsonResponse(req, res, { error: "Missing cwd param" }, 400);
 
-      let cwdResolved;
-      try {
-        cwdResolved = realpathSync(resolve(cwdParam));
-      } catch {
-        return jsonResponse(req, res, { is_monorepo: false, manager: "", packages: [] });
-      }
+      const dir = openedDir(req, res, cwdParam);
+      if (!dir) return;
+      const cwdResolved = dir.path;
 
-      // Path-traversal guard: cwd must be absolute (already is after resolve).
-      // Child reads below all go through safeReadJson / safeReadText which
-      // themselves validate paths stay inside cwdResolved.
+      const fileExists = (relPath) => shownFile(dir, relPath) !== null;
+
       function safeReadText(relPath) {
-        try {
-          const abs = join(cwdResolved, relPath);
-          // Validate the abs path stays inside cwd.
-          const real = (() => {
-            try { return realpathSync(abs); }
-            catch {
-              // file may not exist yet — canonicalize parent, reassemble
-              const parent = dirname(abs);
-              try { return join(realpathSync(parent), basename(abs)); }
-              catch { return abs; }
-            }
-          })();
-          if (real !== cwdResolved && !real.startsWith(cwdResolved + sep)) return null;
-          return readFileSync(real, "utf-8");
-        } catch { return null; }
+        try { return readFileSync(shownFile(dir, relPath), "utf-8"); } catch { return null; }
       }
 
       function safeReadJson(relPath) {
-        const text = safeReadText(relPath);
-        if (!text) return null;
-        try { return JSON.parse(text); } catch { return null; }
-      }
-
-      function fileExists(relPath) {
-        try {
-          const abs = join(cwdResolved, relPath);
-          if (abs !== cwdResolved && !abs.startsWith(cwdResolved + sep)) return false;
-          return existsSync(abs);
-        } catch { return false; }
+        try { return JSON.parse(safeReadText(relPath)); } catch { return null; }
       }
 
       // Read name/version from a package.json at relDir
@@ -13275,8 +13266,7 @@ async function handleRequest(req, res) {
           for (const e of entries) {
             if (!e.isDirectory()) continue;
             const subRel = baseRel ? `${baseRel}/${e.name}` : e.name;
-            const pkgJsonAbs = join(baseAbs, e.name, "package.json");
-            if (existsSync(pkgJsonAbs)) {
+            if (fileExists(`${subRel}/package.json`)) {
               const meta = pkgMeta(subRel);
               results.push({ name: meta.name, path: subRel, version: meta.version });
             }
@@ -13318,7 +13308,7 @@ async function handleRequest(req, res) {
         if (fileExists("Cargo.toml")) {
           const content = safeReadText("Cargo.toml") || "";
           if (content.includes("[workspace]")) {
-            const packages = findCargoPackages(cwdResolved, content);
+            const packages = findCargoPackages(dir, content);
             return jsonResponse(req, res, { is_monorepo: true, manager: "cargo", packages });
           }
         }
@@ -13333,14 +13323,14 @@ async function handleRequest(req, res) {
         // ── 4. nx ──────────────────────────────────────────────────────────
         if (fileExists("nx.json")) {
           const nxContent = safeReadText("nx.json") || "";
-          const packages = findNxPackages(cwdResolved, nxContent);
+          const packages = findNxPackages(dir, nxContent);
           return jsonResponse(req, res, { is_monorepo: true, manager: "nx", packages });
         }
 
         // ── 5. turbo ───────────────────────────────────────────────────────
         if (fileExists("turbo.json")) {
           const pkgContent = safeReadText("package.json") || "";
-          const packages = extractNpmWorkspacePackages(cwdResolved, pkgContent);
+          const packages = extractNpmWorkspacePackages(dir, pkgContent);
           return jsonResponse(req, res, { is_monorepo: true, manager: "turbo", packages });
         }
 
@@ -13348,7 +13338,7 @@ async function handleRequest(req, res) {
         if (fileExists("package.json")) {
           const pkgContent = safeReadText("package.json") || "";
           if (pkgContent.includes('"workspaces"')) {
-            const packages = extractNpmWorkspacePackages(cwdResolved, pkgContent);
+            const packages = extractNpmWorkspacePackages(dir, pkgContent);
             if (packages.length > 0) {
               const manager = fileExists("yarn.lock") ? "yarn" : "npm";
               return jsonResponse(req, res, { is_monorepo: true, manager, packages });

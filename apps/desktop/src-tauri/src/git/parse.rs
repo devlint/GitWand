@@ -1,11 +1,12 @@
 use crate::git::cmd::git_cmd;
+use crate::repo_registry::RepoDir;
 use crate::types::{
     BlameLine, DiffHunk, DiffLine, FileLogEntry, FolderDiffNode, GhIssueRaw, GhPrDetailRaw,
     GhPrRaw, GhPrStatusCheck, Issue, MonorepoPackage, PullRequest, PullRequestDetail,
     RawFileChange, ShortlogEntry,
 };
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Aggregate a PR's individual status checks into a single rollup state.
 ///
@@ -1061,25 +1062,34 @@ mod repo_name_tests {
     }
 }
 
+/// `file`, a path in the opened folder, when it exists and `RepoDir::file`
+/// allows it. That is what hides the untracked files of a home-level
+/// repository below: package folders only pass `safe_repo_path`, which knows
+/// nothing of git, and are listed for a file they hold (a `go.work` names its
+/// own).
+pub(crate) fn shown_file(dir: &RepoDir, file: &Path) -> Option<PathBuf> {
+    dir.file(file.to_str()?).ok().filter(|path| path.exists())
+}
+
 pub(crate) fn find_workspace_packages(
-    cwd: &str,
+    dir: &RepoDir,
     config_content: &str,
     manager: &str,
 ) -> Vec<MonorepoPackage> {
     match manager {
-        "cargo" => find_cargo_packages(cwd, config_content),
-        "go" => find_go_packages(cwd, config_content),
-        "nx" => find_nx_packages(cwd, config_content),
+        "cargo" => find_cargo_packages(dir, config_content),
+        "go" => find_go_packages(dir, config_content),
+        "nx" => find_nx_packages(dir, config_content),
         // turbo defers package layout to package.json workspaces
-        "turbo" => find_npm_workspace_packages(cwd, config_content),
-        _ => find_npm_or_pnpm_packages(cwd, config_content, manager),
+        "turbo" => find_npm_workspace_packages(dir, config_content),
+        _ => find_npm_or_pnpm_packages(dir, config_content, manager),
     }
 }
 
 // ─── pnpm / npm / yarn / turbo ────────────────────────────────────────────
 
 fn find_npm_or_pnpm_packages(
-    cwd: &str,
+    dir: &RepoDir,
     config_content: &str,
     manager: &str,
 ) -> Vec<MonorepoPackage> {
@@ -1097,12 +1107,12 @@ fn find_npm_or_pnpm_packages(
         globs = extract_npm_workspace_globs(config_content);
     }
 
-    expand_npm_globs(cwd, &globs)
+    expand_npm_globs(dir, &globs)
 }
 
-fn find_npm_workspace_packages(cwd: &str, config_content: &str) -> Vec<MonorepoPackage> {
+fn find_npm_workspace_packages(dir: &RepoDir, config_content: &str) -> Vec<MonorepoPackage> {
     let globs = extract_npm_workspace_globs(config_content);
-    expand_npm_globs(cwd, &globs)
+    expand_npm_globs(dir, &globs)
 }
 
 /// Extract glob patterns from a package.json `"workspaces"` array (flat or
@@ -1151,15 +1161,15 @@ fn extract_npm_workspace_globs(content: &str) -> Vec<String> {
 
 /// Expand a list of `packages/*`-style glob patterns into `MonorepoPackage`
 /// entries by enumerating subdirectories containing a `package.json`.
-fn expand_npm_globs(cwd: &str, globs: &[String]) -> Vec<MonorepoPackage> {
+fn expand_npm_globs(dir: &RepoDir, globs: &[String]) -> Vec<MonorepoPackage> {
     use crate::git::cmd::safe_repo_path;
-    let cwd_path = std::path::Path::new(cwd);
+    let cwd_path = std::path::Path::new(dir.as_str());
     let mut packages = Vec::new();
 
     for pattern in globs {
         let base_pattern = pattern.replace("/*", "").replace("/**", "");
         // Security: validate the pattern-derived path stays inside cwd.
-        let base_dir = match safe_repo_path(cwd, &base_pattern) {
+        let base_dir = match safe_repo_path(dir.as_str(), &base_pattern) {
             Ok(p) => p,
             Err(_) => continue,
         };
@@ -1167,8 +1177,7 @@ fn expand_npm_globs(cwd: &str, globs: &[String]) -> Vec<MonorepoPackage> {
             if let Ok(entries) = std::fs::read_dir(&base_dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    let pkg_json_path = path.join("package.json");
-                    if pkg_json_path.exists() {
+                    if let Some(pkg_json_path) = shown_file(dir, &path.join("package.json")) {
                         if let Ok(pkg_content) = std::fs::read_to_string(&pkg_json_path) {
                             let name = extract_json_string(&pkg_content, "name")
                                 .unwrap_or_else(|| entry.file_name().to_string_lossy().to_string());
@@ -1201,9 +1210,9 @@ fn expand_npm_globs(cwd: &str, globs: &[String]) -> Vec<MonorepoPackage> {
 /// Parses `members = [...]` (possibly multi-line) and `exclude = [...]`,
 /// then glob-expands each member pattern, reads each member's `Cargo.toml`
 /// for `[package] name` / `version`. No `toml` crate — pure line scanning.
-pub(crate) fn find_cargo_packages(cwd: &str, toml_content: &str) -> Vec<MonorepoPackage> {
+pub(crate) fn find_cargo_packages(dir: &RepoDir, toml_content: &str) -> Vec<MonorepoPackage> {
     use crate::git::cmd::safe_repo_path;
-    let cwd_path = std::path::Path::new(cwd);
+    let cwd_path = std::path::Path::new(dir.as_str());
 
     let members = parse_toml_string_array(toml_content, "members");
     let exclude = parse_toml_string_array(toml_content, "exclude");
@@ -1212,18 +1221,17 @@ pub(crate) fn find_cargo_packages(cwd: &str, toml_content: &str) -> Vec<Monorepo
 
     for pattern in &members {
         // Glob-expand: patterns like "crates/*" or "packages/foo"
-        let dirs = expand_cargo_glob(cwd, pattern);
+        let dirs = expand_cargo_glob(dir, pattern);
         for dir_rel in dirs {
             if exclude.contains(&dir_rel) {
                 continue;
             }
             // Security: validate path
-            let abs = match safe_repo_path(cwd, &dir_rel) {
+            let abs = match safe_repo_path(dir.as_str(), &dir_rel) {
                 Ok(p) => p,
                 Err(_) => continue,
             };
-            let member_toml = abs.join("Cargo.toml");
-            if member_toml.exists() {
+            if let Some(member_toml) = shown_file(dir, &abs.join("Cargo.toml")) {
                 let (name, version) = if let Ok(content) = std::fs::read_to_string(&member_toml) {
                     let n = parse_toml_scalar(&content, "name").unwrap_or_else(|| {
                         abs.file_name()
@@ -1256,13 +1264,13 @@ pub(crate) fn find_cargo_packages(cwd: &str, toml_content: &str) -> Vec<Monorepo
 /// Expand a single Cargo workspace glob pattern (e.g. `crates/*`) to a list
 /// of repo-relative directory paths that actually exist. Supports one-level
 /// `*` only (sufficient for all common workspace layouts).
-fn expand_cargo_glob(cwd: &str, pattern: &str) -> Vec<String> {
+fn expand_cargo_glob(dir: &RepoDir, pattern: &str) -> Vec<String> {
     use crate::git::cmd::safe_repo_path;
     if pattern.contains('*') {
         let base = pattern.replace("/*", "").replace('*', "");
         // Security: validate the pattern-derived base stays inside cwd before
         // any is_dir()/read_dir() syscall — mirrors expand_npm_globs.
-        let base_dir = match safe_repo_path(cwd, &base) {
+        let base_dir = match safe_repo_path(dir.as_str(), &base) {
             Ok(p) => p,
             Err(_) => return Vec::new(),
         };
@@ -1292,7 +1300,7 @@ fn expand_cargo_glob(cwd: &str, pattern: &str) -> Vec<String> {
         results
     } else {
         // Literal path — validate before the is_dir() probe.
-        let abs = match safe_repo_path(cwd, pattern) {
+        let abs = match safe_repo_path(dir.as_str(), pattern) {
             Ok(p) => p,
             Err(_) => return Vec::new(),
         };
@@ -1420,8 +1428,8 @@ pub(crate) fn parse_toml_string_array(content: &str, key: &str) -> Vec<String> {
 // ─── go.work ──────────────────────────────────────────────────────────────
 
 /// Parse `use (...)` and `use ./x` directives from a `go.work` file.
-pub(crate) fn find_go_packages(cwd: &str, go_work_content: &str) -> Vec<MonorepoPackage> {
-    let cwd_path = std::path::Path::new(cwd);
+pub(crate) fn find_go_packages(dir: &RepoDir, go_work_content: &str) -> Vec<MonorepoPackage> {
+    let cwd_path = std::path::Path::new(dir.as_str());
     let mut packages = Vec::new();
 
     // Two forms:
@@ -1443,14 +1451,14 @@ pub(crate) fn find_go_packages(cwd: &str, go_work_content: &str) -> Vec<Monorepo
                 continue;
             }
             if !trimmed.is_empty() && !trimmed.starts_with("//") {
-                if let Some(pkg) = go_work_dir_to_package(cwd, cwd_path, trimmed) {
+                if let Some(pkg) = go_work_dir_to_package(dir, cwd_path, trimmed) {
                     packages.push(pkg);
                 }
             }
         } else if let Some(rest) = trimmed.strip_prefix("use ") {
-            let dir = rest.trim();
-            if !dir.starts_with('(') {
-                if let Some(pkg) = go_work_dir_to_package(cwd, cwd_path, dir) {
+            let used = rest.trim();
+            if !used.starts_with('(') {
+                if let Some(pkg) = go_work_dir_to_package(dir, cwd_path, used) {
                     packages.push(pkg);
                 }
             }
@@ -1462,20 +1470,20 @@ pub(crate) fn find_go_packages(cwd: &str, go_work_content: &str) -> Vec<Monorepo
 }
 
 fn go_work_dir_to_package(
-    cwd: &str,
+    dir: &RepoDir,
     cwd_path: &std::path::Path,
-    dir: &str,
+    used: &str,
 ) -> Option<MonorepoPackage> {
     use crate::git::cmd::safe_repo_path;
     // Normalise: `./foo` → `foo`, `./` → `.` → skip
-    let rel = dir.trim_start_matches("./");
+    let rel = used.trim_start_matches("./");
     let rel = if rel.is_empty() { "." } else { rel };
     // Skip the root module
     if rel == "." {
         return None;
     }
     // Security check
-    let abs = safe_repo_path(cwd, rel).ok()?;
+    let abs = safe_repo_path(dir.as_str(), rel).ok()?;
     if !abs.is_dir() {
         return None;
     }
@@ -1498,9 +1506,9 @@ fn go_work_dir_to_package(
 
 /// Scan `apps/` and `libs/` directories (respecting `workspaceLayout` in
 /// `nx.json`) for subdirectories containing a `project.json` or `package.json`.
-pub(crate) fn find_nx_packages(cwd: &str, nx_json_content: &str) -> Vec<MonorepoPackage> {
+pub(crate) fn find_nx_packages(dir: &RepoDir, nx_json_content: &str) -> Vec<MonorepoPackage> {
     use crate::git::cmd::safe_repo_path;
-    let cwd_path = std::path::Path::new(cwd);
+    let cwd_path = std::path::Path::new(dir.as_str());
 
     // Detect custom layout dirs from nx.json
     let apps_dir =
@@ -1517,7 +1525,7 @@ pub(crate) fn find_nx_packages(cwd: &str, nx_json_content: &str) -> Vec<Monorepo
     let mut packages = Vec::new();
 
     for dir_name in &scan_dirs {
-        let dir_abs = match safe_repo_path(cwd, dir_name) {
+        let dir_abs = match safe_repo_path(dir.as_str(), dir_name) {
             Ok(p) => p,
             Err(_) => continue,
         };
@@ -1530,33 +1538,20 @@ pub(crate) fn find_nx_packages(cwd: &str, nx_json_content: &str) -> Vec<Monorepo
                 if !path.is_dir() {
                     continue;
                 }
-                let has_project_json = path.join("project.json").exists();
-                let has_pkg_json = path.join("package.json").exists();
-                if !has_project_json && !has_pkg_json {
+                let project_json = shown_file(dir, &path.join("project.json"));
+                let pkg_json = shown_file(dir, &path.join("package.json"));
+                let Some(named_by) = project_json.as_ref().or(pkg_json.as_ref()) else {
                     continue;
-                }
-                let name = if has_project_json {
-                    // Try to read name from project.json
-                    std::fs::read_to_string(path.join("project.json"))
-                        .ok()
-                        .and_then(|c| extract_json_string(&c, "name"))
-                        .unwrap_or_else(|| entry.file_name().to_string_lossy().to_string())
-                } else if has_pkg_json {
-                    std::fs::read_to_string(path.join("package.json"))
-                        .ok()
-                        .and_then(|c| extract_json_string(&c, "name"))
-                        .unwrap_or_else(|| entry.file_name().to_string_lossy().to_string())
-                } else {
-                    entry.file_name().to_string_lossy().to_string()
                 };
-                let version = if has_pkg_json {
-                    std::fs::read_to_string(path.join("package.json"))
-                        .ok()
-                        .and_then(|c| extract_json_string(&c, "version"))
-                        .unwrap_or_default()
-                } else {
-                    String::new()
+                let value = |file: &Path, key: &str| {
+                    let content = std::fs::read_to_string(file).ok()?;
+                    extract_json_string(&content, key)
                 };
+                let name = value(named_by, "name")
+                    .unwrap_or_else(|| entry.file_name().to_string_lossy().to_string());
+                let version = pkg_json
+                    .and_then(|file| value(&file, "version"))
+                    .unwrap_or_default();
                 let rel_path = path
                     .strip_prefix(cwd_path)
                     .map(|p| p.to_string_lossy().to_string())
@@ -1607,7 +1602,6 @@ pub(crate) fn has_unresolved_conflicts(cwd: &str) -> bool {
 #[cfg(test)]
 mod workspace_detection_tests {
     use super::*;
-    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -1633,11 +1627,13 @@ mod workspace_detection_tests {
             let dir = std::env::temp_dir()
                 .join(format!("gitwand-ws-test-{}-{}-{}-{}", label, pid, n, nanos));
             std::fs::create_dir_all(&dir).unwrap();
+            let init = git_cmd().args(["init", "-q"]).current_dir(&dir).status();
+            assert!(init.unwrap().success());
             TempDir { path: dir }
         }
 
-        fn cwd(&self) -> &str {
-            self.path.to_str().unwrap()
+        fn opened(&self) -> RepoDir {
+            RepoDir::opened_for_test(&self.path)
         }
 
         fn write(&self, rel: &str, content: &str) {
@@ -1679,7 +1675,7 @@ version = "0.2.0"
         );
 
         let content = std::fs::read_to_string(dir.path.join("Cargo.toml")).unwrap();
-        let pkgs = find_cargo_packages(dir.cwd(), &content);
+        let pkgs = find_cargo_packages(&dir.opened(), &content);
         let names: Vec<&str> = pkgs.iter().map(|p| p.name.as_str()).collect();
         assert!(names.contains(&"foo"), "expected 'foo' in {:?}", names);
         assert!(names.contains(&"bar"), "expected 'bar' in {:?}", names);
@@ -1721,7 +1717,7 @@ members = ["packages/alpha", "packages/beta"]
         );
 
         let content = std::fs::read_to_string(dir.path.join("Cargo.toml")).unwrap();
-        let pkgs = find_cargo_packages(dir.cwd(), &content);
+        let pkgs = find_cargo_packages(&dir.opened(), &content);
         let names: Vec<&str> = pkgs.iter().map(|p| p.name.as_str()).collect();
         assert!(names.contains(&"alpha"));
         assert!(names.contains(&"beta"));
@@ -1748,7 +1744,7 @@ exclude = ["crates/skip"]
         );
 
         let content = std::fs::read_to_string(dir.path.join("Cargo.toml")).unwrap();
-        let pkgs = find_cargo_packages(dir.cwd(), &content);
+        let pkgs = find_cargo_packages(&dir.opened(), &content);
         let names: Vec<&str> = pkgs.iter().map(|p| p.name.as_str()).collect();
         assert!(names.contains(&"keep"));
         assert!(
@@ -1762,7 +1758,7 @@ exclude = ["crates/skip"]
         let dir = TempDir::new("cargo-bad");
         // Cargo.toml that looks like a workspace but is actually malformed JSON-in-TOML
         let content = "[workspace\nmembers = [\n";
-        let pkgs = find_cargo_packages(dir.cwd(), content);
+        let pkgs = find_cargo_packages(&dir.opened(), content);
         assert!(
             pkgs.is_empty(),
             "malformed manifest should yield empty packages"
@@ -1778,7 +1774,7 @@ exclude = ["crates/skip"]
         dir.write("cmd/api/main.go", "package main");
         dir.write("pkg/shared/lib.go", "package shared");
 
-        let pkgs = find_go_packages(dir.cwd(), go_work);
+        let pkgs = find_go_packages(&dir.opened(), go_work);
         let names: Vec<&str> = pkgs.iter().map(|p| p.name.as_str()).collect();
         assert!(names.contains(&"api"), "expected 'api' in {:?}", names);
         assert!(
@@ -1799,7 +1795,7 @@ exclude = ["crates/skip"]
         dir.write("services/auth/main.go", "package main");
         dir.write("services/catalog/main.go", "package main");
 
-        let pkgs = find_go_packages(dir.cwd(), go_work);
+        let pkgs = find_go_packages(&dir.opened(), go_work);
         let names: Vec<&str> = pkgs.iter().map(|p| p.name.as_str()).collect();
         assert!(names.contains(&"auth"));
         assert!(names.contains(&"catalog"));
@@ -1812,7 +1808,7 @@ exclude = ["crates/skip"]
         let go_work = "go 1.21\nuse ./\nuse ./sub\n";
         dir.write("sub/main.go", "package main");
 
-        let pkgs = find_go_packages(dir.cwd(), go_work);
+        let pkgs = find_go_packages(&dir.opened(), go_work);
         assert_eq!(pkgs.len(), 1);
         assert_eq!(pkgs[0].name, "sub");
     }
@@ -1821,7 +1817,7 @@ exclude = ["crates/skip"]
     fn go_work_missing_dir_yields_no_entry() {
         let dir = TempDir::new("go-missing");
         let go_work = "go 1.21\nuse ./doesnotexist\n";
-        let pkgs = find_go_packages(dir.cwd(), go_work);
+        let pkgs = find_go_packages(&dir.opened(), go_work);
         assert!(pkgs.is_empty());
     }
 
@@ -1835,7 +1831,7 @@ exclude = ["crates/skip"]
         dir.write("libs/ui/project.json", r#"{"name":"ui-lib"}"#);
 
         let content = std::fs::read_to_string(dir.path.join("nx.json")).unwrap();
-        let pkgs = find_nx_packages(dir.cwd(), &content);
+        let pkgs = find_nx_packages(&dir.opened(), &content);
         let names: Vec<&str> = pkgs.iter().map(|p| p.name.as_str()).collect();
         assert!(names.contains(&"web"), "expected 'web' in {:?}", names);
         assert!(
@@ -1856,7 +1852,7 @@ exclude = ["crates/skip"]
         dir.write("shared/core/project.json", r#"{"name":"core"}"#);
 
         let content = std::fs::read_to_string(dir.path.join("nx.json")).unwrap();
-        let pkgs = find_nx_packages(dir.cwd(), &content);
+        let pkgs = find_nx_packages(&dir.opened(), &content);
         let names: Vec<&str> = pkgs.iter().map(|p| p.name.as_str()).collect();
         assert!(names.contains(&"api"), "expected 'api' in {:?}", names);
         assert!(names.contains(&"core"), "expected 'core' in {:?}", names);
@@ -1872,7 +1868,7 @@ exclude = ["crates/skip"]
         );
 
         let content = std::fs::read_to_string(dir.path.join("nx.json")).unwrap();
-        let pkgs = find_nx_packages(dir.cwd(), &content);
+        let pkgs = find_nx_packages(&dir.opened(), &content);
         let names: Vec<&str> = pkgs.iter().map(|p| p.name.as_str()).collect();
         assert!(
             names.contains(&"@acme/dashboard"),
@@ -1901,7 +1897,7 @@ exclude = ["crates/skip"]
         );
 
         let pkg_content = std::fs::read_to_string(dir.path.join("package.json")).unwrap();
-        let pkgs = find_workspace_packages(dir.cwd(), &pkg_content, "turbo");
+        let pkgs = find_workspace_packages(&dir.opened(), &pkg_content, "turbo");
         let names: Vec<&str> = pkgs.iter().map(|p| p.name.as_str()).collect();
         assert!(names.contains(&"web"));
         assert!(names.contains(&"utils"));
@@ -1927,7 +1923,7 @@ exclude = ["crates/skip"]
         );
 
         let content = std::fs::read_to_string(dir.path.join("Cargo.toml")).unwrap();
-        let pkgs = find_cargo_packages(dir.cwd(), &content);
+        let pkgs = find_cargo_packages(&dir.opened(), &content);
         assert!(!pkgs.is_empty(), "cargo should detect mylib");
         assert_eq!(pkgs[0].name, "mylib");
     }
@@ -1945,10 +1941,9 @@ exclude = ["crates/skip"]
             "[package]\nname = \"mylib\"\nversion = \"0.1.0\"\n",
         );
 
-        let info = tauri::async_runtime::block_on(crate::commands::ops::detect_monorepo(
-            dir.cwd().to_string(),
-        ))
-        .expect("detect_monorepo should not error");
+        let info =
+            tauri::async_runtime::block_on(crate::commands::ops::detect_monorepo(dir.opened()))
+                .expect("detect_monorepo should not error");
 
         assert!(info.is_monorepo, "should be detected as a monorepo");
         assert_eq!(

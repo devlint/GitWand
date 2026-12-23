@@ -80,15 +80,14 @@ describe("dev-server parallelism", () => {
     expect(r.body.error).toBe("fatal: not a git repository (or any of the parent directories): .git\n");
   });
 
-  it("preview-merge on a folder that does not exist answers 400 with the merge-base message", async () => {
+  it("preview-merge on a folder that does not exist answers 400, as the check of the folder does", async () => {
     const r = await server.fetch("/api/preview-merge", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cwd: "/nonexistent-gitwand-cwd", sourceBranch: "main" }),
     });
     expect(r.status).toBe(400);
-    // Recorded from the synchronous implementation (1074cd39).
-    expect((await r.json()).error).toBe("Cannot find merge-base: ");
+    expect((await r.json()).error).toMatch(/^cwd does not resolve: /);
   });
 
   // The preview routes cannot be slowed by the fsmonitor trick (they compare

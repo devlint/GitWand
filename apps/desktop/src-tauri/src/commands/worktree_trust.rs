@@ -225,9 +225,9 @@ pub(crate) fn assert_hooks_trusted_at(
 }
 
 #[tauri::command]
-pub(crate) async fn worktree_hooks_trust(cwd: String) -> Result<HookTrustStatus, String> {
+pub(crate) async fn worktree_hooks_trust(cwd: RepoDir) -> Result<HookTrustStatus, String> {
     let canon =
-        crate::git::safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
+        crate::git::safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
     trust_status_at(&canon.to_string_lossy(), &store_path())
 }
 

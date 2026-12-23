@@ -1367,6 +1367,9 @@ fn existing_dir(dir: &Path) -> Result<String, String> {
     }
 }
 
+/// Start of `RepoDir::file`'s refusal of a file git does not track.
+pub const UNTRACKED: &str = "not tracked by git in this home-level repository";
+
 /// The folder a command works in, admitted. A command that takes a `RepoDir`
 /// cannot run on a folder the user did not open. Not `Deserialize`: this
 /// is the only way in, and the refusal reaches the frontend unwrapped.
@@ -1461,9 +1464,7 @@ impl RepoDir {
             return Err(format!("inside the git folder: {rel}"));
         }
         if self.admission.entry().broad && !self.tracks(&path, rel)? {
-            return Err(format!(
-                "not tracked by git in this home-level repository: {rel}"
-            ));
+            return Err(format!("{UNTRACKED}: {rel}"));
         }
         Ok(path)
     }

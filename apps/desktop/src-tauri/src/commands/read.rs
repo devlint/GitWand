@@ -47,25 +47,28 @@ use std::path::{Component, Path};
 // fallback ensures we never regress vs. the v2.8 baseline.
 
 #[tauri::command]
-pub(crate) async fn git_status(cwd: String, pathspec: Option<String>) -> Result<GitStatus, String> {
+pub(crate) async fn git_status(
+    cwd: RepoDir,
+    pathspec: Option<String>,
+) -> Result<GitStatus, String> {
     // Shared guard: block only while a writer mutates this repo (checkout /
     // fetch / submodule update), so a background status refresh can't observe a
     // half-rebuilt working tree — the source of the `os error 2` on git status
     // seen during a submodule-heavy sync. See git::repo_lock. Covers both the
     // libgit2 fast path and the `git_status_cli` fallback below (a plain
     // helper, not a command — it does not re-lock).
-    let _repo = repo_lock::read(&cwd);
+    let _repo = repo_lock::read(cwd.as_str());
     // When a pathspec is provided, skip the libgit2 fast path and use the CLI
     // directly — libgit2's status API does not accept a pathspec filter the
     // same way `git status -- <path>` does.
     if let Some(ref p) = pathspec {
         let p = p.trim();
         if !p.is_empty() {
-            return git_status_cli(cwd, Some(p.to_string()));
+            return git_status_cli(cwd.as_str().to_string(), Some(p.to_string()));
         }
     }
     // No pathspec: try libgit2 fast-path, fall back to CLI (parity reference).
-    match git_status_libgit2(&cwd) {
+    match git_status_libgit2(cwd.as_str()) {
         Ok(s) => Ok(s),
         Err(e) => {
             // Soft-fail: log but keep going. Don't surface libgit2 errors
@@ -74,7 +77,7 @@ pub(crate) async fn git_status(cwd: String, pathspec: Option<String>) -> Result<
                 "[git_status] libgit2 fast path failed ({}); falling back to CLI",
                 e
             );
-            git_status_cli(cwd, None)
+            git_status_cli(cwd.as_str().to_string(), None)
         }
     }
 }
@@ -1130,7 +1133,7 @@ pub(crate) async fn git_log(
 /// unreachable from normal refs / --all without explicit reflog traversal).
 #[tauri::command]
 pub(crate) async fn git_rev_count(
-    cwd: String,
+    cwd: RepoDir,
     branch: Option<String>,
     all: Option<bool>,
     pathspec: Option<String>,
@@ -1171,7 +1174,7 @@ pub(crate) async fn git_rev_count(
 
     let output = git_cmd()
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git rev-list --count: {}", e))?;
 
@@ -1197,9 +1200,9 @@ pub(crate) async fn git_rev_count(
 ///
 /// Only compared for equality, in one process: not stable across versions.
 #[tauri::command]
-pub(crate) async fn git_refs_fingerprint(cwd: String) -> Result<String, String> {
-    let _repo = repo_lock::read(&cwd);
-    refs_fingerprint(&cwd)
+pub(crate) async fn git_refs_fingerprint(cwd: RepoDir) -> Result<String, String> {
+    let _repo = repo_lock::read(cwd.as_str());
+    refs_fingerprint(cwd.as_str())
 }
 
 fn refs_fingerprint(cwd: &str) -> Result<String, String> {
@@ -1266,8 +1269,8 @@ fn bisect_marks(log: &str) -> u32 {
 /// .git directory directly — more reliable than parsing locale-dependent
 /// `git status` messages.
 #[tauri::command]
-pub(crate) async fn git_repo_state(cwd: String) -> Result<RepoOperationState, String> {
-    let git_dir = resolve_git_dir(&cwd)?;
+pub(crate) async fn git_repo_state(cwd: RepoDir) -> Result<RepoOperationState, String> {
+    let git_dir = resolve_git_dir(cwd.as_str())?;
 
     // ── Plain or interactive rebase (git >= 2.26: rebase-merge dir) ───────
     let rebase_merge = git_dir.join("rebase-merge");
@@ -1284,7 +1287,7 @@ pub(crate) async fn git_repo_state(cwd: String) -> Result<RepoOperationState, St
             } else {
                 "rebase".into()
             },
-            has_conflict: has_unresolved_conflicts(&cwd),
+            has_conflict: has_unresolved_conflicts(cwd.as_str()),
             operation_head: head,
             target_branch: branch,
             step,
@@ -1302,7 +1305,7 @@ pub(crate) async fn git_repo_state(cwd: String) -> Result<RepoOperationState, St
             .map(|s| s.trim_start_matches("refs/heads/").to_string());
         return Ok(RepoOperationState {
             state: "rebase".into(),
-            has_conflict: has_unresolved_conflicts(&cwd),
+            has_conflict: has_unresolved_conflicts(cwd.as_str()),
             operation_head: head,
             target_branch: branch,
             step,
@@ -1315,7 +1318,7 @@ pub(crate) async fn git_repo_state(cwd: String) -> Result<RepoOperationState, St
     if merge_head.exists() {
         return Ok(RepoOperationState {
             state: "merge".into(),
-            has_conflict: has_unresolved_conflicts(&cwd),
+            has_conflict: has_unresolved_conflicts(cwd.as_str()),
             operation_head: read_git_file(&merge_head),
             target_branch: None,
             step: 0,
@@ -1328,7 +1331,7 @@ pub(crate) async fn git_repo_state(cwd: String) -> Result<RepoOperationState, St
     if cherry_head.exists() {
         return Ok(RepoOperationState {
             state: "cherry_pick".into(),
-            has_conflict: has_unresolved_conflicts(&cwd),
+            has_conflict: has_unresolved_conflicts(cwd.as_str()),
             operation_head: read_git_file(&cherry_head),
             target_branch: None,
             step: 0,
@@ -1341,7 +1344,7 @@ pub(crate) async fn git_repo_state(cwd: String) -> Result<RepoOperationState, St
     if revert_head.exists() {
         return Ok(RepoOperationState {
             state: "revert".into(),
-            has_conflict: has_unresolved_conflicts(&cwd),
+            has_conflict: has_unresolved_conflicts(cwd.as_str()),
             operation_head: read_git_file(&revert_head),
             target_branch: None,
             step: 0,
@@ -1360,7 +1363,7 @@ pub(crate) async fn git_repo_state(cwd: String) -> Result<RepoOperationState, St
             "HEAD"
         };
         // `discover`, as git does: `cwd` may be a subdirectory of the worktree.
-        let head = git2::Repository::discover(&cwd)
+        let head = git2::Repository::discover(cwd.as_str())
             .ok()
             .and_then(|r| r.revparse_single(head_ref).ok().map(|o| o.id().to_string()));
         return Ok(RepoOperationState {
@@ -1390,9 +1393,9 @@ pub(crate) async fn git_repo_state(cwd: String) -> Result<RepoOperationState, St
 // ─── Git show (commit diff) ──────────────────────────────────
 
 #[tauri::command]
-pub(crate) async fn git_show(cwd: String, hash: String) -> Result<Vec<GitDiff>, String> {
+pub(crate) async fn git_show(cwd: RepoDir, hash: String) -> Result<Vec<GitDiff>, String> {
     validate_revision("hash", &hash)?;
-    let _repo = repo_lock::read(&cwd);
+    let _repo = repo_lock::read(cwd.as_str());
     // `--no-show-signature`: `log.showSignature=true` would print gpg output
     // into the patch even with an empty `--format=`. `log.diffMerges`: an
     // explicit `-m` takes its mode from there (git 2.31+), so `combined` or
@@ -1418,7 +1421,7 @@ pub(crate) async fn git_show(cwd: String, hash: String) -> Result<Vec<GitDiff>, 
         ])
         .args(PATCH_FLAGS)
         .arg(&hash)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git show: {}", e))?;
 
@@ -1622,11 +1625,11 @@ fn symmetric_git_header_name(line: &str) -> Option<String> {
 
 #[tauri::command]
 pub(crate) async fn git_file_log(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     count: Option<u32>,
 ) -> Result<Vec<FileLogEntry>, String> {
-    let _repo = repo_lock::read(&cwd);
+    let _repo = repo_lock::read(cwd.as_str());
     let n = count.unwrap_or(50).to_string();
     // `--name-only -z`: each entry also carries the file's name at that
     // commit, which the history compare hands back to `git_file_diff` — the
@@ -1649,7 +1652,7 @@ pub(crate) async fn git_file_log(
             "--",
             &path,
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("git log failed: {}", e))?;
     if !output.status.success() {
@@ -1667,12 +1670,12 @@ pub(crate) async fn git_file_log(
 /// mode: "S" (literal string) | "G" (regex)
 #[tauri::command]
 pub(crate) async fn git_file_log_pickaxe(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     search: String,
     mode: String,
 ) -> Result<Vec<FileLogEntry>, String> {
-    let _repo = repo_lock::read(&cwd);
+    let _repo = repo_lock::read(cwd.as_str());
     let flag = if mode == "G" { "-G" } else { "-S" };
     // Same output as `git_file_log`, names included, so a pickaxe result can
     // be compared like any other history entry.
@@ -1691,7 +1694,7 @@ pub(crate) async fn git_file_log_pickaxe(
             "--",
             &path,
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("git log pickaxe failed: {}", e))?;
     if !output.status.success() {
@@ -1709,17 +1712,17 @@ pub(crate) async fn git_file_log_pickaxe(
 /// Uses git log -L <start>,<end>:<path> (no --follow; incompatible with -L).
 #[tauri::command]
 pub(crate) async fn git_file_log_range(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     start_line: u32,
     end_line: u32,
 ) -> Result<Vec<FileLogEntry>, String> {
-    let _repo = repo_lock::read(&cwd);
+    let _repo = repo_lock::read(cwd.as_str());
     let range = format!("{},{}:{}", start_line, end_line, path);
     let fmt = "%H\n%h\n%an\n%aI\n%s\n%b\n---END---";
     let output = git_cmd()
         .args(["log", "-L", &range, &format!("--format={}", fmt)])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("git log -L failed: {}", e))?;
     if !output.status.success() {
@@ -1892,7 +1895,7 @@ fn resolve_sides(
 /// settings switched off: the output is parsed, never shown as is.
 #[tauri::command]
 pub(crate) async fn git_file_diff(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     from_hash: String,
     to_hash: String,
@@ -1904,14 +1907,14 @@ pub(crate) async fn git_file_diff(
     // `path` names the file today, relative to `cwd`: the same guard as
     // `git_diff` (inside the repo, not its root; a missing file is fine). The
     // response echoes it as given.
-    let guarded = safe_repo_path(&cwd, &path)?;
-    let root = Path::new(&cwd)
+    let guarded = cwd.file(&path)?;
+    let root = Path::new(cwd.as_str())
         .canonicalize()
         .map_err(|e| format!("cwd does not resolve: {}", e))?;
     if guarded == root {
         return Err("path must not be the repository root".to_string());
     }
-    let git_path = repo_relative_path(&cwd, &root, &path, &guarded);
+    let git_path = repo_relative_path(cwd.as_str(), &root, &path, &guarded);
     let from_name = from_path
         .as_deref()
         .map(|p| historical_path("fromPath", p))
@@ -1920,12 +1923,12 @@ pub(crate) async fn git_file_diff(
         .as_deref()
         .map(|p| historical_path("toPath", p))
         .transpose()?;
-    let _repo = repo_lock::read(&cwd);
+    let _repo = repo_lock::read(cwd.as_str());
 
     // `path` is relative to `cwd`, the log's names to the top level.
     let out = git_cmd()
         .args(["rev-parse", "--show-toplevel", "--show-prefix"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git rev-parse: {}", e))?;
     if !out.status.success() {
@@ -2000,11 +2003,11 @@ pub(crate) async fn git_file_diff(
 /// algorithm: "histogram" | "patience" | "minimal" | "myers" (default "histogram").
 #[tauri::command]
 pub(crate) async fn git_blame(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     algorithm: Option<String>,
 ) -> Result<Vec<BlameLine>, String> {
-    let _repo = repo_lock::read(&cwd);
+    let _repo = repo_lock::read(cwd.as_str());
     let algo = algorithm.as_deref().unwrap_or("histogram");
     // Limit to 10 000 blame entries to cap memory & runtime on huge files.
     const BLAME_MAX_ENTRIES: usize = 10_000;
@@ -2022,7 +2025,7 @@ pub(crate) async fn git_blame(
     let diff_algo_flag = format!("--diff-algorithm={}", algo);
     let output = git_cmd()
         .args(["blame", "--porcelain", &diff_algo_flag, "--", &path])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git blame: {}", e))?;
     if !output.status.success() {
@@ -2051,7 +2054,7 @@ pub(crate) async fn git_blame(
 
 #[tauri::command]
 pub(crate) async fn preview_merge(
-    cwd: String,
+    cwd: RepoDir,
     source_branch: String,
 ) -> Result<Vec<FileMergePreview>, String> {
     check_revision(&source_branch)?;
@@ -2060,7 +2063,7 @@ pub(crate) async fn preview_merge(
     // 1. Merge-base
     let base_out = hidden_cmd(&git)
         .args(["merge-base", "HEAD", &source_branch])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("merge-base failed: {}", e))?;
     if !base_out.status.success() {
@@ -2072,9 +2075,9 @@ pub(crate) async fn preview_merge(
     let base = String::from_utf8_lossy(&base_out.stdout).trim().to_string();
 
     // 2. Fichiers modifiés dans HEAD depuis base
-    let ours_files = git_changed_files(&git, &cwd, &base, "HEAD")?;
+    let ours_files = git_changed_files(&git, cwd.as_str(), &base, "HEAD")?;
     // 3. Fichiers modifiés dans source_branch depuis base
-    let theirs_files = git_changed_files(&git, &cwd, &base, &source_branch)?;
+    let theirs_files = git_changed_files(&git, cwd.as_str(), &base, &source_branch)?;
 
     // 4. Intersection : modifiés des deux côtés
     let ours_set: std::collections::HashSet<&String> = ours_files.iter().collect();
@@ -2103,7 +2106,15 @@ pub(crate) async fn preview_merge(
 
     // 6. Pour chaque fichier modifié des deux côtés → tenter git merge-file
     for file_path in both_modified {
-        let preview = merge_file_preview(&git, &cwd, &base, "HEAD", &source_branch, file_path, tmp);
+        let preview = merge_file_preview(
+            &git,
+            cwd.as_str(),
+            &base,
+            "HEAD",
+            &source_branch,
+            file_path,
+            tmp,
+        );
         results.push(preview);
     }
 
@@ -2258,20 +2269,20 @@ fn build_3way_preview(
 /// intermediate conflicts are not silently dropped.
 #[tauri::command]
 pub(crate) async fn preview_rebase(
-    cwd: String,
+    cwd: RepoDir,
     onto: String,
 ) -> Result<Vec<FileMergePreview>, String> {
     check_revision(&onto)?;
     let git = git_binary();
 
     // Fail fast on an unknown / invalid `onto` ref.
-    let onto_sha = rev_parse_verify(&git, &cwd, &onto)?;
-    let head_sha = rev_parse_verify(&git, &cwd, "HEAD")?;
+    let onto_sha = rev_parse_verify(&git, cwd.as_str(), &onto)?;
+    let head_sha = rev_parse_verify(&git, cwd.as_str(), "HEAD")?;
 
     // Common ancestor of the current branch and the rebase target.
     let base_out = hidden_cmd(&git)
         .args(["merge-base", &head_sha, &onto_sha])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("merge-base failed: {}", e))?;
     if !base_out.status.success() {
@@ -2286,7 +2297,7 @@ pub(crate) async fn preview_rebase(
         return Err(format!("No common ancestor between HEAD and {}", onto));
     }
 
-    replay_preview(&git, &cwd, &onto_sha, &merge_base, &head_sha)
+    replay_preview(&git, cwd.as_str(), &onto_sha, &merge_base, &head_sha)
 }
 
 /// The replay core shared by `preview_rebase` and `preview_restack`: replay
@@ -2383,7 +2394,7 @@ pub(crate) fn replay_preview(
 /// from the merge-base would replay and report as phantom conflicts).
 #[tauri::command]
 pub(crate) async fn preview_restack(
-    cwd: String,
+    cwd: RepoDir,
     onto: String,
     upstream: String,
     branch: String,
@@ -2394,10 +2405,10 @@ pub(crate) async fn preview_restack(
         }
     }
     let git = git_binary();
-    let onto_sha = rev_parse_verify(&git, &cwd, &onto)?;
-    let upstream_sha = rev_parse_verify(&git, &cwd, &upstream)?;
-    let tip_sha = rev_parse_verify(&git, &cwd, &branch)?;
-    replay_preview(&git, &cwd, &onto_sha, &upstream_sha, &tip_sha)
+    let onto_sha = rev_parse_verify(&git, cwd.as_str(), &onto)?;
+    let upstream_sha = rev_parse_verify(&git, cwd.as_str(), &upstream)?;
+    let tip_sha = rev_parse_verify(&git, cwd.as_str(), &branch)?;
+    replay_preview(&git, cwd.as_str(), &onto_sha, &upstream_sha, &tip_sha)
 }
 
 /// Simulate cherry-picking `commit` onto HEAD without modifying the working tree.
@@ -2409,20 +2420,20 @@ pub(crate) async fn preview_restack(
 ///   - theirs = commit (the change being picked)
 #[tauri::command]
 pub(crate) async fn preview_cherry_pick(
-    cwd: String,
+    cwd: RepoDir,
     commit: String,
 ) -> Result<Vec<FileMergePreview>, String> {
     check_revision(&commit)?;
     let git = git_binary();
 
     // Resolve the commit and ensure HEAD exists (clear error on a fresh repo).
-    let commit_sha = rev_parse_verify(&git, &cwd, &commit)?;
-    rev_parse_verify(&git, &cwd, "HEAD")?;
+    let commit_sha = rev_parse_verify(&git, cwd.as_str(), &commit)?;
+    rev_parse_verify(&git, cwd.as_str(), "HEAD")?;
 
     // Parent of the cherry-picked commit. A root commit has no parent — we
     // cannot compute a 3-way ancestor, so report a clear error.
     let parent_spec = format!("{}^", commit_sha);
-    let parent = rev_parse_verify(&git, &cwd, &parent_spec).map_err(|_| {
+    let parent = rev_parse_verify(&git, cwd.as_str(), &parent_spec).map_err(|_| {
         format!(
             "Cannot preview cherry-pick of root commit {} (no parent to diff against)",
             commit
@@ -2430,7 +2441,7 @@ pub(crate) async fn preview_cherry_pick(
     })?;
 
     // ancestor = commit^, ours = HEAD, theirs = commit.
-    build_3way_preview(&git, &cwd, &parent, "HEAD", &commit_sha)
+    build_3way_preview(&git, cwd.as_str(), &parent, "HEAD", &commit_sha)
 }
 
 /// Tente de merger les trois versions d'un fichier avec git merge-file.
@@ -2600,20 +2611,20 @@ fn merge_file_preview(
 /// Equivalent to `git branch --merged <default_branch> --format="%(refname:short)"`.
 #[tauri::command]
 pub(crate) async fn git_branch_merged(
-    cwd: String,
+    cwd: RepoDir,
     default_branch: Option<String>,
 ) -> Result<Vec<String>, String> {
     use crate::git::cmd::{git_cmd, resolve_default_branch};
 
-    let _repo = repo_lock::read(&cwd);
+    let _repo = repo_lock::read(cwd.as_str());
     // Resolve default branch (configured setting / main / master / trunk / …
     // via the remote's HEAD / current branch — see #136).
-    let default_branch = resolve_default_branch(&cwd, default_branch.as_deref());
+    let default_branch = resolve_default_branch(cwd.as_str(), default_branch.as_deref());
 
     // Current branch name (to exclude)
     let cur_out = git_cmd()
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| e.to_string())?;
     let current_branch = String::from_utf8_lossy(&cur_out.stdout).trim().to_string();
@@ -2625,7 +2636,7 @@ pub(crate) async fn git_branch_merged(
             &default_branch,
             "--format=%(refname:short)",
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("git branch --merged failed: {}", e))?;
 
@@ -2644,17 +2655,17 @@ pub(crate) async fn git_branch_merged(
 
 /// Return the effective git user.name and user.email for the given repo.
 #[tauri::command]
-pub(crate) async fn git_config_identity(cwd: String) -> Result<(String, String), String> {
+pub(crate) async fn git_config_identity(cwd: RepoDir) -> Result<(String, String), String> {
     use crate::git::cmd::git_cmd;
 
     let name_out = git_cmd()
         .args(["config", "user.name"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| e.to_string())?;
     let email_out = git_cmd()
         .args(["config", "user.email"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| e.to_string())?;
 
@@ -2705,9 +2716,9 @@ pub struct CommitTemplateFile {
 /// path, its comment and cleanup config): run off the async runtime's workers.
 #[tauri::command]
 pub(crate) async fn read_commit_template(
-    cwd: String,
+    cwd: RepoDir,
 ) -> Result<Option<CommitTemplateFile>, String> {
-    tauri::async_runtime::spawn_blocking(move || read_commit_template_inner(&cwd))
+    tauri::async_runtime::spawn_blocking(move || read_commit_template_inner(cwd.as_str()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2984,6 +2995,11 @@ fn auto_comment_char_free(message: &str) -> bool {
         }
     }
     used.iter().any(|u| !u)
+}
+
+#[cfg(test)]
+fn opened(folder: impl AsRef<Path>) -> RepoDir {
+    RepoDir::opened_for_test(folder.as_ref())
 }
 
 #[cfg(test)]
@@ -3768,7 +3784,7 @@ mod predictor_tests {
         let before: serde_json::Value =
             serde_json::from_str(PREVIEW_REBASE_BEFORE_EXTRACTION).unwrap();
         let after =
-            tauri::async_runtime::block_on(preview_rebase(repo.cwd().into(), "main".into()))
+            tauri::async_runtime::block_on(preview_rebase(opened(repo.cwd()), "main".into()))
                 .unwrap();
         assert_eq!(serde_json::to_value(&after).unwrap(), before);
         // The shared core, called the way `preview_rebase` calls it.
@@ -3813,7 +3829,7 @@ mod predictor_tests {
         branch: &str,
     ) -> Result<Vec<FileMergePreview>, String> {
         tauri::async_runtime::block_on(preview_restack(
-            r.path.to_str().unwrap().into(),
+            opened(&r.path),
             onto.into(),
             upstream.into(),
             branch.into(),
@@ -3825,11 +3841,9 @@ mod predictor_tests {
         let (r, old_tip) = squashed_stack();
         // A plain rebase would replay step-1's first commit onto the squash
         // and conflict on a.txt.
-        let plain = tauri::async_runtime::block_on(preview_rebase(
-            r.path.to_str().unwrap().into(),
-            "origin/main".into(),
-        ))
-        .unwrap();
+        let plain =
+            tauri::async_runtime::block_on(preview_rebase(opened(&r.path), "origin/main".into()))
+                .unwrap();
         assert!(plain
             .iter()
             .any(|p| p.file_path == "a.txt" && (p.has_conflicts || p.is_add_delete)));
@@ -4045,8 +4059,9 @@ mod pathspec_tests {
         repo.write("a.txt", "3");
         repo.commit_all("c3");
 
-        let count = tauri::async_runtime::block_on(git_rev_count(repo.cwd(), None, None, None))
-            .expect("git_rev_count failed");
+        let count =
+            tauri::async_runtime::block_on(git_rev_count(opened(&repo.path), None, None, None))
+                .expect("git_rev_count failed");
 
         let log = tauri::async_runtime::block_on(git_log(
             RepoDir::opened_for_test(&repo.path),
@@ -4082,7 +4097,7 @@ mod pathspec_tests {
         repo.commit_all("b1");
 
         let count_a = tauri::async_runtime::block_on(git_rev_count(
-            repo.cwd(),
+            opened(&repo.path),
             None,
             None,
             Some("packages/a".to_string()),
@@ -4115,8 +4130,9 @@ mod pathspec_tests {
     fn git_rev_count_empty_repo_returns_zero() {
         let repo = TempRepo::new();
         // fresh repo — HEAD doesn't exist yet
-        let count = tauri::async_runtime::block_on(git_rev_count(repo.cwd(), None, None, None))
-            .expect("git_rev_count on empty repo failed");
+        let count =
+            tauri::async_runtime::block_on(git_rev_count(opened(&repo.path), None, None, None))
+                .expect("git_rev_count on empty repo failed");
         assert_eq!(count, 0);
     }
 
@@ -4428,7 +4444,7 @@ mod pathspec_tests {
         repo.commit_all("c2");
 
         // libgit2 fast path
-        let s = tauri::async_runtime::block_on(git_status(repo.cwd(), None))
+        let s = tauri::async_runtime::block_on(git_status(opened(&repo.path), None))
             .expect("git_status failed");
         assert_eq!(s.remote, None, "no upstream should be configured");
         assert!(
@@ -4464,7 +4480,7 @@ mod pathspec_tests {
         repo.write("c.txt", "3");
         repo.commit_all("c2");
 
-        let s = tauri::async_runtime::block_on(git_status(repo.cwd(), None))
+        let s = tauri::async_runtime::block_on(git_status(opened(&repo.path), None))
             .expect("git_status failed");
         assert_eq!(s.remote, None);
         assert!(
@@ -4491,7 +4507,7 @@ mod pathspec_tests {
         repo.git(&["remote", "add", "origin", bare.to_str().unwrap()]);
         repo.git(&["push", "-q", "-u", "origin", "main"]); // keeps upstream
 
-        let s = tauri::async_runtime::block_on(git_status(repo.cwd(), None))
+        let s = tauri::async_runtime::block_on(git_status(opened(&repo.path), None))
             .expect("git_status failed");
         assert_eq!(s.remote.as_deref(), Some("origin/main"));
         assert!(
@@ -4535,7 +4551,7 @@ mod pathspec_tests {
     }
 
     fn repo_state(cwd: &str) -> RepoOperationState {
-        tauri::async_runtime::block_on(git_repo_state(cwd.to_string())).expect("git_repo_state")
+        tauri::async_runtime::block_on(git_repo_state(opened(cwd))).expect("git_repo_state")
     }
 
     fn three_commits(repo: &TempRepo) {
@@ -4723,9 +4739,13 @@ mod pathspec_tests {
             .expect("snapshot failed")
             .expect("expected a snapshot");
 
-        let count =
-            tauri::async_runtime::block_on(git_rev_count(repo.cwd(), None, Some(true), None))
-                .expect("git_rev_count(all) failed");
+        let count = tauri::async_runtime::block_on(git_rev_count(
+            opened(&repo.path),
+            None,
+            Some(true),
+            None,
+        ))
+        .expect("git_rev_count(all) failed");
 
         // The snapshot commit and its meta commit must not be counted.
         assert_eq!(count, 1);
@@ -5197,8 +5217,9 @@ mod pathspec_tests {
         repo.write("g.txt", "y\n");
         repo.commit_all("edit");
 
-        let diffs = tauri::async_runtime::block_on(git_show(repo.cwd(), "HEAD".to_string()))
-            .expect("git show");
+        let diffs =
+            tauri::async_runtime::block_on(git_show(opened(&repo.path), "HEAD".to_string()))
+                .expect("git show");
         let paths: Vec<&str> = diffs.iter().map(|d| d.path.as_str()).collect();
         assert_eq!(paths, ["f.txt", "g.txt"]);
         assert_eq!(shape(&diffs[0].hunks[0]), expected_blank_shape());
@@ -5216,8 +5237,9 @@ mod pathspec_tests {
         repo.write("z.txt", "one\n++ two\n");
         repo.commit_all("edit");
 
-        let diffs = tauri::async_runtime::block_on(git_show(repo.cwd(), "HEAD".to_string()))
-            .expect("git show");
+        let diffs =
+            tauri::async_runtime::block_on(git_show(opened(&repo.path), "HEAD".to_string()))
+                .expect("git show");
         let paths: Vec<&str> = diffs.iter().map(|d| d.path.as_str()).collect();
         assert_eq!(paths, ["a.txt", "q.sql", "z.txt"]);
 
@@ -5293,9 +5315,6 @@ mod branch_merged_tests {
             repo.commit_all("base");
             repo
         }
-        fn cwd(&self) -> String {
-            self.path.to_str().unwrap().to_string()
-        }
         fn write(&self, rel: &str, content: &str) {
             std::fs::write(self.path.join(rel), content).unwrap();
         }
@@ -5328,7 +5347,7 @@ mod branch_merged_tests {
         // No new commits: merged-feature is fully merged into trunk.
         repo.git_ok(&["checkout", "-q", "trunk"]);
 
-        let merged = tauri::async_runtime::block_on(git_branch_merged(repo.cwd(), None))
+        let merged = tauri::async_runtime::block_on(git_branch_merged(opened(&repo.path), None))
             .expect("git_branch_merged must not fail when the mainline isn't main/master");
         assert!(merged.contains(&"merged-feature".to_string()));
     }
@@ -5342,7 +5361,7 @@ mod branch_merged_tests {
         repo.git_ok(&["checkout", "-q", "trunk"]);
 
         let merged = tauri::async_runtime::block_on(git_branch_merged(
-            repo.cwd(),
+            opened(&repo.path),
             Some("trunk".to_string()),
         ))
         .expect("git_branch_merged with a configured default branch must succeed");
@@ -5554,7 +5573,7 @@ mod file_diff_tests {
 
     fn diff(repo: &TempRepo, path: &str, from: &str, to: &str) -> Result<GitDiff, String> {
         tauri::async_runtime::block_on(git_file_diff(
-            repo.cwd(),
+            opened(&repo.path),
             path.to_string(),
             from.to_string(),
             to.to_string(),
@@ -5720,7 +5739,7 @@ mod file_diff_tests {
     }
 
     fn log(cwd: String, path: &str) -> Vec<FileLogEntry> {
-        tauri::async_runtime::block_on(git_file_log(cwd, path.to_string(), None)).unwrap()
+        tauri::async_runtime::block_on(git_file_log(opened(cwd), path.to_string(), None)).unwrap()
     }
 
     /// What the viewer does: the two entries' names from the file log.
@@ -5733,7 +5752,7 @@ mod file_diff_tests {
                 .and_then(|e| e.path.clone())
         };
         tauri::async_runtime::block_on(git_file_diff(
-            cwd,
+            opened(cwd),
             path.to_string(),
             from.to_string(),
             to.to_string(),
@@ -5850,7 +5869,7 @@ mod file_diff_tests {
         );
         // Without names, `path` is taken relative to `sub` as well.
         let plain = tauri::async_runtime::block_on(git_file_diff(
-            sub,
+            opened(sub),
             "new.txt".to_string(),
             "HEAD~1".to_string(),
             "HEAD".to_string(),
@@ -5901,7 +5920,7 @@ mod file_diff_tests {
             (None, Some("."), "toPath must not be the repository root"),
         ] {
             let err = tauri::async_runtime::block_on(git_file_diff(
-                repo.cwd(),
+                opened(&repo.path),
                 "f.txt".to_string(),
                 a.clone(),
                 a.clone(),
@@ -5987,7 +6006,7 @@ mod file_diff_tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, repo.path.join("assets")).unwrap();
         let d = tauri::async_runtime::block_on(git_file_diff(
-            repo.cwd(),
+            opened(&repo.path),
             "logo.txt".to_string(),
             a,
             b,
@@ -6200,7 +6219,7 @@ mod file_diff_tests {
             repo.git(&["commit", "-q", "-m", "rename"]);
             let b = repo.commit("new.sql", Some(DASH_AFTER), "b");
             let d = tauri::async_runtime::block_on(git_file_diff(
-                repo.cwd(),
+                opened(&repo.path),
                 "new.sql".to_string(),
                 a,
                 b,
@@ -6316,11 +6335,9 @@ mod multi_file_header_tests {
         repo.git(&["add", "-A"]);
         repo.git(&["commit", "-q", "-m", "edit"]);
 
-        let diffs = tauri::async_runtime::block_on(git_show(
-            repo.path.to_string_lossy().to_string(),
-            "HEAD".to_string(),
-        ))
-        .expect("git show");
+        let diffs =
+            tauri::async_runtime::block_on(git_show(opened(&repo.path), "HEAD".to_string()))
+                .expect("git show");
         let mut paths: Vec<&str> = diffs.iter().map(|d| d.path.as_str()).collect();
         paths.sort_unstable();
         assert_eq!(
@@ -6350,11 +6367,8 @@ mod multi_file_header_tests {
         repo.git(&["add", "-A"]);
         repo.git(&["commit", "-q", "-m", "edit"]);
         let show_rev = |rev: &str| {
-            tauri::async_runtime::block_on(git_show(
-                repo.path.to_string_lossy().to_string(),
-                rev.to_string(),
-            ))
-            .expect("git show")
+            tauri::async_runtime::block_on(git_show(opened(&repo.path), rev.to_string()))
+                .expect("git show")
         };
         let show = || show_rev("HEAD");
         let root = repo.git(&["rev-list", "--max-parents=0", "HEAD"]);
@@ -6398,11 +6412,8 @@ mod multi_file_header_tests {
         repo.git(&["commit", "-q", "-am", "main"]);
         repo.git(&["merge", "-q", "--no-ff", "-m", "merge", "side"]);
         let show = || {
-            tauri::async_runtime::block_on(git_show(
-                repo.path.to_string_lossy().to_string(),
-                "HEAD".to_string(),
-            ))
-            .expect("git show")
+            tauri::async_runtime::block_on(git_show(opened(&repo.path), "HEAD".to_string()))
+                .expect("git show")
         };
         let clean = show();
         assert_eq!(
@@ -6426,7 +6437,7 @@ mod multi_file_header_tests {
         repo.git(&["add", "-A"]);
         repo.git(&["commit", "-q", "-m", "base"]);
         let err = tauri::async_runtime::block_on(git_show(
-            repo.path.to_string_lossy().to_string(),
+            opened(&repo.path),
             "--output=/tmp/gitwand-pwn".to_string(),
         ))
         .expect_err("refused");

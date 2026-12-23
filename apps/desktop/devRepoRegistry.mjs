@@ -350,6 +350,9 @@ export function inGitFolder(path, checkout = null) {
   return false;
 }
 
+/** Start of `openedFile`'s refusal of a file git does not track. */
+export const UNTRACKED = "not tracked by git in this home-level repository";
+
 /**
  * A file of an opened folder (`requireOpened`'s answer). Mirrors
  * `RepoDir::file`: never one of git's own and, in a home-level repository,
@@ -361,7 +364,7 @@ export function openedFile(dir, rel, { safeRepoPath, git }) {
   if (!isUnder(path, dir.path)) throw new Error(`cwd changed since it was checked: ${dir.path}`);
   if (inGitFolder(path)) throw new Error(`inside the git folder: ${rel}`);
   if (dir.entry.broad && !isTracked(dir, path, rel, git)) {
-    throw new Error(`not tracked by git in this home-level repository: ${rel}`);
+    throw new Error(`${UNTRACKED}: ${rel}`);
   }
   return path;
 }

@@ -358,9 +358,9 @@ fn is_full_hash(s: &str) -> bool {
 
 /// The bisect in progress, read from git's state.
 #[tauri::command]
-pub(crate) async fn git_bisect_status(cwd: String) -> Result<BisectStatus, String> {
-    let _repo = repo_lock::read(&cwd);
-    read_status(&cwd)
+pub(crate) async fn git_bisect_status(cwd: RepoDir) -> Result<BisectStatus, String> {
+    let _repo = repo_lock::read(cwd.as_str());
+    read_status(cwd.as_str())
 }
 
 /// Start a bisect between two commits, one an ancestor of the other: the
@@ -587,7 +587,7 @@ mod tests {
     }
 
     fn status(repo: &TempRepo) -> BisectStatus {
-        block(git_bisect_status(repo.cwd())).expect("status")
+        block(git_bisect_status(repo.opened())).expect("status")
     }
 
     #[test]

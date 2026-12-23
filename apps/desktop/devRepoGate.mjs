@@ -14,55 +14,6 @@
  * `src-tauri/src/ipc_guard_tests.rs`. Only ever shortened.
  */
 export const PENDING_ROUTES = new Set([
-  // Reads of a repository's contents
-  "/api/conflicted-files",
-  "/api/tree-conflicts",
-  "/api/reconstruct-conflict",
-  "/api/scan-secrets",
-  "/api/git-status",
-  "/api/git-tracked-ignored",
-  "/api/git-repo-state",
-  "/api/git-bisect-status",
-  "/api/stack-status",
-  "/api/stack-restack-plan",
-  "/api/preview-restack",
-  "/api/git-show",
-  "/api/git-combined-diff",
-  "/api/git-file-lineage",
-  "/api/git-branches",
-  "/api/read-gitwandrc",
-  "/api/task-changes",
-  "/api/task-file-diff",
-  "/api/git-ahead-behind",
-  "/api/worktree-hooks-trust",
-  "/api/preview-merge",
-  "/api/preview-rebase",
-  "/api/preview-cherry-pick",
-  "/api/git-stash-list",
-  "/api/git-stash-show",
-  "/api/detect-monorepo",
-  "/api/git-remote-info",
-  "/api/git-get-user",
-  "/api/path-exists",
-  "/api/agent-session-list",
-  "/api/git-submodule-list",
-  "/api/git-submodule-branches",
-  "/api/git-file-log",
-  "/api/git-file-log-pickaxe",
-  "/api/git-file-log-range",
-  "/api/git-file-diff",
-  "/api/git-blame",
-  "/api/git-list-tags",
-  "/api/git-merge-base",
-  "/api/git-shortlog",
-  "/api/git-author-line-stats",
-  "/api/git-branch-top-authors",
-  "/api/pr-files",
-  "/api/git-branch-merged",
-  "/api/git-config-identity",
-  "/api/read-commit-template",
-  "/api/git-rev-count",
-  "/api/git-refs-fingerprint",
   // Forge reads
   "/api/gh-list-prs",
   "/api/gh-pr-count",
@@ -106,6 +57,8 @@ const PICKED_PARENT = "a new folder in a parent picked before: cloneDestination"
 const TASK = "requireOpened, in the route: taskPath is a worktree";
 const WORKSPACE = "workspaceFileOf: an opened repository or workspace folder";
 
+const HISTORICAL = "a name in a commit, looked up by git there (historicalPath), never on disk";
+const OLD_PATH = "guardedRel, for the diff: safeRepoPath keeps it in cwd, and git alone reads it";
 const PATHSPECS = "files, after `--`: git refuses one outside the repository of cwd";
 const CONFIRMED = "compared with the folder the worktree gets, never used as one";
 const FILES = "files of the repository, only compared or given to git log after --";
@@ -146,6 +99,11 @@ export const EXEMPT_FOLDERS = new Map([
   ["/api/git-unstage paths", PATHSPECS],
   ["/api/git-discard paths", PATHSPECS],
   ["/api/git-untrack-paths paths", PATHSPECS],
+  ["/api/git-combined-diff paths", "combinedValidatePaths: safeRepoPath keeps each in the repository"],
+  ["/api/git-file-diff fromPath", HISTORICAL],
+  ["/api/git-file-diff toPath", HISTORICAL],
+  ["/api/task-changes oldPath", OLD_PATH],
+  ["/api/task-file-diff oldPath", OLD_PATH],
   ["/api/git-create-branch checkout", "a yes or no, not a folder"],
   ["/api/list-repo-dir dir", "relative: devListRepoDir keeps it in cwd"],
   ["/api/worktree-create confirmedDir", CONFIRMED],

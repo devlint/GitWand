@@ -49,8 +49,8 @@ pub(crate) async fn workspace_write(
 /// escaping paths by returning `false` rather than erroring). Used by the
 /// monorepo scope feature (v2.21.0) to validate a persisted scope still exists.
 #[tauri::command]
-pub(crate) async fn path_exists(cwd: String, rel: String) -> Result<bool, String> {
-    match safe_repo_path(&cwd, &rel) {
+pub(crate) async fn path_exists(cwd: RepoDir, rel: String) -> Result<bool, String> {
+    match safe_repo_path(cwd.as_str(), &rel) {
         Ok(p) => Ok(p.exists()),
         // An escaping / invalid path simply doesn't count as existing.
         Err(_) => Ok(false),

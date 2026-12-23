@@ -12,57 +12,6 @@ use std::path::Path;
 /// Commands that still take any folder. Only ever shortened: a new command
 /// takes a `RepoDir`.
 const PENDING: &[&str] = &[
-    // Reads of a repository's contents
-    "get_conflicted_files",
-    "get_tree_conflicts",
-    "reconstruct_conflict",
-    "scan_secrets",
-    "git_status",
-    "git_tracked_ignored",
-    "git_repo_state",
-    "git_bisect_status",
-    "stack_status",
-    "stack_restack_plan",
-    "preview_restack",
-    "git_show",
-    "git_combined_diff",
-    "git_file_lineage",
-    "git_branches",
-    "read_gitwandrc",
-    "task_changes",
-    "task_file_diff",
-    "git_ahead_behind",
-    "worktree_hooks_trust",
-    "preview_merge",
-    "preview_rebase",
-    "preview_cherry_pick",
-    "git_conflict_check",
-    "git_stash_list",
-    "git_stash_show",
-    "detect_monorepo",
-    "git_remote_info",
-    "git_autocomplete",
-    "git_get_user",
-    "path_exists",
-    "agent_session_list",
-    "git_submodule_list",
-    "git_submodule_branches",
-    "git_file_log",
-    "git_file_log_pickaxe",
-    "git_file_log_range",
-    "git_file_diff",
-    "git_blame",
-    "git_list_tags",
-    "git_merge_base",
-    "git_shortlog",
-    "git_author_line_stats",
-    "git_branch_top_authors",
-    "pr_files",
-    "git_branch_merged",
-    "git_config_identity",
-    "read_commit_template",
-    "git_rev_count",
-    "git_refs_fingerprint",
     // Forge reads
     "gh_list_prs",
     "gh_pr_count",
@@ -194,6 +143,20 @@ const EXEMPT: &[(&str, &str)] = &[
     ("git_discard.paths", PATHSPECS),
     ("git_untrack_paths.paths", PATHSPECS),
     (
+        "git_combined_diff.paths",
+        "validate_paths: safe_repo_path keeps each in the repository",
+    ),
+    ("git_file_diff.from_path", HISTORICAL),
+    ("git_file_diff.to_path", HISTORICAL),
+    (
+        "git_submodule_branches.submodule_path",
+        "safe_repo_path, then is_gitlink: only a submodule of the index",
+    ),
+    (
+        "task_file_diff.old_path",
+        "guarded_rel: safe_repo_path keeps it in cwd, and git alone reads it",
+    ),
+    (
         "gh_create_pr.base_repo",
         "an owner/repo on the forge, for the API or `gh --repo`, not a folder",
     ),
@@ -220,6 +183,8 @@ const REGISTRY: &str = "the registry itself: it opens nothing without a native a
 const PICKED_PARENT: &str = "a new folder in a parent picked natively: clone_destination";
 const MCP_FILES: &str = "only the known configuration files of the MCP clients";
 
+const HISTORICAL: &str =
+    "a name in a commit, looked up by git there (historical_path), never on disk";
 const PATHSPECS: &str = "files, after `--`: git refuses one outside the repository of cwd";
 const CONFIRMED: &str = "compared with the folder the worktree gets, never used as one";
 const SCRATCH: &str = "validate_scratch_path: a registered scratch worktree of the repository";

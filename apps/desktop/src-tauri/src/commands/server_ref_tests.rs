@@ -270,7 +270,6 @@ fn a_listed_branch_tag_or_remote_is_never_an_option_of_push() {
 #[test]
 fn a_branch_is_never_an_option_of_log_or_diff() {
     let repo = TempRepo::new();
-    let dir = cwd(&repo);
     let branch = "--output=written";
     // As a clone whose HEAD has that name leaves it.
     repo.git(&["update-ref", "refs/heads/--output=written", "HEAD"]);
@@ -287,7 +286,7 @@ fn a_branch_is_never_an_option_of_log_or_diff() {
     ))
     .is_err());
     assert!(!exists(&repo, "written"), "log");
-    assert!(block_on(read::git_rev_count(dir.clone(), Some(name()), None, None)).is_err());
+    assert!(block_on(read::git_rev_count(opened(&repo), Some(name()), None, None)).is_err());
     assert!(block_on(files::folder_diff(opened(&repo), name(), String::new())).is_err());
     assert!(block_on(files::folder_diff(opened(&repo), "HEAD".into(), name())).is_err());
     assert!(!exists(&repo, "written"), "folder diff");
@@ -298,10 +297,10 @@ fn a_branch_is_never_an_option_of_log_or_diff() {
     ))
     .is_err());
     assert!(!exists(&repo, "written:README.md"), "show");
-    assert!(block_on(read::preview_merge(dir.clone(), name())).is_err());
-    assert!(block_on(ops::git_conflict_check(dir.clone(), name())).is_err());
+    assert!(block_on(read::preview_merge(opened(&repo), name())).is_err());
+    assert!(block_on(ops::git_conflict_check(opened(&repo), name())).is_err());
     let authors = block_on(ops::git_branch_top_authors(
-        dir.clone(),
+        opened(&repo),
         vec!["main".into(), name()],
         None,
     ))

@@ -75,7 +75,7 @@ export function mainWorktreeRoot(cwd) {
 /** `gitwandrcText` where a config that cannot be read counts as none. */
 export function readRcText(dir) {
   try {
-    return gitwandrcText(dir);
+    return gitwandrcText(dir, (name) => join(dir, name));
   } catch {
     return "";
   }
@@ -83,16 +83,18 @@ export function readRcText(dir) {
 
 /**
  * `.gitwandrc` → `.gitwandrc.json` → package.json#gitwand, "" when there is
- * none; throws when one is there but cannot be read. Mirror of Rust's
+ * none; throws when one is there but cannot be read. `open` gives the path of
+ * one that is there, or null to pass it over. Mirror of Rust's
  * `gitwandrc_text` (commands/ops.rs).
  */
-export function gitwandrcText(dir) {
+export function gitwandrcText(dir, open) {
   for (const name of [".gitwandrc", ".gitwandrc.json", "package.json"]) {
-    const path = join(dir, name);
+    // The link itself: one that leads nowhere is there.
+    if (!lstatSync(join(dir, name), { throwIfNoEntry: false })) continue;
+    const path = open(name);
+    if (path === null) continue;
     let text;
     try {
-      // The link itself: one that leads nowhere is there.
-      if (!lstatSync(path, { throwIfNoEntry: false })) continue;
       text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
     } catch (e) {
       throw new Error(`Failed to read ${name}: ${e.message}`);

@@ -85,13 +85,18 @@ async function post(dev, route, body, headers = {}) {
   return { status: res.status, body: await res.json() };
 }
 
+/** Commands the probe runs by an arm of their own, not by `command-parity`. */
+const OWN_ARM = new Set(["get_conflicted_files", "git_submodule_branches", "task_file_diff"]);
+
 /** Runs `fn` against a dev-server and a probe that opened exactly `repos`. */
 async function withOpened(repos, fn, extraEnv = {}) {
   const env = { ...extraEnv, GITWAND_DEV_OPEN_REPOS: repos.join(delimiter) };
   const dev = await startDevServer({ env });
   try {
     await fn(dev, (command, args = {}) => {
-      const r = runProbe("command-parity", { command, args }, env);
+      const r = OWN_ARM.has(command)
+        ? runProbe(command.replaceAll("_", "-"), args, env)
+        : runProbe("command-parity", { command, args }, env);
       if (!r.ok) throw new Error(r.error);
       return r.value;
     });
@@ -837,6 +842,195 @@ describe("parity: the .gitwandrc of a repository", () => {
       rmSync(join(repo, name), { recursive: true });
       symlinkSync("nowhere", join(repo, name));
       expect(await readRc(dev, probe, repo), "a link that leads nowhere").toEqual(failed);
+    });
+  });
+});
+
+describe("parity: the reads of an opened repository", () => {
+  const getJson = async (dev, route, args) => {
+    const res = await dev.fetch(`${route}?${new URLSearchParams(args)}`);
+    const body = await res.json();
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    return body;
+  };
+  const put = (repo, files) => {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(join(repo, name, ".."), { recursive: true });
+      writeFileSync(join(repo, name), text);
+    }
+  };
+  const asHome = (home) => ({ HOME: home, USERPROFILE: home });
+  const untracked = (name) => `not tracked by git in this home-level repository: ${name}`;
+
+  it("show the diff of tracked files only in a home-level repository", async () => {
+    const home = initRepo(at("reads-home-diff"));
+    put(home, { "gone.txt": "g\n" });
+    git(home, "add", "gone.txt");
+    git(home, "commit", "-q", "-m", "gone");
+    const base = git(home, "rev-parse", "HEAD").trim();
+    put(home, { "src/a.txt": "b\n" });
+    git(home, "commit", "-q", "-am", "b");
+    const tip = git(home, "rev-parse", "HEAD").trim();
+    put(home, { secret: "s\n" });
+    git(home, "rm", "-q", "gone.txt");
+    await withOpened([home], async (dev, probe) => {
+      // The two backends name the revisions differently.
+      const diff = (path) => ({ cwd: home, path, from: base, to: tip, fromHash: base, toHash: tip });
+      const task = (path) => ({ cwd: home, path, mergeBase: base });
+      await expectRefused(dev, probe, [
+        ["git_file_diff", diff("secret"), true],
+        ["task_file_diff", task("secret"), true],
+      ], untracked("secret"));
+      await expectRefused(dev, probe, [["git_file_diff", diff(".git/config"), true]], "inside the git folder: .git/config");
+      for (const [command, args] of [
+        ["git_file_diff", diff("src/a.txt")],
+        ["task_file_diff", task("src/a.txt")],
+        // Deleted by the task: its blob is git's.
+        ["task_file_diff", task("gone.txt")],
+      ]) {
+        const node = await getJson(dev, `/api/${command.replaceAll("_", "-")}`, args);
+        expect(node.hunks, `${command} ${args.path}`).toHaveLength(1);
+        expect(probe(command, args).hunks.map((h) => h.header)).toEqual(node.hunks.map((h) => h.header));
+      }
+    }, asHome(home));
+  });
+
+  it.each([
+    ["npm", { "package.json": '{"workspaces":["packages/*"]}', "packages/one/package.json": '{"name":"one"}' },
+      { "packages/two/package.json": '{"name":"two"}', "yarn.lock": "", "nx.json": "{}", "go.work": "use ./src\n", "pnpm-workspace.yaml": "packages:\n  - 'src/*'\n" }],
+    ["pnpm", { "pnpm-workspace.yaml": "packages:\n  - 'packages/*'\n", "packages/one/package.json": '{"name":"one"}' },
+      { "packages/two/package.json": '{"name":"two"}' }],
+    ["cargo", { "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n', "crates/one/Cargo.toml": '[package]\nname = "one"\n' },
+      { "crates/two/Cargo.toml": '[package]\nname = "two"\n' }],
+    ["nx", { "nx.json": "{}", "apps/one/project.json": '{"name":"one"}' },
+      { "apps/two/project.json": '{"name":"two"}', "apps/one/package.json": '{"name":"one","version":"9.9.9"}' }],
+    ["turbo", { "turbo.json": "{}", "package.json": '{"workspaces":["packages/*"]}', "packages/one/package.json": '{"name":"one"}' },
+      { "packages/two/package.json": '{"name":"two"}' }],
+  ])("find the %s packages git tracks in a home-level repository, all of them in another", async (manager, tracked, others) => {
+    const detect = async (repo, env) => {
+      let found;
+      await withOpened([repo], async (dev, probe) => {
+        found = await getJson(dev, "/api/detect-monorepo", { cwd: repo });
+        expect(probe("detect_monorepo", { cwd: repo })).toEqual(found);
+      }, env);
+      return { manager: found.manager, packages: found.packages.map((p) => `${p.name}@${p.version}`) };
+    };
+    const home = initRepo(at(`reads-home-${manager}`));
+    put(home, tracked);
+    git(home, "add", "-A");
+    git(home, "commit", "-q", "-m", manager);
+    put(home, others);
+    expect(await detect(home, asHome(home))).toEqual({ manager, packages: ["one@"] });
+    // The same folder, not at the home level.
+    if (manager !== "npm") {
+      const all = await detect(home, {});
+      expect(all.packages).toEqual([manager === "nx" ? "one@9.9.9" : "one@", "two@"]);
+    }
+  });
+
+  it("read the .gitwandrc git tracks in a home-level repository", async () => {
+    const home = initRepo(at("reads-home-rc"));
+    put(home, { "package.json": '{"gitwand":{"a":1}}' });
+    await withOpened([home], async (dev, probe) => {
+      const read = async () => {
+        const res = await dev.fetch("/api/read-gitwandrc", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd: home }),
+        });
+        const node = await res.text();
+        expect(res.status, node).toBe(200);
+        expect(probe("read_gitwandrc", { cwd: home })).toBe(node);
+        return node;
+      };
+      // Many homes have one, which says nothing about GitWand.
+      expect(await read()).toBe("");
+      git(home, "add", "package.json");
+      expect(await read()).toBe('{"a":1}');
+      for (const name of [".gitwandrc.json", ".gitwandrc"]) {
+        put(home, { [name]: '{"b":1}' });
+        await expectRefused(dev, probe, [["read_gitwandrc", { cwd: home }]], untracked(name));
+        git(home, "add", name);
+        expect(await read()).toBe('{"b":1}');
+      }
+    }, asHome(home));
+  });
+
+  it.skipIf(process.platform === "win32")("answer the same through a symlinked spelling of the folder", async () => {
+    const inner = initRepo(at("reads-spelling-inner"));
+    const repo = initRepo(at("reads-spelling"));
+    git(repo, "submodule", "add", "-q", inner, "libs/inner");
+    git(repo, "commit", "-q", "-m", "submodule");
+    const task = at("reads-spelling-task");
+    git(repo, "worktree", "add", "-q", "-b", "task", task);
+    mkdirSync(join(task, ".claude"));
+    git(repo, "checkout", "-q", "-b", "side");
+    put(repo, { "src/a.txt": "side\n" });
+    git(repo, "commit", "-q", "-am", "side");
+    git(repo, "checkout", "-q", "main");
+    put(repo, { "src/a.txt": "main\n" });
+    git(repo, "commit", "-q", "-am", "main");
+    expect(() => git(repo, "merge", "-q", "side")).toThrow();
+    const link = at("reads-spelling-link");
+    symlinkSync(repo, link);
+    await withOpened([link], async (dev, probe) => {
+      for (const cwd of [link, repo]) {
+        const sessions = await getJson(dev, "/api/agent-session-list", { cwd });
+        // As `git worktree list` spells it, what the frontend matches.
+        expect(sessions.map((s) => s.path), cwd).toEqual([task]);
+        expect(probe("agent_session_list", { cwd }).map((s) => s.path), cwd).toEqual([task]);
+        const modules = await getJson(dev, "/api/git-submodule-list", { cwd });
+        expect(modules.map((m) => m.path), cwd).toEqual(["libs/inner"]);
+        expect(probe("git_submodule_list", { cwd }), cwd).toEqual(modules);
+        const { files } = await getJson(dev, "/api/conflicted-files", { cwd });
+        expect(files, cwd).toEqual(["src/a.txt"]);
+        expect(probe("get_conflicted_files", { cwd }), cwd).toEqual(files);
+      }
+    });
+  });
+
+  it("no conflict is guessed from the markers in a file", async () => {
+    const bare = at("markers.git");
+    git(box, "init", "-q", "--bare", bare);
+    writeFileSync(join(bare, "notes"), "<<<<<<< ours\n");
+    await withOpened([bare], async (dev, probe) => {
+      expect((await getJson(dev, "/api/conflicted-files", { cwd: bare })).files).toEqual([]);
+      expect(probe("get_conflicted_files", { cwd: bare })).toEqual([]);
+    });
+  });
+
+  it("a path that is gone or leads out of the repository does not exist, and is no error", async () => {
+    const repo = initRepo(at("exists"));
+    if (process.platform !== "win32") symlinkSync(box, join(repo, "out"));
+    await withOpened([repo], async (dev, probe) => {
+      for (const [rel, there] of [["src", true], ["src/a.txt", true], ["gone", false], ["..", false], ["../exists/src", true], [box, false], ["out", false]]) {
+        expect(await getJson(dev, "/api/path-exists", { cwd: repo, rel }), rel).toBe(there);
+        expect(probe("path_exists", { cwd: repo, rel }), rel).toBe(there);
+      }
+      await expectFails(dev, probe, [["path_exists", { cwd: join(repo, "gone"), rel: "x" }, true]], /^cwd does not resolve: /);
+    });
+  });
+
+  it("list the branches of a submodule, and of no other repository", async () => {
+    const inner = initRepo(at("branches-inner"));
+    const repo = initRepo(at("branches"));
+    git(repo, "submodule", "add", "-q", inner, "libs/inner");
+    const nested = initRepo(join(repo, "nested"));
+    git(nested, "branch", "hidden");
+    initRepo(at("branches-next"));
+    await withOpened([repo], async (dev, probe) => {
+      const args = (path) => ({ cwd: repo, path });
+      const own = await getJson(dev, "/api/git-submodule-branches", args("libs/inner"));
+      expect(own).toEqual([{ name: "main", isCurrent: true }]);
+      expect(probe("git_submodule_branches", args("libs/inner"))).toEqual([{ name: "main", is_current: true }]);
+      // Declared, and not checked out here.
+      expect(await getJson(dev, "/api/git-submodule-branches", args("libs/gone"))).toEqual([]);
+      expect(probe("git_submodule_branches", args("libs/gone"))).toEqual([]);
+      const call = (path) => [["git_submodule_branches", args(path), true]];
+      await expectFails(dev, probe, call("nested"), /^not a submodule of this repository: nested$/);
+      await expectFails(dev, probe, call("src"), /^not a submodule of this repository: src$/);
+      await expectFails(dev, probe, call("libs"), /^not a submodule of this repository: libs$/);
+      await expectFails(dev, probe, call("../branches-next"), /escapes cwd|traversal|\.\./);
     });
   });
 });
