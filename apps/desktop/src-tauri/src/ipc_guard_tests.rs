@@ -13,33 +13,6 @@ use std::path::Path;
 /// takes a `RepoDir`.
 const PENDING: &[&str] = &[
     // Forge reads
-    "gh_list_prs",
-    "gh_pr_count",
-    "gh_pr_freshness_signal",
-    "gh_list_reviewer_candidates",
-    "gh_issue_targets",
-    "gh_issue_available",
-    "gh_list_labels",
-    "gh_issue_templates",
-    "gh_list_milestones",
-    "gh_list_assignees",
-    "gh_branches",
-    "gh_pr_detail",
-    "gh_pr_diff",
-    "gh_pr_checks",
-    "gh_pr_comments",
-    "gh_pr_issue_comments",
-    "gh_issue_detail",
-    "gh_issue_comments",
-    "gh_pr_attachment_urls",
-    "gh_list_issues",
-    "gh_pr_reviews",
-    "gh_check_annotations",
-    "gh_job_log_tail",
-    "gh_list_reactions",
-    "gh_branch_pr",
-    "gh_pr_review_threads",
-    "gh_fork_info",
     "az_list_prs",
     "az_pr_count",
     "az_pr_detail",
@@ -160,6 +133,14 @@ const EXEMPT: &[(&str, &str)] = &[
         "gh_create_pr.base_repo",
         "an owner/repo on the forge, for the API or `gh --repo`, not a folder",
     ),
+    ("gh_list_labels.repo", ISSUE_TARGET),
+    ("gh_list_milestones.repo", ISSUE_TARGET),
+    ("gh_list_assignees.repo", ISSUE_TARGET),
+    ("gh_issue_templates.repo", ISSUE_TARGET),
+    (
+        "gh_list_reviewer_candidates.repo",
+        "an owner/repo on the forge: origin or its parent (reviewer_candidates_repo), not a folder",
+    ),
     (
         "list_repo_dir.dir",
         "relative: build_repo_dir_listing keeps it in cwd",
@@ -189,6 +170,8 @@ const UNTRACK_PATHS: &str =
     "validate_pathspec: relative, without `..`; git rm --cached reads them on stdin and touches the index only";
 const PATHSPECS: &str = "files, after `--`: git refuses one outside the repository of cwd";
 const CONFIRMED: &str = "compared with the folder the worktree gets, never used as one";
+const ISSUE_TARGET: &str =
+    "an owner/repo on the forge, one of those resolve_issue_target finds for cwd";
 const SCRATCH: &str = "validate_scratch_path: a registered scratch worktree of the repository";
 
 /// The other types a parameter may have, with why each holds no folder. A

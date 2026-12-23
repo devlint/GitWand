@@ -82,15 +82,15 @@ fn gh_should_fetch_origin(cwd: &str) -> bool {
 // can offload all blocking work via `spawn_blocking` without deep nesting.
 
 fn gh_list_prs_inner(
-    cwd: String,
+    cwd: &str,
     state: String,
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Vec<PullRequest>, String> {
     // Settings-managed token present → tokenless REST path (no `gh` needed).
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
+    if let Some(r) = github_api::with_rest_pr(cwd, |tok| {
         let st = if state.is_empty() { "open" } else { &state };
-        github_api::rest_list_prs(&cwd, st, limit.unwrap_or(10), offset.unwrap_or(0), tok)
+        github_api::rest_list_prs(cwd, st, limit.unwrap_or(10), offset.unwrap_or(0), tok)
     }) {
         return r;
     }
@@ -108,14 +108,14 @@ fn gh_list_prs_inner(
     // PRs (none) or an unrelated `upstream` remote's (#298). The base repo
     // matches what the OAuth/REST path lists.
     // GH_TOKEN propagation is handled centrally by `hidden_cmd` (cf. git/cmd.rs).
-    let mut cmd = gh_base_cmd(&cwd)?;
+    let mut cmd = gh_base_cmd(cwd)?;
     cmd.args([
         "pr", "list",
         "--state", st,
         "--json", "number,title,state,author,headRefName,baseRefName,isDraft,createdAt,updatedAt,url,labels,assignees,mergeStateStatus,statusCheckRollup,autoMergeRequest,isCrossRepository",
         "--limit", &total,
     ]);
-    cmd.current_dir(&cwd);
+    cmd.current_dir(cwd);
     let output = output_with_timeout(cmd, GH_TIMEOUT)
         .map_err(|e| format!("Failed to run gh pr list (is GitHub CLI installed?): {}", e))?;
 
@@ -137,19 +137,19 @@ fn gh_list_prs_inner(
     // throttled per-repo (#161) so a poll or panel reopen within
     // `GH_FETCH_MIN_INTERVAL` reuses the previous fetch instead of firing a
     // fresh blocking network call every time.
-    if !prs.is_empty() && off == 0 && gh_should_fetch_origin(&cwd) {
+    if !prs.is_empty() && off == 0 && gh_should_fetch_origin(cwd) {
         // Write guard: refreshing remote-tracking refs mutates `.git` and can
         // race the single-repo view of the same repo on `index.lock`. Held only
         // around the fetch — the numstat diffs below are read-only.
-        let _repo = repo_lock::write(&cwd);
+        let _repo = repo_lock::write(cwd);
         let mut fetch_cmd = hidden_cmd("git");
-        fetch_cmd.args(["fetch", "origin"]).current_dir(&cwd);
+        fetch_cmd.args(["fetch", "origin"]).current_dir(cwd);
         let _ = output_with_timeout(fetch_cmd, GH_FETCH_TIMEOUT);
     }
     // Parallel, not sequential (#161) — one `git diff --numstat` subprocess
     // per PR in series was the other half of the reappeared 30s timeout.
     prs.par_iter_mut().for_each(|pr| {
-        let (adds, dels) = github_api::diff_numstat(&cwd, &pr.branch, &pr.base);
+        let (adds, dels) = github_api::diff_numstat(cwd, &pr.branch, &pr.base);
         pr.additions = adds;
         pr.deletions = dels;
     });
@@ -181,19 +181,21 @@ fn gh_list_prs_inner(
 /// the sidebar render CI/merge dots without a click.
 #[tauri::command]
 pub(crate) async fn gh_list_prs(
-    cwd: String,
+    cwd: RepoDir,
     state: String,
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Vec<PullRequest>, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_list_prs_inner(cwd, state, limit, offset))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        gh_list_prs_inner(cwd.as_str(), state, limit, offset)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-fn gh_pr_count_inner(cwd: String, state: String) -> Result<i64, String> {
+fn gh_pr_count_inner(cwd: &str, state: String) -> Result<i64, String> {
     if let Some(r) =
-        github_api::with_rest_pr(&cwd, |tok| github_api::rest_pr_count(&cwd, &state, tok))
+        github_api::with_rest_pr(cwd, |tok| github_api::rest_pr_count(cwd, &state, tok))
     {
         return r;
     }
@@ -207,7 +209,7 @@ fn gh_pr_count_inner(cwd: String, state: String) -> Result<i64, String> {
 
     // The base repo — the fork parent for a fork, else `origin` — which is
     // the repo `gh_list_prs` lists (#298).
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
 
     let (owner, name) = match nwo.split_once('/') {
         Some((o, n)) if !o.is_empty() && !n.is_empty() => (o.to_string(), n.to_string()),
@@ -219,7 +221,7 @@ fn gh_pr_count_inner(cwd: String, state: String) -> Result<i64, String> {
         "query($owner:String!,$name:String!) {{ repository(owner:$owner,name:$name) {{ pullRequests(states:{}) {{ totalCount }} }} }}",
         states_expr
     );
-    let out = gh_api_cmd(&cwd)
+    let out = gh_api_cmd(cwd)
         .args([
             "api",
             "graphql",
@@ -232,7 +234,7 @@ fn gh_pr_count_inner(cwd: String, state: String) -> Result<i64, String> {
             "-f",
             &format!("query={}", query),
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("gh api graphql (pr count): {}", e))?;
     if !out.status.success() {
@@ -284,8 +286,8 @@ fn gh_pr_count_inner(cwd: String, state: String) -> Result<i64, String> {
 /// Returns 0 on any non-fatal failure (no remote, no token, etc.) so the
 /// dashboard can still render — the caller decides whether to surface.
 #[tauri::command]
-pub(crate) async fn gh_pr_count(cwd: String, state: String) -> Result<i64, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_pr_count_inner(cwd, state))
+pub(crate) async fn gh_pr_count(cwd: RepoDir, state: String) -> Result<i64, String> {
+    tauri::async_runtime::spawn_blocking(move || gh_pr_count_inner(cwd.as_str(), state))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -711,16 +713,16 @@ fn top_pr_from_cli_json(raw: &[serde_json::Value]) -> Option<(i64, String)> {
     Some((number, updated_at))
 }
 
-fn gh_pr_freshness_signal_inner(cwd: String) -> Result<Option<PrFreshnessSignal>, String> {
+fn gh_pr_freshness_signal_inner(cwd: &str) -> Result<Option<PrFreshnessSignal>, String> {
     if let Some(r) =
-        github_api::with_rest_pr(&cwd, |tok| github_api::rest_pr_freshness_signal(&cwd, tok))
+        github_api::with_rest_pr(cwd, |tok| github_api::rest_pr_freshness_signal(cwd, tok))
     {
         return r;
     }
     // No sort flag is used by the main gh_list_prs_inner list fetch (its
     // order doesn't matter there) — this probe needs updated-desc
     // specifically, via a `-S` search-query sort, requested only here.
-    let mut cmd = gh_base_cmd(&cwd)?;
+    let mut cmd = gh_base_cmd(cwd)?;
     cmd.args([
         "pr",
         "list",
@@ -734,7 +736,7 @@ fn gh_pr_freshness_signal_inner(cwd: String) -> Result<Option<PrFreshnessSignal>
         "sort:updated-desc",
     ]);
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to run gh pr list (freshness signal): {}", e))?;
     if !output.status.success() {
@@ -761,9 +763,9 @@ fn gh_pr_freshness_signal_inner(cwd: String) -> Result<Option<PrFreshnessSignal>
 /// `PrFreshnessSignal`'s doc comment for why two facts are needed.
 #[tauri::command]
 pub(crate) async fn gh_pr_freshness_signal(
-    cwd: String,
+    cwd: RepoDir,
 ) -> Result<Option<PrFreshnessSignal>, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_pr_freshness_signal_inner(cwd))
+    tauri::async_runtime::spawn_blocking(move || gh_pr_freshness_signal_inner(cwd.as_str()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -992,14 +994,14 @@ fn reviewer_candidates_repo(
 }
 
 fn gh_list_reviewer_candidates_inner(
-    cwd: String,
+    cwd: &str,
     repo: Option<String>,
 ) -> Result<Vec<ReviewerCandidate>, String> {
     // Users with push access — the set GitHub allows as reviewers. With the
     // Settings token over REST; without, through `gh`. On a fork, the PR
     // create form names its target (the fork or its parent); the PR detail
     // names none: the base repo, whose PRs it requests reviewers on.
-    if let Some(origin) = gh_origin_repo(&cwd) {
+    if let Some(origin) = gh_origin_repo(cwd) {
         // Origin named: a call about origin itself, keyed on `cwd`. Else the
         // base repo, keyed like every PR call (`with_rest_pr`).
         let wants_origin = repo
@@ -1009,21 +1011,21 @@ fn gh_list_reviewer_candidates_inner(
             let nwo = if wants_origin {
                 origin.nwo.clone()
             } else {
-                let base = github_api::base_owner_repo(&cwd, tok)?;
+                let base = github_api::base_owner_repo(cwd, tok)?;
                 reviewer_candidates_repo(repo.as_deref(), &origin.nwo, &base)?
             };
             super::gh_issues::rest_pages(&format!("repos/{}/assignees", nwo), tok, 3)
         };
         let rest = if wants_origin {
-            github_api::with_rest(&cwd, list)
+            github_api::with_rest(cwd, list)
         } else {
-            github_api::with_rest_pr(&cwd, list)
+            github_api::with_rest_pr(cwd, list)
         };
         if let Some(r) = rest {
             return r.map(|items| super::gh_issues::assignees_from(&items));
         }
     }
-    gh_reviewer_candidates_via_view(&cwd, repo.as_deref())
+    gh_reviewer_candidates_via_view(cwd, repo.as_deref())
 }
 
 /// Reviewer candidates over `gh` (`reviewer_candidates_repo`, base repo by
@@ -1068,12 +1070,14 @@ fn gh_reviewer_candidates_via_view(
 /// users with push access — exactly the set GitHub allows as reviewers.
 #[tauri::command]
 pub(crate) async fn gh_list_reviewer_candidates(
-    cwd: String,
+    cwd: RepoDir,
     repo: Option<String>,
 ) -> Result<Vec<ReviewerCandidate>, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_list_reviewer_candidates_inner(cwd, repo))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        gh_list_reviewer_candidates_inner(cwd.as_str(), repo)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -1102,13 +1106,13 @@ mod reviewer_candidates_repo_tests {
     }
 }
 
-fn gh_branches_inner(cwd: String) -> Result<Vec<String>, String> {
+fn gh_branches_inner(cwd: &str) -> Result<Vec<String>, String> {
     // Settings-managed OAuth token present → tokenless REST path (no `gh` needed).
-    if let Some(r) = github_api::with_rest(&cwd, |tok| github_api::rest_branches(&cwd, tok)) {
+    if let Some(r) = github_api::with_rest(cwd, |tok| github_api::rest_branches(cwd, tok)) {
         return r;
     }
     // Discover owner/repo from the current repo.
-    let view = gh_repo_view_cmd(&cwd, "owner,name")
+    let view = gh_repo_view_cmd(cwd, "owner,name")
         .output()
         .map_err(|e| format!("Failed to inspect repo: {}", e))?;
     if !view.status.success() {
@@ -1130,7 +1134,7 @@ fn gh_branches_inner(cwd: String) -> Result<Vec<String>, String> {
         .map_err(|e| format!("Failed to parse repo view: {}", e))?;
     let endpoint = format!("/repos/{}/{}/branches", repo.owner.login, repo.name);
 
-    let output = gh_api_cmd(&cwd)
+    let output = gh_api_cmd(cwd)
         .args([
             "api",
             "--paginate",
@@ -1140,7 +1144,7 @@ fn gh_branches_inner(cwd: String) -> Result<Vec<String>, String> {
             "--jq",
             "[.[] | .name]",
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to list branches: {}", e))?;
     if !output.status.success() {
@@ -1180,8 +1184,8 @@ fn gh_branches_inner(cwd: String) -> Result<Vec<String>, String> {
 
 /// List branch names (heads) for the current repo. Token → REST, else `gh` CLI.
 #[tauri::command]
-pub(crate) async fn gh_branches(cwd: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_branches_inner(cwd))
+pub(crate) async fn gh_branches(cwd: RepoDir) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || gh_branches_inner(cwd.as_str()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1629,17 +1633,17 @@ fn check_branch_pr_args(branch: &str, state: &str) -> Result<(), String> {
 }
 
 fn gh_branch_pr_inner(
-    cwd: String,
+    cwd: &str,
     branch: String,
     state: String,
 ) -> Result<Option<BranchPr>, String> {
     check_branch_pr_args(&branch, &state)?;
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
-        github_api::rest_branch_pr(&cwd, &branch, &state, tok)
+    if let Some(r) = github_api::with_rest_pr(cwd, |tok| {
+        github_api::rest_branch_pr(cwd, &branch, &state, tok)
     }) {
         return r;
     }
-    let mut cmd = gh_base_cmd(&cwd)?;
+    let mut cmd = gh_base_cmd(cwd)?;
     cmd.args([
         "pr",
         "list",
@@ -1652,7 +1656,7 @@ fn gh_branch_pr_inner(
         "--limit",
         "100",
     ]);
-    cmd.current_dir(&cwd);
+    cmd.current_dir(cwd);
     let output = output_with_timeout(cmd, GH_TIMEOUT)
         .map_err(|e| format!("Failed to run gh pr list (is GitHub CLI installed?): {}", e))?;
     if !output.status.success() {
@@ -1662,7 +1666,7 @@ fn gh_branch_pr_inner(
         ));
     }
     // `--head` has no owner: keep only the origin owner's PRs.
-    let owner = gh_origin_repo(&cwd)
+    let owner = gh_origin_repo(cwd)
         .and_then(|r| r.nwo.split('/').next().map(String::from))
         .filter(|o| !o.is_empty())
         .ok_or("Could not resolve the owner of this repository's origin")?;
@@ -1674,11 +1678,11 @@ fn gh_branch_pr_inner(
 /// for stacks, never a source of truth.
 #[tauri::command]
 pub(crate) async fn gh_branch_pr(
-    cwd: String,
+    cwd: RepoDir,
     branch: String,
     state: String,
 ) -> Result<Option<BranchPr>, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_branch_pr_inner(cwd, branch, state))
+    tauri::async_runtime::spawn_blocking(move || gh_branch_pr_inner(cwd.as_str(), branch, state))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1850,10 +1854,9 @@ mod branch_pr_tests {
 
     #[test]
     fn branch_pr_rejects_unknown_state_and_dash_branch() {
-        let err = gh_branch_pr_inner("/nonexistent".into(), "b".into(), "all".into()).unwrap_err();
+        let err = gh_branch_pr_inner("/nonexistent", "b".into(), "all".into()).unwrap_err();
         assert_eq!(err, "invalid PR state: all");
-        let err =
-            gh_branch_pr_inner("/nonexistent".into(), "-b".into(), "open".into()).unwrap_err();
+        let err = gh_branch_pr_inner("/nonexistent", "-b".into(), "open".into()).unwrap_err();
         assert_eq!(err, "invalid branch name: -b");
     }
 }
@@ -1986,12 +1989,12 @@ pub(crate) async fn gh_pr_delete_comment(
 /// List a PR's review threads with their resolution state.
 #[tauri::command]
 pub(crate) async fn gh_pr_review_threads(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_review_token(Some(&cwd), |tok| {
-            github_api::gql_pr_review_threads(&cwd, number, tok)
+        with_review_token(Some(cwd.as_str()), |tok| {
+            github_api::gql_pr_review_threads(cwd.as_str(), number, tok)
         })
     })
     .await
@@ -2053,20 +2056,20 @@ pub(crate) async fn gh_request_reviewers(
     .map_err(|e| e.to_string())?
 }
 
-fn gh_pr_detail_inner(cwd: String, number: i64) -> Result<PullRequestDetail, String> {
+fn gh_pr_detail_inner(cwd: &str, number: i64) -> Result<PullRequestDetail, String> {
     if let Some(r) =
-        github_api::with_rest_pr(&cwd, |tok| github_api::rest_pr_detail(&cwd, number, tok))
+        github_api::with_rest_pr(cwd, |tok| github_api::rest_pr_detail(cwd, number, tok))
     {
         return r;
     }
     let num = number.to_string();
-    let mut cmd = gh_base_cmd(&cwd)?;
+    let mut cmd = gh_base_cmd(cwd)?;
     cmd.args([
         "pr", "view", &num,
         "--json", "number,title,body,state,author,headRefName,headRefOid,baseRefName,isDraft,createdAt,updatedAt,mergedAt,url,additions,deletions,changedFiles,comments,reviewRequests,labels,reviews,mergeable,mergeStateStatus,statusCheckRollup,autoMergeRequest",
     ]);
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("gh pr view: {}", e))?;
 
@@ -2083,7 +2086,7 @@ fn gh_pr_detail_inner(cwd: String, number: i64) -> Result<PullRequestDetail, Str
 
     let mut detail = gh_pr_detail_raw_to_detail(raw);
     let (can_merge, auto_merge_support) =
-        gh_viewer_can_merge_and_auto_merge_support(&cwd, &detail.url);
+        gh_viewer_can_merge_and_auto_merge_support(cwd, &detail.url);
     detail.can_merge = can_merge;
     detail.auto_merge_support = auto_merge_support;
     Ok(detail)
@@ -2091,8 +2094,8 @@ fn gh_pr_detail_inner(cwd: String, number: i64) -> Result<PullRequestDetail, Str
 
 /// Get detailed PR information using `gh` CLI.
 #[tauri::command]
-pub(crate) async fn gh_pr_detail(cwd: String, number: i64) -> Result<PullRequestDetail, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_pr_detail_inner(cwd, number))
+pub(crate) async fn gh_pr_detail(cwd: RepoDir, number: i64) -> Result<PullRequestDetail, String> {
+    tauri::async_runtime::spawn_blocking(move || gh_pr_detail_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2104,22 +2107,22 @@ pub(crate) async fn gh_pr_detail(cwd: String, number: i64) -> Result<PullRequest
 // CLI comment paths use `gh api …/issues/{n}/comments` so they return the same
 // REST comment shape as the token path (uniform `map_comment`).
 
-fn gh_issue_detail_inner(cwd: String, number: i64) -> Result<IssueDetail, String> {
+fn gh_issue_detail_inner(cwd: &str, number: i64) -> Result<IssueDetail, String> {
     if let Some(r) =
-        github_api::with_rest(&cwd, |tok| github_api::rest_issue_detail(&cwd, number, tok))
+        github_api::with_rest(cwd, |tok| github_api::rest_issue_detail(cwd, number, tok))
     {
         return r;
     }
     let num = number.to_string();
     // The base repo: a fork's issues are its parent's (forks usually have
     // issues disabled), as `gh` picked for a GitWand-made fork before #298.
-    let mut cmd = gh_base_cmd(&cwd)?;
+    let mut cmd = gh_base_cmd(cwd)?;
     cmd.args([
         "issue", "view", &num,
         "--json", "number,title,body,state,author,assignees,labels,url,createdAt,updatedAt,milestone,comments",
     ]);
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("gh issue view: {}", e))?;
     if !output.status.success() {
@@ -2149,23 +2152,23 @@ fn gh_issue_detail_inner(cwd: String, number: i64) -> Result<IssueDetail, String
 
 /// Detailed view of a single GitHub issue (body + comment count).
 #[tauri::command]
-pub(crate) async fn gh_issue_detail(cwd: String, number: i64) -> Result<IssueDetail, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_issue_detail_inner(cwd, number))
+pub(crate) async fn gh_issue_detail(cwd: RepoDir, number: i64) -> Result<IssueDetail, String> {
+    tauri::async_runtime::spawn_blocking(move || gh_issue_detail_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn gh_issue_comments_inner(cwd: String, number: i64) -> Result<Vec<serde_json::Value>, String> {
-    if let Some(r) = github_api::with_rest(&cwd, |tok| {
-        github_api::rest_issue_comments(&cwd, number, tok)
-    }) {
+fn gh_issue_comments_inner(cwd: &str, number: i64) -> Result<Vec<serde_json::Value>, String> {
+    if let Some(r) =
+        github_api::with_rest(cwd, |tok| github_api::rest_issue_comments(cwd, number, tok))
+    {
         return r;
     }
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let path = format!("repos/{}/issues/{}/comments?per_page=100", nwo, number);
-    let output = gh_api_cmd(&cwd)
+    let output = gh_api_cmd(cwd)
         .args(["api", &path])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("gh api issue comments: {}", e))?;
     if !output.status.success() {
@@ -2182,10 +2185,10 @@ fn gh_issue_comments_inner(cwd: String, number: i64) -> Result<Vec<serde_json::V
 /// List conversation comments on an issue.
 #[tauri::command]
 pub(crate) async fn gh_issue_comments(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_issue_comments_inner(cwd, number))
+    tauri::async_runtime::spawn_blocking(move || gh_issue_comments_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2272,24 +2275,24 @@ pub(crate) async fn gh_issue_set_state(
 }
 
 fn gh_pr_attachment_urls_inner(
-    cwd: String,
+    cwd: &str,
     number: i64,
 ) -> Result<github_api::PrAttachmentUrls, String> {
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
-        github_api::rest_pr_attachment_urls(&cwd, number, tok)
+    if let Some(r) = github_api::with_rest_pr(cwd, |tok| {
+        github_api::rest_pr_attachment_urls(cwd, number, tok)
     }) {
         return r;
     }
     use rayon::prelude::*;
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let (repo, fetches) = rayon::join(
         // The PR's base repository, as the REST path reads it (`get_pr_json`).
-        || gh_api_json(&cwd, &format!("repos/{}/pulls/{}", nwo, number)),
+        || gh_api_json(cwd, &format!("repos/{}/pulls/{}", nwo, number)),
         || {
             github_api::pr_attachment_html_paths(&nwo, number)
                 .par_iter()
                 .map(|path| {
-                    gh_api_json_accept(&cwd, path, Some(github_api::HTML_ACCEPT))
+                    gh_api_json_accept(cwd, path, Some(github_api::HTML_ACCEPT))
                         .map(|v| github_api::body_htmls(&v))
                 })
                 .collect()
@@ -2310,10 +2313,10 @@ fn gh_pr_attachment_urls_inner(
 /// the markdown, which it does not serve to the webview.
 #[tauri::command]
 pub(crate) async fn gh_pr_attachment_urls(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
 ) -> Result<github_api::PrAttachmentUrls, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_pr_attachment_urls_inner(cwd, number))
+    tauri::async_runtime::spawn_blocking(move || gh_pr_attachment_urls_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2917,17 +2920,16 @@ fn github_nwo_from_pr_url(url: &str) -> Option<String> {
     (parts.next() == Some("pull")).then(|| format!("{}/{}", owner, repo))
 }
 
-fn gh_pr_diff_inner(cwd: String, number: i64) -> Result<String, String> {
-    if let Some(r) =
-        github_api::with_rest_pr(&cwd, |tok| github_api::rest_pr_diff(&cwd, number, tok))
+fn gh_pr_diff_inner(cwd: &str, number: i64) -> Result<String, String> {
+    if let Some(r) = github_api::with_rest_pr(cwd, |tok| github_api::rest_pr_diff(cwd, number, tok))
     {
         return r;
     }
     let num = number.to_string();
-    let mut cmd = gh_base_cmd(&cwd)?;
+    let mut cmd = gh_base_cmd(cwd)?;
     cmd.args(["pr", "diff", &num]);
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("gh pr diff: {}", e))?;
 
@@ -2943,20 +2945,20 @@ fn gh_pr_diff_inner(cwd: String, number: i64) -> Result<String, String> {
 
 /// Get the diff of a PR using `gh` CLI.
 #[tauri::command]
-pub(crate) async fn gh_pr_diff(cwd: String, number: i64) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_pr_diff_inner(cwd, number))
+pub(crate) async fn gh_pr_diff(cwd: RepoDir, number: i64) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || gh_pr_diff_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn gh_pr_checks_inner(cwd: String, number: i64) -> Result<Vec<CICheck>, String> {
+fn gh_pr_checks_inner(cwd: &str, number: i64) -> Result<Vec<CICheck>, String> {
     if let Some(r) =
-        github_api::with_rest_pr(&cwd, |tok| github_api::rest_pr_checks(&cwd, number, tok))
+        github_api::with_rest_pr(cwd, |tok| github_api::rest_pr_checks(cwd, number, tok))
     {
         return r;
     }
     // Resolve the canonical repo NWO (upstream for forks, own for regular repos).
-    let (base, nwo) = gh_base_target(&cwd)?;
+    let (base, nwo) = gh_base_target(cwd)?;
 
     // Step 1 — head commit SHA for this PR.
     let pr_out = gh_host_cmd(base.as_ref())
@@ -2966,7 +2968,7 @@ fn gh_pr_checks_inner(cwd: String, number: i64) -> Result<Vec<CICheck>, String> 
             "--jq",
             ".head.sha",
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("gh api pr head sha: {}", e))?;
     // Errors are errors, not "no checks": see rest_pr_checks.
@@ -2990,7 +2992,7 @@ fn gh_pr_checks_inner(cwd: String, number: i64) -> Result<Vec<CICheck>, String> 
             "api",
             &format!("repos/{}/commits/{}/check-runs?per_page=100", nwo, sha),
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("gh api check-runs: {}", e))?;
     if !runs_out.status.success() {
@@ -3045,21 +3047,21 @@ fn gh_pr_checks_inner(cwd: String, number: i64) -> Result<Vec<CICheck>, String> 
 /// REST endpoint via `gh api`, exactly like `rest_pr_checks` and the dev-server
 /// do, to guarantee consistent field names and output.
 #[tauri::command]
-pub(crate) async fn gh_pr_checks(cwd: String, number: i64) -> Result<Vec<CICheck>, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_pr_checks_inner(cwd, number))
+pub(crate) async fn gh_pr_checks(cwd: RepoDir, number: i64) -> Result<Vec<CICheck>, String> {
+    tauri::async_runtime::spawn_blocking(move || gh_pr_checks_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn gh_pr_comments_inner(cwd: String, number: i64) -> Result<Vec<serde_json::Value>, String> {
+fn gh_pr_comments_inner(cwd: &str, number: i64) -> Result<Vec<serde_json::Value>, String> {
     if let Some(r) =
-        github_api::with_rest_pr(&cwd, |tok| github_api::rest_pr_comments(&cwd, number, tok))
+        github_api::with_rest_pr(cwd, |tok| github_api::rest_pr_comments(cwd, number, tok))
     {
         return r;
     }
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let json = gh_api_json(
-        &cwd,
+        cwd,
         &format!("repos/{}/pulls/{}/comments?per_page=100", nwo, number),
     )?;
     Ok(github_api::map_comments(&json, false))
@@ -3069,23 +3071,23 @@ fn gh_pr_comments_inner(cwd: String, number: i64) -> Result<Vec<serde_json::Valu
 /// Token present → REST; otherwise `gh api`.
 #[tauri::command]
 pub(crate) async fn gh_pr_comments(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_pr_comments_inner(cwd, number))
+    tauri::async_runtime::spawn_blocking(move || gh_pr_comments_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn gh_pr_issue_comments_inner(cwd: String, number: i64) -> Result<Vec<serde_json::Value>, String> {
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
-        github_api::rest_pr_issue_comments(&cwd, number, tok)
+fn gh_pr_issue_comments_inner(cwd: &str, number: i64) -> Result<Vec<serde_json::Value>, String> {
+    if let Some(r) = github_api::with_rest_pr(cwd, |tok| {
+        github_api::rest_pr_issue_comments(cwd, number, tok)
     }) {
         return r;
     }
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let json = gh_api_json(
-        &cwd,
+        cwd,
         &format!("repos/{}/issues/{}/comments?per_page=100", nwo, number),
     )?;
     Ok(github_api::map_comments(&json, true))
@@ -3095,23 +3097,23 @@ fn gh_pr_issue_comments_inner(cwd: String, number: i64) -> Result<Vec<serde_json
 /// Token present → REST; otherwise `gh api`.
 #[tauri::command]
 pub(crate) async fn gh_pr_issue_comments(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_pr_issue_comments_inner(cwd, number))
+    tauri::async_runtime::spawn_blocking(move || gh_pr_issue_comments_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn gh_pr_reviews_inner(cwd: String, number: i64) -> Result<Vec<serde_json::Value>, String> {
+fn gh_pr_reviews_inner(cwd: &str, number: i64) -> Result<Vec<serde_json::Value>, String> {
     if let Some(r) =
-        github_api::with_rest_pr(&cwd, |tok| github_api::rest_pr_reviews(&cwd, number, tok))
+        github_api::with_rest_pr(cwd, |tok| github_api::rest_pr_reviews(cwd, number, tok))
     {
         return r;
     }
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let json = gh_api_json(
-        &cwd,
+        cwd,
         &format!("repos/{}/pulls/{}/reviews?per_page=100", nwo, number),
     )?;
     Ok(github_api::map_reviews(&json))
@@ -3121,10 +3123,10 @@ fn gh_pr_reviews_inner(cwd: String, number: i64) -> Result<Vec<serde_json::Value
 /// Token present → REST; otherwise `gh api`.
 #[tauri::command]
 pub(crate) async fn gh_pr_reviews(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_pr_reviews_inner(cwd, number))
+    tauri::async_runtime::spawn_blocking(move || gh_pr_reviews_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -3300,19 +3302,19 @@ fn with_reaction_token<T>(
 }
 
 fn gh_list_reactions_inner(
-    cwd: String,
+    cwd: &str,
     number: i64,
     target_type: String,
     target_id: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    if let Some(r) = with_reaction_token(&cwd, &target_type, |tok| {
-        github_api::rest_list_reactions(&cwd, number, &target_type, target_id, tok)
+    if let Some(r) = with_reaction_token(cwd, &target_type, |tok| {
+        github_api::rest_list_reactions(cwd, number, &target_type, target_id, tok)
     }) {
         return r;
     }
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let path = reactions_api_path(&nwo, &target_type, target_id);
-    let json = gh_api_json(&cwd, &path)?;
+    let json = gh_api_json(cwd, &path)?;
     Ok(json
         .as_array()
         .map(|a| a.iter().map(github_api::map_reaction).collect())
@@ -3324,13 +3326,13 @@ fn gh_list_reactions_inner(
 /// `target_id`: PR number for `"pr"`, comment id otherwise.
 #[tauri::command]
 pub(crate) async fn gh_list_reactions(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     target_type: String,
     target_id: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        gh_list_reactions_inner(cwd, number, target_type, target_id)
+        gh_list_reactions_inner(cwd.as_str(), number, target_type, target_id)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3407,14 +3409,14 @@ pub(crate) async fn gh_delete_reaction(
     .map_err(|e| e.to_string())?
 }
 
-fn gh_fork_info_inner(cwd: String) -> Result<ForkInfo, String> {
-    if let Some(r) = github_api::with_rest(&cwd, |tok| github_api::rest_fork_info(&cwd, tok)) {
+fn gh_fork_info_inner(cwd: &str) -> Result<ForkInfo, String> {
+    if let Some(r) = github_api::with_rest(cwd, |tok| github_api::rest_fork_info(cwd, tok)) {
         return r;
     }
     // `origin` and its cached fork lookup (`gh_fork_parent`), shared with the
     // PR commands.
-    if let Some(origin) = gh_origin_repo(&cwd) {
-        let parent = gh_fork_parent(&cwd, &origin)?;
+    if let Some(origin) = gh_origin_repo(cwd) {
+        let parent = gh_fork_parent(cwd, &origin)?;
         return Ok(ForkInfo {
             is_fork: parent.is_some(),
             origin: origin.nwo,
@@ -3422,7 +3424,7 @@ fn gh_fork_info_inner(cwd: String) -> Result<ForkInfo, String> {
         });
     }
     // No usable `origin`: ask `gh` about the repo it picks itself.
-    let output = gh_repo_view_cmd(&cwd, "isFork,parent,nameWithOwner")
+    let output = gh_repo_view_cmd(cwd, "isFork,parent,nameWithOwner")
         .output()
         .map_err(|e| format!("gh repo view (fork info): {}", e))?;
     if !output.status.success() {
@@ -3447,8 +3449,8 @@ fn gh_fork_info_inner(cwd: String) -> Result<ForkInfo, String> {
 /// Report the current repo's fork relationship so the PR create view can offer
 /// "open against upstream". Token present → REST; otherwise `gh repo view`.
 #[tauri::command]
-pub(crate) async fn gh_fork_info(cwd: String) -> Result<ForkInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_fork_info_inner(cwd))
+pub(crate) async fn gh_fork_info(cwd: RepoDir) -> Result<ForkInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || gh_fork_info_inner(cwd.as_str()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -3468,25 +3470,25 @@ pub(crate) async fn gh_fork_info(cwd: String) -> Result<ForkInfo, String> {
 /// so its `gh` round trips ran on the main thread.
 #[tauri::command]
 pub(crate) async fn gh_check_annotations(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
 ) -> Result<Vec<CIAnnotation>, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_check_annotations_inner(cwd, number))
+    tauri::async_runtime::spawn_blocking(move || gh_check_annotations_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn gh_check_annotations_inner(cwd: String, number: i64) -> Result<Vec<CIAnnotation>, String> {
+fn gh_check_annotations_inner(cwd: &str, number: i64) -> Result<Vec<CIAnnotation>, String> {
     // The base repo, resolved once and named on every call (#298). A failed
     // fork lookup is an error, as in the sibling commands (the panel treats
     // it as "no annotations").
-    let (base, nwo) = gh_base_target(&cwd)?;
+    let (base, nwo) = gh_base_target(cwd)?;
     let mut cmd = gh_cmd(base.as_ref());
 
     // 1. Head SHA of the PR.
     let output = cmd
         .args(["pr", "view", &number.to_string(), "--json", "headRefOid"])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("gh pr view: {}", e))?;
     if !output.status.success() {
@@ -3504,7 +3506,7 @@ fn gh_check_annotations_inner(cwd: String, number: i64) -> Result<Vec<CIAnnotati
             "api",
             &format!("repos/{}/commits/{}/check-runs?per_page=100", nwo, sha),
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("gh api check-runs: {}", e))?;
     if !output.status.success() {
@@ -3552,7 +3554,7 @@ fn gh_check_annotations_inner(cwd: String, number: i64) -> Result<Vec<CIAnnotati
                     nwo, run_id
                 ),
             ])
-            .current_dir(&cwd)
+            .current_dir(cwd)
             .output();
         let output = match output {
             Ok(o) if o.status.success() => o,
@@ -3771,19 +3773,19 @@ fn job_log_args(nwo: &str, job_id: i64) -> Vec<String> {
 /// instruction can carry. `{nwo}` is the base repo (`gh_base_target`), as for
 /// `gh_check_annotations`.
 #[tauri::command]
-pub(crate) async fn gh_job_log_tail(cwd: String, job_id: i64) -> Result<JobLogTail, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_job_log_tail_inner(cwd, job_id))
+pub(crate) async fn gh_job_log_tail(cwd: RepoDir, job_id: i64) -> Result<JobLogTail, String> {
+    tauri::async_runtime::spawn_blocking(move || gh_job_log_tail_inner(cwd.as_str(), job_id))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn gh_job_log_tail_inner(cwd: String, job_id: i64) -> Result<JobLogTail, String> {
+fn gh_job_log_tail_inner(cwd: &str, job_id: i64) -> Result<JobLogTail, String> {
     if job_id <= 0 {
         return Err("Invalid job id.".to_string());
     }
-    let (base, nwo) = gh_base_target(&cwd)?;
+    let (base, nwo) = gh_base_target(cwd)?;
     let mut cmd = gh_host_cmd(base.as_ref());
-    cmd.args(job_log_args(&nwo, job_id)).current_dir(&cwd);
+    cmd.args(job_log_args(&nwo, job_id)).current_dir(cwd);
     run_job_log_tail(cmd, JOB_LOG_TAIL_BYTES, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT)
 }
 
@@ -3901,7 +3903,7 @@ mod job_log_tail_tests {
         for id in [0, -1, i64::MIN] {
             // a cwd that does not exist: reaching gh_base_target would fail differently
             assert_eq!(
-                gh_job_log_tail_inner("/nonexistent-gitwand-cwd".into(), id).unwrap_err(),
+                gh_job_log_tail_inner("/nonexistent-gitwand-cwd", id).unwrap_err(),
                 "Invalid job id."
             );
         }
@@ -4014,28 +4016,28 @@ mod job_log_tail_tests {
 }
 
 fn gh_list_issues_inner(
-    cwd: String,
+    cwd: &str,
     filter: String,
     limit: Option<i64>,
 ) -> Result<Vec<crate::types::Issue>, String> {
     let lim = limit.unwrap_or(100).max(1);
 
     // Settings-managed OAuth token present → tokenless REST path (no `gh`).
-    if let Some(r) = github_api::with_rest(&cwd, |tok| {
+    if let Some(r) = github_api::with_rest(cwd, |tok| {
         let me = match filter.as_str() {
             "assigned" | "created" | "mentioned" => {
                 github_api::rest_current_user(tok).unwrap_or_default()
             }
             _ => String::new(),
         };
-        github_api::rest_list_issues(&cwd, &filter, &me, lim, tok)
+        github_api::rest_list_issues(cwd, &filter, &me, lim, tok)
     }) {
         return r;
     }
 
     // Fallback: shell `gh issue list` (mirrors workspace_issues_all gh path).
     // The base repo, as for `gh_issue_detail`.
-    let mut cmd = gh_base_cmd(&cwd)?;
+    let mut cmd = gh_base_cmd(cwd)?;
     cmd.args([
         "issue",
         "list",
@@ -4059,7 +4061,7 @@ fn gh_list_issues_inner(
         _ => {}
     }
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("gh not available: {}", e))?;
     if !output.status.success() {
@@ -4072,11 +4074,11 @@ fn gh_list_issues_inner(
 
 #[tauri::command]
 pub(crate) async fn gh_list_issues(
-    cwd: String,
+    cwd: RepoDir,
     filter: String,
     limit: Option<i64>,
 ) -> Result<Vec<crate::types::Issue>, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_list_issues_inner(cwd, filter, limit))
+    tauri::async_runtime::spawn_blocking(move || gh_list_issues_inner(cwd.as_str(), filter, limit))
         .await
         .map_err(|e| e.to_string())?
 }

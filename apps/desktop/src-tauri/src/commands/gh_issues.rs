@@ -252,9 +252,9 @@ pub(crate) fn resolve_issue_target(
 /// Where an issue can be filed from `cwd` (#301), read fresh: the form calls
 /// it when it opens.
 #[tauri::command]
-pub(crate) async fn gh_issue_targets(cwd: String) -> Result<IssueTargets, String> {
+pub(crate) async fn gh_issue_targets(cwd: RepoDir) -> Result<IssueTargets, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        issue_targets_inner(&cwd, true, issue_token().as_deref())
+        issue_targets_inner(cwd.as_str(), true, issue_token().as_deref())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -266,8 +266,8 @@ pub(crate) async fn gh_issue_targets(cwd: String) -> Result<IssueTargets, String
 /// may ask `ssh -G` and `gh auth status` whether `gh` knows it — off the UI
 /// thread. Whether issues are turned on is read when the form opens.
 #[tauri::command]
-pub(crate) async fn gh_issue_available(cwd: String) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || gh_origin_repo(&cwd).is_some())
+pub(crate) async fn gh_issue_available(cwd: RepoDir) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || gh_origin_repo(cwd.as_str()).is_some())
         .await
         .map_err(|e| e.to_string())
 }
@@ -636,12 +636,19 @@ pub(crate) fn assignees_from(items: &[serde_json::Value]) -> Vec<crate::types::R
 
 /// Labels of an issue target (up to 300).
 #[tauri::command]
-pub(crate) async fn gh_list_labels(cwd: String, repo: String) -> Result<Vec<RepoLabel>, String> {
+pub(crate) async fn gh_list_labels(cwd: RepoDir, repo: String) -> Result<Vec<RepoLabel>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let token = issue_token();
         let token = token.as_deref();
-        let r = resolve_issue_target(&cwd, &repo, true, token)?;
-        let items = api_get_pages(&cwd, token, &r, &format!("repos/{}/labels", r.nwo), "", 3)?;
+        let r = resolve_issue_target(cwd.as_str(), &repo, true, token)?;
+        let items = api_get_pages(
+            cwd.as_str(),
+            token,
+            &r,
+            &format!("repos/{}/labels", r.nwo),
+            "",
+            3,
+        )?;
         Ok(labels_from(&items))
     })
     .await
@@ -651,15 +658,15 @@ pub(crate) async fn gh_list_labels(cwd: String, repo: String) -> Result<Vec<Repo
 /// Open milestones of an issue target (up to 100).
 #[tauri::command]
 pub(crate) async fn gh_list_milestones(
-    cwd: String,
+    cwd: RepoDir,
     repo: String,
 ) -> Result<Vec<RepoMilestone>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let token = issue_token();
         let token = token.as_deref();
-        let r = resolve_issue_target(&cwd, &repo, true, token)?;
+        let r = resolve_issue_target(cwd.as_str(), &repo, true, token)?;
         let items = api_get_pages(
-            &cwd,
+            cwd.as_str(),
             token,
             &r,
             &format!("repos/{}/milestones", r.nwo),
@@ -675,15 +682,15 @@ pub(crate) async fn gh_list_milestones(
 /// Users an issue on a target can be assigned to (up to 300).
 #[tauri::command]
 pub(crate) async fn gh_list_assignees(
-    cwd: String,
+    cwd: RepoDir,
     repo: String,
 ) -> Result<Vec<crate::types::ReviewerCandidate>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let token = issue_token();
         let token = token.as_deref();
-        let r = resolve_issue_target(&cwd, &repo, true, token)?;
+        let r = resolve_issue_target(cwd.as_str(), &repo, true, token)?;
         let items = api_get_pages(
-            &cwd,
+            cwd.as_str(),
             token,
             &r,
             &format!("repos/{}/assignees", r.nwo),
@@ -1004,13 +1011,13 @@ pub(crate) fn template_files(
 /// The issue templates of a target (#301): what its blank form offers.
 #[tauri::command]
 pub(crate) async fn gh_issue_templates(
-    cwd: String,
+    cwd: RepoDir,
     repo: String,
 ) -> Result<IssueTemplateFiles, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let token = issue_token();
         let token = token.as_deref();
-        let r = resolve_issue_target(&cwd, &repo, false, token)?;
+        let r = resolve_issue_target(cwd.as_str(), &repo, false, token)?;
         // Through the ETag cache (an unchanged answer costs a 304, no quota),
         // each read bounded so a stalled transfer never holds the form.
         let get = |nwo: &str, path: &str| -> Result<Option<serde_json::Value>, String> {
@@ -1021,7 +1028,7 @@ pub(crate) async fn gh_issue_templates(
             } else {
                 format!("repos/{nwo}/contents/{path}")
             };
-            match api_get_etag(&cwd, token, &on, &url, Some(TEMPLATE_READ_SECS)) {
+            match api_get_etag(cwd.as_str(), token, &on, &url, Some(TEMPLATE_READ_SECS)) {
                 Ok(v) => Ok(Some(v)),
                 Err(e) if api_error_has_status(&e, 404) => Ok(None),
                 Err(e) => Err(e),
@@ -1030,7 +1037,7 @@ pub(crate) async fn gh_issue_templates(
         let is_public = |nwo: &str| -> Result<bool, String> {
             let on = r.sibling(nwo.to_string());
             match api_get_etag(
-                &cwd,
+                cwd.as_str(),
                 token,
                 &on,
                 &format!("repos/{nwo}"),

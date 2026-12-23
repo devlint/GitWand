@@ -346,6 +346,8 @@ describe("parity: job-log-tail-cut", () => {
 describe("dev route: /api/gh-job-log-tail", () => {
   /** @type {Awaited<ReturnType<typeof startDevServer>>} */
   let dev;
+  // An opened folder, so that the answer is the route's and not the gate's.
+  const cwd = encodeURIComponent(realpathSync(tmpdir()));
   beforeAll(async () => {
     dev = await startDevServer();
   }, 15_000);
@@ -362,12 +364,13 @@ describe("dev route: /api/gh-job-log-tail", () => {
   });
 
   it("a same-origin request with no job id gets past the guard to the 400", async () => {
-    const res = await dev.fetch("/api/gh-job-log-tail?cwd=%2Ftmp");
+    const res = await dev.fetch(`/api/gh-job-log-tail?cwd=${cwd}`);
     expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("Missing cwd or jobId");
   });
 
   it("refuses an invalid job id with the Rust sentence", async () => {
-    const res = await dev.fetch("/api/gh-job-log-tail?cwd=%2Ftmp&jobId=0");
+    const res = await dev.fetch(`/api/gh-job-log-tail?cwd=${cwd}&jobId=0`);
     expect(res.status).toBe(400);
     expect((await res.json()).error).toBe("Invalid job id.");
   });

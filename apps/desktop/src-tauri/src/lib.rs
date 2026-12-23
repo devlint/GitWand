@@ -686,6 +686,10 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::gh::gh_checkout_pr(dir("cwd")?, number()?))
                 .map(parity_ok_marker)
         }
+        "gh_pr_diff" => {
+            tauri::async_runtime::block_on(commands::gh::gh_pr_diff(dir("cwd")?, number()?))
+                .map(parity_ok_marker)
+        }
         "gl_checkout_mr" => {
             tauri::async_runtime::block_on(commands::gitlab::gl_checkout_mr(dir("cwd")?, number()?))
                 .map(parity_ok_marker)

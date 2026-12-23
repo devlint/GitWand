@@ -15,30 +15,6 @@
  */
 export const PENDING_ROUTES = new Set([
   // Forge reads
-  "/api/gh-list-prs",
-  "/api/gh-pr-count",
-  "/api/gh-pr-freshness",
-  "/api/gh-reviewer-candidates",
-  "/api/gh-issue-targets",
-  "/api/gh-issue-available",
-  "/api/gh-list-labels",
-  "/api/gh-issue-templates",
-  "/api/gh-list-milestones",
-  "/api/gh-list-assignees",
-  "/api/gh-pr-detail",
-  "/api/gh-pr-diff",
-  "/api/gh-pr-checks",
-  "/api/gh-pr-comments",
-  "/api/gh-pr-issue-comments",
-  "/api/gh-issue-detail",
-  "/api/gh-issue-comments",
-  "/api/gh-pr-attachment-urls",
-  "/api/gh-list-issues",
-  "/api/gh-pr-reviews",
-  "/api/gh-check-annotations",
-  "/api/gh-job-log-tail",
-  "/api/gh-branch-pr",
-  "/api/gh-pr-review-threads",
   "/api/gl-list-issues",
   "/api/bb-list-issues",
   "/api/gitea-current-user",
@@ -62,6 +38,7 @@ const OLD_PATH = "guardedRel, for the diff: safeRepoPath keeps it in cwd, and gi
 const UNTRACK_PATHS = "validateUntrackPathspec: relative, without `..`; git rm --cached reads them on stdin and touches the index only";
 const PATHSPECS = "files, after `--`: git refuses one outside the repository of cwd";
 const CONFIRMED = "compared with the folder the worktree gets, never used as one";
+const ISSUE_TARGET = "an owner/repo on the forge, one of those devIssueTargets finds for cwd";
 const FILES = "files of the repository, only compared or given to git log after --";
 
 /**
@@ -113,7 +90,12 @@ export const EXEMPT_FOLDERS = new Map([
   ["/api/snapshot-prune maxTurnsPerWorktree", "a number of turns, not a folder"],
   ["/api/snapshot-capture-turn worktree", "only a label in the snapshot's metadata; the capture runs in cwd"],
   ["/api/git-worktree-repair paths", "isWorktreeOf, in the route: the .git file of each leads into this repository's worktrees/"],
-  ["/api/gh-create-issue input.repo", "an owner/repo on the forge, one of those devIssueTargets finds for cwd"],
+  ["/api/gh-create-issue input.repo", ISSUE_TARGET],
+  ["/api/gh-list-labels repo", ISSUE_TARGET],
+  ["/api/gh-list-milestones repo", ISSUE_TARGET],
+  ["/api/gh-list-assignees repo", ISSUE_TARGET],
+  ["/api/gh-issue-templates repo", ISSUE_TARGET],
+  ["/api/gh-reviewer-candidates repo", "an owner/repo on the forge: the route takes only origin or its parent"],
   ["/api/gh-pr-file-history paths", FILES],
   ["/api/gh-pr-hotspots paths", FILES],
 ]);

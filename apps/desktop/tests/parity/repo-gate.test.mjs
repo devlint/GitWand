@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { isolatedEnv, runProbe } from "./probe.mjs";
 import { COMMAND_REGISTRY } from "../../src/utils/commandRegistry.ts";
@@ -25,7 +25,8 @@ let box, opened, closed, dev, env;
 
 /**
  * What acts with the user's accounts. The tests find these first, never the
- * real ones: each only writes its name in `<box>/tools-ran`, and fails.
+ * real ones: each only writes its name in `<box>/tools-ran`, and fails. So
+ * does the `fetch` of the dev-server, by which it reaches a forge itself.
  */
 const TOOLS = ["gh", "glab", "az", "curl"];
 const toolsRan = () => (existsSync(join(box, "tools-ran")) ? readFileSync(join(box, "tools-ran"), "utf-8").trim().split("\n") : []);
@@ -54,7 +55,18 @@ beforeAll(async () => {
   for (const tool of TOOLS) {
     writeFileSync(join(box, "bin", tool), `#!/bin/sh\necho ${tool} >> "${join(box, "tools-ran")}"\nexit 1\n`, { mode: 0o755 });
   }
+  const noFetch = join(box, "bin/no-fetch.mjs");
+  writeFileSync(
+    noFetch,
+    `import { appendFileSync } from "node:fs";
+globalThis.fetch = async () => {
+  appendFileSync(${JSON.stringify(join(box, "tools-ran"))}, "fetch\\n");
+  throw new Error("this test reaches no forge");
+};
+`,
+  );
   env = isolatedEnv({
+    NODE_OPTIONS: `--import=${pathToFileURL(noFetch)}`,
     HOME: join(box, "home"),
     CLAUDE_CONFIG_DIR: join(box, "home"),
     GITWAND_DEV_OPEN_REPOS: opened,
@@ -403,6 +415,72 @@ describe("a forge write or checkout in a repository nobody opened", () => {
 });
 
 /**
+ * The commands that read a forge, by a tool of an account or a request with
+ * its token: the smallest arguments that make them do so, beside those of
+ * every row. `post` is a route that reads a body. A command with neither a
+ * route nor a probe arm is left to its type and to `ipc_guard_tests.rs`.
+ */
+const FORGE_READS = {
+  gh_list_prs: {},
+  gh_pr_count: {},
+  gh_pr_freshness_signal: {},
+  gh_list_reviewer_candidates: {},
+  gh_issue_targets: {},
+  gh_issue_available: {},
+  gh_list_labels: { args: { repo: "team/app" } },
+  gh_issue_templates: { args: { repo: "team/app" } },
+  gh_list_milestones: { args: { repo: "team/app" } },
+  gh_list_assignees: { args: { repo: "team/app" } },
+  gh_pr_detail: {},
+  gh_pr_diff: {},
+  gh_pr_checks: {},
+  gh_pr_comments: {},
+  gh_pr_issue_comments: {},
+  gh_issue_detail: {},
+  gh_issue_comments: {},
+  gh_pr_attachment_urls: {},
+  gh_list_issues: {},
+  gh_pr_reviews: {},
+  gh_check_annotations: {},
+  gh_job_log_tail: { args: { jobId: 1 } },
+  gh_branch_pr: { post: true, args: { branch: "side", state: "open" } },
+  gh_pr_review_threads: {},
+};
+
+describe("a forge read in a repository nobody opened", () => {
+  let repo;
+  const state = () => ({
+    refs: git(repo, "for-each-ref"),
+    fetched: existsSync(join(repo, ".git/FETCH_HEAD")),
+    config: readFileSync(join(repo, ".git/config"), "utf-8"),
+    tools: toolsRan(),
+  });
+
+  beforeAll(() => {
+    const root = join(box, "forge-reads");
+    repo = initRepo(join(root, "repo"));
+    git(repo, "clone", "-q", "--bare", repo, join(root, "remote.git"));
+    git(repo, "remote", "add", "origin", join(root, "remote.git"));
+  });
+  beforeEach(() => rmSync(join(box, "tools-ran"), { force: true }));
+
+  it.each(Object.keys(FORGE_READS))("%s is refused: no tool of an account runs, nothing is fetched", async (command) => {
+    const { args: more, post: isPost } = FORGE_READS[command];
+    const { route } = COMMAND_REGISTRY[command];
+    const args = { cwd: repo, number: 1, iid: 1, index: 1, state: "open", filter: "created", ...more };
+    const before = state();
+    const refused = { error: `repo-not-opened: ${repo}` };
+    expect(Boolean(route) || PROBED.has(command)).toBe(true);
+    if (route) {
+      const res = await (isPost ? post(route, args) : dev.fetch(`${route}?${new URLSearchParams(args)}`));
+      const text = await res.text();
+      expect.soft({ status: res.status, text, state: state() }, "dev-server").toEqual({ status: 400, text: JSON.stringify(refused), state: before });
+    }
+    if (PROBED.has(command)) expect.soft({ ...rust(command, args), state: state() }, "rust").toEqual({ ...refused, state: before });
+  });
+});
+
+/**
  * The commands that read a repository's contents: the smallest arguments that
  * make them answer in the repository below, a name the two backends spell
  * differently given twice. `post` is a route that reads a body.
@@ -561,7 +639,7 @@ describe("a write in a repository nobody opened", () => {
     // name used there for something else does not count.
     const suite = readFileSync(join(here, "repo-registry.test.mjs"), "utf-8");
     const refused = [...suite.matchAll(/expectRefused\(dev, probe,[\s\S]*?`repo-not-opened|refusal\(probe, "[a-z_]+"/g)].join("\n");
-    const missing = [...PROBED].filter((command) => CHECKED.has(command) && !(command in WRITES) && !(command in NETWORK) && !(command in FORGE) && !(command in READS) && !refused.includes(`"${command}"`));
+    const missing = [...PROBED].filter((command) => CHECKED.has(command) && !(command in WRITES) && !(command in NETWORK) && !(command in FORGE) && !(command in FORGE_READS) && !(command in READS) && !refused.includes(`"${command}"`));
     expect(missing).toEqual([]);
   });
 
