@@ -189,6 +189,11 @@ describe("RestackDialog", () => {
     expect(s.flow.value.phase).toBe("idle");
   });
 
+  it("residual: the reason it stopped, when there is one", async () => {
+    await mount({ phase: "residual", plan, outcome: { operationError: "a.png needs you" } as RestackFlow["outcome"] });
+    expect(document.querySelector("[role=alert]")!.textContent).toBe("a.png needs you");
+  });
+
   it("error: the error verbatim, and Close", async () => {
     await mount({ phase: "error", error: "restack step-1 first" });
     expect(body()).toContain("restack step-1 first");

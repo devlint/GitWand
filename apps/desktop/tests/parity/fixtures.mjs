@@ -17,7 +17,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, realpathSync, mkdirSync, symlinkSync } from "node:fs";
+import { mkdtempSync, writeFileSync, realpathSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -448,6 +448,42 @@ export function fixtureApplyFromPreview() {
   commitFile(cwd, "hard.ts", "export const mode = \"main\";\n", "main rewrites", 5);
 
   return cwd;
+}
+
+/**
+ * `spacing.ts`, which the engine settles, beside four conflicts without a hunk:
+ * Latin-1 text, a binary readable as UTF-8, a file deleted on `topic`, and a
+ * submodule (its commit only, not checked out). `before`: the bytes of the
+ * files on `main`, which a merge leaves in place (but for the Latin-1 one,
+ * where git writes its markers).
+ */
+export function fixtureConflictsWithoutHunks() {
+  const cwd = mkTempRepo("gw-no-hunks-");
+  const run = (...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" }).trim();
+  const sides = { base: 0, topic: 2, main: 4 };
+  const files = (side, n) => ({
+    "latin1.txt": Buffer.from(`\u00e9${n}\n`, "latin1"),
+    "nul.dat": Buffer.from(`a\0b${n}`),
+    "gone.txt": Buffer.from(`${side}\n`),
+  });
+  const commit = (side, spacing, n) => {
+    const shown = files(side, n);
+    for (const [path, bytes] of Object.entries(shown)) writeFileSync(join(cwd, path), bytes);
+    if (side === "topic") rmSync(join(cwd, "gone.txt"));
+    commitFile(cwd, "spacing.ts", spacing, `${side} spacing`, sides[side]);
+    const sub = run("rev-parse", "HEAD");
+    run("add", "-A");
+    run("update-index", "--add", "--cacheinfo", `160000,${sub},sub`);
+    run("commit", "-q", "-m", `${side} rest`);
+    mkdirSync(join(cwd, "sub"), { recursive: true });
+    return { shown, sub };
+  };
+  commit("base", "const a = 1;\n", 1);
+  run("checkout", "-q", "-b", "topic");
+  const theirs = commit("topic", "const a  = 1;\n", 3);
+  run("checkout", "-q", "main");
+  const ours = commit("main", "const   a = 1;\n", 2);
+  return { cwd, before: ours.shown, theirs };
 }
 
 // ─── Files view fixture (v3.11.2) ──────────────────────────────────────────

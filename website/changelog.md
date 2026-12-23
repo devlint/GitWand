@@ -27,6 +27,14 @@ A project can choose the folder of its worktrees in `.gitwandrc`. A repository c
 
 After a merge, GitWand offers to delete the branch, and its copy on the remote too. That second part never worked: it looked for a tag of the same name instead. The branch is now really deleted from the remote, and GitWand tells you when the remote refuses.
 
+### Nothing is settled behind your back
+
+Some conflicts leave no marker in the file: an image changed on both sides, a file deleted on one of them, a text in an old encoding. GitWand took the absence of markers for a resolution. When it applied a merge or a rebase from its preview, or resolved a paused rebase by itself, it could empty such a file, keep one version without mentioning the other, or bring back a deleted file, then commit and announce a success. A hunk you had left out of the preview could even be committed with its markers.
+
+GitWand now leaves these files alone. It stops, names them, and lets you choose what to keep. ⌘S in the merge editor no longer touches them either. And when a resolution cannot be saved, because the file is read-only for instance, GitWand says so instead of staging the unresolved file.
+
+If you merged or rebased binary or non-UTF-8 files with GitWand, check that none of them is empty. Unless you turned snapshots off, the Time Machine holds a snapshot taken just before.
+
 ### One file means one file
 
 Git reads some characters in a file name as a pattern: `*` stands for every file, and `[id].tsx` also means `i.tsx`. GitWand passed the names as they were, so discarding such a file could also throw away the changes of its neighbours, and staging it could stage them too. The diff mixed them up as well: it could show the lines of a neighbour as if they were in the file you had opened. A name now always means that one file, or that one folder, and an empty selection means nothing at all.

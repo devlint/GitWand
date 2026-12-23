@@ -23,6 +23,16 @@ Names chosen by a repository or its remote could reach git as options. Where git
 
 ### Fixed
 
+- **A conflicted file that nobody settled is no longer committed.** A conflict without markers in the file was taken for a resolved one. Applying a merge, rebase or cherry-pick from its preview, a restack or a merge-back (3.11.0 to 3.15.4), and "Auto-resolve" on a paused rebase (3.1.0 to 3.15.4), could then finish and report success although:
+  - a binary, or a text that is not UTF-8, had been emptied;
+  - a binary made of plain characters kept our version, without a word about the other;
+  - a file deleted on one side was kept, or an empty file created in place of an absent one;
+  - a file you had edited by hand, without staging it, was committed without the question GitWand asks about it;
+  - a hunk you had left out of the preview was committed with its conflict markers.
+
+  These files are now neither written nor staged. The operation stops, stays in progress and names them, and you choose what to keep in each. Saving with ⌘S or Ctrl+S in the merge editor no longer empties them either, which it did even while you were working on another file (3.10.1 to 3.15.4). To look for an affected commit, search your merges and rebases for binary or non-UTF-8 files that are empty: a snapshot was taken before each of these saves since 3.8.0, unless snapshots are turned off, and the Time Machine can restore it.
+- **A resolution that could not be saved is no longer staged.** When a file could not be written (read-only, full disk), GitWand staged it all the same, with git's conflict markers still in it. It now stays in conflict, nothing continues, and a message names the file and the reason. Once it can be written, ⌘S or Ctrl+S saves and stages it (1.0.1 to 3.15.4).
+- **Taking their version of a submodule in conflict** now records their commit. It recorded the one checked out in the submodule, usually ours, or failed when there was none.
 - **A file name is no longer read as a pattern.** Git gives a meaning to `*`, `?`, `[…]` and a leading `:` in a name. Discarding a file named `*` also reverted every other modified file, and one named `[id].tsx` also reverted `i.tsx` (1.0.1 to 3.15.4; since 3.8.0 a snapshot is taken before a discard, unless snapshots are turned off). Discarding, staging, unstaging, choosing a side of a deleted-or-modified conflict, absorbing, and updating or adding a submodule now act on that name alone. So does the diff: that of `[id].tsx` also held the changes of `i.tsx`, whose lines could then be staged into `[id].tsx`, and an untracked `[id].tsx` beside a tracked `i.tsx` showed nothing. The explanation of a blamed line and the history given to the AI for a conflict no longer include the neighbour either.
 - **Switching to a branch that no longer exists never touches a file.** When the branch had just been deleted elsewhere and a file or folder had its name, git restored that file: its unsaved changes were lost and the switch was reported as done. Switching, checking out a commit or an Azure DevOps pull request, and resetting to a commit now fail instead.
 - **An empty list of files does nothing.** Asked to discard no untracked file, or to unstage no file, the backend deleted the untracked files of the opened folder, or unstaged everything.

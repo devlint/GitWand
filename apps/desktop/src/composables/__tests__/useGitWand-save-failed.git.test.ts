@@ -150,10 +150,13 @@ describe("a resolution whose save failed", () => {
 });
 
 describe("App.vue", () => {
-  it("stages a resolution only through stageSaved", () => {
+  it("saves and stages a resolution only through useConflictSave and rebaseAutoResolve", () => {
     const app = readFileSync(join(__dirname, "../../App.vue"), "utf-8");
-    expect(app.match(/await save(File|AllFiles)\(/g)).toBeNull();
-    expect(app.includes("stageSaved([filePath], () => saveFile(filePath), stageFiles)")).toBe(true);
-    expect(app.includes("stageSaved(resolved, saveAllFiles, stageFiles)")).toBe(true);
+    // Given to them (and to Apply from the preview), never called here.
+    expect(app.match(/(?<!saveAll: \(\) => )\bsave(File|AllFiles)\(/g)).toBeNull();
+    expect(app.match(/totalConflicts/g)).toBeNull();
+    expect(app.match(/saveIfSettled: checkAndSaveIfResolved, saveAll: saveConflicts \} = useConflictSave\(/g)).toHaveLength(1);
+    expect(app.match(/await rebaseAutoResolve\(/g)).toHaveLength(1);
+    expect(app.match(/void saveConflicts\(\)/g)).toHaveLength(1);
   });
 });

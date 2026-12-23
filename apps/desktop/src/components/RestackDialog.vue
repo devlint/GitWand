@@ -104,7 +104,10 @@ function close() {
         />
       </template>
 
-      <p v-else-if="flow.phase === 'residual'" class="rsd-warn">{{ t("stacks.dialog.residual") }}</p>
+      <template v-else-if="flow.phase === 'residual'">
+        <p class="rsd-warn">{{ t("stacks.dialog.residual") }}</p>
+        <p v-if="flow.outcome?.operationError" class="rsd-error" role="alert">{{ flow.outcome.operationError }}</p>
+      </template>
       <p v-else-if="flow.phase === 'done'">{{ t("stacks.dialog.done") }}</p>
       <p v-else-if="flow.phase === 'error'" class="rsd-error" role="alert">{{ flow.error }}</p>
     </div>
