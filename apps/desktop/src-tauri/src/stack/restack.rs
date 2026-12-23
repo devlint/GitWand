@@ -6,7 +6,7 @@ use super::detect::{
     behind_upstream, is_ancestor, is_sha, merged_probe, merged_signal, propagate, resolve_commit,
     status_inner,
 };
-use super::guard::{branch_holders, supports_update_refs, Holder, MISSING};
+use super::guard::{branch_holders, supports_update_refs, Holder};
 use super::meta::{
     clear_pending, read_all, set_base, set_pending, unset, validate_branch_name, write_parent,
 };
@@ -437,7 +437,7 @@ fn first_refusal(c: Checks) -> Result<Option<RestackRefusal>, String> {
                 ),
                 branch: Some(m.branch.clone()),
                 path: Some(path),
-                detail: h.missing.then(|| MISSING.into()),
+                detail: h.missing.map(Into::into),
             }));
         }
     }

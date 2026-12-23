@@ -40,11 +40,14 @@ pub(crate) struct Holder {
     /// The folder does not lead to this worktree any more: moved, deleted, on
     /// a disk that is not connected, closed to us. The branch is still held,
     /// as for `git branch -f`: the folder may come back and commit on it.
-    pub missing: bool,
+    /// `MISSING` or `REPLACED`.
+    pub missing: Option<&'static str>,
 }
 
-/// `RestackRefusal::detail` when the holder is `missing`.
+/// Nothing is at the worktree's place. As `RestackRefusal::detail` too.
 pub(crate) const MISSING: &str = "missing";
+/// What is there does not lead to the worktree, or cannot be read.
+pub(crate) const REPLACED: &str = "replaced";
 
 impl Holder {
     pub(crate) fn how(&self) -> &'static str {
@@ -57,10 +60,10 @@ impl Holder {
 
     /// What frees the branch of a missing worktree, to end a message with.
     pub(crate) fn hint(&self) -> &'static str {
-        if self.missing {
-            " That worktree cannot be found: put its folder back if it moved or if its disk is not connected, or run `git worktree prune` if you deleted it."
-        } else {
-            ""
+        match self.missing {
+            None => "",
+            Some(MISSING) => " That worktree cannot be found. If it moved, run `git worktree repair <new folder>`. If its disk is not connected, connect it: pruning would forget it. If you deleted it, run `git worktree prune`, after `git worktree unlock` if it is locked.",
+            Some(_) => " That folder no longer leads to the worktree, or cannot be read. If it moved, run `git worktree repair <new folder>`. If its link is broken, run `git worktree repair`. If you deleted it, move away what took its place and run `git worktree prune`, after `git worktree unlock` if it is locked.",
         }
     }
 }
@@ -69,15 +72,13 @@ impl Holder {
 /// repository (git's list and each worktree's record): a folder may be gone,
 /// or hold another repository, so nothing is asked of it but where it leads.
 pub(crate) fn branch_holders(repo: &Path) -> Result<Vec<Holder>, String> {
-    let top = git_out(repo, &["rev-parse", "--show-toplevel"])?;
-    let top = canonical(Path::new(&top));
     let own = canonical(Path::new(&git_out(
         repo,
         &["rev-parse", "--absolute-git-dir"],
     )?));
     let common = common_dir(repo)?;
     let records = records(&common)?;
-    let mut holders = Vec::new();
+    let mut holders: Vec<Holder> = Vec::new();
     for wt in list_worktrees(&repo.to_string_lossy())? {
         if wt.is_bare {
             continue;
@@ -89,8 +90,7 @@ pub(crate) fn branch_holders(repo: &Path) -> Result<Vec<Holder>, String> {
                 worktree.display()
             ))
         };
-        // Several records can name one place; all of them count.
-        let git_dirs: Vec<&Path> = if wt.is_main {
+        let mut git_dirs: Vec<&Path> = if wt.is_main {
             vec![&common]
         } else {
             let key = path_key(&worktree);
@@ -100,37 +100,55 @@ pub(crate) fn branch_holders(repo: &Path) -> Result<Vec<Holder>, String> {
         if git_dirs.is_empty() {
             return cannot("its record was not found");
         }
-        // By its record too: moved by hand and opened where it is now, it is
-        // still listed at its old place.
-        let current = canonical(&worktree) == top || git_dirs.iter().any(|d| canonical(d) == own);
-        let missing =
-            !current && !wt.is_main && !git_dirs.iter().any(|dir| leads_to(&worktree, dir));
-        // (a) The branch the worktree has checked out.
-        match wt.branch.as_str() {
-            "" => return cannot("its HEAD cannot be read"),
-            "(detached HEAD)" => {}
-            branch => holders.push(Holder {
-                branch: branch.to_string(),
-                worktree: worktree.clone(),
-                rebasing: false,
-                current,
-                missing,
-            }),
+        if wt.branch.is_empty() {
+            return cannot("its HEAD cannot be read");
         }
-        // (b) The branch it is rebasing: HEAD is detached then, the branch
-        // survives only in the rebase state's `head-name`.
+        let branch = Some(&wt.branch).filter(|b| *b != "(detached HEAD)");
+        // Several records name one place when another worktree took it: keep
+        // the one git speaks of here, or all of them if HEAD does not tell.
+        if git_dirs.len() > 1 {
+            let on = branch.map(|b| format!("ref: refs/heads/{b}"));
+            let same = |dir: &&Path| {
+                let head = std::fs::read_to_string(dir.join("HEAD")).unwrap_or_default();
+                match &on {
+                    Some(on) => head.trim() == on,
+                    None => !head.starts_with("ref:"),
+                }
+            };
+            let mine: Vec<&Path> = git_dirs.iter().copied().filter(same).collect();
+            if !mine.is_empty() {
+                git_dirs = mine;
+            }
+        }
         for git_dir in git_dirs {
+            // By its record, not by its place: another worktree may be there
+            // now, or it was moved by hand and is opened where it is.
+            let current = canonical(git_dir) == own;
+            let missing = (!current && !wt.is_main && !leads_to(&worktree, git_dir))
+                .then(|| what_is_at(&worktree));
+            let mut hold = |branch: String, rebasing: bool| {
+                let holder = Holder {
+                    branch,
+                    worktree: worktree.clone(),
+                    rebasing,
+                    current,
+                    missing,
+                };
+                if !holders.contains(&holder) {
+                    holders.push(holder);
+                }
+            };
+            // (a) The branch the worktree has checked out.
+            if let Some(branch) = branch {
+                hold(branch.clone(), false);
+            }
+            // (b) The branch it is rebasing: HEAD is detached then, the branch
+            // survives only in the rebase state's `head-name`.
             for state in ["rebase-merge", "rebase-apply"] {
                 let head_name = git_dir.join(state).join("head-name");
                 let read = std::fs::read_to_string(&head_name);
                 if let Some(branch) = interpret_head_name(&head_name, read)? {
-                    holders.push(Holder {
-                        branch,
-                        worktree: worktree.clone(),
-                        rebasing: true,
-                        current,
-                        missing,
-                    });
+                    hold(branch, true);
                     break;
                 }
             }
@@ -171,6 +189,13 @@ fn records(common: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
         out.push((dir, place));
     }
     Ok(out)
+}
+
+fn what_is_at(worktree: &Path) -> &'static str {
+    match std::fs::symlink_metadata(worktree) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => MISSING,
+        _ => REPLACED,
+    }
 }
 
 /// Whether the `.git` file in `worktree` leads to the record `git_dir`.
@@ -406,15 +431,18 @@ mod tests {
             let h = branch_holders(&r.path);
             reopen(&wt);
             let h = h.unwrap_or_else(|e| panic!("{how}: {e}"));
-            let held: Vec<_> = h.iter().filter(|h| h.missing).collect();
+            let held: Vec<_> = h.iter().filter(|h| h.missing.is_some()).collect();
             assert_eq!(held.len(), 1, "{how}: {h:?}");
             assert!(
                 held[0].branch == "step-2" && !held[0].rebasing && !held[0].current,
                 "{how}: {h:?}"
             );
+            let gone = ["deleted", "moved", "locked and moved"].contains(&how);
+            let state = if gone { MISSING } else { REPLACED };
+            assert_eq!(held[0].missing, Some(state), "{how}");
             assert!(h
                 .iter()
-                .any(|h| h.branch == "main" && h.current && !h.missing));
+                .any(|h| h.branch == "main" && h.current && h.missing.is_none()));
         }
     }
 
@@ -465,7 +493,11 @@ mod tests {
         }
         std::fs::remove_dir_all(&wt).unwrap();
         let h = branch_holders(&r.path).unwrap();
-        assert!(h.iter().any(|h| h.branch == "step-2" && h.missing), "{h:?}");
+        assert!(
+            h.iter()
+                .any(|h| h.branch == "step-2" && h.missing == Some(MISSING)),
+            "{h:?}"
+        );
     }
 
     #[test]
@@ -476,8 +508,82 @@ mod tests {
         std::fs::rename(&wt, &moved).unwrap();
         let h = branch_holders(&moved).unwrap();
         let x = h.iter().find(|h| h.branch == "step-2").unwrap();
-        assert!(x.current && !x.missing, "{h:?}");
+        assert!(x.current && x.missing.is_none(), "{h:?}");
         assert!(h.iter().any(|h| h.branch == "main" && !h.current));
+    }
+
+    #[test]
+    fn a_worktree_whose_place_another_one_took_is_not_the_current_one() {
+        let r = TempRepo::new();
+        let wt = step2_in_worktree(&r);
+        let other = r.sandbox.join("other");
+        r.git(&["branch", "side"]);
+        r.git(&["worktree", "add", "-q", other.to_str().unwrap(), "side"]);
+        std::fs::rename(&wt, wt.with_file_name("moved")).unwrap();
+        std::fs::rename(&other, &wt).unwrap();
+        let check = || {
+            let h = branch_holders(&wt).unwrap();
+            let of = |b: &str| {
+                let all: Vec<_> = h.iter().filter(|h| h.branch == b).collect();
+                assert_eq!(all.len(), 1, "{h:?}");
+                (all[0].current, all[0].missing)
+            };
+            assert_eq!(of("side"), (true, None));
+            assert_eq!(of("step-2"), (false, Some(REPLACED)));
+            assert_eq!(of("main"), (false, None));
+        };
+        check();
+        // The new place recorded (`git worktree repair`): listed there twice.
+        let record = r.path.join(".git/worktrees/other/gitdir");
+        std::fs::write(record, format!("{}/.git\n", wt.display())).unwrap();
+        check();
+    }
+
+    /// What `hint` says to run does find, or forget, the worktree.
+    #[test]
+    fn the_advice_given_works() {
+        let state = |r: &TempRepo| {
+            let h = branch_holders(&r.path).unwrap();
+            h.iter().find(|h| h.branch == "step-2").map(|h| h.missing)
+        };
+        let all = ways_to_lose();
+        let lose = |how: &str| all.iter().find(|(h, _)| *h == how).unwrap().1;
+        for how in [
+            "moved",
+            "locked and moved",
+            "replaced by another repository",
+        ] {
+            let r = TempRepo::new();
+            let wt = step2_in_worktree(&r);
+            lose(how)(&r, &wt);
+            r.git(&[
+                "worktree",
+                "repair",
+                wt.with_file_name("moved").to_str().unwrap(),
+            ]);
+            assert_eq!(state(&r), Some(None), "{how}");
+        }
+        for how in ["with a broken .git", "without its .git"] {
+            let r = TempRepo::new();
+            let wt = step2_in_worktree(&r);
+            lose(how)(&r, &wt);
+            r.git(&["worktree", "repair"]);
+            assert_eq!(state(&r), Some(None), "{how}");
+        }
+        // Deleted, locked, and its place taken.
+        let r = TempRepo::new();
+        let wt = step2_in_worktree(&r);
+        r.git(&["worktree", "lock", wt.to_str().unwrap()]);
+        lose("replaced by another repository")(&r, &wt);
+        std::fs::remove_dir_all(wt.with_file_name("moved")).unwrap();
+        r.git(&["worktree", "prune"]);
+        assert_eq!(state(&r), Some(Some(REPLACED)));
+        std::fs::remove_dir_all(&wt).unwrap();
+        r.git(&["worktree", "prune"]);
+        assert_eq!(state(&r), Some(Some(MISSING)));
+        r.git(&["worktree", "unlock", wt.to_str().unwrap()]);
+        r.git(&["worktree", "prune"]);
+        assert_eq!(state(&r), None);
     }
 
     #[test]

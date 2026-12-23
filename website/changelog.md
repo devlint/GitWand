@@ -33,7 +33,7 @@ Git reads some characters in a file name as a pattern: `*` stands for every file
 
 ### Stacks remember absent worktrees
 
-A worktree can go out of sight: its folder was moved, or it sits on a disk that is not plugged in. GitWand used to forget the branch checked out there, and restacking could move that branch behind your back, or offer to delete it. It is now left where it is until the folder comes back. If you deleted the folder yourself, the message tells you how to clean up. Your other stacks are not affected.
+A worktree can go out of sight: its folder was moved, or it sits on a disk that is not plugged in. GitWand used to forget the branch checked out there. Restacking could then leave it behind, rebase the next branch without it and still announce a success. It could also move a branch that had no commit yet, or delete a merged one. That stack now waits until the worktree is found again, and the message gives the command to run, whether you moved the folder or deleted it. Your other stacks are not affected.
 
 ### Your project settings stay yours
 

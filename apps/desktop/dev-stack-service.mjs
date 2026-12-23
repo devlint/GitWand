@@ -14,7 +14,7 @@
 // before the next starts — the dev-server's stand-in for `repo_lock::write`.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveBin } from "./dev-bin.mjs";
@@ -381,23 +381,26 @@ function gitOut(dir, args) {
   fail(trimmed(out.stderr));
 }
 
-/** `RestackRefusal::detail` when the holder is `missing`. */
+/** Nothing is at the worktree's place. As `RestackRefusal::detail` too. */
 const MISSING = "missing";
+/** What is there does not lead to the worktree, or cannot be read. */
+const REPLACED = "replaced";
 
 const how = (h) => (h.rebasing ? "being rebased" : "checked out");
 
 /** What frees the branch of a missing worktree, to end a message with. */
 const hint = (h) =>
-  h.missing
-    ? " That worktree cannot be found: put its folder back if it moved or if its disk is not connected, or run `git worktree prune` if you deleted it."
-    : "";
+  h.missing === null
+    ? ""
+    : h.missing === MISSING
+      ? " That worktree cannot be found. If it moved, run `git worktree repair <new folder>`. If its disk is not connected, connect it: pruning would forget it. If you deleted it, run `git worktree prune`, after `git worktree unlock` if it is locked."
+      : " That folder no longer leads to the worktree, or cannot be read. If it moved, run `git worktree repair <new folder>`. If its link is broken, run `git worktree repair`. If you deleted it, move away what took its place and run `git worktree prune`, after `git worktree unlock` if it is locked.";
 
 /** Branches held by a worktree: checked out there, or being rebased there.
  *  `{ branch, worktree, rebasing, current, missing }`. Fails closed. Read from
  *  this repository alone (git's list, each worktree's record): a folder may be
- *  gone, or hold another repository (`missing`: it no longer leads here). */
+ *  gone, or hold another repository (`missing`: null, `MISSING` or `REPLACED`). */
 function branchHolders(repo) {
-  const top = canonical(gitOut(repo, ["rev-parse", "--show-toplevel"]));
   const own = canonical(gitOut(repo, ["rev-parse", "--absolute-git-dir"]));
   const common = gitOut(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   const records = worktreeRecords(common);
@@ -406,32 +409,54 @@ function branchHolders(repo) {
     if (wt.is_bare) continue;
     const worktree = wt.path;
     const isMain = index === 0;
-    // Several records can name one place; all of them count.
     const key = pathKey(worktree);
-    const gitDirs = isMain ? [common] : records.filter((r) => r.place === key).map((r) => r.dir);
+    let gitDirs = isMain ? [common] : records.filter((r) => r.place === key).map((r) => r.dir);
     if (gitDirs.length === 0) fail(`cannot inspect worktree ${worktree}: its record was not found`);
-    // By its record too: moved by hand and opened where it is now, it is still
-    // listed at its old place.
-    const current = canonical(worktree) === top || gitDirs.some((dir) => canonical(dir) === own);
-    const missing = !current && !isMain && !gitDirs.some((dir) => leadsTo(worktree, dir));
-    // (a) The branch the worktree has checked out.
     if (wt.branch === "") fail(`cannot inspect worktree ${worktree}: its HEAD cannot be read`);
-    if (wt.branch !== "(detached HEAD)") {
-      holders.push({ branch: wt.branch, worktree, rebasing: false, current, missing });
+    const checkedOut = wt.branch === "(detached HEAD)" ? null : wt.branch;
+    // Several records name one place when another worktree took it: keep the
+    // one git speaks of here, or all of them if HEAD does not tell.
+    if (gitDirs.length > 1) {
+      const mine = gitDirs.filter((dir) => {
+        let head = "";
+        try { head = readFileSync(join(dir, "HEAD"), "utf-8"); } catch { /* does not tell */ }
+        return checkedOut === null ? !head.startsWith("ref:") : head.trim() === `ref: refs/heads/${checkedOut}`;
+      });
+      if (mine.length > 0) gitDirs = mine;
     }
-    // (b) The branch it is rebasing: HEAD is detached, the branch survives
-    // only in the rebase state's `head-name`.
     for (const gitDir of gitDirs) {
+      // By its record, not by its place: another worktree may be there now, or
+      // it was moved by hand and is opened where it is.
+      const current = canonical(gitDir) === own;
+      const missing = !current && !isMain && !leadsTo(worktree, gitDir) ? whatIsAt(worktree) : null;
+      const hold = (branch, rebasing) => {
+        const same = (h) => h.branch === branch && h.worktree === worktree && h.rebasing === rebasing
+          && h.current === current && h.missing === missing;
+        if (!holders.some(same)) holders.push({ branch, worktree, rebasing, current, missing });
+      };
+      // (a) The branch the worktree has checked out.
+      if (checkedOut !== null) hold(checkedOut, false);
+      // (b) The branch it is rebasing: HEAD is detached, the branch survives
+      // only in the rebase state's `head-name`.
       for (const state of ["rebase-merge", "rebase-apply"]) {
         const branch = interpretHeadName(join(gitDir, state, "head-name"));
         if (branch !== null) {
-          holders.push({ branch, worktree, rebasing: true, current, missing });
+          hold(branch, true);
           break;
         }
       }
     }
   }
   return holders;
+}
+
+function whatIsAt(worktree) {
+  try {
+    lstatSync(worktree);
+  } catch (e) {
+    if (e.code === "ENOENT") return MISSING;
+  }
+  return REPLACED;
 }
 
 /** `records` (guard.rs): each `<common>/worktrees/<id>` and the key of the
@@ -1101,7 +1126,7 @@ function firstRefusal(c) {
         message: `${m.branch} is ${how(h)} in another worktree (${h.worktree}).${hint(h)}`,
         branch: m.branch,
         path: h.worktree,
-        detail: h.missing ? MISSING : null,
+        detail: h.missing,
       };
     }
   }

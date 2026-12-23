@@ -120,9 +120,19 @@ const refs = (cwd) => git(cwd, "for-each-ref", "--format=%(refname:short) %(obje
 const previewed = (p) => ({
   onto_sha: p.onto_sha, upstream_sha: p.upstream_sha, top_sha: p.top_sha, moving: p.moving.map((m) => m.branch),
 });
-const HINT =
-  " That worktree cannot be found: put its folder back if it moved or if its disk is not connected," +
-  " or run `git worktree prune` if you deleted it.";
+const HINT = {
+  missing:
+    " That worktree cannot be found. If it moved, run `git worktree repair <new folder>`." +
+    " If its disk is not connected, connect it: pruning would forget it." +
+    " If you deleted it, run `git worktree prune`, after `git worktree unlock` if it is locked.",
+  replaced:
+    " That folder no longer leads to the worktree, or cannot be read." +
+    " If it moved, run `git worktree repair <new folder>`. If its link is broken, run `git worktree repair`." +
+    " If you deleted it, move away what took its place and run `git worktree prune`," +
+    " after `git worktree unlock` if it is locked.",
+};
+/** Something is at the folder's place, or it is there and closed. */
+const stateOf = (how) => (/took|entered/.test(how) ? "replaced" : "missing");
 
 const CASES = Object.keys(BACKENDS).flatMap((side) =>
   // `--apply` leaves its record elsewhere; guard.rs tests it with every loss.
@@ -132,6 +142,7 @@ const CASES = Object.keys(BACKENDS).flatMap((side) =>
 describe.each(CASES)("%s: a worktree %s (rebase: %s)", (side, how, backend) => {
   const run = (...a) => BACKENDS[side](...a);
   const doing = backend ? "being rebased" : "checked out";
+  const detail = stateOf(how);
 
   it("keeps its branch, and the other stack is restacked", async () => {
     const { cwd, wt } = twoStacks("a3", backend);
@@ -145,15 +156,15 @@ describe.each(CASES)("%s: a worktree %s (rebase: %s)", (side, how, backend) => {
       expect(plan.error).toBeUndefined();
       expect(plan.value.refusal).toEqual({
         code: backend ? "occupied_rebasing" : "occupied",
-        message: `a3 is ${doing} in another worktree (${wt}).${HINT}`,
+        message: `a3 is ${doing} in another worktree (${wt}).${HINT[detail]}`,
         branch: "a3",
         path: wt,
-        detail: "missing",
+        detail,
       });
       const forced = await run("git_restack", { cwd, branch: "a2", previewed: previewed(plan.value) });
       expect(forced.ok).toBe(false);
       const deleted = await run("stack_delete_merged_parent", { cwd, branch: "a3", tip: git(cwd, "rev-parse", "a3") });
-      expect(deleted).toMatchObject({ ok: false, error: `a3 is ${doing} in a worktree (${wt}): not deleted.${HINT}` });
+      expect(deleted).toMatchObject({ ok: false, error: `a3 is ${doing} in a worktree (${wt}): not deleted.${HINT[detail]}` });
       expect(refs(cwd)).toBe(before);
 
       const other = await run("stack_restack_plan", { cwd, branch: "b2" });
@@ -199,7 +210,7 @@ describe.each(Object.keys(BACKENDS))("%s: a worktree deleted by hand", (side) =>
     expect(existsSync(wt)).toBe(false);
     const { value } = await run("stack_status", { cwd });
     expect(value.rebase_in_progress).toBe(false);
-    expect(value.pending_errors).toEqual([{ top: "a3", error: `a3 is being rebased in a worktree (${wt}).${HINT}` }]);
+    expect(value.pending_errors).toEqual([{ top: "a3", error: `a3 is being rebased in a worktree (${wt}).${HINT.missing}` }]);
     expect(value.layers.filter((l) => l.actionable).map((l) => l.branch)).toEqual(["b2"]);
     expect((await run("stack_restack_plan", { cwd, branch: "b2" })).value.refusal).toBe(null);
 
@@ -218,6 +229,20 @@ describe.each(Object.keys(BACKENDS))("%s: a worktree deleted by hand", (side) =>
     expect(await run("git_restack", { cwd, branch: "a2", previewed: previewed(plan.value) }))
       .toMatchObject({ ok: true, value: { conflict: false } });
     expect(git(cwd, "status", "--porcelain")).toBe("");
+  });
+
+  it("or moved, its place now another worktree's, still holds its branch there", async () => {
+    const { cwd, wt } = twoStacks("a3", null);
+    git(cwd, "worktree", "add", "-q", `${wt}2`, "b2");
+    renameSync(wt, `${wt}-moved`);
+    renameSync(`${wt}2`, wt);
+    const before = refs(cwd);
+    // Opened at that place: b2 is checked out here, a3 is not.
+    const plan = await run("stack_restack_plan", { cwd: wt, branch: "a2" });
+    expect(plan.value.refusal).toMatchObject({ code: "occupied", branch: "a3", path: wt, detail: "replaced" });
+    expect((await run("git_restack", { cwd: wt, branch: "a2", previewed: previewed(plan.value) })).ok).toBe(false);
+    expect(refs(cwd)).toBe(before);
+    expect((await run("stack_restack_plan", { cwd: wt, branch: "b2" })).value.refusal).toBe(null);
   });
 
   it("whose rebase cannot be read refuses every stack", async () => {

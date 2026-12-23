@@ -1466,7 +1466,7 @@ export interface RestackRefusal {
   branch: string | null;
   /** The worktree holding `branch` (`occupied`, `occupied_rebasing`). */
   path: string | null;
-  /** The code's value: a commit count (`parent_behind`), a git version (`git_too_old`), a fetch error (`fetch_failed`), `"missing"` when the worktree's folder cannot be found (`occupied`, `occupied_rebasing`). */
+  /** The code's value: a commit count (`parent_behind`), a git version (`git_too_old`), a fetch error (`fetch_failed`), `"missing"` when the worktree's folder is not at its place, `"replaced"` when it no longer leads to the worktree (`occupied`, `occupied_rebasing`). */
   detail: string | null;
 }
 

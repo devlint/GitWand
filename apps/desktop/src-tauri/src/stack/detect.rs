@@ -117,7 +117,7 @@ pub(crate) fn status_inner(
             .iter()
             // One left in a missing worktree cannot be finished from here: it
             // holds its own branch (`occupied_rebasing`), not every stack.
-            .any(|h| h.rebasing && !h.missing && all.contains_key(&h.branch));
+            .any(|h| h.rebasing && h.missing.is_none() && all.contains_key(&h.branch));
     let git_supports_restack = supports_update_refs(git_version());
     let pending_errors: Vec<PendingError> = settled
         .errors
@@ -275,7 +275,7 @@ fn settle_pending(repo: &Path, hints: &[MergedParentHint]) -> Result<Settled, St
         // to the switch's own guards: HEAD on the top, or detached at `original`.
         let mine = !matches!(here.as_deref(), Some(h) if h != p.worktree);
         if let Some(h) = holders.iter().find(|h| h.rebasing && h.branch == top) {
-            if h.missing {
+            if h.missing.is_some() {
                 let at = h.worktree.display();
                 let e = format!("{top} is {} in a worktree ({at}).{}", h.how(), h.hint());
                 s.errors.insert(top.to_string(), e);
