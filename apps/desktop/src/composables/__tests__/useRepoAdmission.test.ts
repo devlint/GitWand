@@ -556,7 +556,7 @@ describe("a submodule opened from the repository around it", () => {
     says({ "/r": "admitted", "/r/x": "admitted", "/plain": "admitted" });
     const a = useRepoAdmission();
     await a.refresh(["/r", "/r/x", "/plain"]);
-    expect(look.mock.calls).toEqual([["/r", "x"]]);
+    expect(look.mock.calls).toEqual([["/r", "x", true]]);
     expect(backend.repoAdmissionCheck).toHaveBeenCalledTimes(3);
     expect(["/r", "/r/x", "/plain"].map(a.isUsable)).toEqual([true, true, true]);
   });
@@ -593,5 +593,108 @@ describe("a submodule opened from the repository around it", () => {
     backend.repoOpenDialog.mockResolvedValue({ path: "/r/x", registered: true, sessionOnly: null });
     await a.pickRepo("/r/x");
     expect(a.blockOf("/r/x")).toBeNull();
+  });
+
+  /** The backend's whole answer for each folder. */
+  const reports = (all: Record<string, object>) =>
+    backend.repoAdmissionCheck.mockImplementation(async (paths) => paths.map((path) => ({ path, ...all[path] })) as never);
+  const stored = (tab: string, repo: string, path: string) =>
+    localStorage.setItem("gitwand-submodule-tabs", JSON.stringify([[tab, { repo, path }]]));
+
+  it("on Windows, picked with the other separators, its tab opens", async () => {
+    stored("C:\\r/sub", "C:\\r", "sub");
+    says({ "C:\\r/sub": "admitted", "C:\\r\\sub": "admitted" });
+    look.mockResolvedValue("refused");
+    const a = useRepoAdmission();
+    expect(await a.enter("C:\\r/sub")).toBe("refused");
+    backend.repoOpenDialog.mockResolvedValue({ path: "C:\\r\\sub", registered: true, sessionOnly: null });
+    await a.pickRepo("C:\\r/sub");
+    expect(a.blockOf("C:\\r/sub")).toBeNull();
+    expect(a.blockOf("C:\\r\\sub")).toBeNull();
+  });
+
+  it("on Windows, it is looked at whichever way its tab is written", async () => {
+    stored("C:\\r/sub", "C:\\r", "sub");
+    says({ "c:\\R\\sub": "admitted" });
+    look.mockResolvedValue("refused");
+    expect(await useRepoAdmission().enter("c:\\R\\sub")).toBe("refused");
+  });
+
+  it("picked by another path to the same folder, its tab opens; another folder leaves it blocked", async () => {
+    const inside = { state: "admitted", isRoot: false };
+    reports({ "/r/x": { ...inside, folder: "/private/r/x" }, "/private/r/x": { ...inside, folder: "/private/r/x" }, "/other": { ...inside, folder: "/other" } });
+    look.mockResolvedValue("refused");
+    const a = useRepoAdmission();
+    await a.enter("/r/x");
+    backend.repoOpenDialog.mockResolvedValue({ path: "/other", registered: true, sessionOnly: null });
+    await a.pickRepo("/r/x");
+    expect(a.blockOf("/r/x")).toBe("refused");
+    backend.repoOpenDialog.mockResolvedValue({ path: "/private/r/x", registered: true, sessionOnly: null });
+    await a.pickRepo("/r/x");
+    expect(a.blockOf("/r/x")).toBeNull();
+  });
+
+  it("opened for itself, it needs no look", async () => {
+    look.mockResolvedValue("refused");
+    reports({ "/r/x": { state: "admitted", isRoot: true } });
+    expect(await useRepoAdmission().enter("/r/x")).toBeNull();
+    expect(look).not.toHaveBeenCalled();
+  });
+
+  it("the repository around it is no longer opened: said so, not that a disk is slow", async () => {
+    look.mockRejectedValue(new Error("repo-not-opened: /r"));
+    reports({ "/r/x": { state: "admitted", isRoot: false } });
+    const a = useRepoAdmission();
+    expect(await a.enter("/r/x")).toBe("unchecked");
+    backend.repoOpenDialog.mockResolvedValue({ path: "/r/x", registered: true, sessionOnly: null });
+    await a.pickRepo("/r/x");
+    expect(a.blockOf("/r/x")).toBeNull();
+  });
+
+  describe("while the repository around it is busy", () => {
+    let end!: (state: "ok" | "refused") => void;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      look.mockReset().mockImplementationOnce(() => new Promise((r) => (end = r))).mockResolvedValue("ok");
+      reports({ "/r/x": { state: "admitted", isRoot: false } });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("says so, starts no other look, and opens by itself when it ends", async () => {
+      const a = useRepoAdmission();
+      const entered = a.enter("/r/x");
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(await entered).toBe("busy");
+      void a.refresh(["/r/x"]);
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(a.stateOf("/r/x")).toBe("busy");
+      expect(look).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(200_000);
+      end("ok");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(a.stateOf("/r/x")).toBe("admitted");
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("a tab already in use stays so", async () => {
+      const a = useRepoAdmission();
+      look.mockReset().mockResolvedValueOnce("ok").mockImplementationOnce(() => new Promise((r) => (end = r))).mockResolvedValue("refused");
+      await a.refresh(["/r/x"]);
+      void a.refresh(["/r/x"]);
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect([a.stateOf("/r/x"), a.isLooking("/r/x")]).toEqual(["admitted", false]);
+      end("refused");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(a.stateOf("/r/x")).toBe("refused");
+    });
+
+    it("picked meanwhile, it opens at once", async () => {
+      const a = useRepoAdmission();
+      void a.enter("/r/x");
+      await vi.advanceTimersByTimeAsync(11_000);
+      backend.repoOpenDialog.mockResolvedValue({ path: "/r/x", registered: true, sessionOnly: null });
+      await a.pickRepo("/r/x");
+      expect(a.blockOf("/r/x")).toBeNull();
+    });
   });
 });

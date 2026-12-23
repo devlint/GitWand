@@ -15,7 +15,7 @@ use crate::commands::native_prompt::{
 };
 use crate::commands::ops::check_clone_destination;
 use crate::repo_registry::{
-    self as registry, is_outside_any_repository, repo_root_of, root_to_open, AdmitError,
+    self as registry, is_outside_any_repository, repo_root_of, root_to_open, Admission, AdmitError,
     OpenedRepo, Registry, Saved, Shown, Via,
 };
 use crate::worktree::hooks::display_path;
@@ -74,6 +74,11 @@ pub struct AdmissionReport {
     /// Why access ends when the app quits, when what admits the folder could
     /// not be saved.
     pub session_only: Option<String>,
+    /// Whether it is admitted for itself, not as part of an opened repository.
+    pub is_root: bool,
+    /// The folder `path` leads to, whichever way it is written; none when it
+    /// is missing.
+    pub folder: Option<String>,
     /// Only in the answer to `without`: the opened folder that still covers
     /// this one, as the list spells it.
     pub covered_by: Option<String>,
@@ -380,8 +385,18 @@ fn reports_of(reg: &Registry, paths: Vec<String>) -> Vec<AdmissionReport> {
     paths
         .into_iter()
         .map(|path| {
-            let admission = reg.admit(Path::new(&path));
+            let (folder, admission) = match reg.resolve(Path::new(&path)) {
+                Ok((dir, admission)) => (Some(display_path(&dir)), Ok(admission)),
+                Err(e) => {
+                    let folder = match &e {
+                        AdmitError::NotOpened(dir) => Some(display_path(dir)),
+                        AdmitError::Missing(_) => None,
+                    };
+                    (folder, Err(e))
+                }
+            };
             let covered_by = admission.as_ref().ok().map(|a| a.entry().path.clone());
+            let is_root = matches!(admission, Ok(Admission::Root(_)));
             let (state, session_only) = match admission {
                 Ok(admission) => ("admitted", reg.session_only(admission.entry())),
                 // Opening it would not help: there is nothing to open.
@@ -395,6 +410,8 @@ fn reports_of(reg: &Registry, paths: Vec<String>) -> Vec<AdmissionReport> {
                 path,
                 state,
                 session_only,
+                is_root,
+                folder,
                 covered_by,
             }
         })

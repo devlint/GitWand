@@ -1045,7 +1045,7 @@ describe("WorkspaceShell — review follow-ups", () => {
       const look = vi.spyOn(await import("../../utils/backend"), "gitCheckEmbeddedRepo").mockResolvedValue("refused");
       try {
         await mountShell();
-        expect(look).toHaveBeenCalledWith("/", "r2");
+        expect(look).toHaveBeenCalledWith("/", "r2", true);
         expect(listCalls("/r1")).toBeGreaterThan(0);
         expect(listCalls("/r2")).toBe(0);
         expect(notice("/r2")!.textContent).toContain(t("repoAccess.refused"));
@@ -1056,6 +1056,20 @@ describe("WorkspaceShell — review follow-ups", () => {
         look.mockRestore();
       }
     });
+
+    it("a restored submodule not initialized is listed by itself once it is", async () => {
+      localStorage.setItem("gitwand-submodule-tabs", JSON.stringify([["/r2", { repo: "/", path: "r2" }]]));
+      const look = vi.spyOn(await import("../../utils/backend"), "gitCheckEmbeddedRepo").mockResolvedValue("not-initialized");
+      try {
+        await mountShell();
+        expect(notice("/r2")!.textContent).toContain(t("repoAccess.notInitialized"));
+        look.mockResolvedValue("ok");
+        await vi.waitFor(() => expect(rows(group("/r2"))).not.toHaveLength(0), 8_000);
+      } finally {
+        look.mockRestore();
+        localStorage.removeItem("gitwand-submodule-tabs");
+      }
+    }, 15_000);
 
     it("another folder picked opens that one, and leaves it as it was", async () => {
       refused.set("/r2", "not-opened");

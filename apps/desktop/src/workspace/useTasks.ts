@@ -549,14 +549,16 @@ export function createTasks(deps: {
    * Resolves when every refresh has settled. A listing that never returns
    * leaves this promise pending (the others still apply as they arrive); the
    * backend wrappers own the timeout, so do not await it on a critical path.
-   * A folder that did not answer waits for "Try again" (`useBlockedRecheck`).
+   * A folder that did not answer waits for "Try again", one whose parent is busy
+   * for the end of its own check (`useBlockedRecheck`).
    */
   async function refreshAll(): Promise<void> {
     await Promise.all(repos.value.map((r) => refreshAnswering(r.path)));
   }
 
   async function refreshAnswering(repoPath: string): Promise<void> {
-    if (groups.value.find((g) => g.repoPath === repoPath)?.blocked !== "no-answer") await refresh(repoPath);
+    const blocked = groups.value.find((g) => g.repoPath === repoPath)?.blocked;
+    if (blocked !== "no-answer" && blocked !== "busy") await refresh(repoPath);
   }
 
   /** Calls a registry command for a task, then lists its repository again. */

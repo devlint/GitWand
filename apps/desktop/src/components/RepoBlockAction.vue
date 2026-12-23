@@ -17,7 +17,7 @@ const looking = computed(() => isLooking(props.path));
 </script>
 
 <template>
-  <button v-if="state === 'not-opened' || state === 'refused' || state === 'missing'" type="button" @click="emit('open')">{{ t("repoAccess.open") }}</button>
+  <button v-if="state === 'not-opened' || state === 'refused' || state === 'unchecked' || state === 'missing'" type="button" @click="emit('open')">{{ t("repoAccess.open") }}</button>
   <!-- Not `disabled` while it looks: the button would lose the focus. -->
   <button v-else-if="state === 'no-answer'" type="button" :aria-disabled="looking || undefined" @click="looking || emit('retry')">
     {{ looking ? t("repoAccess.trying") : t("repoAccess.tryAgain") }}

@@ -1460,7 +1460,9 @@ async function handleOpenFolder() {
 }
 
 async function handleOpenPath(path: string) {
-  if (openTab(path)) await openRepo(path);
+  // The tab may write the folder in another way.
+  const tab = openTab(path);
+  if (tab) await openRepo(tab.path);
 }
 
 // When switching tabs, load data as needed

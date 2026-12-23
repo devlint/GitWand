@@ -120,8 +120,9 @@ const savedOrNot = (reports) =>
 async function expectStates(dev, probe, expected) {
   const want = expected.map(([path, state]) => ({ path, state, sessionOnly: null, coveredBy: null }));
   const paths = expected.map(([path]) => path);
-  expect(savedOrNot(probe("repo_admission_check", { paths }))).toEqual(want);
-  expect((await post(dev, "/api/repo-admission-check", { paths })).body).toEqual(want);
+  const { body } = await post(dev, "/api/repo-admission-check", { paths });
+  expect(body.map(({ isRoot, folder, ...r }) => r)).toEqual(want);
+  expect(savedOrNot(probe("repo_admission_check", { paths }))).toEqual(body);
 }
 
 /** The rows of a list, which nothing was set aside for here. */

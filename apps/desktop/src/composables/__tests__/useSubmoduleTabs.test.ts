@@ -55,7 +55,7 @@ describe("useSubmoduleTabs", () => {
     expect(await lookInside("/elsewhere")).toBe(null);
     expect(check).not.toHaveBeenCalled();
     expect(await lookInside("/r/x/")).toBe("refused");
-    expect(check).toHaveBeenCalledWith("/r", "x");
+    expect(check).toHaveBeenCalledWith("/r", "x", true);
     // As the picker does, from either interface.
     forgetOrigin("/r/x");
     expect(await lookInside("/r/x")).toBe(null);
@@ -78,7 +78,28 @@ describe("useSubmoduleTabs", () => {
     // After a restart, too.
     check.mockClear().mockResolvedValue("refused");
     for (const path of ["/r/open", "/r/recent"]) expect(await lookInside(path)).toBe("refused");
-    expect(check.mock.calls).toEqual([["/r", "open"], ["/r", "recent"]]);
+    expect(check.mock.calls).toEqual([["/r", "open", true], ["/r", "recent", true]]);
+  });
+
+  it("on Windows, keeps one origin for a folder, whichever way it is written", async () => {
+    await tabs().openInside("C:\\r\\", "a/b");
+    expect(opened).toEqual(["C:\\r/a/b"]);
+    opened = ["C:\\r\\a\\b"];
+    await tabs().openInside("c:\\R", "a/b");
+    expect(JSON.parse(stored["gitwand-submodule-tabs"])).toEqual([["c:\\R/a/b", { repo: "c:\\R", path: "a/b" }]]);
+    await tabs().openInside("C:\\r", "other");
+    expect(await lookInside("C:\\r\\a\\b")).toBe("ok");
+    forgetOrigin("C:\\r\\a\\b");
+    expect(await lookInside("C:\\r/a/b")).toBe(null);
+  });
+
+  it("elsewhere, a backslash is part of a name: opening `a\\b` leaves the origin of `a/b`", async () => {
+    await tabs().openInside("/r", "a/b");
+    opened = ["/r/a/b"];
+    await tabs().openInside("/r", "a\\b");
+    forgetOrigin("/r/a\\b");
+    expect(await lookInside("/r/a\\b")).toBe(null);
+    expect(await lookInside("/r/a/b")).toBe("ok");
   });
 
   it("reads nothing from a damaged store", async () => {

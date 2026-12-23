@@ -2797,6 +2797,8 @@ const ptBR: Locale = {
     notARepository: "O GitWand não encontrou nenhum repositório Git utilizável nesta pasta.",
     notInitialized: "Este submódulo não está inicializado: não há um repositório próprio para abrir. Use primeiro “Init & Update” em Submódulos.",
     refused: "O Git encontraria aqui um repositório que não faz parte daquele em volta e poderia executar um programa indicado por ele. Se você confia nesta pasta, abra-a com “Abrir…”.",
+    unchecked: "Esta pasta foi aberta a partir do repositório em volta dela, ao qual o GitWand não tem mais acesso. Se você confia nesta pasta, abra-a com “Abrir…”.",
+    busy: "O GitWand está aguardando o repositório em volta desta pasta, onde uma operação ainda está em andamento. A pasta se abrirá sozinha quando ela terminar.",
     noAnswer: "Esta pasta não respondeu. O disco dela pode estar lento ou em uma rede inacessível.",
     tryAgain: "Tentar de novo",
     trying: "Tentando de novo…",

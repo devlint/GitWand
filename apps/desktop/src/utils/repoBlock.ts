@@ -20,6 +20,10 @@ export function blockedLine(state: BlockedState): string {
       return t("repoAccess.notInitialized");
     case "refused":
       return t("repoAccess.refused");
+    case "unchecked":
+      return t("repoAccess.unchecked");
+    case "busy":
+      return t("repoAccess.busy");
     case "no-answer":
       return t("repoAccess.noAnswer");
   }

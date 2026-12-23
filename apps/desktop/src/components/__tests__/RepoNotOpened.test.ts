@@ -49,6 +49,19 @@ describe.each([
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
+  it("unchecked: the repository around it is closed, and Open", () => {
+    const { host, onOpen } = mount(component, { ...props, state: "unchecked" });
+    expect(host.textContent).toContain(t("repoAccess.unchecked"));
+    host.querySelector("button")!.click();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("busy: what it waits for, no button", () => {
+    const { host } = mount(component, { ...props, state: "busy" });
+    expect(host.textContent).toContain(t("repoAccess.busy"));
+    expect(host.querySelector("button")).toBeNull();
+  });
+
   it("not-initialized: where to initialize it, no button", () => {
     const { host } = mount(component, { ...props, state: "not-initialized" });
     expect(host.textContent).toContain("Init & Update");

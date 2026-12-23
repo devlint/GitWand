@@ -345,6 +345,22 @@ describe("parity: a .git below the root of an opened repository", () => {
     await expectOpened([repo], expected);
   });
 
+  it("a folder opened for itself is told from one inside an opened repository, and a link from none", async () => {
+    const repo = initRepo(at("told/open"));
+    const nested = initRepo(join(repo, "nested"));
+    const other = initRepo(at("told/other"));
+    const paths = [repo, nested, other, join(repo, "gone"), ...(WINDOWS ? [] : [at("told/link")])];
+    if (!WINDOWS) symlinkSync(nested, at("told/link"));
+    for (const [opened, roots] of [[[repo], [repo]], [[repo, nested], [repo, nested]]]) {
+      await onBoth(opened, async (side, call) => {
+        const { value } = await call("repo_admission_check", { paths });
+        expect(value.map((r) => r.folder), side).toEqual([repo, nested, other, null, ...(WINDOWS ? [] : [nested])]);
+        expect(value.filter((r) => r.isRoot && r.path === r.folder).map((r) => r.path), side).toEqual(roots);
+        expect(value.map((r) => r.isRoot), side).toEqual(value.map((r) => roots.includes(r.folder)));
+      });
+    }
+  });
+
   it("a damaged .git, which git passes over, does not hide a folder that looks like one", async () => {
     const repo = initRepo(at("damaged/open"));
     const ran = at("damaged/ran");
@@ -354,11 +370,16 @@ describe("parity: a .git below the root of an opened repository", () => {
       text: { HEAD: "damaged\n" },
       empty: { HEAD: "" },
       name: { HEAD: "ref: elsewhere/main\n" },
+      // git reads 255 bytes, and tells the case apart.
+      long: { HEAD: `ref:${" ".repeat(300)}refs/heads/main\n` },
+      upper: { HEAD: "REF: refs/heads/main\n" },
+      "upper-name": { HEAD: "ref: REFS/heads/main\n" },
+      feed: { HEAD: "ref:\frefs/heads/main\n" },
       short: { HEAD: `${id.slice(1)}\n` },
       "no-objects": { objects: "k\n", "objects/k": undefined },
       "no-refs": { refs: "k\n", "refs/k": undefined },
     };
-    const sound = { ref: {}, spaced: { HEAD: "ref:  refs/heads/main\n" }, detached: { HEAD: `${id}\n` } };
+    const sound = { ref: {}, spaced: { HEAD: "ref:  refs/heads/main\n" }, detached: { HEAD: `${id}\n` }, hex: { HEAD: `${"aB".repeat(20)}\n` }, late: { HEAD: `ref:${" ".repeat(240)}refs/heads/main\n` } };
     const dotGit = (over) =>
       inFolder(".git", Object.fromEntries(Object.entries({ ...gitFolder(), ...over }).filter(([, text]) => text !== undefined)));
     const expected = {};

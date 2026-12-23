@@ -504,25 +504,43 @@ fn has_dot_git(dir: &Path) -> bool {
     }
 }
 
+/// What git reads of a `HEAD`: its first 255 bytes. Only a regular file.
+fn start_of(head: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    if !head.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut start = Vec::new();
+    let file = std::fs::File::open(head).ok()?;
+    file.take(255).read_to_end(&mut start).ok()?;
+    Some(start)
+}
+
 /// Whether git passes over the `.git` of `dir`, a folder that is damaged, and
-/// goes on with `dir` itself, then above. libgit2 may still use it. Less than
-/// `is_git_directory` (git's setup.c) accepts, never more. A `.git` file that
-/// leads to a damaged folder stops git.
+/// goes on with `dir` itself, then above. libgit2 may still use it. `HEAD` is
+/// judged as `validate_headref` (git's setup.c) does, on the bytes it reads:
+/// what it refuses must never be taken for sound here, or the folder around
+/// would go unseen. A `.git` file that leads to a damaged folder stops git.
 fn is_passed_over(dir: &Path) -> bool {
     let dot_git = dir.join(".git");
     if !dot_git.is_dir() {
         return false;
     }
     let head = dot_git.join("HEAD");
+    let is_space = |b: &u8| b" \t\r\n".contains(b);
     let names_a_commit = match std::fs::read_link(&head) {
         Ok(target) => target.to_str().is_some_and(|t| t.starts_with("refs/")),
-        Err(_) => read_link_file(&head).is_ok_and(|text| match text.strip_prefix("ref:") {
-            Some(name) => name
-                .trim_start_matches([' ', '\t', '\r', '\n'])
-                .starts_with("refs/"),
+        Err(_) => start_of(&head).is_some_and(|text| match text.strip_prefix(b"ref:") {
+            Some(name) => {
+                let at = name.iter().position(|b| !is_space(b)).unwrap_or(0);
+                name[at..].starts_with(b"refs/")
+            }
             None => {
-                let id = text.trim_end();
-                matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+                let end = text.iter().position(is_space).unwrap_or(text.len());
+                let (id, rest) = text.split_at(end);
+                matches!(id.len(), 40 | 64)
+                    && id.iter().all(u8::is_ascii_hexdigit)
+                    && rest.iter().all(is_space)
             }
         }),
     };
@@ -1288,7 +1306,7 @@ impl Registry {
     }
 
     /// `dir` made canonical once, and what admits exactly that folder.
-    fn resolve(&self, dir: &Path) -> Result<(PathBuf, Admission), AdmitError> {
+    pub fn resolve(&self, dir: &Path) -> Result<(PathBuf, Admission), AdmitError> {
         if !dir.is_absolute() {
             return Err(AdmitError::Missing("not an absolute path".to_string()));
         }

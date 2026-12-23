@@ -37,6 +37,21 @@ describe("useBlockedRecheck", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("one not initialized too: it may be, from the repository around it", async () => {
+    blocked.value = [{ path: "/r/sub", state: "not-initialized" }, { path: "/no", state: "refused" }];
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(4_500);
+    expect(recheck.mock.calls).toEqual([[["/r/sub"]]]);
+  });
+
+  it("one whose parent is busy is looked at again by its own check", async () => {
+    blocked.value = [{ path: "/r/sub", state: "busy" }];
+    await nextTick();
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(recheck).not.toHaveBeenCalled();
+  });
+
   it("one look at a time", async () => {
     recheck.mockReturnValue(new Promise(() => {}));
     await vi.advanceTimersByTimeAsync(20_000);

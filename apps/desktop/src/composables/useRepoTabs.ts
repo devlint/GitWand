@@ -3,6 +3,7 @@ import { hasEnabledBot } from "../utils/enabledBots";
 import { isUnderPath, nameFromPath } from "../utils/paths";
 import { readRecord } from "../utils/terminalTabRecord";
 import { unsavedWork } from "../utils/unsavedWork";
+import { folderKey } from "../workspace/paths";
 import { useFolderHistory } from "./useFolderHistory";
 import { useTerminalSessions } from "./useTerminalSessions";
 
@@ -201,8 +202,8 @@ export function useRepoTabs() {
   function openTab(path: string): RepoTab | null {
     const normalized = path.replace(/\/+$/, "") || path;
 
-    // Already open? Just switch.
-    const existing = tabs.value.find((t) => t.path === normalized);
+    // Already open, maybe written differently (Windows)? Just switch.
+    const existing = tabs.value.find((t) => folderKey(t.path) === folderKey(normalized));
     if (existing) {
       activeTabId.value = existing.id;
       return existing;

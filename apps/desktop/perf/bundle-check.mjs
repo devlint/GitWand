@@ -272,7 +272,10 @@ const BUDGETS = {
   // 2026-12-23: 1058, a submodule's tab is looked at with each admission check, in
   // both interfaces (2 strings of en.ts); measured at 1,082,929 bytes, same
   // authorisation.
-  main_max_kb: 1058,
+  // 2026-12-23: 1059, a submodule's tab while the repository around it is busy or
+  // closed (2 strings of en.ts), and its Windows spellings; measured at 1,084,244
+  // bytes, same authorisation.
+  main_max_kb: 1059,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -488,7 +491,9 @@ const BUDGETS = {
   // measured, same authorisation.
   // 2026-12-23: 5886, the 1 KB of main above and its 2 strings in 5 languages;
   // measured, same authorisation.
-  total_max_kb: 5_886,
+  // 2026-12-23: 5889, the 1 KB of main above and its 2 strings in 5 languages;
+  // measured, same authorisation.
+  total_max_kb: 5_889,
 };
 
 if (!safeStatDir(DIST)) {

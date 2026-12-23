@@ -6,10 +6,10 @@ import {
   repoRegistryForget,
   type AdmissionReport,
 } from "../utils/backend";
-import { onRepoRefused } from "../utils/repoRefusal";
+import { onRepoRefused, repoNotOpenedPath } from "../utils/repoRefusal";
 import { reportSessionOnly } from "../utils/sessionOnly";
 import { useI18n } from "./useI18n";
-import { forgetOrigin, lookInside } from "./useSubmoduleTabs";
+import { forgetOrigin, hasOrigin, lookInside } from "./useSubmoduleTabs";
 
 /**
  * Whether the backend may work in the folders the interface shows. It keeps
@@ -17,22 +17,14 @@ import { forgetOrigin, lookInside } from "./useSubmoduleTabs";
  * classic interface and the workspace. In the main chunk: keep it small.
  */
 export type AdmissionState = AdmissionReport["state"] | InsideState | "no-answer" | "unknown";
-/** A submodule or a nested repository opened from the one around it, where git would find another. */
-type InsideState = "not-initialized" | "refused";
+/**
+ * Of a submodule or a nested repository opened from the one around it: it has
+ * no repository, git would find another, the one around it is no longer opened
+ * and so cannot tell, or is busy.
+ */
+type InsideState = "not-initialized" | "refused" | "unchecked" | "busy";
 /** The states in which a repository is not loaded, and its folder says why. */
 export type BlockedState = Exclude<AdmissionState, "admitted" | "unknown">;
-
-/** The backend's answer, and what is there now when it was opened from the repository around it. */
-async function reportOf(path: string): Promise<Report | undefined> {
-  const [report] = await repoAdmissionCheck([path]);
-  if (report?.state !== "admitted" && report?.state !== "not-opened") return report;
-  const inside = await lookInside(path).catch((err) => {
-    // Not looked at: never used, but a refusal keeps its reason.
-    if (report.state === "admitted") throw err;
-    return null;
-  });
-  return inside === null || inside === "ok" ? report : { state: inside };
-}
 
 /** The most folders the backend takes at once (`MAX_LISTED` in Rust). */
 const MAX_LISTED = 25;
@@ -45,7 +37,7 @@ const PICK_ECHO_MS = 1_000;
 /** The refusals that come this soon after one cause no look of their own. */
 const BURST_MS = 1_000;
 
-type Report = { state: AdmissionState; sessionOnly?: string | null };
+type Report = { state: AdmissionState; sessionOnly?: string | null; isRoot?: boolean };
 /** The checks of one folder under way: the latest answers for all of them, one before it that hangs or not. */
 interface Look {
   id: number;
@@ -56,6 +48,9 @@ interface Look {
 const states = shallowReactive(new Map<string, AdmissionState>());
 const looks = shallowReactive(new Map<string, Look>());
 let checks = 0;
+type Inside = "ok" | InsideState | "no-answer";
+/** The looks that last longer than a check, by folder: one at a time, each holds a thread of the backend. */
+const lateLooks = new Map<string, Promise<Inside>>();
 /**
  * Folders picked in which there was nothing to open. The backend calls a
  * broken `.git` "not-opened"; offering to open it again would never end.
@@ -86,6 +81,44 @@ function isLooking(path: string): boolean {
   return looks.has(path);
 }
 
+/** `null` once `ms` have passed. */
+function within<T>(ms: number, promise: Promise<T>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), ms)));
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * `report`, and what is there now when `path` was opened from the repository
+ * around it: its place is checked from there, unless it is opened for itself.
+ */
+async function lookedAt(path: string, report: Report): Promise<Report> {
+  const admitted = report.state === "admitted";
+  if (report.isRoot || (!admitted && report.state !== "not-opened") || !hasOrigin(path)) return report;
+  const look = async (): Promise<Inside> => (await lookInside(path)) ?? "ok";
+  const failed = (err: unknown): Inside => (repoNotOpenedPath(err) === null ? "no-answer" : "unchecked");
+  const looking =
+    lateLooks.get(path) ??
+    look()
+      .catch((err) => (failed(err) === "unchecked" ? "unchecked" : look()))
+      .catch(failed);
+  const inside = await within(CHECK_MS, looking);
+  if (inside === null) {
+    if (!lateLooks.has(path)) {
+      lateLooks.set(path, looking);
+      void looking.then(() => {
+        lateLooks.delete(path);
+        if (!looks.has(path)) void check(path);
+      });
+    }
+    // The disk answered: the repository around it is busy. What was in use stays so.
+    return admitted && !isUsable(path) ? { state: "busy" } : report;
+  }
+  if (inside === "refused" || inside === "not-initialized") return { state: inside };
+  // Not looked at: never used, but a refusal keeps its reason.
+  return admitted && inside !== "ok" ? { state: inside } : report;
+}
+
 /**
  * Checks one folder: a disk that does not answer holds up its own check, not
  * those of the others. Ends with the answer of the latest check of `path`.
@@ -108,14 +141,14 @@ function check(path: string, again = true): Promise<Report> {
     void check(path, false);
   };
   const ask = () =>
-    new Promise<Report>((resolve, reject) => {
+    new Promise<AdmissionReport>((resolve, reject) => {
       let late = false;
       const timer = setTimeout(() => {
         late = true;
         reject(new Error("no answer"));
       }, CHECK_MS);
-      reportOf(path)
-        .then((report) => (report ? resolve(report) : reject(new Error("no answer"))), reject)
+      repoAdmissionCheck([path])
+        .then(([report]) => (report ? resolve(report) : reject(new Error("no answer"))), reject)
         .finally(() => {
           clearTimeout(timer);
           if (late) back();
@@ -125,11 +158,11 @@ function check(path: string, again = true): Promise<Report> {
     // Once more, unless a newer check answers in its place.
     .catch(() => (mine.id === id ? ask() : null))
     .catch(() => null)
-    .then((answer) => {
+    // Without an answer, a folder is never used.
+    .then((answer) => (answer && mine.id === id ? lookedAt(path, answer) : { state: "no-answer" as const }))
+    .then((report: Report) => {
       if (mine.id !== id) return;
       looks.delete(path);
-      // Without an answer, a folder is never used.
-      const report: Report = answer ?? { state: "no-answer" };
       if (report.state === "admitted") barren.delete(path);
       states.set(path, report.state === "not-opened" && barren.has(path) ? "not-a-repository" : report.state);
       mine.settle(report);
@@ -226,6 +259,12 @@ function migrateOnce(paths: string[]): Promise<void> {
   return (migration ??= ask(known));
 }
 
+/** Whether two paths, written differently, lead to one folder. */
+async function isSameFolder(a: string, b: string): Promise<boolean> {
+  const reports = await within(CHECK_MS, repoAdmissionCheck([a, b])).catch(() => null);
+  return !!reports?.[0]?.folder && reports[0].folder === reports[1]?.folder;
+}
+
 /**
  * Opens the picker, at `startDir` when given, and the repository picked: maybe
  * another folder than `startDir`. `null` when cancelled, or when a picker is
@@ -239,6 +278,7 @@ async function pickRepo(startDir?: string): Promise<string | null> {
     if (!picked) return null;
     reportSessionOnly(picked.sessionOnly);
     forgetOrigin(picked.path);
+    if (startDir && hasOrigin(startDir) && (await isSameFolder(startDir, picked.path))) forgetOrigin(startDir);
     if (picked.registered) barren.delete(picked.path);
     else barren.set(picked.path, Date.now());
     await refreshKnown(startDir ? [picked.path, startDir] : [picked.path]);

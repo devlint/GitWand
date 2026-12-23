@@ -127,6 +127,10 @@ export interface AdmissionReport {
   state: "admitted" | "not-opened" | "not-a-repository" | "missing";
   /** Why access ends when the app quits; absent or `null` when it was saved. */
   sessionOnly?: string | null;
+  /** Whether it is admitted for itself, and not as part of an opened repository. */
+  isRoot?: boolean;
+  /** The folder `path` leads to, whichever way it is written; `null` when it is missing. */
+  folder?: string | null;
   /** Only in the answer to `without`: the opened folder that still covers this one. */
   coveredBy?: string | null;
 }
@@ -4969,9 +4973,11 @@ export async function gitSubmoduleList(cwd: string): Promise<SubmoduleEntry[]> {
 export async function gitCheckEmbeddedRepo(
   cwd: string,
   path: string,
+  /** Waits for as long as a write in `cwd` holds it. */
+  patient = false,
 ): Promise<"ok" | "not-initialized" | "refused"> {
   if (isTauri()) {
-    return tauriInvoke<"ok" | "not-initialized" | "refused">("git_check_embedded_repo", { cwd, path });
+    return tauriInvoke<"ok" | "not-initialized" | "refused">("git_check_embedded_repo", { cwd, path }, patient ? IPC_TIMEOUT.NONE : undefined);
   }
   const res = await devFetch(
     `${DEV_SERVER}/api/git-check-embedded-repo?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(path)}`,

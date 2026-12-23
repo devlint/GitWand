@@ -30,6 +30,15 @@ export function pathKey(p: string): string {
 }
 
 /**
+ * `pathKey` for a path the user or a repository chose: `\` separates only in a
+ * Windows path (a drive letter, `\\server`). Elsewhere it is part of a name, and
+ * `a\b` is another folder than `a/b`.
+ */
+export function folderKey(p: string): string {
+  return DRIVE.test(p) || /^[\\/]{2}/.test(p) ? pathKey(p) : p.replace(/\/+$/, "") || p;
+}
+
+/**
  * `rel` (always written with `/`, as git prints it) under `base`, in `base`'s
  * own spelling: a Windows task path (`C:\\Users\\x\\repo`) gets backslashes.
  */

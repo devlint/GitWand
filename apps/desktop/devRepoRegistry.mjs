@@ -340,8 +340,8 @@ function hasDotGit(dir) {
 
 /**
  * Whether git passes over the `.git` of `dir`, a folder that is damaged, and
- * goes on with `dir` itself, then above. Mirrors `is_passed_over`: less than
- * git accepts, never more.
+ * goes on with `dir` itself, then above. Mirrors `is_passed_over`: what
+ * git refuses in `HEAD` must never be taken for sound here.
  */
 function isPassedOver(dir) {
   const dotGit = join(dir, ".git");
@@ -349,8 +349,10 @@ function isPassedOver(dir) {
   const head = join(dotGit, "HEAD");
   const namesACommit = () => {
     if (lstatSync(head).isSymbolicLink()) return readlinkSync(head).startsWith("refs/");
-    const text = readLink(head) ?? "";
-    return /^(ref:[ \t\r\n]*refs\/|([0-9a-f]{40}|[0-9a-f]{64})\s*$)/i.test(text);
+    if (!statSync(head).isFile()) return false;
+    // git reads no more of it.
+    const text = readFileSync(head).subarray(0, 255).toString("latin1");
+    return /^(ref:[ \t\r\n]*refs\/|([0-9a-fA-F]{40}|[0-9a-fA-F]{64})[ \t\r\n]*$)/.test(text);
   };
   // Entered, not only seen: git asks for that too.
   const canEnter = (name) => isDir(join(dotGit, name)) && present(join(dotGit, name, "x")) !== null;
@@ -887,12 +889,13 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   const list = () => entries.map((e) => ({ ...e }));
 
   function reportOf(path) {
-    const told = (state, coveredBy = null) => ({ path, state, sessionOnly: null, coveredBy });
+    const told = (state, folder = null, isRoot = false, coveredBy = null) => ({ path, state, sessionOnly: null, isRoot, folder, coveredBy });
     try {
-      return told("admitted", admit(path).entry.path);
+      const found = admit(path);
+      return told("admitted", found.path, found.how === "root", found.entry.path);
     } catch (e) {
       if (!(e instanceof RepoNotOpened)) return told("missing");
-      return told(isOutsideAnyRepository(e.path) ? "not-a-repository" : "not-opened");
+      return told(isOutsideAnyRepository(e.path) ? "not-a-repository" : "not-opened", e.path);
     }
   }
 

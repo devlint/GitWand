@@ -2829,6 +2829,8 @@ const en = {
     notARepository: "GitWand found no usable Git repository in this folder.",
     notInitialized: "This submodule is not initialized: there is no repository of its own to open. Use “Init & Update” in Submodules first.",
     refused: "Git would find a repository here that is not part of the one around it, and could run a program it names. If you trust this folder, open it with “Open…”.",
+    unchecked: "This folder was opened from the repository around it, which GitWand no longer has access to. If you trust this folder, open it with “Open…”.",
+    busy: "GitWand is waiting for the repository around this folder, where an operation is still running. The folder opens by itself when it ends.",
     noAnswer: "This folder did not answer. Its disk may be slow, or on a network that cannot be reached.",
     tryAgain: "Try again",
     trying: "Trying again…",

@@ -1,4 +1,5 @@
 import { gitCheckEmbeddedRepo } from "../utils/backend";
+import { folderKey } from "../workspace/paths";
 import { useI18n } from "./useI18n";
 
 /**
@@ -43,16 +44,31 @@ function save(origins: Map<string, Origin>) {
 
 const withoutTrailingSlash = (path: string) => path.replace(/\/+$/, "") || path;
 
+/** The tabs in `origins` on the folder `path`: on Windows, the picker and a tab write it differently. */
+const tabsOn = (origins: Map<string, Origin>, path: string) =>
+  [...origins.keys()].filter((tab) => folderKey(tab) === folderKey(path));
+
+export function hasOrigin(path: string): boolean {
+  return tabsOn(load(), path).length > 0;
+}
+
 /** The user picked this folder: it is their choice from now on. */
 export function forgetOrigin(path: string) {
   const origins = load();
-  if (origins.delete(withoutTrailingSlash(path))) save(origins);
+  const tabs = tabsOn(origins, path);
+  for (const tab of tabs) origins.delete(tab);
+  if (tabs.length) save(origins);
 }
 
-/** What is at `path` now, when it was opened from a repository around it; `null` otherwise. Rejects when it cannot tell. */
+/**
+ * What is at `path` now, when it was opened from a repository around it; `null`
+ * otherwise. Rejects when it cannot tell. Waits for what is running in that
+ * repository (a fetch, an update), however long.
+ */
 export async function lookInside(path: string) {
-  const origin = load().get(withoutTrailingSlash(path));
-  return origin ? gitCheckEmbeddedRepo(origin.repo, origin.path) : null;
+  const origins = load();
+  const origin = origins.get(tabsOn(origins, path)[0]);
+  return origin ? gitCheckEmbeddedRepo(origin.repo, origin.path, true) : null;
 }
 
 export function useSubmoduleTabs(options: {
@@ -83,12 +99,13 @@ export function useSubmoduleTabs(options: {
     const origin = { repo, path: withoutTrailingSlash(path) };
     if (!(await check(origin))) return;
     const origins = load();
-    const tab = `${repo.replace(/\/+$/, "")}/${origin.path}`;
-    origins.delete(tab);
+    const around = /^([A-Za-z]:|\\\\)/.test(repo) ? repo.replace(/[\\/]+$/, "") : repo.replace(/\/+$/, "");
+    const tab = `${around}/${origin.path}`;
+    for (const same of tabsOn(origins, tab)) origins.delete(same);
     origins.set(tab, origin);
     options.openTab(tab);
-    const known = new Set(options.knownPaths().map(withoutTrailingSlash));
-    for (const path of [...origins.keys()]) if (!known.has(path)) origins.delete(path);
+    const known = new Set(options.knownPaths().map(folderKey));
+    for (const path of [...origins.keys()]) if (!known.has(folderKey(path))) origins.delete(path);
     save(origins);
   }
 
