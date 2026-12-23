@@ -251,3 +251,33 @@ describe("collectHunkHistory — degraded cases", { timeout: GIT_TEST_TIMEOUT },
     expect(new HistoryTimeout()).toBeInstanceOf(Error);
   });
 });
+
+describe("collectHunkHistory — a name git reads as a pattern", { timeout: GIT_TEST_TIMEOUT }, () => {
+  const both = (r: Repo, text: string, message: string) => {
+    r.write("[a].txt", text);
+    r.write("a.txt", text);
+    r.git(["add", "."]);
+    r.git(["commit", "-qm", message]);
+  };
+  const neighbour = (r: Repo) => {
+    r.write("a.txt", "neighbour\n");
+    r.git(["commit", "-qam", "the neighbour alone"]);
+  };
+
+  it("a side that dropped the block: only the commits of that file", async () => {
+    repo = makeRepo();
+    both(repo, lines("a", "b", "c", "d", "e"), "base");
+    repo.git(["switch", "-qc", "side"]);
+    both(repo, lines("a", "b", "C-theirs", "d", "e"), "theirs: edit c");
+    repo.git(["switch", "-q", "main"]);
+    repo.write("[a].txt", lines("a", "b", "d", "e"));
+    repo.git(["commit", "-qam", "ours: drop c"]);
+    neighbour(repo);
+    repo.git(["merge", "side"], { allowFail: true });
+    const h = await collectHunkHistory(repo.runner, {
+      filePath: "[a].txt", hunk: firstHunk(repo, "[a].txt"), refs: refs(repo, "merge", "MERGE_HEAD"),
+    });
+    expect(h.ours.commits.map((c) => c.subject)).toEqual(["ours: drop c"]);
+    expect(h.theirs.commits.map((c) => c.subject)).toEqual(["theirs: edit c"]);
+  });
+});

@@ -237,7 +237,8 @@ pub(crate) fn libgit2_diff_patch(cwd: &str, path: &str, staged: bool) -> Result<
     }
 
     let mut opts = git2::DiffOptions::new();
-    opts.pathspec(path);
+    // `path` is a name, not a pattern: `[id].tsx` is not `i.tsx`.
+    opts.pathspec(path).disable_pathspec_match(true);
     opts.include_untracked(false);
     // Honour the user's diff configuration, or bail so `git_diff` falls back
     // to the CLI. Hardcoding libgit2's defaults here made the displayed diff

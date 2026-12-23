@@ -100,7 +100,9 @@ async function sideHistory(
 ): Promise<SideHistory> {
   try {
     if (sideFile === null || block.length === 0) {
-      const r = await run(["log", "--no-color", range, "--no-merges", "-n", "3", `--format=${LOG_FORMAT}`, "--", filePath]);
+      const r = await run([
+        "--literal-pathspecs", "log", "--no-color", range, "--no-merges", "-n", "3", `--format=${LOG_FORMAT}`, "--", filePath,
+      ]);
       if (r.exitCode !== 0) return unavailable("git-error");
       const commits = parseLog(r.stdout).map((c) => ({ ...c, rangeDiff: "" }));
       return { status: commits.length > 0 ? "ok" : "unavailable", reason: "side-deleted", commits };
@@ -132,7 +134,7 @@ async function sideHistory(
 async function revertedCommit(run: Run, filePath: string, revertedSha: string): Promise<SideHistory> {
   try {
     const r = await run([
-      "log", "--no-color", `${revertedSha}~1..${revertedSha}`, "--no-merges", "-n", "1", `--format=${LOG_FORMAT}`, "--", filePath,
+      "--literal-pathspecs", "log", "--no-color", `${revertedSha}~1..${revertedSha}`, "--no-merges", "-n", "1", `--format=${LOG_FORMAT}`, "--", filePath,
     ]);
     if (r.exitCode !== 0) return unavailable("git-error");
     const commits = parseLog(r.stdout).map((c) => ({ ...c, rangeDiff: "" }));

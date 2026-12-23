@@ -65,10 +65,10 @@ async function post(route, body) {
   if (!res.ok) throw new Error(`${route}: ${await res.text()}`);
 }
 const ROUTES = {
-  git_stage: ({ cwd, path }) => post("/api/git-stage", { cwd, paths: [path] }),
-  git_unstage: ({ cwd, path }) => post("/api/git-unstage", { cwd, paths: [path] }),
-  git_discard: ({ cwd, path, untracked }) =>
-    post("/api/git-discard", { cwd, paths: [path], untracked, snapshotsEnabled: false }),
+  git_stage: ({ cwd, path, paths = [path] }) => post("/api/git-stage", { cwd, paths }),
+  git_unstage: ({ cwd, path, paths = [path] }) => post("/api/git-unstage", { cwd, paths }),
+  git_discard: ({ cwd, path, paths = [path], untracked }) =>
+    post("/api/git-discard", { cwd, paths, untracked, snapshotsEnabled: false }),
   resolve_tree_conflict: (args) => post("/api/resolve-tree-conflict", args),
   git_submodule_update_one: (args) => post("/api/git-submodule-update-one", args),
   git_submodule_add: (args) => post("/api/git-submodule-add", args),
@@ -80,6 +80,25 @@ const BACKENDS = [
   }],
   ["dev-server", (command, args) => ROUTES[command](args)],
 ];
+
+/** What `git_diff` answers, on each side. */
+const DIFF = {
+  rust: async (cwd, path, isStaged) => {
+    const r = runProbe("git-diff", { cwd, path, staged: isStaged }, ENV);
+    if (!r.ok) throw new Error(r.error);
+    return r.value;
+  },
+  "dev-server": async (cwd, path, isStaged) => {
+    const res = await server.fetch(`/api/git-diff?${new URLSearchParams({ cwd, path, staged: String(isStaged) })}`);
+    if (!res.ok) throw new Error(await res.text());
+    return res.json();
+  },
+};
+/** The changed lines of a diff: `-old`, `+new`. */
+const changes = (diff) =>
+  diff.hunks.flatMap((h) => h.lines)
+    .filter((l) => l.type !== "context")
+    .map((l) => (l.type === "add" ? "+" : "-") + l.content);
 
 // Windows allows none of `*`, `?` and `:` in a name.
 const unix = process.platform !== "win32";
@@ -203,4 +222,126 @@ describe.each(BACKENDS)("%s: names that are not one plain file", (_side, run) =>
     await run("git_submodule_add", { cwd, url: inner, path: "[m]" });
     expect(staged(cwd)).toEqual([".gitmodules", "[m]"]);
   });
+});
+
+const DIFF_CASES = Object.keys(DIFF).flatMap((side) =>
+  [...NAMES, ["app/[id]/page.tsx", "app/i/page.tsx"], ["!b", "b"], ["a b ", "a b"]]
+    .filter(([name]) => unix || !name.endsWith(" "))
+    .map(([name, neighbour]) => [side, name, neighbour]));
+
+describe.each(DIFF_CASES)("%s: the diff of a file named %j", (side, name, neighbour) => {
+  const diff = (cwd, isStaged) => DIFF[side](cwd, name, isStaged);
+
+  it("is its own, staged and not", async () => {
+    const cwd = newRepo({ [name]: "0\n", [neighbour]: "0\n" });
+    write(cwd, { [neighbour]: "theirs\n" });
+    expect(changes(await diff(cwd, false))).toEqual([]);
+    write(cwd, { [name]: "1\n" });
+    git(cwd, "add", "-A");
+    write(cwd, { [name]: "2\n", [neighbour]: "theirs 2\n" });
+    expect(changes(await diff(cwd, true))).toEqual(["-0", "+1"]);
+    expect(changes(await diff(cwd, false))).toEqual(["-1", "+2"]);
+    // Staged whole: nothing left to show, and not taken for a new file.
+    git(cwd, "add", "-A");
+    expect(changes(await diff(cwd, false))).toEqual([]);
+  });
+
+  it("shows it whole when it is untracked, its neighbour tracked", async () => {
+    const cwd = newRepo({ [neighbour]: "0\n" });
+    write(cwd, { [name]: "new\n" });
+    for (const text of ["0\n", "1\n"]) {
+      write(cwd, { [neighbour]: text });
+      const d = await diff(cwd, false);
+      expect([d.status, changes(d)]).toEqual(["added", ["+new"]]);
+    }
+  });
+});
+
+describe.each(Object.keys(DIFF))("%s: the diff of what is not one plain file", (side) => {
+  const diff = DIFF[side];
+
+  it("a folder lists its own new files", async () => {
+    const cwd = newRepo();
+    write(cwd, { "[d]/one": "1\n", "d/two": "1\n" });
+    expect(await diff(cwd, "[d]/", false)).toMatchObject({ isDirectory: true, newFiles: ["[d]/one"] });
+  });
+
+  it("a name counts from the opened sub-folder", async () => {
+    const top = newRepo({ "[a]": "0\n", a: "0\n", "sub/[a]": "0\n", "sub/a": "0\n" });
+    write(top, { "[a]": "top\n", a: "top a\n", "sub/[a]": "1\n", "sub/a": "sub a\n", "sub/[n]": "new\n", "sub/n": "n\n" });
+    git(top, "add", "sub/n");
+    const cwd = join(top, "sub");
+    expect(changes(await diff(cwd, "[a]", false))).toEqual(["-0", "+1"]);
+    expect(changes(await diff(cwd, "[n]", false))).toEqual(["+new"]);
+    git(top, "add", "-A");
+    expect(changes(await diff(cwd, "[a]", true))).toEqual(["-0", "+1"]);
+  });
+
+  it("deleted, renamed, in conflict", async () => {
+    const cwd = newRepo({ "[a]": "0\n", a: "0\n", "[b]": "b\n" });
+    write(cwd, { a: "1\n" });
+    rmSync(join(cwd, "[a]"));
+    expect(changes(await diff(cwd, "[a]", false))).toEqual(["-0"]);
+    git(cwd, "add", "-A");
+    expect(changes(await diff(cwd, "[a]", true))).toEqual(["-0"]);
+    git(cwd, "mv", "[b]", "[c]");
+    expect(changes(await diff(cwd, "[c]", true))).toEqual(["+b"]);
+    expect(changes(await diff(cwd, "[b]", true))).toEqual(["-b"]);
+
+    const both = newRepo({ "[a]": "0\n", a: "0\n" });
+    git(both, "checkout", "-q", "-b", "other");
+    write(both, { "[a]": "other\n", a: "other\n" });
+    git(both, "commit", "-qam", "other");
+    git(both, "checkout", "-q", "main");
+    write(both, { "[a]": "main\n", a: "main\n" });
+    git(both, "commit", "-qam", "main");
+    expect(spawnSync("git", ["merge", "-q", "other"], { cwd: both, env: ENV }).status).not.toBe(0);
+    write(both, { a: "main\nneighbour\nother\n" });
+    const d = JSON.stringify(await diff(both, "[a]", false));
+    expect(d).toContain("<<<<<<<");
+    expect(d).not.toContain("neighbour");
+  });
+
+  it("a submodule shows its own commits", async () => {
+    const inner = newRepo();
+    const cwd = newRepo();
+    for (const p of ["[l]", "l"]) git(cwd, "submodule", "--quiet", "add", "--name", `n${p.length}`, inner, p);
+    git(cwd, "commit", "-qm", "submodules");
+    const old = git(cwd, "rev-parse", "HEAD:l");
+    for (const p of ["[l]", "l"]) git(join(cwd, p), "commit", "-q", "--allow-empty", "-m", p);
+    const expected = [`-Subproject commit ${old}`, `+Subproject commit ${git(join(cwd, "[l]"), "rev-parse", "HEAD")}`];
+    expect(changes(await diff(cwd, "[l]", false))).toEqual(expected);
+    git(cwd, "add", "-A");
+    expect(changes(await diff(cwd, "[l]", true))).toEqual(expected);
+  });
+});
+
+describe.each(BACKENDS)("%s: an empty list of names", (_side, run) => {
+  it("does nothing", async () => {
+    const inner = newRepo();
+    const cwd = newRepo({ "keep.txt": "0\n", staged: "0\n" });
+    git(cwd, "submodule", "--quiet", "add", inner, "l");
+    git(cwd, "commit", "-qm", "submodule");
+    git(join(cwd, "l"), "commit", "-q", "--allow-empty", "-m", "more");
+    write(cwd, { "keep.txt": "1\n", staged: "1\n", new: "1\n" });
+    git(cwd, "add", "staged");
+    const state = () => git(cwd, "status", "--porcelain");
+    const before = state();
+    for (const [command, args] of [
+      ["git_stage", {}], ["git_unstage", {}], ["git_discard", { untracked: true }], ["git_discard", { untracked: false }],
+    ]) {
+      await run(command, { cwd, paths: [], ...args });
+      expect(state(), JSON.stringify([command, args])).toBe(before);
+    }
+  });
+});
+
+it("the hotspots of a file are its own", async () => {
+  const cwd = newRepo({ "[a]": "0\n", a: "0\n" });
+  write(cwd, { a: "1\n" });
+  git(cwd, "commit", "-qam", "a alone");
+  const res = await server.fetch(`/api/gh-pr-hotspots?${new URLSearchParams({ cwd, paths: "[a]" })}`);
+  const [spot] = await res.json();
+  expect(spot.totalCount).toBe(1);
+  expect(spot.lastChange).toMatch(/ first$/);
 });

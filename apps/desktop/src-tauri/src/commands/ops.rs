@@ -40,6 +40,9 @@ pub(crate) fn snapshot_before(
 
 #[tauri::command]
 pub(crate) async fn git_stage(cwd: String, paths: Vec<String>) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
     let _repo = repo_lock::write(&cwd);
     let mut cmd = git_literal_cmd();
     cmd.arg("add").arg("--").current_dir(&cwd);
@@ -58,6 +61,10 @@ pub(crate) async fn git_stage(cwd: String, paths: Vec<String>) -> Result<(), Str
 
 #[tauri::command]
 pub(crate) async fn git_unstage(cwd: String, paths: Vec<String>) -> Result<(), String> {
+    // Without a name, `git reset` unstages everything.
+    if paths.is_empty() {
+        return Ok(());
+    }
     let _repo = repo_lock::write(&cwd);
     let mut cmd = git_literal_cmd();
     cmd.arg("reset").arg("HEAD").arg("--").current_dir(&cwd);
@@ -1481,6 +1488,10 @@ pub(crate) async fn git_discard(
     untracked: bool,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
+    // Without a name, `git clean -f` deletes every untracked file.
+    if paths.is_empty() {
+        return Ok(None);
+    }
     let _repo = repo_lock::write(&cwd);
     let snapshot = snapshot_before(
         &cwd,

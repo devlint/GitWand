@@ -4905,7 +4905,7 @@ async function handleRequest(req, res) {
           const absDir = join(resolvedCwd, path);
           let raw = [];
           try {
-            const r = spawnSync(GIT, ["ls-files", "--others", "--exclude-standard", "--", absDir], {
+            const r = spawnSync(GIT, ["--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "--", absDir], {
               cwd: resolvedCwd, encoding: "utf-8",
             });
             raw = (r.stdout || "").trim().split("\n").filter(Boolean);
@@ -4927,7 +4927,7 @@ async function handleRequest(req, res) {
 
         // git_diff's CLI fallback: raw content, user patch config pinned away.
         const args = [
-          ...PATCH_CONFIG, "diff", ...(staged ? ["--cached"] : []), "--no-textconv", ...PATCH_FLAGS,
+          "--literal-pathspecs", ...PATCH_CONFIG, "diff", ...(staged ? ["--cached"] : []), "--no-textconv", ...PATCH_FLAGS,
           "--", gitPath,
         ];
         let stdout;
@@ -4948,7 +4948,7 @@ async function handleRequest(req, res) {
         if (!stdout.trim() && !staged) {
           const absFile = join(resolvedCwd, gitPath);
           const tracked =
-            spawnSync(GIT, ["ls-files", "--error-unmatch", "--", gitPath], {
+            spawnSync(GIT, ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", gitPath], {
               cwd: resolvedCwd,
               encoding: "utf-8",
             }).status === 0;
@@ -5247,6 +5247,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-stage" && req.method === "POST") {
       const { cwd, paths } = await readBody(req);
       if (!cwd || !paths) return jsonResponse(req, res, { error: "Missing cwd or paths" }, 400);
+      if (paths.length === 0) return jsonResponse(req, res, { ok: true });
       try {
         const resolvedCwd = resolve(cwd);
         // `--literal-pathspecs`, here and below: see `git_literal_cmd` in git/cmd.rs.
@@ -5265,6 +5266,8 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-unstage" && req.method === "POST") {
       const { cwd, paths } = await readBody(req);
       if (!cwd || !paths) return jsonResponse(req, res, { error: "Missing cwd or paths" }, 400);
+      // Without a name, `git reset` unstages everything.
+      if (paths.length === 0) return jsonResponse(req, res, { ok: true });
       try {
         const resolvedCwd = resolve(cwd);
         execFileSync(GIT, ["--literal-pathspecs", "reset", "HEAD", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
@@ -6499,6 +6502,8 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-discard" && req.method === "POST") {
       const { cwd, paths, untracked, snapshotsEnabled } = await readBody(req);
       if (!cwd || !paths) return jsonResponse(req, res, { error: "Missing cwd or paths" }, 400);
+      // Without a name, `git clean -f` deletes every untracked file.
+      if (paths.length === 0) return jsonResponse(req, res, { ok: true, snapshot: null });
       try {
         const resolvedCwd = resolve(cwd);
         const snapshot = snapshotBefore(resolvedCwd, snapshotsEnabled, "discard", `Discard ${paths.length} file(s)`);
@@ -8487,21 +8492,21 @@ async function handleRequest(req, res) {
           // Count merge commits that touched this file
           const mergeLogRes = spawnSync(
             GIT,
-            ["log", "--merges", "--oneline", "--", filePath],
+            ["--literal-pathspecs", "log", "--merges", "--oneline", "--", filePath],
             { cwd: absPath, encoding: "utf-8" },
           );
           const mergeCommits = (mergeLogRes.stdout || "").trim().split("\n").filter(Boolean);
           // Also count total commits touching this file
           const totalLogRes = spawnSync(
             GIT,
-            ["log", "--oneline", "--", filePath],
+            ["--literal-pathspecs", "log", "--oneline", "--", filePath],
             { cwd: absPath, encoding: "utf-8" },
           );
           const totalCommits = (totalLogRes.stdout || "").trim().split("\n").filter(Boolean);
           // Last commit that touched this file
           const lastCommitRes = spawnSync(
             GIT,
-            ["log", "-1", "--format=%h %s", "--", filePath],
+            ["--literal-pathspecs", "log", "-1", "--format=%h %s", "--", filePath],
             { cwd: absPath, encoding: "utf-8" },
           );
           return {

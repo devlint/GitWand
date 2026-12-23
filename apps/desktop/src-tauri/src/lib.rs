@@ -417,6 +417,14 @@ pub fn command_parity(
             .ok_or_else(|| format!("missing required arg '{}' for {}", key, command))
     };
 
+    // `paths`, or the one `path`.
+    let paths = || -> Result<Vec<String>, String> {
+        match args.get("paths") {
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| e.to_string()),
+            None => Ok(vec![s("path")?]),
+        }
+    };
+
     // Signatures verified against commands/ops.rs. `snapshots_enabled` is
     // forced to Some(false) everywhere it exists: a snapshot writes into the
     // repository, and two independently built repositories would then differ
@@ -446,7 +454,7 @@ pub fn command_parity(
         .map(parity_ok_marker),
         "git_discard" => tauri::async_runtime::block_on(commands::ops::git_discard(
             s("cwd")?,
-            vec![s("path")?],
+            paths()?,
             args.get("untracked")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
@@ -534,11 +542,11 @@ pub fn command_parity(
                 .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
         }
         "git_stage" => {
-            tauri::async_runtime::block_on(commands::ops::git_stage(s("cwd")?, vec![s("path")?]))
+            tauri::async_runtime::block_on(commands::ops::git_stage(s("cwd")?, paths()?))
                 .map(parity_ok_marker)
         }
         "git_unstage" => {
-            tauri::async_runtime::block_on(commands::ops::git_unstage(s("cwd")?, vec![s("path")?]))
+            tauri::async_runtime::block_on(commands::ops::git_unstage(s("cwd")?, paths()?))
                 .map(parity_ok_marker)
         }
         "resolve_tree_conflict" => tauri::async_runtime::block_on(
