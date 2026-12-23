@@ -5258,11 +5258,12 @@ export async function quitUnsavedSet(unsaved: UnsavedText, locale: string): Prom
 
 /**
  * Asks before an update stops what runs. True: install, also when nothing
- * would be lost or when the question could not be asked.
+ * would be lost or when Rust could not show the question. Rejects when the call
+ * itself fails: Rust then knows of no yes, and would refuse the install.
  */
 export async function quitConfirmUpdate(): Promise<boolean> {
-  // No time limit: it would be taken for a yes while the question is open.
-  return tauriInvoke<boolean>("quit_confirm_update", {}, IPC_TIMEOUT.NONE).catch(() => true);
+  // No time limit: the question stays open as long as the user likes.
+  return tauriInvoke<boolean>("quit_confirm_update", {}, IPC_TIMEOUT.NONE);
 }
 
 /**

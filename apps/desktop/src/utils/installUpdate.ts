@@ -2,7 +2,7 @@ import type { Update } from "@tauri-apps/plugin-updater";
 import { quitConfirmUpdate, quitUpdateFailed, quitUpdateInstalling } from "./backend";
 
 /** What an update failed at. */
-export type UpdateStep = "download" | "install" | "relaunch";
+export type UpdateStep = "download" | "ask" | "install" | "relaunch";
 
 async function step<T>(name: UpdateStep, run: () => Promise<T>): Promise<T> {
   try {
@@ -41,7 +41,7 @@ export async function installUpdate(update: Update, onProgress?: (fraction: numb
   }
 
   // The one question: the relaunch below asks nothing.
-  if (!(await quitConfirmUpdate())) return false;
+  if (!(await step("ask", quitConfirmUpdate))) return false;
 
   if (!ready.installed) {
     const { update } = ready;

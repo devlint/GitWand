@@ -2878,6 +2878,7 @@ const fr: Locale = {
     viewChangelog: "Voir le changelog complet",
     relaunchErrorHint: "Mise à jour installée — le redémarrage automatique a échoué. Quittez et rouvrez GitWand pour appliquer la nouvelle version.",
     downloadFailed: "La mise à jour n'a pas pu être téléchargée. Vérifiez votre connexion et réessayez.",
+    askFailed: "GitWand n'a pas pu poser sa question avant d'installer la mise à jour. Rien n'a été installé. Réessayez.",
     installFailed: "La mise à jour n'a pas pu être installée. Réessayez.",
   },
 

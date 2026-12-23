@@ -31,6 +31,10 @@ const UNSEEN_KEPT: Duration = Duration::from_secs(20);
 /// How long after a yes the install may start: the page starts it at once.
 const YES_KEPT: Duration = Duration::from_secs(30);
 
+/// An install that has not ended GitWand by then has failed. Windows may leave
+/// its elevation question open for about 2 minutes.
+const INSTALL_LIMIT: Duration = Duration::from_secs(180);
+
 /// The longest a restart waits for its message to be closed.
 const MESSAGE_LIMIT: Duration = Duration::from_secs(60);
 
@@ -509,9 +513,9 @@ impl Agreement {
         }
     }
 
+    /// Never touches `installing`: the updater may be at work.
     fn answer(&mut self, yes: bool, now: Instant) {
         self.yes = yes.then_some(now);
-        self.installing = false;
     }
 
     /// The page that asked is gone.
@@ -522,8 +526,9 @@ impl Agreement {
     /// The install starts: once for each yes, and soon after it.
     fn begin(&mut self, now: Instant) -> bool {
         let yes = self.yes.take();
-        self.installing = yes.is_some_and(|at| now.saturating_duration_since(at) <= YES_KEPT);
-        self.installing
+        let begins = yes.is_some_and(|at| now.saturating_duration_since(at) <= YES_KEPT);
+        self.installing |= begins;
+        begins
     }
 
     /// The install failed: once for each that began.
@@ -560,11 +565,14 @@ pub(crate) async fn quit_confirm_update(app: AppHandle) -> bool {
 /// restart (`quit_update_failed`) still has it to run. Elsewhere the relaunch
 /// after the install goes through `cleanup`.
 #[tauri::command]
-pub(crate) async fn quit_update_installing() -> Result<(), String> {
+pub(crate) async fn quit_update_installing(app: AppHandle) -> Result<(), String> {
     if !agreement().begin(Instant::now()) {
         return Err("no update was accepted just now".to_string());
     }
     if cfg!(windows) {
+        let wait = || std::thread::sleep(INSTALL_LIMIT);
+        let _ = std::thread::Builder::new()
+            .spawn(move || watch_install(&AGREEMENT, wait, || say_and_restart(&app)));
         let stop = || once_within(&Once::new(), CLEANUP_LIMIT, terminal::terminal_stop_all);
         tauri::async_runtime::spawn_blocking(stop)
             .await
@@ -573,7 +581,8 @@ pub(crate) async fn quit_update_installing() -> Result<(), String> {
     Ok(())
 }
 
-/// The install failed, which only the page is told. Does nothing unless one had
+/// The install failed, which only the page is told (see `watch_install` for
+/// when it is gone). Does nothing unless one had
 /// begun, nor outside Windows, where GitWand goes on as it was.
 ///
 /// On Windows the updater has by then hidden the window, removed the tray icon
@@ -581,10 +590,29 @@ pub(crate) async fn quit_update_installing() -> Result<(), String> {
 /// (`cleanup_before_exit`): GitWand says so and restarts, without a question.
 #[tauri::command]
 pub(crate) async fn quit_update_failed(app: AppHandle) {
-    if agreement().fail() && cfg!(windows) {
-        let restart = move || restart_after(|| tell_update_failed(&app), || app.request_restart());
-        let _ = tauri::async_runtime::spawn_blocking(restart).await;
+    if cfg!(windows) {
+        let report = move || restart_if_failed(&AGREEMENT, || say_and_restart(&app));
+        let _ = tauri::async_runtime::spawn_blocking(report).await;
     }
+}
+
+fn say_and_restart(app: &AppHandle) {
+    restart_after(|| tell_update_failed(app), || app.request_restart());
+}
+
+/// Once for each install that began.
+fn restart_if_failed(agreement: &Mutex<Agreement>, restart: impl FnOnce()) {
+    let failed = agreement.lock().unwrap_or_else(|p| p.into_inner()).fail();
+    if failed {
+        restart();
+    }
+}
+
+/// The page reports a failed install, unless it was reloaded meanwhile: after
+/// `wait`, an install that neither ended GitWand nor was reported has failed.
+fn watch_install(agreement: &Mutex<Agreement>, wait: impl FnOnce(), restart: impl FnOnce()) {
+    wait();
+    restart_if_failed(agreement, restart);
 }
 
 /// Whatever becomes of the message, a restart follows.
@@ -618,27 +646,27 @@ fn update_failed(locale: Option<&str>) -> [&'static str; 3] {
     match locale.unwrap_or("en") {
         "fr" => [
             "La mise à jour n'a pas pu être installée",
-            "Ce qui était en cours a été arrêté. GitWand va redémarrer dans sa version actuelle.",
+            "Tout ce qui était en cours a été arrêté. GitWand va redémarrer dans sa version actuelle.",
             "Redémarrer",
         ],
         "es" => [
             "No se pudo instalar la actualización",
-            "Lo que estaba en curso se ha detenido. GitWand se reiniciará en su versión actual.",
+            "Todo lo que estuviera en curso se ha detenido. GitWand se reiniciará en su versión actual.",
             "Reiniciar",
         ],
         "pt-BR" => [
             "Não foi possível instalar a atualização",
-            "O que estava em andamento foi interrompido. O GitWand vai reiniciar na versão atual.",
+            "Tudo o que estivesse em andamento foi interrompido. O GitWand vai reiniciar na versão atual.",
             "Reiniciar",
         ],
         "zh-CN" => [
             "无法安装更新",
-            "正在运行的内容已停止。GitWand 将以当前版本重新启动。",
+            "如有正在运行的内容，均已停止。GitWand 将以当前版本重新启动。",
             "重新启动",
         ],
         _ => [
             "The update could not be installed",
-            "Running work was stopped. GitWand will restart in its current version.",
+            "Any running work was stopped. GitWand will restart in its current version.",
             "Restart",
         ],
     }
@@ -1487,7 +1515,13 @@ mod tests {
         }
         assert!(!body("quit_confirm_update").contains("terminal_stop_all"));
         assert!(body("quit_update_installing").contains("terminal::terminal_stop_all"));
-        assert!(body("quit_update_failed").contains("agreement().fail() && cfg!(windows)"));
+        for name in ["quit_update_installing", "quit_update_failed"] {
+            assert!(body(name).contains("if cfg!(windows)"), "{name}");
+        }
+        // Before the stop, so that a stop that fails is covered too.
+        let begins = body("quit_update_installing");
+        let watch = begins.find("watch_install(").expect("no watch");
+        assert!(watch < begins.find("terminal_stop_all").unwrap());
     }
 
     #[test]
@@ -1522,10 +1556,41 @@ mod tests {
         a.forget();
         assert!(a.fail());
         assert!(!a.fail());
+        // Nor does another question, or a start it refuses, disarm it.
         a.answer(true, now);
         assert!(a.begin(now));
         a.answer(false, now);
+        assert!(!a.begin(now));
+        assert!(a.fail());
         assert!(!a.fail());
+    }
+
+    #[test]
+    fn an_install_whose_end_nobody_reports_restarts_once() {
+        let began = || {
+            let mut a = Agreement::new();
+            a.answer(true, Instant::now());
+            assert!(a.begin(Instant::now()));
+            Mutex::new(a)
+        };
+        let restarts = std::cell::Cell::new(0);
+        let restart = || restarts.set(restarts.get() + 1);
+
+        // The page was reloaded: the watch does it, after its wait.
+        let a = began();
+        watch_install(&a, || assert_eq!(restarts.get(), 0), restart);
+        assert_eq!(restarts.get(), 1);
+        restart_if_failed(&a, restart);
+        assert_eq!(restarts.get(), 1);
+
+        // The page reported it during the wait.
+        let a = began();
+        watch_install(&a, || restart_if_failed(&a, restart), restart);
+        assert_eq!(restarts.get(), 2);
+
+        // Nothing began.
+        watch_install(&Mutex::new(Agreement::new()), || (), restart);
+        assert_eq!(restarts.get(), 2);
     }
 
     #[test]

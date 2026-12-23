@@ -2869,6 +2869,7 @@ const es: Locale = {
     viewChangelog: "Ver el changelog completo",
     relaunchErrorHint: "Actualización instalada — el reinicio automático falló. Cierra y vuelve a abrir GitWand para aplicar la nueva versión.",
     downloadFailed: "No se pudo descargar la actualización. Comprueba tu conexión e inténtalo de nuevo.",
+    askFailed: "GitWand no pudo preguntar antes de instalar la actualización. No se ha instalado nada. Inténtalo de nuevo.",
     installFailed: "No se pudo instalar la actualización. Inténtalo de nuevo.",
   },
 

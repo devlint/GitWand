@@ -46,6 +46,7 @@ describe("UpdateModal", () => {
   it("says which step failed, until the next try", async () => {
     for (const [step, key] of [
       ["download", "update.downloadFailed"],
+      ["ask", "update.askFailed"],
       ["install", "update.installFailed"],
       ["relaunch", "update.relaunchErrorHint"],
     ] as const) {

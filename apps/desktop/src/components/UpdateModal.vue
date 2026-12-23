@@ -60,6 +60,7 @@ defineExpose({ setProgress, setIdle, setError });
 
 const ERRORS = {
   download: "update.downloadFailed",
+  ask: "update.askFailed",
   install: "update.installFailed",
   relaunch: "update.relaunchErrorHint",
 } as const;

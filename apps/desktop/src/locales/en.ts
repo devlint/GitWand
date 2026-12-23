@@ -2901,6 +2901,7 @@ const en = {
     viewChangelog: "Read the full changelog",
     relaunchErrorHint: "Update installed — automatic restart failed. Please quit and reopen GitWand to apply the new version.",
     downloadFailed: "The update could not be downloaded. Check your connection and try again.",
+    askFailed: "GitWand could not ask before installing the update. Nothing was installed. Try again.",
     installFailed: "The update could not be installed. Try again.",
   },
 

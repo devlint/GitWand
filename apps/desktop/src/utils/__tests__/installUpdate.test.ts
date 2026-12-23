@@ -109,14 +109,17 @@ describe("installUpdate", () => {
     expect(u.install).not.toHaveBeenCalled();
   });
 
-  it("a failure to ask installs", async () => {
-    const { installUpdate } = await found(update());
-    tauriInvoke.mockRejectedValueOnce(new Error("no window"));
+  it("a call that fails installs nothing, says so, and keeps the download", async () => {
+    const u = update();
+    const { installUpdate } = await found(u);
+    tauriInvoke.mockRejectedValueOnce(new Error("no such command"));
+    await expect(installUpdate()).rejects.toMatchObject({ step: "ask" });
+    expect(calls).toEqual(["download"]);
     expect(await installUpdate()).toBe(true);
-    expect(calls).toEqual(["download", "quit_update_installing", "install", "relaunch"]);
+    expect(u.download).toHaveBeenCalledTimes(1);
   });
 
-  it("waits for the answer as long as it takes: a time limit would read as a yes", async () => {
+  it("waits for the answer as long as it takes: a time limit would read as a failure", async () => {
     const { installUpdate } = await found(update());
     await installUpdate();
     expect(tauriInvoke).toHaveBeenNthCalledWith(1, "quit_confirm_update", {}, 0);
