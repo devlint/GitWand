@@ -1,7 +1,8 @@
 # v4 — IPC scoping and the breaking removals (design)
 
-Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: **slice S2 (D1 to D9) is built** on
-`v4-ipc-registry`, not merged; what differs is in "As built (S2)" below. S1, S3, S4 and S5 are not
+Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: **slices S2 (D1 to D9) and
+S5 are built** (`v4-ipc-registry`, then `v4-ipc-every-command`, not merged); what differs is in "As
+built (S2)" and "As built (S5)" below. From S1, only `list_repo_tree` (D14) is gone. S3 and S4 are not
 started. Decisions 1 to 4 taken by the maintainer on 2026-12-22 (see the end); the rest of what is
 not built is still the author's draft.
 
@@ -51,7 +52,7 @@ the design below disagree, this section describes the code.
 - A new clone, fork or worktree is also refused in a git folder and in the home folder's `.config`.
   A worktree may still go anywhere else, after the question of 3.15.5; a native picker for its parent
   is left.
-- The workspace-file question works, but its only caller, `WorkspacePanel.vue`, is mounted nowhere.
+- The workspace-file question and its panel were removed with S5.
 
 **Enforcement, wider than D7**
 - Also on `RepoDir`: `shell_exec`, `git_exec` (restricted to `git/exec_allowed.json`), `git_diff`,
@@ -63,19 +64,40 @@ the design below disagree, this section describes the code.
 **Limits, besides the terminal**
 - The page can add an MCP server entry to the configuration files `mcp_detect_configs` returns. The
   program it names runs, outside GitWand, the next time that tool starts.
-- In a home-level repository the raw file commands accept only tracked files, but `git add` takes a
-  plain folder and makes a file tracked: `git add`, then a read, gets round the rule.
-- The commands left for S5 still take any folder. In a forgotten or never opened repository, the page
-  can read (`git_status`), write and delete (stage a patch, discard, commit, delete a branch), and so
-  run the repository's hooks. The interface shows it as blocked; the backend does not refuse.
+- In a home-level repository the raw file commands accept only tracked files, but `git add` makes a
+  file tracked: `git add`, then a read, gets round the rule.
 - `set_git_config` takes only the full path of an existing file named `git` (or `git.exe`) that
   answers `--version` as git within 5 s; anything else falls back to the default git, in words. An
   executable the page could have placed under that name would pass: the rest is S4.
 
-**Notes for S5**
-- `forgeForRepo` is awaited outside the per-repository `try` in `useLaunchpadPrs.ts` and
-  `useLaunchpadIssues.ts`: once `git_remote_info` refuses, one closed folder fails the whole refresh.
-- About 240 commands are left, and a frontend caller of each may have to word the refusal.
+## As built (S5)
+
+Plan and rulings: `docs/superpowers/plans/2026-12-23-v4-ipc-every-command.md`.
+
+- Every command that takes a folder takes a `RepoDir`. `ipc_guard_tests.rs` refuses a new one that does
+  not; its `EXEMPT` list names each folder taken another way and what checks it.
+- In the dev-server, one gate (`devRepoGate.mjs`) checks `cwd` before any route; `repoGate.test.ts`
+  asks for any other folder to be in `EXEMPT_FOLDERS`.
+- A command that starts something the page owns takes a `Page` first, so that a reload during its start
+  leaves nothing running without a tab. The dev-server has no equivalent.
+- A remote sent by the page is a name `git remote` lists.
+- A refused `.gitwandrc` is said when a worktree is created and before it is removed.
+
+**Accepted limits**
+- A terminal in an opened folder is not confined to it.
+- In a home-level repository, `git add` followed by a read.
+- `git_clone` accepts a local path: a repository of this machine that was never opened can be cloned into
+  a folder the user picks in a native window.
+- `git worktree repair` when the other repository is temporarily away (unplugged disk): it cannot be told
+  from a main repository that moved, so its worktree may be taken over. `git worktree repair` run in the
+  other repository gives it back.
+- `git_fetch` without a remote, `git_push` and `git_push_branch` follow the addresses of git's own
+  configuration: they come from git, not from the page.
+- The check of a folder holds a runtime worker while its disk does not answer. Trial owed with a network
+  disk that is cut.
+- A Bot's run adopted after a reload loses its origin and is not counted in the Bot's daily limit.
+- The status reads the push address through libgit2, which does not read `GIT_CONFIG_GLOBAL` nor
+  `GIT_CONFIG_COUNT`. The push itself asks git and still stops.
 
 ## Why
 
