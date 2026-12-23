@@ -4765,10 +4765,41 @@ fn run_git_checked(cwd: &str, args: &[&str], what: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The commit a side of a conflicted submodule records; `None` for a file.
+fn submodule_side(cwd: &str, path: &str, stage: &str) -> Option<String> {
+    let out = git_literal_cmd()
+        .args(["ls-files", "-u", "-z", "--", path])
+        .current_dir(cwd)
+        .output()
+        .ok()?;
+    let listed = String::from_utf8_lossy(&out.stdout).to_string();
+    // <mode> <sha> <stage>\t<path>
+    listed.split('\0').find_map(|entry| {
+        let (meta, name) = entry.split_once('\t')?;
+        let mut parts = meta.split(' ');
+        let (mode, sha, n) = (parts.next()?, parts.next()?, parts.next()?);
+        (name == path && mode == "160000" && n == stage).then(|| sha.to_string())
+    })
+}
+
 /// Synchronous implementation — tested directly to avoid async test runtimes.
 fn apply_tree_resolution(cwd: &str, path: &str, choice: &str) -> Result<(), String> {
     // Guard against path traversal; we still pass the *relative* path to git.
     let _ = safe_repo_path(cwd, path)?;
+    // `checkout --theirs` leaves a submodule where it is, and `add` would then
+    // record the commit checked out in it, whichever side was chosen. Its folder
+    // is not touched: "update" in the submodule list brings it there.
+    let stage = if choice == "ours" { "2" } else { "3" };
+    if matches!(choice, "ours" | "theirs") {
+        if let Some(sha) = submodule_side(cwd, path, stage) {
+            let info = format!("160000,{sha},{path}");
+            return run_git_checked(
+                cwd,
+                &["update-index", "--add", "--cacheinfo", &info],
+                "update-index",
+            );
+        }
+    }
     match choice {
         "ours" => {
             run_git_checked(cwd, &["checkout", "--ours", "--", path], "checkout --ours")?;
@@ -5839,6 +5870,40 @@ mod tree_conflict_tests {
             !repo.path.join("doomed.txt").exists(),
             "file removed from working tree"
         );
+    }
+
+    #[test]
+    fn resolve_takes_the_side_of_a_submodule() {
+        for (choice, side) in [("ours", "main"), ("theirs", "topic")] {
+            let repo = TempRepo::new();
+            repo.write("a.txt", "a\n");
+            repo.commit_all("base");
+            let out = |args: &[&str]| String::from_utf8(repo.git(args).stdout).unwrap();
+            let link = |branch: &str, message: &str| {
+                repo.git_ok(&["checkout", "-q", "-B", branch]);
+                repo.git_ok(&["commit", "-q", "--allow-empty", "-m", message]);
+                let sha = out(&["rev-parse", "HEAD"]).trim().to_string();
+                let info = format!("160000,{sha},sub");
+                repo.git_ok(&["update-index", "--add", "--cacheinfo", &info]);
+                repo.git_ok(&["commit", "-q", "-m", "link"]);
+                sha
+            };
+            link("main", "one");
+            let theirs = link("topic", "two");
+            repo.git_ok(&["checkout", "-q", "main"]);
+            let ours = link("main", "three");
+            let _ = repo.git(&["merge", "--no-edit", "topic"]);
+            assert!(out(&["ls-files", "-u"]).contains("sub"));
+
+            apply_tree_resolution(&repo.cwd(), "sub", choice).unwrap();
+
+            let sha = if side == "main" { &ours } else { &theirs };
+            assert_eq!(
+                out(&["ls-files", "-s", "--", "sub"]).trim(),
+                format!("160000 {sha} 0\tsub"),
+                "{choice}"
+            );
+        }
     }
 
     #[test]

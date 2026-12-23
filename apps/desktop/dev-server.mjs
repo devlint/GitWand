@@ -4122,8 +4122,20 @@ async function handleRequest(req, res) {
         const r = spawnSync(GIT, args, { cwd: resolvedCwd, encoding: "utf-8" });
         if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr || ""}`);
       };
+      // The commit a side of a conflicted submodule records (mirrors Rust submodule_side).
+      const submoduleSide = (stage) => {
+        const r = spawnSync(GIT, ["--literal-pathspecs", "ls-files", "-u", "-z", "--", path], { cwd: resolvedCwd, encoding: "utf-8" });
+        for (const entry of (r.stdout || "").split("\0")) {
+          const [meta, name] = entry.split("\t");
+          const [mode, sha, n] = meta.split(" ");
+          if (name === path && mode === "160000" && n === stage) return sha;
+        }
+        return null;
+      };
       try {
-        if (choice === "ours") { run(["--literal-pathspecs", "checkout", "--ours", "--", path]); run(["--literal-pathspecs", "add", "--", path]); }
+        const sha = choice === "ours" ? submoduleSide("2") : choice === "theirs" ? submoduleSide("3") : null;
+        if (sha) run(["update-index", "--add", "--cacheinfo", `160000,${sha},${path}`]);
+        else if (choice === "ours") { run(["--literal-pathspecs", "checkout", "--ours", "--", path]); run(["--literal-pathspecs", "add", "--", path]); }
         else if (choice === "theirs") { run(["--literal-pathspecs", "checkout", "--theirs", "--", path]); run(["--literal-pathspecs", "add", "--", path]); }
         else if (choice === "delete") { run(["--literal-pathspecs", "rm", "-f", "--", path]); }
         else return jsonResponse(req, res, { error: `unknown choice: ${choice}` }, 400);
