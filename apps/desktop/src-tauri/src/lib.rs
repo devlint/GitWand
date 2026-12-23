@@ -775,6 +775,10 @@ pub fn worktree_merge_back_check_parity(
     ))
 }
 
+pub fn get_conflicted_files_parity(cwd: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::block_on(commands::ops::get_conflicted_files(cwd))
+}
+
 pub fn git_remote_info_parity(cwd: String) -> Result<types::RemoteInfo, String> {
     tauri::async_runtime::block_on(commands::ops::git_remote_info(cwd))
 }

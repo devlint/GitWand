@@ -374,8 +374,10 @@ export const DOMAINS = {
       // The AI queue of the merge editor's hunks.
       "composables/useAiHunkQueue.ts",
       "composables/useApplyFromPreview.ts",
+      "composables/rebaseAutoResolve.ts",
       "composables/useConflictEditorSelection.ts",
       "composables/useConflictHistory.ts",
+      "composables/useConflictSave.ts",
       // Custom automations fire on a conflicted file; edited in Settings.
       "composables/useCustomAutomations.ts",
       "composables/useGitWand.ts",
@@ -392,7 +394,11 @@ export const DOMAINS = {
       "utils/diffHighlight.ts",
       "utils/hunkExplanation.ts",
       "utils/llmFallbackRc.ts",
+      // Whether a conflicted file is settled by a decision.
+      "utils/conflictSettled.ts",
       "utils/operationKinds.ts",
+      // Stages only the resolutions that reached the disk.
+      "utils/stageSaved.ts",
       // The "report bad resolution" issue body: its content is the resolution.
       "utils/resolutionReport.ts",
       "workers/coreEngine.worker.ts",

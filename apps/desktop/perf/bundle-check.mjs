@@ -178,7 +178,12 @@ const BUDGETS = {
   // at 1,045,271 bytes.
   // Then 1,022 KB — what to run for a worktree that is out of sight (two en
   // strings, chosen by its state); measured at 1,046,108 bytes.
-  main_max_kb: 1022,
+  // Then 1,024 KB — a conflicted file is saved and staged only once it is
+  // settled (useGitWand, useConflictSave, conflictSettled, three en strings;
+  // the rebase loop is lazy); measured at 1,048,512 bytes.
+  // Then 1,025 KB — a link or a submodule in conflict is a side to choose
+  // (useGitWand, four en strings); measured at 1,049,730 bytes.
+  main_max_kb: 1025,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked

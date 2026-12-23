@@ -4655,8 +4655,18 @@ pub(crate) async fn set_git_config(git_path: String) -> Result<(), String> {
 #[tauri::command]
 pub(crate) async fn get_conflicted_files(cwd: String) -> Result<Vec<String>, String> {
     let _repo = repo_lock::read(&cwd);
+    // `-z` => NUL-terminated, verbatim paths; `core.quotePath=false` too, so a
+    // non-ASCII name matches the one `git status` gives ("café.txt", not
+    // `"caf\303\251.txt"`), whatever the user's config.
     let output = git_cmd()
-        .args(["diff", "--name-only", "--diff-filter=U"])
+        .args([
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--name-only",
+            "-z",
+            "--diff-filter=U",
+        ])
         .current_dir(&cwd)
         .output()
         .map_err(|e| format!("Failed to run git: {}", e))?;
@@ -4667,8 +4677,7 @@ pub(crate) async fn get_conflicted_files(cwd: String) -> Result<Vec<String>, Str
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let files: Vec<String> = stdout
-        .trim()
-        .split('\n')
+        .split('\0')
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
         .collect();
@@ -4765,10 +4774,41 @@ fn run_git_checked(cwd: &str, args: &[&str], what: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The commit a side of a conflicted submodule records; `None` for a file.
+fn submodule_side(cwd: &str, path: &str, stage: &str) -> Option<String> {
+    let out = git_literal_cmd()
+        .args(["ls-files", "-u", "-z", "--", path])
+        .current_dir(cwd)
+        .output()
+        .ok()?;
+    let listed = String::from_utf8_lossy(&out.stdout).to_string();
+    // <mode> <sha> <stage>\t<path>
+    listed.split('\0').find_map(|entry| {
+        let (meta, name) = entry.split_once('\t')?;
+        let mut parts = meta.split(' ');
+        let (mode, sha, n) = (parts.next()?, parts.next()?, parts.next()?);
+        (name == path && mode == "160000" && n == stage).then(|| sha.to_string())
+    })
+}
+
 /// Synchronous implementation — tested directly to avoid async test runtimes.
 fn apply_tree_resolution(cwd: &str, path: &str, choice: &str) -> Result<(), String> {
     // Guard against path traversal; we still pass the *relative* path to git.
-    let _ = safe_repo_path(cwd, path)?;
+    safe_repo_entry(cwd, path)?;
+    // `checkout --theirs` leaves a submodule where it is, and `add` would then
+    // record the commit checked out in it, whichever side was chosen. Its folder
+    // is not touched: "update" in the submodule list brings it there.
+    let stage = if choice == "ours" { "2" } else { "3" };
+    if matches!(choice, "ours" | "theirs") {
+        if let Some(sha) = submodule_side(cwd, path, stage) {
+            let info = format!("160000,{sha},{path}");
+            return run_git_checked(
+                cwd,
+                &["update-index", "--add", "--cacheinfo", &info],
+                "update-index",
+            );
+        }
+    }
     match choice {
         "ours" => {
             run_git_checked(cwd, &["checkout", "--ours", "--", path], "checkout --ours")?;
@@ -5839,6 +5879,107 @@ mod tree_conflict_tests {
             !repo.path.join("doomed.txt").exists(),
             "file removed from working tree"
         );
+    }
+
+    #[test]
+    fn resolve_takes_the_side_of_a_submodule() {
+        for (choice, side) in [("ours", "main"), ("theirs", "topic")] {
+            let repo = TempRepo::new();
+            repo.write("a.txt", "a\n");
+            repo.commit_all("base");
+            let out = |args: &[&str]| String::from_utf8(repo.git(args).stdout).unwrap();
+            let link = |branch: &str, message: &str| {
+                repo.git_ok(&["checkout", "-q", "-B", branch]);
+                repo.git_ok(&["commit", "-q", "--allow-empty", "-m", message]);
+                let sha = out(&["rev-parse", "HEAD"]).trim().to_string();
+                let info = format!("160000,{sha},sub");
+                repo.git_ok(&["update-index", "--add", "--cacheinfo", &info]);
+                repo.git_ok(&["commit", "-q", "-m", "link"]);
+                sha
+            };
+            link("main", "one");
+            let theirs = link("topic", "two");
+            repo.git_ok(&["checkout", "-q", "main"]);
+            let ours = link("main", "three");
+            let _ = repo.git(&["merge", "--no-edit", "topic"]);
+            assert!(out(&["ls-files", "-u"]).contains("sub"));
+
+            apply_tree_resolution(&repo.cwd(), "sub", choice).unwrap();
+
+            let sha = if side == "main" { &ours } else { &theirs };
+            assert_eq!(
+                out(&["ls-files", "-s", "--", "sub"]).trim(),
+                format!("160000 {sha} 0\tsub"),
+                "{choice}"
+            );
+        }
+    }
+
+    /// Wherever it leads: a file of the repository, nothing, or out of it.
+    #[cfg(unix)]
+    #[test]
+    fn resolve_takes_the_side_of_a_symlink() {
+        let outside = std::env::temp_dir().to_string_lossy().to_string();
+        for (ours, theirs) in [("t2", "t3"), ("no2", "no3"), (outside.as_str(), "t3")] {
+            for (choice, target) in [("ours", ours), ("theirs", theirs)] {
+                let repo = TempRepo::new();
+                let link = |to: &str, message: &str| {
+                    let at = repo.path.join("link");
+                    let _ = std::fs::remove_file(&at);
+                    std::os::unix::fs::symlink(to, &at).unwrap();
+                    repo.commit_all(message);
+                };
+                repo.write("t2", "two");
+                repo.write("t3", "three");
+                link("t1", "base");
+                repo.git_ok(&["checkout", "-q", "-b", "topic"]);
+                link(theirs, "theirs");
+                repo.git_ok(&["checkout", "-q", "main"]);
+                link(ours, "ours");
+                let _ = repo.git(&["merge", "--no-edit", "topic"]);
+
+                apply_tree_resolution(&repo.cwd(), "link", choice).unwrap();
+
+                let at = std::fs::read_link(repo.path.join("link")).unwrap();
+                assert_eq!(at, std::path::Path::new(target), "{choice}");
+                assert!(repo.git(&["ls-files", "-u"]).stdout.is_empty());
+                let text = |p: &str| std::fs::read_to_string(repo.path.join(p)).unwrap();
+                assert_eq!((text("t2"), text("t3")), ("two".into(), "three".into()));
+            }
+        }
+    }
+
+    /// From a sub-folder too: always from the root, as `git diff` names them.
+    #[test]
+    fn conflicted_files_are_named_exactly() {
+        let repo = TempRepo::new();
+        std::fs::create_dir_all(repo.path.join("sub")).unwrap();
+        let files = ["café.ts", "sp ace.txt", "sub/été.txt"];
+        let commit = |text: &str| {
+            for f in files {
+                repo.write(f, text);
+            }
+            repo.commit_all(text);
+        };
+        commit("base\n");
+        repo.git_ok(&["checkout", "-q", "-b", "topic"]);
+        commit("theirs\n");
+        repo.git_ok(&["checkout", "-q", "main"]);
+        commit("ours\n");
+        repo.git_ok(&["config", "core.quotePath", "true"]);
+        let _ = repo.git(&["merge", "--no-edit", "topic"]);
+
+        for cwd in [repo.path.clone(), repo.path.join("sub")] {
+            let cwd = cwd.to_str().unwrap().to_string();
+            let named = tauri::async_runtime::block_on(get_conflicted_files(cwd)).unwrap();
+            assert_eq!(named, files);
+        }
+        // The status under a scope, which goes through the CLI.
+        let status = crate::commands::read::git_status_cli(repo.cwd(), Some("sub".into())).unwrap();
+        assert_eq!(status.conflicted, ["sub/été.txt"]);
+        // And the prediction of a conflict.
+        let changed = crate::git::git_changed_files(&git_binary(), &repo.cwd(), "main", "topic");
+        assert_eq!(changed.unwrap(), files);
     }
 
     #[test]

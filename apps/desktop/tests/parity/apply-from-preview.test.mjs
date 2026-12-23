@@ -18,13 +18,15 @@
  * only on the residual manual hunks.
  */
 
-import { describe, it, beforeAll, afterAll, expect } from "vitest";
+import { describe, it, beforeAll, afterAll, expect, vi } from "vitest";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
-import { fixtureApplyFromPreview } from "./fixtures.mjs";
+import { fixtureApplyFromPreview, fixtureConflictsWithoutHunks } from "./fixtures.mjs";
 import { resolve as resolveConflicts } from "../../../../packages/core/src/index.js";
 import { useApplyFromPreview } from "../../src/composables/useApplyFromPreview.ts";
-import { buildResolvedContent } from "../../src/composables/useGitWand.ts";
+import { buildResolvedContent, useGitWand } from "../../src/composables/useGitWand.ts";
 
 const git = (cwd, args) =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" }).trim();
@@ -89,6 +91,7 @@ function makeDeps(dev, cwd) {
     },
     saveAll: async () => {
       for (const f of files) await post("/api/write-file", { cwd, path: f.path, content: f.content });
+      return [];
     },
     stage: async (paths) => { await post("/api/git-stage", { cwd, paths }); },
     files: () => files,
@@ -153,5 +156,54 @@ describe("end-to-end: apply from preview", () => {
     expect(out.stoppedReason, JSON.stringify(out)).toBe("clean");
     expect(isMerging(cwd), "nothing left in progress").toBe(false);
     expect(git(cwd, ["diff", "--name-only", "--diff-filter=U"])).toBe("");
+  }, 60_000);
+});
+
+/** The real `useGitWand`, its backend routes answered by the dev-server. */
+describe("end-to-end: conflicted files without hunks", () => {
+  /** @type {Awaited<ReturnType<typeof startDevServer>>} */
+  let dev;
+  beforeAll(async () => {
+    dev = await startDevServer();
+    // Outside Tauri, `utils/backend.ts` speaks to the dev-server.
+    vi.stubGlobal("window", globalThis);
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (url, init) => real(String(url).replace("localhost:3001", `127.0.0.1:${dev.port}`), init));
+  }, 20_000);
+  afterAll(async () => {
+    vi.unstubAllGlobals();
+    await dev?.stop();
+  });
+
+  it("neither written nor staged, the merge stops and names them; their own buttons settle them", async () => {
+    const { cwd, before, theirs } = fixtureConflictsWithoutHunks();
+    const gw = useGitWand();
+    const deps = {
+      ...makeDeps(dev, cwd),
+      openConflicts: (path) => gw.openPath(path),
+      resolveAll: (o) => gw.resolveAll(o),
+      saveAll: () => gw.saveAllFiles(),
+      files: () => gw.files.value,
+    };
+    const out = await useApplyFromPreview(deps).apply("merge", "topic", 1);
+
+    const left = ["gone.txt", "latin1.txt", "nul.dat", "sub"];
+    expect(out.stoppedReason, JSON.stringify(out)).toBe("residual");
+    expect(out.filesResolved).toEqual(["spacing.ts"]);
+    expect([...out.residualFiles].sort()).toEqual(left);
+    for (const path of left) expect(out.operationError).toContain(path);
+    expect(deps.conflictedPaths().sort()).toEqual(left);
+    for (const path of ["gone.txt", "nul.dat"]) {
+      expect(readFileSync(join(cwd, path)).equals(before[path]), path).toBe(true);
+    }
+    // Git put its markers in this one, around both sides.
+    expect(readFileSync(join(cwd, "latin1.txt"), "latin1")).toMatch(/<{7}[^]*\u00e92\n[^]*={7}\n\u00e93\n>{7}/);
+    expect(isMerging(cwd)).toBe(true);
+
+    for (const path of ["latin1.txt", "nul.dat", "sub"]) await gw.resolveTreeConflictFile(path, "theirs");
+    await gw.resolveTreeConflictFile("gone.txt", "delete");
+    expect(deps.conflictedPaths()).toEqual([]);
+    expect(git(cwd, ["ls-files", "-s", "sub"])).toBe(`160000 ${theirs.sub} 0\tsub`);
+    expect(readFileSync(join(cwd, "nul.dat"), "latin1")).toBe("a\0b3");
   }, 60_000);
 });
