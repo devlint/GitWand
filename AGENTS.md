@@ -334,9 +334,8 @@ locale files.
 One exception: a native dialog the backend shows so that the webview cannot
 draw or answer it keeps its 5 translations in Rust: the AI endpoint question and
 its refusal message (`open_endpoint_prompt` in `commands/ai_http.rs`), and in
-`commands/repo_registry.rs` the three questions about folders (keep the known
-ones, open those of a workspace file, open a home-level repository) and the
-titles of the folder pickers.
+`commands/repo_registry.rs` the two questions about folders (keep the known
+ones, open a home-level repository) and the titles of the folder pickers.
 The frontend only passes the locale code, never the text. Keep them in step
 with the locale files when a language is added. Other backend error strings
 (the `Err` of a Rust command, shown as the error detail) stay in English, as
