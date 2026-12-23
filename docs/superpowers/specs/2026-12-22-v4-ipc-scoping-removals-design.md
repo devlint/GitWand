@@ -65,8 +65,13 @@ the design below disagree, this section describes the code.
 - **A run checks its folder again at each turn**: the next process of a Codex or Vibe run is a new start.
 
 **Limits, besides the terminal**
-- The page can add an MCP server entry to the configuration files `mcp_detect_configs` returns. The
-  program it names runs, outside GitWand, the next time that tool starts.
+- The configuration files `mcp_detect_configs` returns take an MCP server only after a native question
+  that shows its command (`docs/superpowers/plans/2026-12-23-v4-native-questions.md`). But `write_file`,
+  which the editor uses, can write `.mcp.json`, `.cursor/mcp.json` or `.claude/settings.json` in an opened
+  repository, a home-level or dotfiles one included, without a question. The program they name runs,
+  outside GitWand, the next time that tool starts there.
+- Removing an MCP server does not ask. A page that removes one, then adds another of the same name, gets
+  a question that shows the new command but does not say "replaces".
 - In a home-level repository the raw file commands accept only tracked files, but `git add` makes a
   file tracked: `git add`, then a read, gets round the rule.
 - With `protocol.file.allow=always`, or git before 2.38.1, a `.gitmodules` the page edited can make a

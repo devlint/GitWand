@@ -1148,7 +1148,11 @@ mod tests {
         hidden.extend('\u{180b}'..='\u{180f}');
         hidden.extend('\u{2061}'..='\u{2064}');
         hidden.extend('\u{206a}'..='\u{206f}');
-        hidden.extend('\u{e0000}'..='\u{e007f}');
+        hidden.extend('\u{e0000}'..='\u{e0fff}');
+        hidden.extend("\u{17b4}\u{17b5}\u{2065}\u{fe0f}\u{600}\u{6dd}\u{70f}".chars());
+        hidden.extend('\u{1bca0}'..='\u{1bca3}');
+        hidden.extend('\u{1d173}'..='\u{1d17a}');
+        hidden.extend('\u{fff0}'..='\u{fffb}');
         for c in hidden {
             assert!(disguises(&format!("/x{c}y")), "{c:?}");
         }

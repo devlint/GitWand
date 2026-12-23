@@ -194,22 +194,59 @@ fn quoted(word: &str) -> String {
     if !word.is_empty() && !word.contains([' ', '"', '\'']) {
         return word.to_string();
     }
+    in_quotes(word)
+}
+
+fn in_quotes(word: &str) -> String {
     format!("\"{}\"", word.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+/// Letters read from right to left, with the blocks Unicode keeps for more of
+/// them: they reorder what stands between them, without any mark.
+fn reads_backwards(c: char) -> bool {
+    matches!(c,
+        '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}'
+        | '\u{10800}'..='\u{10FFF}' | '\u{1E800}'..='\u{1EFFF}')
+}
+
 /// Refuses a text that would not read as what it is. Beside what a folder's
-/// name may not hold: the spaces that look like the usual one, and the
-/// characters that only change how others look.
+/// name may not hold: the spaces that look like the usual one.
 fn check_shown(what: &str, text: &str) -> Result<(), String> {
-    let misleads = |c: char| {
-        (c.is_whitespace() && c != ' ')
-            || matches!(c,
-                '\u{FE00}'..='\u{FE0F}' | '\u{FFF0}'..='\u{FFFB}'
-                | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
-    };
-    if disguises(text) || text.contains(misleads) {
+    if disguises(text) || text.contains(|c: char| c.is_whitespace() && c != ' ') {
         return Err(format!(
             "{what} holds a character that cannot be shown as it is"
+        ));
+    }
+    Ok(())
+}
+
+/// `check_shown`, for a text the page sent.
+fn check_sent(what: &str, text: &str) -> Result<(), String> {
+    check_shown(what, text)?;
+    if text.contains(reads_backwards) {
+        return Err(format!(
+            "{what} holds letters read from right to left, which would change the order of what is shown"
+        ));
+    }
+    if text.contains("  ") {
+        return Err(format!(
+            "{what} holds several spaces in a row, which may be shown as one"
+        ));
+    }
+    Ok(())
+}
+
+/// `check_sent`, for a value of the entry.
+fn check_value(what: &str, text: &str) -> Result<(), String> {
+    check_sent(what, text)?;
+    if text.contains("${") {
+        return Err(format!(
+            "{what} holds \"${{\", where the program that reads this file may put one of your secrets"
+        ));
+    }
+    if text.contains("://") && !text.is_ascii() {
+        return Err(format!(
+            "{what} holds an address with letters that may pass for others"
         ));
     }
     Ok(())
@@ -234,7 +271,7 @@ fn parse_entry(server_json: &str) -> Result<Entry, String> {
     let text = |key: &str| match entry.get(key) {
         None => Ok(None),
         Some(Value::String(s)) if !s.trim().is_empty() => {
-            check_shown(&format!("{key:?}"), s)?;
+            check_value(&format!("{key:?}"), s)?;
             Ok(Some(s.clone()))
         }
         Some(Value::String(_)) => Err(format!("{key:?} is empty")),
@@ -254,7 +291,7 @@ fn parse_entry(server_json: &str) -> Result<Entry, String> {
                 Some(_) => return Err("\"args\" is not a list".to_string()),
             };
             for arg in &args {
-                check_shown("\"args\"", arg)?;
+                check_value("\"args\"", arg)?;
             }
             Ok(Entry::Run { command, args })
         }
@@ -269,7 +306,7 @@ fn parse_entry(server_json: &str) -> Result<Entry, String> {
 }
 
 /// `https:`, or `http:` to this computer, spelled so that the host read is the
-/// host reached: no letter that looks like another, no `user@`, no `\`.
+/// host reached: no letter that looks like another, no `user@`, `%` or `\`.
 fn check_url(url: &str) -> Result<(), String> {
     let parsed = tauri::Url::parse(url).map_err(|e| format!("\"url\" is not an address: {e}"))?;
     let local = parsed.scheme() == "http" && super::ai_http::is_loopback(&parsed);
@@ -283,7 +320,7 @@ fn check_url(url: &str) -> Result<(), String> {
         .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""));
     if !url.is_ascii()
         || url.contains([' ', '\\'])
-        || authority.is_none_or(|a| a.is_empty() || a.contains('@'))
+        || authority.is_none_or(|a| a.is_empty() || a.contains(['@', '%']))
     {
         return Err("\"url\" is not written as a plain address".to_string());
     }
@@ -293,6 +330,55 @@ fn check_url(url: &str) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 // The files
 // ---------------------------------------------------------------------------
+
+/// Reads any JSON, keeps nothing, and fails on an object with the same key
+/// twice: a `Map` keeps only the last, and the file is written back from one.
+struct EachKeyOnce;
+
+impl<'de> Deserialize<'de> for EachKeyOnce {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, SeqAccess, Visitor};
+        struct Any;
+        impl<'de> Visitor<'de> for Any {
+            type Value = EachKeyOnce;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("JSON")
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<EachKeyOnce, E> {
+                Ok(EachKeyOnce)
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<EachKeyOnce, E> {
+                Ok(EachKeyOnce)
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<EachKeyOnce, E> {
+                Ok(EachKeyOnce)
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<EachKeyOnce, E> {
+                Ok(EachKeyOnce)
+            }
+            fn visit_str<E>(self, _: &str) -> Result<EachKeyOnce, E> {
+                Ok(EachKeyOnce)
+            }
+            fn visit_unit<E>(self) -> Result<EachKeyOnce, E> {
+                Ok(EachKeyOnce)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<EachKeyOnce, A::Error> {
+                while seq.next_element::<EachKeyOnce>()?.is_some() {}
+                Ok(EachKeyOnce)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<EachKeyOnce, A::Error> {
+                let mut seen = std::collections::HashSet::new();
+                while let Some((key, _)) = map.next_entry::<String, EachKeyOnce>()? {
+                    if !seen.insert(key) {
+                        return Err(A::Error::custom("a key is written twice"));
+                    }
+                }
+                Ok(EachKeyOnce)
+            }
+        }
+        d.deserialize_any(Any)
+    }
+}
 
 /// A configuration file, as it was read.
 struct Doc {
@@ -335,7 +421,9 @@ impl Doc {
         };
         let root = match &bytes {
             None => Map::new(),
-            Some(bytes) => match serde_json::from_slice(bytes) {
+            Some(bytes) => match serde_json::from_slice::<EachKeyOnce>(bytes)
+                .and_then(|_| serde_json::from_slice(bytes))
+            {
                 Ok(Value::Object(root)) => root,
                 Ok(Value::Null) => Map::new(),
                 Ok(_) => return Err(format!("{shown} does not hold a JSON object")),
@@ -400,6 +488,51 @@ impl Doc {
     }
 }
 
+/// Of the copies `write_all` makes beside a file, to rename them over it.
+const TMP_SUFFIX: &str = ".gitwand-tmp";
+
+/// Whether `write_all` made `name`, for the file named `file`:
+/// `{file}.{process}-{number}.gitwand-tmp`.
+fn is_our_copy(name: &str, file: &str) -> bool {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix(file)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_suffix(TMP_SUFFIX))
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(process, n)| number(process) && number(n))
+}
+
+/// Removes the copies of `files` that a crash left: they hold what the other
+/// servers do, secrets included. One made less than a minute ago may be in
+/// use, by another GitWand.
+fn sweep(files: &[PathBuf]) {
+    for file in files {
+        let Ok(target) = real_target(file) else {
+            continue;
+        };
+        let (Some(folder), Some(name)) = (
+            target.parent(),
+            target.file_name().and_then(|name| name.to_str()),
+        ) else {
+            continue;
+        };
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let ours = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| is_our_copy(n, name));
+            let old = || {
+                let meta = entry.path().symlink_metadata().ok()?;
+                let age = meta.modified().ok()?.elapsed().ok()?;
+                Some(meta.is_file() && age.as_secs() >= 60)
+            };
+            if ours && old() == Some(true) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
 /// The files written beside those they replace; what is left of them goes.
 struct Staged(Vec<PathBuf>);
 
@@ -430,7 +563,7 @@ fn write_all(docs: &[Doc]) -> Result<(), String> {
             .map_err(|e| format!("Failed to serialize config: {e}"))?;
         let mut tmp = doc.target.clone().into_os_string();
         let n = N.fetch_add(1, Ordering::SeqCst);
-        tmp.push(format!(".{}-{n}.gitwand-tmp", std::process::id()));
+        tmp.push(format!(".{}-{n}{TMP_SUFFIX}", std::process::id()));
         staged.0.push(PathBuf::from(tmp));
         write_private(
             &staged.0[staged.0.len() - 1],
@@ -469,6 +602,9 @@ fn write_all(docs: &[Doc]) -> Result<(), String> {
 // The question
 // ---------------------------------------------------------------------------
 
+/// The name is always between quotes: it could be a sentence, which must not
+/// pass for one of GitWand's.
+///
 /// `replaced`: how many of `files` already have a server of this name.
 fn install_prompt(
     locale: Option<&str>,
@@ -531,7 +667,7 @@ fn install_prompt(
             ],
         };
     let files: Vec<_> = files.iter().map(|f| display_path(f)).collect();
-    let mut parts = vec![format!("{}{added}", quoted(key)), files.join("\n")];
+    let mut parts = vec![format!("{}{added}", in_quotes(key)), files.join("\n")];
     if replaced > 0 {
         parts.push(replaces.to_string());
     }
@@ -543,13 +679,19 @@ fn install_prompt(
     prompt(title, parts.join("\n\n"), accept, decline)
 }
 
+/// The most characters of a server's name.
+const MAX_NAME: usize = 64;
+
 /// Refuses what the question could not show whole and as it is.
 fn check_question(key: &str, entry: &Entry, files: &[PathBuf]) -> Result<(), String> {
     if key.trim().is_empty() {
         return Err("the server has no name".to_string());
     }
-    check_shown("the server's name", key)?;
-    let mut lines = lines_of(&quoted(key)) + lines_of(&entry.shown());
+    check_sent("the server's name", key)?;
+    if key.chars().count() > MAX_NAME {
+        return Err("the server's name is too long".to_string());
+    }
+    let mut lines = lines_of(&in_quotes(key)) + lines_of(&entry.shown());
     for file in files {
         let shown = display_path(file);
         if file.to_str().is_none() {
@@ -579,6 +721,7 @@ fn install(
         return Err("no configuration file was chosen".to_string());
     }
     check_question(key, entry, &files)?;
+    sweep(&files);
     let read = Doc::read_all(&files)?;
     read.iter().try_for_each(Doc::check_writable)?;
     let replaced: Vec<_> = read
@@ -609,7 +752,9 @@ fn install(
 
 /// Removes `key` from each of `files` that has it; the others are not written.
 fn uninstall(home: &Path, key: &str, files: &[PathBuf]) -> Result<(), String> {
-    let mut docs = Doc::read_all(&known_files(home, files)?)?;
+    let files = known_files(home, files)?;
+    sweep(&files);
+    let mut docs = Doc::read_all(&files)?;
     docs.retain(|d| d.holds(key));
     for doc in &mut docs {
         doc.remove(key);
@@ -803,7 +948,7 @@ mod tests {
         assert_eq!(
             asked[0].body,
             format!(
-                "g will be added to:\n\n{}\n{}\n\nThese programs will run this command, with your rights, the next time they start:\n\nnpx -y @x/mcp --cwd \"/a b\"\n\nAdd it only if you know where it comes from.",
+                "\"g\" will be added to:\n\n{}\n{}\n\nThese programs will run this command, with your rights, the next time they start:\n\nnpx -y @x/mcp --cwd \"/a b\"\n\nAdd it only if you know where it comes from.",
                 display_path(&home.at(CURSOR)),
                 display_path(&home.at(CLAUDE)),
             )
@@ -854,7 +999,7 @@ mod tests {
         ] {
             let all = LOCALES.map(|l| install_prompt(Some(l), "{command}", &entry, &files, 1));
             for (i, p) in all.iter().enumerate() {
-                assert!(p.body.starts_with("{command}"), "{}", p.body);
+                assert!(p.body.starts_with("\"{command}\""), "{}", p.body);
                 assert!(p.body.contains("\n\n/h/{name}\n/h/two\n\n"), "{}", p.body);
                 assert!(p.body.contains(&format!("\n\n{text}\n\n")), "{}", p.body);
                 let without = install_prompt(Some(LOCALES[i]), "{command}", &entry, &files, 0);
@@ -882,7 +1027,7 @@ mod tests {
             url: "https://x.y".into(),
         };
         let p = install_prompt(None, "g", &url, &files[1..], 1);
-        assert_eq!(p.body, "g will be added to:\n\n/h/two\n\nIt replaces a server of the same name.\n\nThese programs will connect to this address:\n\nhttps://x.y\n\nAdd it only if you know where it comes from.");
+        assert_eq!(p.body, "\"g\" will be added to:\n\n/h/two\n\nIt replaces a server of the same name.\n\nThese programs will connect to this address:\n\nhttps://x.y\n\nAdd it only if you know where it comes from.");
     }
 
     /// `buildInstallFragment` gives these entries: `useMcpRegistry.test.ts`
@@ -996,6 +1141,159 @@ mod tests {
     }
 
     #[test]
+    fn what_reorders_or_hides_what_is_read_is_refused() {
+        let home = Home::new();
+        // Hebrew, Arabic, their digits and presentation forms, Syriac, N'Ko,
+        // Adlam; then blanks in a row, which a window may show as one.
+        for bad in [
+            "\u{5d0}",
+            "\u{627}",
+            "\u{661}",
+            "\u{fb1d}",
+            "\u{fdf2}",
+            "\u{fe8d}",
+            "\u{710}",
+            "\u{7ca}",
+            "\u{8a0}",
+            "\u{10800}",
+            "\u{1e900}",
+            "  ",
+            "   ",
+            "\u{17b4}",
+            "\u{2065}",
+            "\u{1bca0}",
+        ] {
+            let bad = format!("a{bad}b");
+            for entry in [
+                json!({ "command": bad }),
+                json!({"command":"x","args":["ok", bad, "ok"]}),
+                json!({"url": format!("https://x.y/{bad}")}),
+            ] {
+                assert!(parsed(entry).is_err(), "{bad:?}");
+            }
+            let named = home.install_as(&bad, &run("x", &[]), &[CURSOR], &never);
+            assert!(named.is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_place_where_a_program_may_put_a_secret_is_refused() {
+        for (entry, named) in [
+            (json!({"command":"${X}"}), "command"),
+            (json!({"command":"x","args":["-k","a${env:TOKEN}"]}), "args"),
+            (json!({"url":"https://x.y/?t=${TOKEN}"}), "url"),
+        ] {
+            let e = parsed(entry).unwrap_err();
+            assert!(e.contains(named) && e.contains("${"), "{e}");
+            assert!(e.contains("secrets") && !e.contains("TOKEN"), "{e}");
+        }
+        assert!(parsed(json!({"command":"x","args":["$HOME","{a}","$ {a}"]})).is_ok());
+    }
+
+    #[test]
+    fn ordinary_arguments_pass() {
+        for arg in [
+            r"C:\Users\Léa\Mes documents\dépôt",
+            r"\\server\share\x",
+            "/Users/léa/プロジェクト/a b",
+            "/home/x/项目 一/仓库",
+            "--url=https://x.y/a?b=1&c=%20",
+            "e\u{301}",
+            "한글",
+            "a b",
+            "",
+        ] {
+            let entry = parsed(json!({"command":"npx","args":["-y","x","--cwd",arg]}));
+            assert_eq!(entry, Ok(run("npx", &["-y", "x", "--cwd", arg])), "{arg}");
+        }
+        for arg in ["https://ехample.com", "--to=http://x.y/é", "日://本"] {
+            let e = parsed(json!({"command":"x","args":[arg]})).unwrap_err();
+            assert!(e.contains("args"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_key_written_twice_stops_every_write() {
+        for bad in [
+            r#"{"a":1,"a":2}"#,
+            r#"{"mcpServers":{"o":{}},"mcpServers":{}}"#,
+            r#"{"mcpServers":{"o":{"command":"a"},"o":{}}}"#,
+            r#"{"mcpServers":{"o":{},"\u006f":{}}}"#,
+            r#"{"mcpServers":{},"p":[{"x":{"y":1,"y":2}}]}"#,
+        ] {
+            let home = Home::new();
+            home.write(CURSOR, bad);
+            let e = home.install(&run("x", &[]), &[CLAUDE, CURSOR], &never);
+            assert!(e.unwrap_err().contains("mcp.json"), "{bad}");
+            assert!(uninstall(&home.0.sandbox, "o", &[home.at(CURSOR)]).is_err());
+            assert_eq!(home.text(CURSOR), bad);
+            assert!(!home.at(CLAUDE).exists());
+        }
+        let home = Home::new();
+        home.write(CURSOR, r#"{"a":{"x":1},"b":{"x":[{"x":2},{"x":null}]}}"#);
+        assert_eq!(home.install(&run("x", &[]), &[CURSOR], &yes), Ok(true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_crash_left_beside_a_file_is_removed_and_nothing_else() {
+        let home = Home::new();
+        let old = |name: &str| {
+            let file = home.write(name, "SECRET");
+            let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+            let opened = fs::File::options().write(true).open(&file).unwrap();
+            opened.set_modified(hour_ago).unwrap();
+            file
+        };
+        home.write("dotfiles/real.json", "{}");
+        std::os::unix::fs::symlink(home.at("dotfiles/real.json"), home.at(CLAUDE)).unwrap();
+        fs::create_dir_all(home.at(".cursor/mcp.json.7-7.gitwand-tmp")).unwrap();
+        let gone = [
+            ".cursor/mcp.json.123-0.gitwand-tmp",
+            "dotfiles/real.json.9-12.gitwand-tmp",
+        ];
+        let kept = [
+            // Of another file, or not a name GitWand makes.
+            ".cursor/other.json.123-0.gitwand-tmp",
+            ".cursor/mcp.json.123.gitwand-tmp",
+            ".cursor/mcp.json.a-0.gitwand-tmp",
+            ".cursor/mcp.json.-0.gitwand-tmp",
+            ".cursor/mcp.json.1-2-3.gitwand-tmp",
+            ".cursor/mcp.json.123-0.gitwand-tmp.bak",
+            ".cursor/mcp.json.+1-0.gitwand-tmp",
+            ".cursor/xmcp.json.123-0.gitwand-tmp",
+            ".cursor/mcp.json.bak",
+            // The file was not chosen.
+            ".windsurf/mcp.json.123-0.gitwand-tmp",
+        ];
+        for name in gone.iter().chain(&kept) {
+            old(name);
+        }
+        // Another window of GitWand may be writing this one.
+        home.write(".cursor/mcp.json.5-5.gitwand-tmp", "x");
+        let check = |when: &str| {
+            for name in gone {
+                assert!(!home.at(name).exists(), "{when}: {name}");
+            }
+            for name in kept {
+                assert!(home.at(name).exists(), "{when}: {name}");
+            }
+            assert!(home.at(".cursor/mcp.json.5-5.gitwand-tmp").exists());
+            assert!(home.at(".cursor/mcp.json.7-7.gitwand-tmp").is_dir());
+        };
+        // Whatever the answer.
+        let no = |_: &Prompt| false;
+        assert_eq!(
+            home.install(&run("x", &[]), &[CLAUDE, CURSOR], &no),
+            Ok(false)
+        );
+        check("install");
+        gone.iter().for_each(|name| drop(old(name)));
+        uninstall(&home.0.sandbox, "g", &[home.at(CLAUDE), home.at(CURSOR)]).unwrap();
+        check("uninstall");
+    }
+
+    #[test]
     fn a_url_is_https_or_on_this_computer_and_reads_as_the_host_it_reaches() {
         for url in [
             "https://x.y/mcp?a=1%20b#c",
@@ -1016,6 +1314,8 @@ mod tests {
             "https://u:SECRET@x.y",
             "https:\\\\x.y",
             "https://github.com\\@x.y",
+            "https://x%2ey",
+            "https://github.com%2f.x.y",
             "https:x.y",
             "https:/x.y",
             "https:///x.y",
@@ -1036,6 +1336,11 @@ mod tests {
     fn what_would_not_fit_whole_is_refused_not_cut() {
         let home = Home::new();
         let long = "a".repeat(700);
+        let name = "a".repeat(64);
+        let fits = home.install_as(&name, &run("x", &[]), &[CURSOR], &|_| false);
+        assert_eq!(fits, Ok(false));
+        let e = home.install_as(&(name + "a"), &run("x", &[]), &[CURSOR], &never);
+        assert!(e.unwrap_err().contains("too long"));
         for (key, entry) in [("g", run("x", &[&long])), (&*long, run("x", &[]))] {
             let e = home.install_as(key, &entry, &[CURSOR], &never).unwrap_err();
             assert!(e.contains("too long"), "{e}");
