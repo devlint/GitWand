@@ -4782,7 +4782,11 @@ export async function gitWorktreeRepair(cwd: string, paths?: string[]): Promise<
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cwd, paths: paths ?? [] }),
   });
-  if (!res.ok) throw new Error(`Failed to repair worktrees: ${res.status}`);
+  if (!res.ok) {
+    // 400: a refusal, said as Rust says it. Anything else is git's failure.
+    const refusal = res.status === 400 ? (await res.json().catch(() => null))?.error : null;
+    throw new Error(refusal ?? `Failed to repair worktrees: ${res.status}`);
+  }
 }
 
 // ─── Agent Sessions ───────────────────────────────────────

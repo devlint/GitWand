@@ -2601,6 +2601,7 @@ const en = {
     errorCreate: "Failed to create worktree: {0}",
     errorRemove: "Failed to remove worktree: {0}",
     errorPrune: "Failed to prune worktrees: {0}",
+    errorRepair: "Failed to repair worktrees: {0}",
     errorList: "Failed to list worktrees: {0}",
     // Quick-create & first-class (v2.7)
     quickCreate: "New task",

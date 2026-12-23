@@ -2568,6 +2568,7 @@ const zhCN: Locale = {
     errorCreate: "创建工作树失败：{0}",
     errorRemove: "删除工作树失败：{0}",
     errorPrune: "清理工作树失败：{0}",
+    errorRepair: "修复工作树失败：{0}",
     errorList: "列出工作树失败：{0}",
     // Quick-create & first-class (v2.7)
     quickCreate: "新建任务",

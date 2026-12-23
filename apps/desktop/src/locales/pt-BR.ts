@@ -2559,6 +2559,7 @@ const ptBR: Locale = {
     errorCreate: "Falha ao criar worktree: {0}",
     errorRemove: "Falha ao remover worktree: {0}",
     errorPrune: "Falha ao limpar worktrees: {0}",
+    errorRepair: "Falha ao reparar worktrees: {0}",
     errorList: "Falha ao listar worktrees: {0}",
     // Quick-create & first-class (v2.7)
     quickCreate: "Nova tarefa",

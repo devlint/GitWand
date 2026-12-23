@@ -2559,6 +2559,7 @@ const es: Locale = {
     errorCreate: "Error al crear worktree: {0}",
     errorRemove: "Error al eliminar worktree: {0}",
     errorPrune: "Error al limpiar worktrees: {0}",
+    errorRepair: "Error al reparar worktrees: {0}",
     errorList: "Error al listar worktrees: {0}",
     // Quick-create & first-class (v2.7)
     quickCreate: "Nueva tarea",
