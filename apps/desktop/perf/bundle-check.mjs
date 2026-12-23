@@ -252,7 +252,9 @@ const BUDGETS = {
   // 1,075,920 bytes, same authorisation.
   // 2026-12-23: 1052, the branch cleanup after a merge brought from 3.15.5
   // (deleteMergedBranch); measured, same authorisation.
-  main_max_kb: 1052,
+  // 2026-12-23: down to 1049, the workspace panel's commands and strings are gone;
+  // measured.
+  main_max_kb: 1049,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -450,7 +452,9 @@ const BUDGETS = {
   // languages; measured, same authorisation.
   // 2026-12-23: 5866, a branch linked to an address, 1 string in 5 languages;
   // measured, same authorisation.
-  total_max_kb: 5_867,
+  // 2026-12-23: down to 5860, the same, its strings in 5 languages included;
+  // measured.
+  total_max_kb: 5_860,
 };
 
 if (!safeStatDir(DIST)) {

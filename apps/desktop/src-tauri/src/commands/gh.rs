@@ -4035,7 +4035,7 @@ fn gh_list_issues_inner(
         return r;
     }
 
-    // Fallback: shell `gh issue list` (mirrors workspace_issues_all gh path).
+    // Fallback: shell `gh issue list`.
     // The base repo, as for `gh_issue_detail`.
     let mut cmd = gh_base_cmd(cwd)?;
     cmd.args([

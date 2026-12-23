@@ -2,7 +2,7 @@
 //! on the workspace hot paths (§3.3a). The caller opens the repository once,
 //! and says on that repository's row what could not be read.
 //!
-//! Used by `commands::workspace::*_all` Tauri commands. Deliberately
+//! Used by `commands::workspace::workspace_wip_all`. Deliberately
 //! NOT used by the user-facing `git_status` command — that path keeps
 //! a CLI implementation for parity-test compatibility.
 
@@ -51,14 +51,6 @@ pub(crate) fn libgit2_check_head(repo: &git2::Repository) -> Result<(), git2::Er
         Ok(_) => Ok(()),
         Err(_) => Err(git2::Error::from_str("fatal: bad object HEAD")),
     }
-}
-
-/// Count tracked files with worktree or index changes (excluding untracked
-/// and ignored). Mirrors `git status --porcelain --untracked-files=no`.
-pub(crate) fn libgit2_modified_count(repo: &git2::Repository) -> Result<u32, git2::Error> {
-    let mut opts = git2::StatusOptions::new();
-    opts.include_untracked(false).include_ignored(false);
-    repo.statuses(Some(&mut opts)).map(|s| s.len() as u32)
 }
 
 /// Detailed WIP counts split between staged / unstaged / untracked, plus

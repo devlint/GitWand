@@ -13,7 +13,7 @@ const ROWS = "each row is checked by itself and refused in its own answer";
 const REGISTRY = "the registry itself, where the page is the trust root";
 const PICKED_PARENT = "a new folder in a parent picked before: cloneDestination";
 const TASK = "requireOpened, in the route: taskPath is a worktree";
-const WORKSPACE = "workspaceFileOf: an opened repository or workspace folder";
+const WORKSPACE = "openedFileOf, in the route: an opened repository";
 
 const HISTORICAL = "a name in a commit, looked up by git there (historicalPath), never on disk";
 const OLD_PATH = "guardedRel, for the diff: safeRepoPath keeps it in cwd, and git alone reads it";
@@ -34,16 +34,11 @@ const FILES = "files of the repository, only compared or given to git log after 
 export const EXEMPT_FOLDERS = new Map([
   ["/api/gh-my-prs repos", ROWS],
   ["/api/gh-my-prs taskRepos", ROWS],
-  ["/api/workspace-status-all repos", ROWS],
-  ["/api/workspace-fetch-all repos", ROWS],
-  ["/api/workspace-pull-all repos", ROWS],
   ["/api/workspace-wip-all repos", ROWS],
   ["/api/workspace-prs-all repos", ROWS],
-  ["/api/workspace-issues-all repos", ROWS],
   ["/api/repo-open path", REGISTRY],
   ["/api/repo-pick-parent path", REGISTRY],
   ["/api/repo-admit-listed paths", REGISTRY],
-  ["/api/repo-admit-listed dir", REGISTRY],
   ["/api/repo-admission-check paths", REGISTRY],
   ["/api/repo-registry-forget path", REGISTRY],
   ["/api/git-clone dest", PICKED_PARENT],
@@ -53,8 +48,6 @@ export const EXEMPT_FOLDERS = new Map([
   ["/api/run-actions-list taskPath", TASK],
   ["/api/run-bots-list taskPath", TASK],
   ["/api/workspace-read path", WORKSPACE],
-  ["/api/workspace-write path", WORKSPACE],
-  ["/api/workspace-write workspace", "only written in the workspace file; its folders are not opened by it"],
   ["/api/list-dir path", "folder names only, for the picker that stands in for the native one"],
   // Beside a `cwd`.
   ["/api/git-stage paths", PATHSPECS],

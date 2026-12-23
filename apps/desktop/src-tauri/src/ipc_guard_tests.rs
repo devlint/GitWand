@@ -19,16 +19,11 @@ const EXEMPT: &[(&str, &str)] = &[
     // Checked row by row: one closed folder must not fail the others.
     ("gh_my_prs.repos", ROWS),
     ("gh_my_prs.task_repos", ROWS),
-    ("workspace_status_all.repos", ROWS),
-    ("workspace_fetch_all.repos", ROWS),
-    ("workspace_pull_all.repos", ROWS),
     ("workspace_wip_all.repos", ROWS),
     ("workspace_prs_all.repos", ROWS),
-    ("workspace_issues_all.repos", ROWS),
     ("repo_open_dialog.start_dir", PICKER),
     ("repo_pick_parent_dialog.start_dir", PICKER),
     ("repo_admit_listed.paths", REGISTRY),
-    ("repo_admit_listed.dir", REGISTRY),
     ("repo_admission_check.paths", REGISTRY),
     ("repo_registry_forget.path", REGISTRY),
     ("git_clone.dest", PICKED_PARENT),
@@ -40,10 +35,6 @@ const EXEMPT: &[(&str, &str)] = &[
     ("mcp_read_config.path", MCP_FILES),
     ("mcp_install_server.config_paths", MCP_FILES),
     ("mcp_uninstall_server.config_paths", MCP_FILES),
-    (
-        "workspace_write.workspace",
-        "only written in the workspace file; its folders are not opened by it",
-    ),
     (
         "tray_set_tasks.tasks",
         "only shown in the tray menu, and given back to the page",
@@ -146,8 +137,8 @@ const PLAIN: &[&str] = &[
     "Option", "Vec", "String", "bool", "f64", "i32", "i64", "u16", "u32", "u64", "usize",
 ];
 
-/// The types whose extraction is the check.
-const CHECKED_TYPES: [&str; 2] = ["RepoDir", "RepoOrWorkspaceDir"];
+/// The type whose extraction is the check.
+const CHECKED_TYPE: &str = "RepoDir";
 
 // ─── The scanner ──────────────────────────────────────────────
 
@@ -167,7 +158,7 @@ impl Command {
 }
 
 fn is_checked(ty: &str) -> bool {
-    CHECKED_TYPES.contains(&ty.rsplit("::").next().unwrap_or(ty))
+    ty.rsplit("::").next() == Some(CHECKED_TYPE)
 }
 
 /// Whether a parameter of this name may hold a folder.
@@ -616,6 +607,8 @@ fn a_folder_under_another_name_needs_a_reason() {
         "path: String",
         "config_paths: Option<Vec<String>>",
         "repos: Vec<WorkspaceRepo>",
+        // Only `RepoDir` is a check.
+        "path: SomeOtherDir",
     ] {
         let src = format!("#[tauri::command] async fn a({param}) {{}}");
         let key = format!("a.{}", param.split(':').next().unwrap());
@@ -624,7 +617,7 @@ fn a_folder_under_another_name_needs_a_reason() {
         assert!(problems_in(&src, &[(&key, why)]).is_empty(), "{param}");
         assert!(problems_in(&src, &[(&key, "checked")])[0].contains("say in EXEMPT"));
     }
-    for param in ["name: String", "path: RepoOrWorkspaceDir", "in_root: bool"] {
+    for param in ["name: String", "path: RepoDir", "in_root: bool"] {
         let src = format!("#[tauri::command] async fn a({param}) {{}}");
         assert!(problems_in(&src, &[]).is_empty(), "{param}");
         let stale = problems_in(&src, &[("a.path", "one of the folders the user picked")]);

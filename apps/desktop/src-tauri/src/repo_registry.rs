@@ -28,7 +28,9 @@ use tauri::Runtime;
 pub enum Kind {
     /// A repository's main worktree root (a bare repository: its folder).
     Repo,
-    /// A folder holding a `.gitwand-workspace.json`. Opens no repository.
+    /// A folder an older version opened for its `.gitwand-workspace.json`.
+    /// Opens nothing; kept so that the file of a user who has one still loads,
+    /// and theirs to forget.
     WorkspaceDir,
 }
 
@@ -39,6 +41,7 @@ pub enum Via {
     Dialog,
     Clone,
     Migration,
+    /// Named by such a file, in an older version. Nothing adds one any more.
     WorkspaceFile,
 }
 
@@ -1247,12 +1250,6 @@ impl Registry {
         }
     }
 
-    pub fn has_workspace_dir(&self, canonical: &Path) -> bool {
-        self.list()
-            .iter()
-            .any(|e| e.kind == Kind::WorkspaceDir && entry_key(e) == key(canonical))
-    }
-
     /// Whether the repositories known before the registry were already asked
     /// about.
     pub fn migrated(&self) -> bool {
@@ -1616,54 +1613,6 @@ fn tracks(dir: &str, path: &Path, rel: &str) -> Result<bool, String> {
 impl<'de, R: Runtime> CommandArg<'de, R> for RepoDir {
     fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
         Ok(RepoDir::parse(&String::from_command(command)?)?)
-    }
-}
-
-/// An admitted repository folder, or a folder opened for its workspace file
-/// (that folder itself, not what it contains).
-#[derive(Clone, Debug)]
-pub enum RepoOrWorkspaceDir {
-    Repo(RepoDir),
-    Workspace(String),
-}
-
-impl RepoOrWorkspaceDir {
-    pub fn parse(given: &str) -> Result<Self, String> {
-        Self::parse_in(&REGISTRY, given)
-    }
-
-    fn parse_in(registry: &Registry, given: &str) -> Result<Self, String> {
-        match registry.resolve(absolute(given)?) {
-            Err(AdmitError::NotOpened(dir)) if registry.has_workspace_dir(&dir) => {
-                Ok(RepoOrWorkspaceDir::Workspace(existing_dir(&dir)?))
-            }
-            _ => RepoDir::parse_in(registry, given).map(RepoOrWorkspaceDir::Repo),
-        }
-    }
-
-    /// The file `name` of this folder: `RepoDir::file` in a repository.
-    pub fn file(&self, name: &str) -> Result<PathBuf, String> {
-        match self {
-            RepoOrWorkspaceDir::Repo(dir) => dir.file(name),
-            RepoOrWorkspaceDir::Workspace(dir) => {
-                let path = crate::git::safe_repo_path(dir, name)?;
-                if in_git_folder(&path) {
-                    return Err(format!("inside the git folder: {name}"));
-                }
-                Ok(path)
-            }
-        }
-    }
-
-    /// `file` for a write: see `writable`.
-    pub fn file_to_write(&self, name: &str) -> Result<PathBuf, String> {
-        crate::git::writable(self.file(name)?, name)
-    }
-}
-
-impl<'de, R: Runtime> CommandArg<'de, R> for RepoOrWorkspaceDir {
-    fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
-        Ok(RepoOrWorkspaceDir::parse(&String::from_command(command)?)?)
     }
 }
 
@@ -2061,6 +2010,38 @@ mod tests {
             .unwrap();
         assert_not_opened(r.admit(&repo.sandbox), &repo.sandbox);
         assert_not_opened(r.admit(&repo.path), &repo.path);
+    }
+
+    /// Versions with a workspace panel saved such entries: they open nothing,
+    /// and are the user's to forget.
+    #[test]
+    fn a_stored_workspace_dir_entry_is_kept_and_ignored() {
+        let repo = TempRepo::new();
+        let store = repo.sandbox.join("opened-repos.json");
+        let ws = repo.sandbox.join("ws");
+        init_repo(&ws);
+        let entry = |via: &str| {
+            serde_json::json!({
+                "path": plain_path(&ws), "kind": "workspace-dir", "broad": false,
+                "via": via, "addedAt": 1,
+            })
+        };
+        for via in ["dialog", "workspace-file"] {
+            let text = serde_json::json!({ "migrated": true, "repos": [entry(via)] });
+            std::fs::write(&store, text.to_string()).unwrap();
+            let r = registry();
+            r.init_store(store.clone());
+            assert_eq!(r.set_aside(), None);
+            assert!(r.migrated());
+            assert_not_opened(r.admit(&ws), &ws);
+            assert!(parse(&r, &ws).unwrap_err().starts_with("repo-not-opened:"));
+            open(&r, &repo.path);
+            let saved: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&store).unwrap()).unwrap();
+            assert_eq!(saved["repos"].as_array().unwrap().len(), 2);
+            assert_eq!(saved["repos"][0], entry(via));
+            assert_not_opened(r.admit(&ws), &ws);
+        }
     }
 
     #[test]
@@ -2583,30 +2564,72 @@ mod tests {
         }
     }
 
+    /// What the page gets of `cmd`, through a real `invoke` and so through the
+    /// process-wide registry: a test registers only its own temporary folder,
+    /// which no other test uses.
+    fn invoked<T: serde::de::DeserializeOwned>(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        cmd: &str,
+        body: serde_json::Value,
+    ) -> Result<T, serde_json::Value> {
+        use tauri::Manager;
+        let webview = app.get_webview_window("main").unwrap_or_else(|| {
+            tauri::WebviewWindowBuilder::new(app, "main", Default::default())
+                .build()
+                .unwrap()
+        });
+        let url = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        tauri::test::get_ipc_response(
+            &webview,
+            tauri::webview::InvokeRequest {
+                cmd: cmd.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: url.parse().unwrap(),
+                body: body.into(),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|b| b.deserialize::<T>().unwrap())
+    }
+
     #[test]
-    fn workspace_dir_argument_accepts_a_repository_or_an_entry() {
+    fn workspace_read_takes_an_opened_repository_only() {
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                crate::commands::workspace::workspace_read
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
         let repo = TempRepo::new();
-        let ws = repo.sandbox.join("ws");
-        std::fs::create_dir_all(ws.join("below")).unwrap();
-        let r = with_repo(&repo);
-        r.register(&ws, Kind::WorkspaceDir, Via::Dialog).unwrap();
-        let parse = |p: &Path| RepoOrWorkspaceDir::parse_in(&r, p.to_str().unwrap());
-        for dir in [&repo.path, &ws] {
-            assert_eq!(
-                parse(dir).unwrap().file("x").unwrap(),
-                dir.canonicalize().unwrap().join("x")
-            );
-        }
-        // The entry is the folder itself, not what it contains.
-        for dir in [&ws.join("below"), &repo.sandbox] {
-            assert_eq!(
-                parse(dir).unwrap_err(),
-                format!("repo-not-opened: {}", plain_path(dir))
-            );
-        }
-        assert!(parse(&ws.join("gone"))
-            .unwrap_err()
-            .starts_with("cwd does not resolve:"));
+        let path = plain_path(&repo.path);
+        let config = serde_json::json!({ "name": "w", "repos": [], "scope": "packages/a" });
+        std::fs::write(
+            repo.path.join(".gitwand-workspace.json"),
+            config.to_string(),
+        )
+        .unwrap();
+        let read = || {
+            let body = serde_json::json!({ "path": path });
+            invoked::<serde_json::Value>(&app, "workspace_read", body)
+        };
+        let refused = Err(format!("repo-not-opened: {path}").into());
+        assert_eq!(read(), refused);
+        // The folder of a workspace file is not an opened repository.
+        REGISTRY
+            .register(&repo.path, Kind::WorkspaceDir, Via::Dialog)
+            .unwrap();
+        assert_eq!(read(), refused);
+        REGISTRY
+            .register(&repo.path, Kind::Repo, Via::Dialog)
+            .unwrap();
+        assert_eq!(read(), Ok(config));
+        assert!(REGISTRY.forget(&path).unwrap());
     }
 
     static BODY_RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -2617,8 +2640,6 @@ mod tests {
         cwd.as_str().to_string()
     }
 
-    /// Through a real `invoke`, so through the process-wide registry: this
-    /// test registers only its own temporary folder, which no other test uses.
     #[test]
     fn command_body_does_not_run_when_refused() {
         use std::sync::atomic::Ordering;
@@ -2626,28 +2647,8 @@ mod tests {
             .invoke_handler(tauri::generate_handler![repo_dir_probe])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
-        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
-            .build()
-            .unwrap();
         let invoke = |cwd: serde_json::Value| {
-            let url = if cfg!(windows) {
-                "http://tauri.localhost"
-            } else {
-                "tauri://localhost"
-            };
-            tauri::test::get_ipc_response(
-                &webview,
-                tauri::webview::InvokeRequest {
-                    cmd: "repo_dir_probe".into(),
-                    callback: tauri::ipc::CallbackFn(0),
-                    error: tauri::ipc::CallbackFn(1),
-                    url: url.parse().unwrap(),
-                    body: serde_json::json!({ "cwd": cwd }).into(),
-                    headers: Default::default(),
-                    invoke_key: tauri::test::INVOKE_KEY.to_string(),
-                },
-            )
-            .map(|b| b.deserialize::<String>().unwrap())
+            invoked::<String>(&app, "repo_dir_probe", serde_json::json!({ "cwd": cwd }))
         };
 
         let repo = TempRepo::new();

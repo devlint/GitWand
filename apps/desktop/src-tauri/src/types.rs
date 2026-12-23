@@ -1081,16 +1081,6 @@ pub struct GhIssueRaw {
     pub milestone: Option<GhIssueMilestone>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceRepoIssues {
-    pub repo_path: String,
-    pub repo_name: String,
-    pub issues: Vec<Issue>,
-    pub filter: String,
-    pub error: Option<String>,
-}
-
 /// Detailed view of a single GitHub issue (body + comment count) — backs the
 /// in-app IssueDetailView. Mirrors `Issue` plus `body` and `comments` (count).
 #[derive(Serialize)]

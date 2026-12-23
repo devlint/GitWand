@@ -52,7 +52,6 @@ export const DOMAINS = {
       "components/TimeMachinePanel.vue",
       "components/TrackedIgnoredNotice.vue",
       "components/UndoToast.vue",
-      "components/WorkspacePanel.vue",
       // Branch pickers and sync live in the header folder but are repository
       // features, not frame.
       "components/header/BranchDeleteModal.vue",
@@ -111,7 +110,6 @@ export const DOMAINS = {
       "composables/useWatcherRefreshQueue.ts",
       // Monorepo scope of the sidebar; the File Explorer reads it too.
       "composables/useWorkspaceScope.ts",
-      "composables/workspaceAdmission.ts",
       "utils/branchSort.ts",
       "utils/branchSwitchDecision.ts",
       "utils/cloneName.ts",
@@ -201,13 +199,9 @@ export const DOMAINS = {
       "git_rev_count",
       "git_status",
       "read_commit_template",
-      // commands/workspace.rs — the multi-repository workspace and its scope
+      // commands/workspace.rs — the scope
       "path_exists",
-      "workspace_fetch_all",
-      "workspace_pull_all",
       "workspace_read",
-      "workspace_status_all",
-      "workspace_write",
     ],
     tests: {
       unit: "useGitRepo-*, useRepoPoller, useRepoWatcher, useStacks*, useTimeMachine*, useSnapshots, useSyncAction, useForcePush, StashManager-date, the Stack* components; real-repo suites discardPlan.git, pullAutostash.git, upstreamRewrite.git.",
@@ -522,7 +516,6 @@ export const DOMAINS = {
       "gh_fork",
       "pr_files",
       // commands/workspace.rs — the Launchpad's cross-repository reads
-      "workspace_issues_all",
       "workspace_prs_all",
       "workspace_wip_all",
     ],
@@ -1279,7 +1272,6 @@ export const FATES = {
   "components/TrackedIgnoredNotice.vue": { fate: "keep", note: "Follows the changed-files list.", reviewed: false },
   "components/UndoToast.vue": { fate: "keep", reviewed: false },
   "components/UpdateModal.vue": { fate: "keep", reviewed: false },
-  "components/WorkspacePanel.vue": { fate: "remove", note: "Nothing imports it.", reviewed: false },
   "components/WorktreeHookTrustModal.vue": {
     fate: "rehome",
     to: "instrument",

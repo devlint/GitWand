@@ -114,66 +114,6 @@ function currentBranch(git) {
   }
 }
 
-/**
- * Whether the checked-out branch has no upstream in the configuration, a
- * detached HEAD included. Mirrors `has_no_upstream` in `commands/workspace.rs`.
- */
-function hasNoUpstream(git) {
-  try {
-    git("config", "--get", `branch.${git("symbolic-ref", "-q", "--short", "HEAD")}.merge`);
-    return false;
-  } catch (e) {
-    // Git's "no such value", as opposed to a failure.
-    return e.status === 1;
-  }
-}
-
-/**
- * Whether a plain `git fetch` would end well and fetch nothing. Mirrors
- * `has_no_default_remote` in `commands/workspace.rs`.
- */
-function hasNoDefaultRemote(git) {
-  const names = git("remote").split("\n");
-  return names.length > 1 && !names.includes("origin");
-}
-
-/**
- * The status rows of `workspace_status_all`, after `git <first(git)>` in each
- * repository when given. One that is not opened says so in its row; nothing
- * runs in it. A failure of `first` is said too, beside what could be read.
- */
-async function workspaceStatuses(req, res, first = null) {
-  try {
-    const { repos } = await readBody(req);
-    const rows = repos.map((repo) => ({ path: repo.path, name: repo.name, branch: "", ahead: 0, behind: 0, modified: 0, error: null }));
-    const inOpened = (row, run) => {
-      try {
-        const cwd = repoRegistry.requireOpened(row.path).path;
-        run((...args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim());
-      } catch (e) {
-        row.error ??= gitSaid(e);
-      }
-    };
-    if (first) for (const row of rows) inOpened(row, (git) => git(...first(git)));
-    for (const row of rows) {
-      inOpened(row, (git) => {
-        const branch = currentBranch(git);
-        row.modified = git("status", "--porcelain", "--untracked-files=no").split("\n").filter(Boolean).length;
-        // Named once the status could be read, as in Rust.
-        row.branch = branch;
-        try {
-          const ab = git("rev-list", "--left-right", "--count", "HEAD...@{upstream}").split(/\s+/);
-          row.ahead = parseInt(ab[0]) || 0;
-          row.behind = parseInt(ab[1]) || 0;
-        } catch { /* no upstream */ }
-      });
-    }
-    return jsonResponse(req, res, rows);
-  } catch (err) {
-    return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
-  }
-}
-
 /** The opened folder of a route's `cwd` (`RepoDir`), or null once refused. */
 const openedDir = (req, res, cwd) => orRefuse(req, res, () => repoRegistry.requireOpened(cwd));
 
@@ -210,17 +150,6 @@ function writable(full, path) {
 function openedFileToWrite(req, res, cwd, path) {
   const full = openedFileOf(req, res, cwd, path);
   return full === null ? null : orRefuse(req, res, () => writable(full, path));
-}
-
-const WORKSPACE_FILE = ".gitwand-workspace.json";
-
-/** The workspace file of an opened folder. Mirrors `RepoOrWorkspaceDir::file`. */
-function workspaceFileOf(path) {
-  const dir = repoRegistry.requireOpenedOrWorkspace(path);
-  if (dir.entry) return openedFile(dir, WORKSPACE_FILE, { safeRepoPath, git: GIT });
-  const full = safeRepoPath(dir.path, WORKSPACE_FILE);
-  if (inGitFolder(full)) throw new Error(`inside the git folder: ${WORKSPACE_FILE}`);
-  return full;
 }
 
 /**
@@ -11604,9 +11533,9 @@ async function handleRequest(req, res) {
       return serveRegistry(req, res, (b) => repoRegistry.pickParent(b.path));
     }
 
-    // POST /api/repo-admit-listed  { reason, paths | dir }
+    // POST /api/repo-admit-listed  { reason, paths }
     if (url.pathname === "/api/repo-admit-listed" && req.method === "POST") {
-      return serveRegistry(req, res, (b) => repoRegistry.admitListed(b.reason, { paths: b.paths, dir: b.dir }));
+      return serveRegistry(req, res, (b) => repoRegistry.admitListed(b.reason, b.paths));
     }
 
     // POST /api/repo-admission-check  { paths, without? }
@@ -11629,44 +11558,13 @@ async function handleRequest(req, res) {
     // GET /api/workspace-read?path=<dir>
     if (url.pathname === "/api/workspace-read" && req.method === "GET") {
       try {
-        const file = orRefuse(req, res, () => workspaceFileOf(url.searchParams.get("path")));
+        const file = openedFileOf(req, res, url.searchParams.get("path"), ".gitwand-workspace.json");
         if (file === null) return;
         if (!existsSync(file)) return jsonResponse(req, res, { error: "No workspace file found" }, 404);
         return jsonResponse(req, res, JSON.parse(readFileSync(file, "utf-8")));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
-    }
-
-    // POST /api/workspace-write  { path, workspace }
-    if (url.pathname === "/api/workspace-write" && req.method === "POST") {
-      try {
-        const { path, workspace } = await readBody(req);
-        const file = orRefuse(req, res, () => writable(workspaceFileOf(path), WORKSPACE_FILE));
-        if (file === null) return;
-        writeFileSync(file, JSON.stringify(workspace, null, 2));
-        return jsonResponse(req, res, {});
-      } catch (err) {
-        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
-      }
-    }
-
-    // POST /api/workspace-status-all  { repos: [{ path, name }] }
-    if (url.pathname === "/api/workspace-status-all" && req.method === "POST") {
-      return workspaceStatuses(req, res);
-    }
-
-    // POST /api/workspace-fetch-all  { repos }
-    if (url.pathname === "/api/workspace-fetch-all" && req.method === "POST") {
-      return workspaceStatuses(req, res, () => ["fetch", "--all", "--prune"]);
-    }
-
-    // POST /api/workspace-pull-all  { repos }
-    if (url.pathname === "/api/workspace-pull-all" && req.method === "POST") {
-      return workspaceStatuses(req, res, (git) => {
-        if (!hasNoUpstream(git)) return ["pull", "--ff-only"];
-        return hasNoDefaultRemote(git) ? ["fetch", "--all"] : ["fetch"];
-      });
     }
 
     // POST /api/workspace-wip-all  { repos: [{ path, name }] }
@@ -11760,7 +11658,7 @@ async function handleRequest(req, res) {
             // CI flips, review requests and new comments. Mirror of the Rust
             // change in `commands/workspace.rs`. This runs on the background
             // Launchpad poller (~60 s), so the extra cost is acceptable.
-            // The base repo (`gh_base_cmd`, like `workspace_list_prs_all`):
+            // The base repo (`gh_base_cmd`):
             // the numbers the nudge then comments on resolve there (#262).
             const r = spawnSync(
               GH,
@@ -11809,45 +11707,6 @@ async function handleRequest(req, res) {
             };
           }
         }));
-        return jsonResponse(req, res, results);
-      } catch (err) {
-        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
-      }
-    }
-
-    // POST /api/workspace-issues-all  { repos: [{ path, name }], filter: "" | "assigned" | "mentioned" | "created" }
-    if (url.pathname === "/api/workspace-issues-all" && req.method === "POST") {
-      try {
-        const { repos, filter = "" } = await readBody(req);
-        const results = repos.map(repo => {
-          try {
-            const cwd = repoRegistry.requireOpened(repo.path).path;
-            // Build gh args dynamically based on filter (mirrors Rust workspace_issues_all)
-            let cmd = "gh issue list --state open --json number,title,state,author,assignees,labels,url,createdAt,updatedAt,milestone --limit 100";
-            if (filter === "assigned") cmd += " --assignee @me";
-            else if (filter === "created") cmd += " --author @me";
-            else if (filter === "mentioned") cmd += " --search mentions:@me";
-
-            const raw = execSync(cmd, { cwd, encoding: "utf-8" });
-            const ghIssues = JSON.parse(raw || "[]");
-            // Emit camelCase directly to match Tauri's Issue#[serde(rename_all = "camelCase")] output
-            const issues = ghIssues.map(issue => ({
-              number: issue.number,
-              title: issue.title ?? "",
-              state: issue.state ?? "",
-              author: issue.author?.login ?? "",
-              assignees: (issue.assignees ?? []).map(a => a.login).filter(Boolean),
-              labels: (issue.labels ?? []).map(l => l.name),
-              url: issue.url ?? "",
-              createdAt: issue.createdAt ?? "",
-              updatedAt: issue.updatedAt ?? "",
-              milestone: issue.milestone?.title ?? "",
-            }));
-            return { repo_path: repo.path, repo_name: repo.name, issues, filter, error: null };
-          } catch (e) {
-            return { repo_path: repo.path, repo_name: repo.name, issues: [], filter, error: e.message };
-          }
-        });
         return jsonResponse(req, res, results);
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);

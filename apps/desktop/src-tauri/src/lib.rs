@@ -19,7 +19,7 @@ pub(crate) use crate::types::*;
 #[allow(unused_imports)]
 pub(crate) use crate::git::*;
 
-use repo_registry::{RepoDir, RepoOrWorkspaceDir};
+use repo_registry::RepoDir;
 use tauri::{Emitter, Manager};
 #[cfg(feature = "telemetry")]
 use tauri_plugin_aptabase::EventTracker;
@@ -134,21 +134,19 @@ compile_error!(
 // migrated to `src/types.rs` as part of §3.4. Resolved here via
 // `pub(crate) use crate::types::*;`.
 
-// `Issue`, `GhIssue*` deserialization helpers, `parse_gh_issue_json`,
-// and `WorkspaceRepoIssues` migrated to `src/types.rs` and
-// `src/git/parse.rs` as part of §3.4. Resolved here via
+// `Issue`, `GhIssue*` deserialization helpers and `parse_gh_issue_json`
+// migrated to `src/types.rs` and `src/git/parse.rs` as part of §3.4.
+// Resolved here via
 // `pub(crate) use crate::types::*;` and `pub(crate) use crate::git::*;`.
 
-// `workspace_read` + `workspace_write` migrated to
-// `src/commands/workspace.rs` (§3.4). The handler entries below now
-// point to `commands::workspace::*`.
+// `workspace_read` migrated to `src/commands/workspace.rs` (§3.4). The
+// handler entry below now points to `commands::workspace::*`.
 
 // `libgit2_*` helpers + `format_iso8601` + `unix_to_ymdhms` migrated
 // to `src/git/libgit2.rs` (§3.4 / P3.3a).
-// `workspace_status_all` + `workspace_fetch_all` + `workspace_pull_all`
-// + `workspace_wip_all` + `workspace_prs_all` + `workspace_issues_all`
-// migrated to `src/commands/workspace.rs` (§3.4). Handler entries below
-// route to `commands::workspace::*`.
+// `workspace_wip_all` + `workspace_prs_all` migrated to
+// `src/commands/workspace.rs` (§3.4). Handler entries below route to
+// `commands::workspace::*`.
 
 // detect_claude_cli → commands/ai.rs
 
@@ -1001,38 +999,21 @@ pub fn command_parity(
             commands::ops::reveal_in_file_manager(dir("cwd")?, s("path")?),
         )
         .map(parity_ok_marker),
-        "workspace_status_all" => parity_json(tauri::async_runtime::block_on(
-            commands::workspace::workspace_status_all(parity_arg(&args, "repos")?),
-        )),
-        "workspace_fetch_all" => parity_json(tauri::async_runtime::block_on(
-            commands::workspace::workspace_fetch_all(parity_arg(&args, "repos")?),
-        )),
-        "workspace_pull_all" => parity_json(tauri::async_runtime::block_on(
-            commands::workspace::workspace_pull_all(parity_arg(&args, "repos")?),
-        )),
         "workspace_wip_all" => parity_json(tauri::async_runtime::block_on(
             commands::workspace::workspace_wip_all(parity_arg(&args, "repos")?),
         )),
         "workspace_prs_all" => parity_json(tauri::async_runtime::block_on(
             commands::workspace::workspace_prs_all(parity_arg(&args, "repos")?),
         )),
-        "workspace_issues_all" => parity_json(tauri::async_runtime::block_on(
-            commands::workspace::workspace_issues_all(parity_arg(&args, "repos")?, s("filter")?),
-        )),
         "gh_my_prs" => commands::gh::gh_my_prs_inner(
             parity_arg(&args, "repos")?,
             parity_arg(&args, "taskRepos")?,
         )
         .and_then(parity_json),
-        "workspace_read" => tauri::async_runtime::block_on(commands::workspace::workspace_read(
-            RepoOrWorkspaceDir::parse(&s("path")?)?,
-        ))
-        .and_then(parity_json),
-        "workspace_write" => tauri::async_runtime::block_on(commands::workspace::workspace_write(
-            RepoOrWorkspaceDir::parse(&s("path")?)?,
-            parity_arg(&args, "workspace")?,
-        ))
-        .map(parity_ok_marker),
+        "workspace_read" => {
+            tauri::async_runtime::block_on(commands::workspace::workspace_read(dir("path")?))
+                .and_then(parity_json)
+        }
         "git_log" => tauri::async_runtime::block_on(commands::read::git_log(
             dir("cwd")?,
             None,
@@ -2167,14 +2148,9 @@ pub fn run() {
             commands::repo_registry::repo_registry_list,
             commands::repo_registry::repo_registry_forget,
             commands::workspace::workspace_read,
-            commands::workspace::workspace_write,
             commands::workspace::path_exists,
-            commands::workspace::workspace_status_all,
-            commands::workspace::workspace_fetch_all,
-            commands::workspace::workspace_pull_all,
             commands::workspace::workspace_wip_all,
             commands::workspace::workspace_prs_all,
-            commands::workspace::workspace_issues_all,
             commands::ops::git_worktree_status_all,
             commands::ops::git_worktree_list,
             commands::ops::git_worktree_add,

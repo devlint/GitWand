@@ -66,11 +66,10 @@ export function registerBrowserFolderPicker(
 export type PickPurpose = RepoOpenPurpose | "parent";
 
 /**
- * Pick a folder, for one purpose: `repo` and `workspace-dir` open it for the
- * backend, `scope` opens nothing, `parent` allows a clone or a fork into it
- * until the app quits. The backend shows the native window; in the browser it
- * is the FolderPicker modal. `null` when cancelled; throws when the folder
- * could not be opened.
+ * Pick a folder, for one purpose: `repo` opens it for the backend, `scope`
+ * opens nothing, `parent` allows a clone or a fork into it until the app quits.
+ * The backend shows the native window; in the browser it is the FolderPicker
+ * modal. `null` when cancelled; throws when the folder could not be opened.
  */
 export async function pickFolder(purpose: PickPurpose, startDir?: string): Promise<string | null> {
   const locale = useI18n().locale.value;
@@ -101,7 +100,7 @@ async function pickFolderInBrowser(startDir?: string): Promise<string | null> {
 // picker stands in for it, and a listed folder is opened without a question.
 
 /** `scope`: a sub-folder of an opened repository, registers nothing. */
-export type RepoOpenPurpose = "repo" | "workspace-dir" | "scope";
+export type RepoOpenPurpose = "repo" | "scope";
 
 export interface PickedFolder {
   path: string;
@@ -117,8 +116,6 @@ export interface ListedAnswer {
   leftOut: string[];
   /** Those whose disk did not answer in time: in no question. */
   noAnswer: string[];
-  /** Repositories the question had no room for: ask again for those. */
-  remaining: number;
   /** Why this ends when the app quits: the grants, or the fact that the migration ran. */
   sessionOnly: string | null;
 }
@@ -135,6 +132,7 @@ export interface AdmissionReport {
 
 export interface RegistryRow {
   path: string;
+  /** `workspace-dir`, and `via` `workspace-file`: from an older version, opens nothing by itself. */
   kind: "repo" | "workspace-dir";
   /** Home-level: raw file access is limited to the files git tracks. */
   broad: boolean;
@@ -199,13 +197,11 @@ export async function repoPickParentDialog(locale?: string, startDir?: string): 
 }
 
 /**
- * Ask to open several folders: those known before the registry existed
- * (`migration`, accepted a single time, at most 25; a long list takes several
- * questions in a row), or the repositories named by the workspace file of an
- * opened workspace folder, which the backend reads (one question per call).
+ * Ask to open the folders known before the registry existed: accepted a single
+ * time, at most 25; a long list takes several questions in a row.
  */
 export async function repoAdmitListed(
-  request: { reason: "migration"; paths: string[] } | { reason: "workspace-file"; dir: string },
+  request: { reason: "migration"; paths: string[] },
   locale?: string,
 ): Promise<ListedAnswer> {
   if (isTauri()) {
@@ -3900,7 +3896,7 @@ export interface WorkspaceRepoPrs {
 }
 
 /**
- * A GitHub issue as returned by `workspace_issues_all`.
+ * An issue of a forge, as returned by `gh_list_issues` and its siblings.
  * All fields are camelCase — the Rust `Issue` struct uses `rename_all = "camelCase"`.
  */
 export interface Issue {
@@ -3930,7 +3926,7 @@ export interface WorkspaceRepoIssues {
   error: string | null;
 }
 
-/** Read a .gitwand-workspace.json from the given directory. */
+/** Read the `.gitwand-workspace.json` an older version left in an opened repository. */
 export async function workspaceRead(path: string): Promise<WorkspaceConfig> {
   if (isTauri()) {
     return tauriInvoke<WorkspaceConfig>("workspace_read", { path });
@@ -3938,19 +3934,6 @@ export async function workspaceRead(path: string): Promise<WorkspaceConfig> {
   const res = await devFetch(`${DEV_SERVER}/api/workspace-read?path=${encodeURIComponent(path)}`);
   if (!res.ok) throw new Error(`Failed to read workspace: ${res.status}`);
   return res.json();
-}
-
-/** Write a .gitwand-workspace.json to the given directory. */
-export async function workspaceWrite(path: string, workspace: WorkspaceConfig): Promise<void> {
-  if (isTauri()) {
-    return tauriInvoke("workspace_write", { path, workspace });
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-write`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path, workspace }),
-  });
-  if (!res.ok) throw new Error(`Failed to write workspace: ${res.status}`);
 }
 
 /**
@@ -3971,48 +3954,6 @@ export async function pathExists(cwd: string, rel: string): Promise<boolean> {
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `path-exists failed: ${res.status}`);
   const data = await res.json();
   return typeof data === "boolean" ? data : !!data.exists;
-}
-
-/** Get the status of all repos in a workspace. */
-export async function workspaceStatusAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
-  if (isTauri()) {
-    return wordRows(await tauriInvoke<WorkspaceRepoStatus[]>("workspace_status_all", { repos }));
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-status-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repos }),
-  });
-  if (!res.ok) throw new Error(`Failed to get workspace status: ${res.status}`);
-  return wordRows(await res.json());
-}
-
-/** Fetch all repos in a workspace and return updated statuses. */
-export async function workspaceFetchAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
-  if (isTauri()) {
-    return wordRows(await tauriInvoke<WorkspaceRepoStatus[]>("workspace_fetch_all", { repos }, IPC_TIMEOUT.NETWORK));
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-fetch-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repos }),
-  });
-  if (!res.ok) throw new Error(`Failed to fetch workspace: ${res.status}`);
-  return wordRows(await res.json());
-}
-
-/** Pull all repos in a workspace and return updated statuses. */
-export async function workspacePullAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
-  if (isTauri()) {
-    return wordRows(await tauriInvoke<WorkspaceRepoStatus[]>("workspace_pull_all", { repos }, IPC_TIMEOUT.NETWORK));
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-pull-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repos }),
-  });
-  if (!res.ok) throw new Error(`Failed to pull workspace: ${res.status}`);
-  return wordRows(await res.json());
 }
 
 /** Get detailed WIP status (staged/unstaged/untracked/last-commit/upstream) for all repos. */
@@ -4102,36 +4043,6 @@ export async function workspacePrsAll(repos: WorkspaceRepo[]): Promise<Workspace
     repoPath: (item.repo_path as string) ?? "",
     repoName: (item.repo_name as string) ?? "",
     prs: ((item.prs as Array<Record<string, unknown>>) ?? []).map(mapRawPr),
-    error: (item.error as string | null) ?? null,
-  })));
-}
-
-/**
- * Aggregate open GitHub Issues from all repos in a workspace (requires `gh` CLI).
- * @param filter — "" (all), "assigned", "mentioned", or "created"
- */
-export async function workspaceIssuesAll(
-  repos: WorkspaceRepo[],
-  filter: string,
-): Promise<WorkspaceRepoIssues[]> {
-  if (isTauri()) {
-    // Both outer fields (repoPath, repoName) and inner Issue fields are camelCase —
-    // Issue struct has rename_all = "camelCase". Direct cast, no mapping needed.
-    return wordRows(await tauriInvoke<WorkspaceRepoIssues[]>("workspace_issues_all", { repos, filter }));
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-issues-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repos, filter }),
-  });
-  if (!res.ok) throw new Error(`Failed to get workspace issues: ${res.status}`);
-  const raw = (await res.json()) as Array<Record<string, unknown>>;
-  // Dev-server uses snake_case for outer fields; issues array is already camelCase.
-  return wordRows(raw.map((item) => ({
-    repoPath: (item.repo_path as string) ?? "",
-    repoName: (item.repo_name as string) ?? "",
-    issues: ((item.issues as Issue[]) ?? []),
-    filter: (item.filter as string) ?? "",
     error: (item.error as string | null) ?? null,
   })));
 }

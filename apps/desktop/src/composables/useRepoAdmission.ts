@@ -202,7 +202,7 @@ async function ask(paths: string[]): Promise<void> {
  */
 function migrateOnce(paths: string[]): Promise<void> {
   try {
-    // The workspace panel's last folder: it is picked at each opening now.
+    // The last folder of the workspace panel, which is gone.
     localStorage.removeItem("gitwand-workspace-dir");
   } catch {
     // No storage: nothing was kept.

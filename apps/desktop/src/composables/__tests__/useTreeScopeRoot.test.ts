@@ -12,7 +12,6 @@ vi.mock("../../utils/backend", () => ({
   workspaceRead: vi.fn(async () => {
     throw new Error("no workspace file");
   }),
-  workspaceWrite: vi.fn(async () => {}),
 }));
 
 import { pathExists } from "../../utils/backend";

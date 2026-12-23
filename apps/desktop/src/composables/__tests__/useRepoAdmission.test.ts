@@ -18,7 +18,7 @@ let backend: { [K in "repoAdmitListed" | "repoAdmissionCheck" | "repoOpenDialog"
 let useRepoAdmission: typeof import("../useRepoAdmission").useRepoAdmission;
 let sessionOnlyReason: typeof import("../../utils/sessionOnly").sessionOnlyReason;
 
-const answer = { admitted: [], leftOut: [], noAnswer: [], remaining: 0, sessionOnly: null };
+const answer = { admitted: [], leftOut: [], noAnswer: [], sessionOnly: null };
 
 // The state and the "once" live at module level: a new module per test.
 beforeEach(async () => {

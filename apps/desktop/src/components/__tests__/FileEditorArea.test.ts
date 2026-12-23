@@ -24,7 +24,6 @@ vi.mock("../../utils/backend", async (importOriginal) => ({
   workspaceRead: vi.fn(async () => {
     throw new Error("no workspace file");
   }),
-  workspaceWrite: vi.fn(async () => {}),
 }));
 
 import FileEditorArea from "../FileEditorArea.vue";

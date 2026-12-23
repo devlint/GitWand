@@ -22,8 +22,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 const MAX_LISTED = 25;
-/** Lines of paths in one question of the app, and of one path. */
-const MAX_LINES = 12;
+/** Lines of one path in a question of the app. */
 const MAX_LINES_OF_ONE = 4;
 const LINE_WIDTH = 50;
 const WINDOWS = process.platform === "win32";
@@ -561,13 +560,6 @@ export function linesOf(path) {
   return Math.ceil(width / LINE_WIDTH);
 }
 
-/** How many of `paths` the first question of the app holds. Mirrors `questions`. */
-function firstQuestion(paths) {
-  let lines = 0;
-  const end = paths.findIndex((path) => (lines += linesOf(path)) > MAX_LINES);
-  return end === -1 ? paths.length : end;
-}
-
 // ─── Registry ─────────────────────────────────────────────────
 
 /**
@@ -687,21 +679,6 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     return admitted;
   }
 
-  /**
-   * The folder of a workspace file: an opened repository's (`requireOpened`),
-   * or one opened for that file, without `entry`. Mirrors
-   * `RepoOrWorkspaceDir::parse`.
-   */
-  function requireOpenedOrWorkspace(cwd) {
-    try {
-      return requireOpened(cwd);
-    } catch (e) {
-      const isOne = (o) => o.kind === "workspace-dir" && key(o.path) === key(e.path);
-      if (e instanceof RepoNotOpened && entries.some(isOne) && isDir(e.path)) return { path: e.path };
-      throw e;
-    }
-  }
-
   function register(path, kind, via) {
     let canonical;
     try { canonical = canonicalize(path); }
@@ -758,15 +735,11 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   /** Opens what the page's picker returned. Mirrors `open_picked`. */
   function open(purpose, path) {
     const answer = (registered) => ({ path, registered, sessionOnly: null });
-    if (!["repo", "workspace-dir", "scope"].includes(purpose)) {
+    if (!["repo", "scope"].includes(purpose)) {
       throw new Error(`unknown purpose: ${purpose}`);
     }
     if (typeof path !== "string" || !isAbsolute(path)) throw new Error("path must be absolute");
     if (purpose === "scope") return answer(false);
-    if (purpose === "workspace-dir") {
-      register(path, "workspace-dir", "dialog");
-      return answer(true);
-    }
     try {
       admit(path);
     } catch (e) {
@@ -779,73 +752,34 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     return answer(true);
   }
 
-  /** The repositories the workspace file of an opened workspace folder names. */
-  function workspaceRepos(dir) {
-    if (!isAbsolute(dir)) throw new Error(`dir must be absolute (got: ${dir})`);
-    let canonical;
-    try { canonical = canonicalize(dir); }
-    catch (e) { throw new Error(`cwd does not resolve: ${e.message}`); }
-    if (!entries.some((e) => e.kind === "workspace-dir" && key(e.path) === key(canonical))) {
-      throw new RepoNotOpened(canonical);
-    }
-    const file = canonicalize(join(canonical, ".gitwand-workspace.json"));
-    if (!isUnder(key(file), key(canonical))) throw new Error("the workspace file leads out of its folder");
-    let repos;
-    try { repos = JSON.parse(readFileSync(file, "utf-8")).repos.map((r) => r.path); }
-    catch (e) { throw new Error(`Failed to parse workspace: ${e.message}`); }
-    if (!repos.every((p) => typeof p === "string")) {
-      throw new Error("Failed to parse workspace: a path is not a string");
-    }
-    return repos;
-  }
-
   /** Mirrors `admit_listed`, without the question. */
-  function admitListed(reason, { paths, dir } = {}) {
-    const migration = reason === "migration";
-    let given;
-    if (migration) {
-      if (!Array.isArray(paths) || dir != null) throw new Error("migration takes paths");
-      if (migrated) throw new Error("the folders opened before were already asked about");
-      if (paths.length > MAX_LISTED) {
-        throw new Error(`too many folders: ${paths.length} (at most ${MAX_LISTED})`);
-      }
-      given = paths;
-    } else if (reason === "workspace-file") {
-      if (typeof dir !== "string" || paths != null) throw new Error("workspace-file takes dir");
-      given = workspaceRepos(dir);
-    } else {
-      throw new Error(`unknown reason: ${reason}`);
+  function admitListed(reason, paths) {
+    if (reason !== "migration") throw new Error(`unknown reason: ${reason}`);
+    if (!Array.isArray(paths)) throw new Error("migration takes paths");
+    if (migrated) throw new Error("the folders opened before were already asked about");
+    if (paths.length > MAX_LISTED) {
+      throw new Error(`too many folders: ${paths.length} (at most ${MAX_LISTED})`);
     }
 
-    /** Repositories to open, each with the given paths it covers. */
-    const roots = new Map();
-    for (const path of given) {
+    const roots = new Set();
+    for (const path of paths) {
       if (isAdmitted(path) || !isAbsolute(path) || disguises(path)) continue;
       const root = rootToOpen(path);
       if (root === null || disguises(root) || linesOf(root) > MAX_LINES_OF_ONE) continue;
       if (opensHome(root, path)) continue;
-      roots.set(root, [...(roots.get(root) ?? []), path]);
+      roots.add(root);
     }
-    const all = [...roots.keys()];
-    // The app asks a migration in several questions, a workspace file in one
-    // for each call.
-    const asked = migration ? all.length : firstQuestion(all);
-    const waiting = new Set(all.slice(asked).flatMap((root) => roots.get(root)));
-    for (const root of all.slice(0, asked)) register(root, "repo", reason);
+    for (const root of roots) register(root, "repo", reason);
 
     const answer = {
       admitted: [],
       leftOut: [],
       // Never filled here: Node looks at the folders one after the other, without a limit.
       noAnswer: [],
-      remaining: all.length - asked,
       sessionOnly: null,
     };
-    for (const path of given) {
-      if (isAdmitted(path)) answer.admitted.push(path);
-      else if (!waiting.has(path)) answer.leftOut.push(path);
-    }
-    if (migration) migrated = true;
+    for (const path of paths) (isAdmitted(path) ? answer.admitted : answer.leftOut).push(path);
+    migrated = true;
     return answer;
   }
 
@@ -896,7 +830,7 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   for (const path of seed) register(path, "repo", "dialog");
 
   return {
-    admit, checkNewWorktree, requireOpened, requireOpenedOrWorkspace, register, forget, list, check, open, admitListed,
+    admit, checkNewWorktree, requireOpened, register, forget, list, check, open, admitListed,
     pickParent, cloneDestination, registerClone,
   };
 }

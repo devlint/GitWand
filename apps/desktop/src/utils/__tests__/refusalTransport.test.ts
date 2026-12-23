@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { devFetch, devPtyStream, devWatchRepoOpen, tauriInvoke, _cb } from "../backend-core";
 import {
-  gitRemoteInfo, pathExists, readGitwandrc, repoAdmissionCheck, workspaceFetchAll, workspaceIssuesAll, workspacePrsAll, workspacePullAll, workspaceStatusAll, workspaceWipAll,
+  gitRemoteInfo, pathExists, readGitwandrc, repoAdmissionCheck, workspacePrsAll, workspaceWipAll,
 } from "../backend";
 import { ghMyPrs } from "../backend-my-prs";
 import { onRepoRefused, repoNotOpenedPath, RepoNotOpenedError } from "../repoRefusal";
@@ -54,12 +54,8 @@ describe("a view over several repositories", () => {
   const row = { prs: [], issues: [], authored: [], reviewRequested: [], assigned: [], changed_files: [] };
   const rows = [{ ...row, error: "repo-not-opened: /r" }, { ...row, error: null }];
   const views: [string, () => Promise<{ error?: string | null }[]>][] = [
-    ["status", () => workspaceStatusAll(repos)],
-    ["fetch", () => workspaceFetchAll(repos)],
-    ["pull", () => workspacePullAll(repos)],
     ["wip", () => workspaceWipAll(repos)],
     ["prs", () => workspacePrsAll(repos)],
-    ["issues", () => workspaceIssuesAll(repos, "")],
     ["my prs", () => ghMyPrs(["/r", "/s"], [])],
   ];
   it.each(views)("words and reports the refused row, and keeps the others (%s)", async (_name, view) => {

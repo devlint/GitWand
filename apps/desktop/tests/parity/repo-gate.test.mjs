@@ -105,7 +105,7 @@ async function refusalOf(route, res) {
 }
 
 describe("a folder nobody opened", () => {
-  it("covers the routes", () => expect(GATED.length).toBeGreaterThanOrEqual(277));
+  it("covers the routes", () => expect(GATED.length).toBeGreaterThanOrEqual(272));
 
   it.each(GATED)("%s refuses it, in the query and in the body", async (route) => {
     const want = { status: STREAM_ROUTES.has(route) ? 200 : 400, error: `repo-not-opened: ${closed}` };

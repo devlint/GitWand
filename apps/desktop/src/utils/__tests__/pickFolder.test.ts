@@ -23,7 +23,7 @@ describe("pickFolder in the app", () => {
     win.__TAURI_INTERNALS__ = { invoke };
   });
 
-  it.each(["repo", "workspace-dir", "scope"] as const)("%s: the open dialog, with the language and the start folder", async (purpose) => {
+  it.each(["repo", "scope"] as const)("%s: the open dialog, with the language and the start folder", async (purpose) => {
     invoke.mockResolvedValue({ path: "/a/b", registered: true, sessionOnly: null });
     expect(await pickFolder(purpose, "/a")).toBe("/a/b");
     expect(invoke.mock.calls).toEqual([["repo_open_dialog", { purpose, locale: "en", startDir: "/a" }]]);
@@ -66,11 +66,11 @@ describe("pickFolder in dev:web", () => {
       Response.json(url.endsWith("/api/repo-open") ? { path: "/picked", registered: true, sessionOnly: null } : "/picked"),
     );
     vi.stubGlobal("fetch", fetch);
-    expect(await pickFolder("workspace-dir")).toBe("/picked");
+    expect(await pickFolder("repo")).toBe("/picked");
     expect(await pickFolder("parent")).toBe("/picked");
     const calls = fetch.mock.calls as unknown as [string, RequestInit][];
     expect(calls.map(([url, init]) => [new URL(url).pathname, JSON.parse(String(init.body))])).toEqual([
-      ["/api/repo-open", { purpose: "workspace-dir", path: "/picked" }],
+      ["/api/repo-open", { purpose: "repo", path: "/picked" }],
       ["/api/repo-pick-parent", { path: "/picked" }],
     ]);
   });
@@ -108,12 +108,10 @@ describe("the sources", () => {
       "components/CloneModal.vue": ['"parent"'],
       "components/ForkModal.vue": ['"parent"'],
       "components/ScopePicker.vue": ['"scope"'],
-      // Its own helper, typed by purpose: each field is checked in folderFields.test.ts.
-      "components/WorkspacePanel.vue": ["purpose"],
     });
   });
 
-  it("only the two admission modules open folders without pickFolder", () => {
+  it("only the admission module opens folders without pickFolder", () => {
     const opens = /\b(repoOpenDialog|repoPickParentDialog|repoAdmitListed|repo_open_dialog|repo_pick_parent_dialog|repo_admit_listed)\b/g;
     const users: Record<string, string[]> = {};
     for (const { name, text } of files) {
@@ -124,7 +122,6 @@ describe("the sources", () => {
     }
     expect(users).toEqual({
       "composables/useRepoAdmission.ts": ["repoAdmitListed", "repoOpenDialog"],
-      "composables/workspaceAdmission.ts": ["repoAdmitListed"],
     });
   });
 

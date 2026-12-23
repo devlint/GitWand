@@ -12,7 +12,7 @@
 
 use crate::commands::ops::check_clone_destination;
 use crate::repo_registry::{
-    self as registry, is_outside_any_repository, repo_root_of, root_to_open, AdmitError, Kind,
+    self as registry, is_outside_any_repository, repo_root_of, root_to_open, AdmitError,
     OpenedRepo, Registry, Saved, Shown, Via,
 };
 use crate::worktree::hooks::display_path;
@@ -64,8 +64,6 @@ pub struct ListedAnswer {
     pub left_out: Vec<String>,
     /// Those whose disk did not answer in time: in no question, so not opened.
     pub no_answer: Vec<String>,
-    /// Repositories the question had no room for (`workspace-file`).
-    pub remaining: usize,
     /// Why this ends when the app quits, when it could not be saved: what was
     /// opened, or that the migration took place.
     pub session_only: Option<String>,
@@ -118,8 +116,6 @@ fn session_only(saved: Saved) -> Option<String> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Purpose {
     Repo,
-    /// A folder with a `.gitwand-workspace.json`. Opens no repository.
-    WorkspaceDir,
     /// A sub-folder of an opened repository. Registers nothing.
     Scope,
 }
@@ -128,7 +124,6 @@ impl Purpose {
     fn parse(v: &str) -> Result<Self, String> {
         match v {
             "repo" => Ok(Purpose::Repo),
-            "workspace-dir" => Ok(Purpose::WorkspaceDir),
             "scope" => Ok(Purpose::Scope),
             other => Err(format!("unknown purpose: {other}")),
         }
@@ -152,13 +147,8 @@ fn open_picked(
             session_only,
         }))
     };
-    match purpose {
-        Purpose::Scope => return answer(false, None),
-        Purpose::WorkspaceDir => {
-            let saved = reg.register(picked, Kind::WorkspaceDir, Via::Dialog)?;
-            return answer(true, session_only(saved));
-        }
-        Purpose::Repo => {}
+    if purpose == Purpose::Scope {
+        return answer(false, None);
     }
     match reg.admit(picked) {
         // Already opened. Nothing to add, but a grant that could not be saved
@@ -192,28 +182,12 @@ fn open_picked(
 
 // ─── Opening listed folders ───────────────────────────────────
 
-#[derive(Debug)]
-enum Listed {
-    /// The tabs and the history of a version without a registry. Once.
-    Migration(Vec<String>),
-    /// The repositories named by the workspace file of this folder.
-    WorkspaceFile(String),
-}
-
-impl Listed {
-    fn parse(
-        reason: &str,
-        paths: Option<Vec<String>>,
-        dir: Option<String>,
-    ) -> Result<Self, String> {
-        match (reason, paths, dir) {
-            ("migration", Some(paths), None) => Ok(Listed::Migration(paths)),
-            ("workspace-file", None, Some(dir)) => Ok(Listed::WorkspaceFile(dir)),
-            ("migration", ..) => Err("migration takes paths".to_string()),
-            // The backend reads the list itself.
-            ("workspace-file", ..) => Err("workspace-file takes dir".to_string()),
-            (other, ..) => Err(format!("unknown reason: {other}")),
-        }
+/// The one reason to open listed folders: the tabs and the history of a
+/// version without a registry. Once.
+fn check_reason(reason: &str) -> Result<(), String> {
+    match reason {
+        "migration" => Ok(()),
+        other => Err(format!("unknown reason: {other}")),
     }
 }
 
@@ -266,42 +240,35 @@ fn look_at_all(
 }
 
 /// Asks about every listed folder that can be opened this way, and registers
-/// those the user accepts. A migration too long for one question asks several,
-/// each answered for its own folders; a workspace file asks one per call.
+/// those the user accepts. A list too long for one question asks several, each
+/// answered for its own folders.
 fn admit_listed(
     reg: &Registry,
-    listed: Listed,
+    paths: Vec<String>,
     locale: Option<&str>,
     ask: Ask,
 ) -> Result<ListedAnswer, String> {
     let look: Look = Arc::new(look_at);
-    admit_listed_in(reg, listed, locale, ask, &look, LOOK_WAIT)
+    admit_listed_in(reg, paths, locale, ask, &look, LOOK_WAIT)
 }
 
 fn admit_listed_in(
     reg: &Registry,
-    listed: Listed,
+    paths: Vec<String>,
     locale: Option<&str>,
     ask: Ask,
     look: &Look,
     limit: Duration,
 ) -> Result<ListedAnswer, String> {
-    let migration = matches!(listed, Listed::Migration(_));
-    let paths = match listed {
-        Listed::Migration(paths) => {
-            if reg.migrated() {
-                return Err("the folders opened before were already asked about".to_string());
-            }
-            if paths.len() > MAX_LISTED {
-                return Err(format!(
-                    "too many folders: {} (at most {MAX_LISTED})",
-                    paths.len()
-                ));
-            }
-            paths
-        }
-        Listed::WorkspaceFile(dir) => workspace_repos(reg, &dir)?,
-    };
+    if reg.migrated() {
+        return Err("the folders opened before were already asked about".to_string());
+    }
+    if paths.len() > MAX_LISTED {
+        return Err(format!(
+            "too many folders: {} (at most {MAX_LISTED})",
+            paths.len()
+        ));
+    }
 
     // The repositories to ask about, each once, with the paths they cover:
     // the question shows what is granted, not how the caller spelled it.
@@ -323,15 +290,9 @@ fn admit_listed_in(
         answered.push(path.clone());
     }
     let names: Vec<String> = roots.iter().map(|(r, _)| display_path(r)).collect();
-    let mut parts = questions(&names);
-    if !migration {
-        // One question at a time: the user decides whether to see the rest.
-        parts.truncate(1);
-    }
-    let not_shown = roots.split_off(parts.last().map_or(0, |last| last.end));
+    let parts = questions(&names);
 
     let mut answer = ListedAnswer {
-        remaining: not_shown.len(),
         no_answer,
         ..Default::default()
     };
@@ -340,40 +301,27 @@ fn admit_listed_in(
     let count = parts.len();
     for (i, part) in parts.into_iter().enumerate() {
         let listed = &names[part.clone()];
-        let prompt = if migration {
-            migration_prompt(locale, listed, (i + 1, count))
-        } else {
-            workspace_prompt(locale, listed, not_shown.len())
-        };
-        if ask(&prompt) {
+        if ask(&migration_prompt(locale, listed, (i + 1, count))) {
             accepted.extend(&roots[part]);
         }
     }
-    if migration || !accepted.is_empty() {
-        let via = if migration {
-            Via::Migration
-        } else {
-            Via::WorkspaceFile
-        };
-        let shown: Vec<Shown> = accepted
-            .iter()
-            .map(|(root, _)| Shown {
-                root: root.clone(),
-                dir: root.clone(),
-                broad: None,
-            })
-            .collect();
-        let (results, saved) = reg.register_all(&shown, via, migration);
-        for ((_, covered), result) in accepted.into_iter().zip(results) {
-            match result {
-                Ok(()) => opened.extend(covered),
-                // One that changed meanwhile must not fail the others.
-                Err(why) => eprintln!("[gitwand] not opened: {why}"),
-            }
+    let shown: Vec<Shown> = accepted
+        .iter()
+        .map(|(root, _)| Shown {
+            root: root.clone(),
+            dir: root.clone(),
+            broad: None,
+        })
+        .collect();
+    let (results, saved) = reg.register_all(&shown, Via::Migration, true);
+    for ((_, covered), result) in accepted.into_iter().zip(results) {
+        match result {
+            Ok(()) => opened.extend(covered),
+            // One that changed meanwhile must not fail the others.
+            Err(why) => eprintln!("[gitwand] not opened: {why}"),
         }
-        answer.session_only = session_only(saved);
     }
-    let waits = |path: &String| not_shown.iter().any(|(_, c)| c.contains(&path));
+    answer.session_only = session_only(saved);
     // Not at what was just opened: a disk that is slow now would come back as
     // one that did not answer.
     let is_opened = |path: &String| opened.contains(&path);
@@ -391,8 +339,7 @@ fn admit_listed_in(
         match looked.next().flatten() {
             Some(Looked::Admitted) => answer.admitted.push(path),
             None => answer.no_answer.push(path),
-            Some(_) if !waits(&path) => answer.left_out.push(path),
-            Some(_) => {}
+            Some(_) => answer.left_out.push(path),
         }
     }
     Ok(answer)
@@ -456,26 +403,6 @@ fn disguises(path: &str) -> bool {
                 | '\u{2066}'..='\u{206F}' | '\u{2800}' | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}'
                 | '\u{E0000}'..='\u{E007F}')
     })
-}
-
-/// The repositories a workspace file names. The backend reads it, from a
-/// folder opened for that: the webview cannot hand in a list of its own.
-fn workspace_repos(reg: &Registry, dir: &str) -> Result<Vec<String>, String> {
-    if !Path::new(dir).is_absolute() {
-        return Err(format!("dir must be absolute (got: {dir})"));
-    }
-    let canonical = Path::new(dir)
-        .canonicalize()
-        .map_err(|e| AdmitError::Missing(e.to_string()).to_string())?;
-    if !reg.has_workspace_dir(&canonical) {
-        return Err(AdmitError::NotOpened(canonical).to_string());
-    }
-    let file = crate::git::safe_repo_path(&display_path(&canonical), ".gitwand-workspace.json")?;
-    let text =
-        std::fs::read_to_string(&file).map_err(|e| format!("Failed to read workspace: {e}"))?;
-    let config: crate::types::WorkspaceConfig =
-        serde_json::from_str(&text).map_err(|e| format!("Failed to parse workspace: {e}"))?;
-    Ok(config.repos.into_iter().map(|r| r.path).collect())
 }
 
 // ─── Reading and forgetting ───────────────────────────────────
@@ -728,84 +655,6 @@ fn migration_prompt(locale: Option<&str>, paths: &[String], part: (usize, usize)
     prompt(title, body, accept, decline)
 }
 
-/// `more`: how many repositories of the file the question does not list.
-fn workspace_prompt(locale: Option<&str>, paths: &[String], more: usize) -> Prompt {
-    let (one, many, intro, rest, accept, decline) = match locale.unwrap_or("en") {
-        "fr" => (
-            [
-                "Ouvrir le dépôt de cet espace de travail\u{a0}?",
-                "Ouvrez-le seulement si vous le reconnaissez.",
-            ],
-            [
-                "Ouvrir les dépôts de cet espace de travail\u{a0}?",
-                "Ouvrez-les seulement si vous les reconnaissez.",
-            ],
-            "Pas encore ouverts dans cet espace de travail ({n})\u{a0}:",
-            "Non listés ici, et pas ouverts par cette réponse\u{a0}: {n}",
-            "Ouvrir",
-            "Pas maintenant",
-        ),
-        "es" => (
-            [
-                "¿Abrir el repositorio de este espacio de trabajo?",
-                "Ábrelo solo si lo reconoces.",
-            ],
-            [
-                "¿Abrir los repositorios de este espacio de trabajo?",
-                "Ábrelos solo si los reconoces.",
-            ],
-            "Aún sin abrir de este espacio de trabajo ({n}):",
-            "No listados aquí, y esta respuesta no los abre: {n}",
-            "Abrir",
-            "Ahora no",
-        ),
-        "pt-BR" => (
-            [
-                "Abrir o repositório deste espaço de trabalho?",
-                "Abra-o somente se você o reconhecer.",
-            ],
-            [
-                "Abrir os repositórios deste espaço de trabalho?",
-                "Abra-os somente se você os reconhecer.",
-            ],
-            "Ainda não abertos deste espaço de trabalho ({n}):",
-            "Não listados aqui, e esta resposta não os abre: {n}",
-            "Abrir",
-            "Agora não",
-        ),
-        "zh-CN" => (
-            ["打开此工作区的这个仓库？", "仅当你认得它时才打开。"],
-            ["打开此工作区的仓库？", "仅当你认得它们时才打开。"],
-            "此工作区中尚未打开的仓库（{n}）：",
-            "未在此列出、且不会因本次回答而打开的仓库：{n}",
-            "打开",
-            "暂不",
-        ),
-        _ => (
-            [
-                "Open the repository of this workspace?",
-                "Open it only if you recognise it.",
-            ],
-            [
-                "Open the repositories of this workspace?",
-                "Open them only if you recognise them.",
-            ],
-            "Not opened yet from this workspace ({n}):",
-            "Not listed here, and not opened by this answer: {n}",
-            "Open",
-            "Not now",
-        ),
-    };
-    let mut list = paths.join("\n");
-    if more > 0 {
-        list = format!("{list}\n\n{}", rest.replace("{n}", &more.to_string()));
-    }
-    let n = paths.len() + more;
-    let [title, end] = if n == 1 { one } else { many };
-    let body = fill(&format!("{intro}\n\n{{paths}}\n\n{end}"), n, &list);
-    prompt(title, body, accept, decline)
-}
-
 fn broad_prompt(locale: Option<&str>, path: &str) -> Prompt {
     let (title, body, accept, decline) = match locale.unwrap_or("en") {
         "fr" => (
@@ -844,41 +693,31 @@ fn broad_prompt(locale: Option<&str>, path: &str) -> Prompt {
 
 /// What the system's folder picker is for. `None`: the parent of a clone.
 fn picker_title(purpose: Option<Purpose>, locale: Option<&str>) -> &'static str {
-    let [repo, workspace, scope, parent] = match locale.unwrap_or("en") {
+    let [repo, scope, parent] = match locale.unwrap_or("en") {
         "fr" => [
             "Ouvrir un dépôt",
-            "Choisir le dossier de l'espace de travail",
             "Choisir un dossier de ce dépôt",
             "Choisir où placer le nouveau dossier",
         ],
         "es" => [
             "Abrir un repositorio",
-            "Elegir la carpeta del espacio de trabajo",
             "Elegir una carpeta de este repositorio",
             "Elegir dónde poner la carpeta nueva",
         ],
         "pt-BR" => [
             "Abrir um repositório",
-            "Escolher a pasta do espaço de trabalho",
             "Escolher uma pasta deste repositório",
             "Escolher onde colocar a nova pasta",
         ],
-        "zh-CN" => [
-            "打开仓库",
-            "选择工作区文件夹",
-            "选择此仓库中的文件夹",
-            "选择新文件夹的存放位置",
-        ],
+        "zh-CN" => ["打开仓库", "选择此仓库中的文件夹", "选择新文件夹的存放位置"],
         _ => [
             "Open a repository",
-            "Choose the workspace folder",
             "Choose a folder in this repository",
             "Choose where to put the new folder",
         ],
     };
     match purpose {
         Some(Purpose::Repo) => repo,
-        Some(Purpose::WorkspaceDir) => workspace,
         Some(Purpose::Scope) => scope,
         None => parent,
     }
@@ -953,8 +792,7 @@ async fn blocking<T: Send + 'static>(
 // ─── Commands ─────────────────────────────────────────────────
 
 /// Shows the folder picker and opens what the user picks. `purpose` is
-/// `repo`, `workspace-dir` or `scope`; `locale` is the app's language, for the
-/// title and the question about a home-level repository. `None`: cancelled.
+/// `repo` or `scope`; `locale` is the app's language, for the title and the question about a home-level repository. `None`: cancelled.
 #[tauri::command]
 pub(crate) async fn repo_open_dialog(
     window: tauri::WebviewWindow,
@@ -999,22 +837,20 @@ pub(crate) async fn repo_pick_parent_dialog(
     .await
 }
 
-/// Asks to open several folders at once. `reason` is `migration` (with
-/// `paths`, accepted once) or `workspace-file` (with `dir`, whose file the
-/// backend reads).
+/// Asks to open several folders at once. `reason` is `migration`, accepted
+/// once.
 #[tauri::command]
 pub(crate) async fn repo_admit_listed(
     window: tauri::WebviewWindow,
     reason: String,
-    paths: Option<Vec<String>>,
-    dir: Option<String>,
+    paths: Vec<String>,
     locale: Option<String>,
 ) -> Result<ListedAnswer, String> {
     blocking(move || {
-        let listed = Listed::parse(&reason, paths, dir)?;
+        check_reason(&reason)?;
         let _on_screen = one_window()?;
         let ask = |p: &Prompt| ask_native(&window, p);
-        admit_listed(registry::global(), listed, locale.as_deref(), &ask)
+        admit_listed(registry::global(), paths, locale.as_deref(), &ask)
     })
     .await
 }
@@ -1055,7 +891,7 @@ pub(crate) async fn repo_registry_forget(path: String) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repo_registry::plain_path;
+    use crate::repo_registry::{plain_path, Kind};
     use crate::worktree::test_support::{git_at, TempRepo};
     use std::cell::RefCell;
 
@@ -1086,7 +922,7 @@ mod tests {
 
     fn migrate(r: &Registry, paths: &[&str], ask: Ask) -> Result<ListedAnswer, String> {
         let paths = paths.iter().map(|p| p.to_string()).collect();
-        admit_listed(r, Listed::Migration(paths), None, ask)
+        admit_listed(r, paths, None, ask)
     }
 
     // ── Picker ──
@@ -1260,18 +1096,16 @@ mod tests {
     }
 
     #[test]
-    fn scope_registers_nothing_and_workspace_dir_opens_no_repository() {
+    fn scope_registers_nothing() {
         let repo = TempRepo::new();
         let r = reg();
         let got = open_picked(&r, Purpose::Scope, &repo.path, None, &never).unwrap();
         assert!(!got.unwrap().registered);
         assert!(r.list().is_empty());
 
-        let got = open_picked(&r, Purpose::WorkspaceDir, &repo.path, None, &never).unwrap();
-        assert!(got.unwrap().registered);
-        assert_eq!(r.list()[0].kind, Kind::WorkspaceDir);
-        assert!(r.admit(&repo.path).is_err());
-        assert!(Purpose::parse("parent").is_err());
+        for gone in ["parent", "workspace-dir"] {
+            assert!(Purpose::parse(gone).is_err(), "{gone}");
+        }
     }
 
     // ── Migration ──
@@ -1296,7 +1130,6 @@ mod tests {
         let got = migrate(&r, &[&gone, &a, &plain, &sub, "rel", &main], &yes).unwrap();
         assert_eq!(got.admitted, [a.clone(), sub, main.clone()]);
         assert_eq!(got.left_out, [gone, plain, "rel".to_string()]);
-        assert_eq!(got.remaining, 0);
         assert!(got.session_only.is_some());
         // One question, naming each repository once.
         assert_eq!(
@@ -1470,85 +1303,6 @@ mod tests {
         }
     }
 
-    // ── Workspace file ──
-
-    fn write_workspace(dir: &Path, repos: &[String]) {
-        let repos: Vec<_> = repos
-            .iter()
-            .map(|p| serde_json::json!({ "path": p, "name": "x" }))
-            .collect();
-        let text = serde_json::json!({ "name": "w", "repos": repos }).to_string();
-        std::fs::write(dir.join(".gitwand-workspace.json"), text).unwrap();
-    }
-
-    #[test]
-    fn workspace_file_is_read_from_a_workspace_dir_only() {
-        let repo = TempRepo::new();
-        let a = init(&repo.sandbox.join("a"));
-        write_workspace(&repo.path, &[a.clone(), "/gitwand-nope".to_string()]);
-        let dir = plain_path(&repo.path);
-        let r = reg();
-        let ask_for = |ask: Ask| admit_listed(&r, Listed::WorkspaceFile(dir.clone()), None, ask);
-
-        let refused = Err(format!("repo-not-opened: {dir}"));
-        assert_eq!(ask_for(&never), refused);
-        // Opened as a repository: not as a workspace.
-        open(&r, &repo.path, &never);
-        assert_eq!(ask_for(&never), refused);
-
-        r.register(&repo.path, Kind::WorkspaceDir, Via::Dialog)
-            .unwrap();
-        let no = ask_for(&|_| false).unwrap();
-        assert!(no.admitted.is_empty());
-        let yes = |p: &Prompt| {
-            assert_eq!(*p, workspace_prompt(None, std::slice::from_ref(&a), 0));
-            true
-        };
-        let got = ask_for(&yes).unwrap();
-        assert_eq!(got.admitted, [a.as_str()]);
-        assert_eq!(got.left_out, ["/gitwand-nope"]);
-        assert_eq!(r.list().last().unwrap().via, Via::WorkspaceFile);
-        // It is not the migration.
-        assert!(!r.migrated());
-        // Everything is open: nothing left to ask.
-        assert_eq!(ask_for(&never).unwrap().admitted, [a.as_str()]);
-    }
-
-    #[test]
-    fn a_workspace_file_too_long_for_one_question_is_asked_in_parts() {
-        let repo = TempRepo::new();
-        let all: Vec<String> = (0..14)
-            .map(|i| init(&repo.sandbox.join(format!("r{i:02}"))))
-            .collect();
-        let end = questions(&all)[0].end;
-        assert!((MAX_LINES / MAX_LINES_OF_ONE..14).contains(&end));
-        write_workspace(&repo.path, &all);
-        let r = reg();
-        r.register(&repo.path, Kind::WorkspaceDir, Via::Dialog)
-            .unwrap();
-        let dir = plain_path(&repo.path);
-        let first = |p: &Prompt| {
-            assert_eq!(*p, workspace_prompt(None, &all[..end], 14 - end));
-            true
-        };
-        let got = admit_listed(&r, Listed::WorkspaceFile(dir.clone()), None, &first).unwrap();
-        assert_eq!(
-            (got.remaining, got.admitted),
-            (14 - end, all[..end].to_vec())
-        );
-        assert!(got.left_out.is_empty());
-        assert!(r.admit(Path::new(&all[end])).is_err());
-
-        let mut last = got.remaining;
-        while last > 0 {
-            let got =
-                admit_listed(&r, Listed::WorkspaceFile(dir.clone()), None, &|_| true).unwrap();
-            assert!(got.remaining < last);
-            last = got.remaining;
-        }
-        assert_eq!(paths_of(&r)[1..], all);
-    }
-
     #[test]
     fn a_folder_that_does_not_answer_holds_up_no_other_and_is_never_added() {
         let repo = TempRepo::new();
@@ -1579,7 +1333,7 @@ mod tests {
             assert!(late.recv().unwrap());
             true
         };
-        let listed = Listed::Migration(vec![away.clone(), near.clone()]);
+        let listed = vec![away.clone(), near.clone()];
         let limit = Duration::from_millis(300);
         let got = admit_listed_in(&r, listed, None, &ask, &look, limit).unwrap();
         assert_eq!(got.admitted, [near.as_str()]);
@@ -1610,7 +1364,7 @@ mod tests {
             look_at(reg, path)
         });
         let sub = format!("{away}/.");
-        let listed = Listed::Migration(vec![near.clone(), away.clone(), sub.clone()]);
+        let listed = vec![near.clone(), away.clone(), sub.clone()];
         let limit = Duration::from_millis(300);
         let got = admit_listed_in(&r, listed, None, &|_| true, &look, limit).unwrap();
         assert_eq!(got.admitted, [near, away.clone(), sub]);
@@ -1627,8 +1381,7 @@ mod tests {
         let paths: Vec<String> = (0..MAX_LISTED).map(|i| format!("/away/{i}")).collect();
         let start = std::time::Instant::now();
         let limit = Duration::from_millis(100);
-        let listed = Listed::Migration(paths.clone());
-        let got = admit_listed_in(&reg(), listed, None, &never, &look, limit).unwrap();
+        let got = admit_listed_in(&reg(), paths.clone(), None, &never, &look, limit).unwrap();
         assert_eq!(got.no_answer, paths);
         assert!(start.elapsed() < Duration::from_secs(2));
     }
@@ -1656,7 +1409,7 @@ mod tests {
         assert_eq!(*asked.borrow(), expected);
         assert_eq!(got.left_out, all[parts[0].clone()]);
         assert_eq!(got.admitted, all[parts[0].end..]);
-        assert_eq!((got.remaining, r.migrated()), (0, true));
+        assert!(r.migrated());
     }
 
     #[test]
@@ -1698,15 +1451,11 @@ mod tests {
     }
 
     #[test]
-    fn a_reason_takes_its_own_argument() {
-        let paths = || Some(vec!["/x".to_string()]);
-        let dir = || Some("/x".to_string());
-        assert!(Listed::parse("migration", paths(), None).is_ok());
-        assert!(Listed::parse("workspace-file", None, dir()).is_ok());
-        assert!(Listed::parse("migration", None, dir()).is_err());
-        // A list of the webview's own is never taken for the file's.
-        assert!(Listed::parse("workspace-file", paths(), dir()).is_err());
-        assert!(Listed::parse("other", paths(), None).is_err());
+    fn listed_folders_are_opened_by_a_migration_only() {
+        assert!(check_reason("migration").is_ok());
+        for reason in ["workspace-file", "other", ""] {
+            assert!(check_reason(reason).is_err(), "{reason}");
+        }
     }
 
     // ── Texts ──
@@ -1716,11 +1465,9 @@ mod tests {
     #[test]
     fn every_question_is_translated_and_holds_every_path() {
         let paths = ["/a/{n}/one".to_string(), "/b/{paths}/two".to_string()];
-        let build: [Build; 3] = [
-            &|l| migration_prompt(l, &paths, (1, 3)),
-            &|l| workspace_prompt(l, &paths, 7),
-            &|l| broad_prompt(l, &paths.join("\n")),
-        ];
+        let build: [Build; 2] = [&|l| migration_prompt(l, &paths, (1, 3)), &|l| {
+            broad_prompt(l, &paths.join("\n"))
+        }];
         for (i, build) in build.iter().enumerate() {
             let all = LOCALES.map(|l| build(Some(l)));
             for (j, p) in all.iter().enumerate() {
@@ -1728,8 +1475,7 @@ mod tests {
                     assert!(!text.trim().is_empty());
                 }
                 assert!(p.body.contains(&paths.join("\n")), "{}", p.body);
-                assert!(i == 2 || p.body.contains('2') || p.body.contains('9'));
-                assert!(i != 1 || p.body.contains('7'), "{}", p.body);
+                assert!(i == 1 || p.body.contains('2'));
                 for q in &all[j + 1..] {
                     assert_ne!(p.title, q.title);
                     assert_ne!(p.body, q.body);
@@ -1751,28 +1497,18 @@ mod tests {
         let p = migration_prompt(None, &one, (1, 1));
         assert_eq!(p.title, "Keep access to this folder?");
         assert_eq!(p.body, "GitWand will keep access to this folder:\n\n/a\n\nFrom now on it works only in folders you open. You can also open this one later.");
-        let p = workspace_prompt(None, &one, 0);
-        assert_eq!(p.title, "Open the repository of this workspace?");
-        assert_eq!(
-            p.body,
-            "Not opened yet from this workspace (1):\n\n/a\n\nOpen it only if you recognise it."
-        );
 
-        type Build<'a> = &'a dyn Fn(&str, &[String]) -> Prompt;
-        let build: [Build; 2] = [
-            &|l, paths| migration_prompt(Some(l), paths, (1, 1)),
-            &|l, paths| workspace_prompt(Some(l), paths, 0),
-        ];
-        for build in build {
-            let all = LOCALES.map(|l| (build(l, &one), build(l, &two)));
-            for (i, (p, many)) in all.iter().enumerate() {
-                assert!(p.body.contains("\n\n/a\n\n"), "{}", p.body);
-                assert!(!p.body.contains('{'), "{}", p.body);
-                assert_ne!(p.title, many.title);
-                assert_eq!((&p.accept, &p.decline), (&many.accept, &many.decline));
-                for (q, _) in &all[i + 1..] {
-                    assert!(p.title != q.title && p.body != q.body);
-                }
+        let all = LOCALES.map(|l| {
+            let ask = |paths: &[String]| migration_prompt(Some(l), paths, (1, 1));
+            (ask(&one), ask(&two))
+        });
+        for (i, (p, many)) in all.iter().enumerate() {
+            assert!(p.body.contains("\n\n/a\n\n"), "{}", p.body);
+            assert!(!p.body.contains('{'), "{}", p.body);
+            assert_ne!(p.title, many.title);
+            assert_eq!((&p.accept, &p.decline), (&many.accept, &many.decline));
+            for (q, _) in &all[i + 1..] {
+                assert!(p.title != q.title && p.body != q.body);
             }
         }
     }
@@ -1793,15 +1529,9 @@ mod tests {
 
     #[test]
     fn every_picker_has_its_own_title() {
-        let all = [
-            Some(Purpose::Repo),
-            Some(Purpose::WorkspaceDir),
-            Some(Purpose::Scope),
-            None,
-        ];
+        let all = [Some(Purpose::Repo), Some(Purpose::Scope), None];
         let english = [
             "Open a repository",
-            "Choose the workspace folder",
             "Choose a folder in this repository",
             "Choose where to put the new folder",
         ];
@@ -1812,7 +1542,7 @@ mod tests {
             .collect();
         titles.sort();
         titles.dedup();
-        assert_eq!(titles.len(), 20);
+        assert_eq!(titles.len(), 15);
     }
 
     #[test]
@@ -1828,8 +1558,6 @@ mod tests {
         let paths = ["/a".to_string(), "/b".to_string()];
         let p = migration_prompt(None, &paths, (1, 1));
         assert_eq!(p.body, "GitWand will keep access to these 2 folders:\n\n/a\n/b\n\nFrom now on it works only in folders you open. You can also open each of them later.");
-        let p = workspace_prompt(None, &paths, 0);
-        assert_eq!(p.body, "Not opened yet from this workspace (2):\n\n/a\n/b\n\nOpen them only if you recognise them.");
         let p = broad_prompt(None, "/h");
         assert_eq!(p.body, "/h\n\nThis repository covers your personal files. GitWand will read and write only the files git tracks in it. A terminal opened there is not limited.");
     }
