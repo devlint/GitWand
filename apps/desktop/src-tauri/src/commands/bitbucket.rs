@@ -21,6 +21,7 @@
 
 use super::curl_util::{auth_header_config, curl_with_status};
 use crate::git::hidden_cmd;
+use crate::repo_registry::RepoDir;
 use crate::types::*;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use rayon::prelude::*;
@@ -690,22 +691,22 @@ pub(crate) async fn bb_pr_diff(cwd: String, pr_id: i64) -> Result<String, String
 /// `git rev-parse --abbrev-ref HEAD` (mirrors the `glab mr create` convention).
 #[tauri::command]
 pub(crate) async fn bb_create_pr(
-    cwd: String,
+    cwd: RepoDir,
     title: String,
     body: String,
     source_branch: String,
     target_branch: String,
     reviewers: Option<Vec<String>>,
 ) -> Result<PullRequest, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     // Resolve source branch from HEAD if not provided.
     let source_branch = if source_branch.is_empty() {
         let out = hidden_cmd("git")
             .args(["rev-parse", "--abbrev-ref", "HEAD"])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("git rev-parse: {}", e))?;
         String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -737,9 +738,9 @@ pub(crate) async fn bb_create_pr(
 ///
 /// `method` accepts "merge" (default), "squash", "fast_forward".
 #[tauri::command]
-pub(crate) async fn bb_merge_pr(cwd: String, pr_id: i64, method: String) -> Result<(), String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_merge_pr(cwd: RepoDir, pr_id: i64, method: String) -> Result<(), String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let merge_strategy = match method.as_str() {
@@ -768,9 +769,9 @@ pub(crate) async fn bb_merge_pr(cwd: String, pr_id: i64, method: String) -> Resu
 /// 1. Fetch the source branch from origin
 /// 2. Switch to it (create tracking branch if needed)
 #[tauri::command]
-pub(crate) async fn bb_checkout_pr(cwd: String, pr_id: i64) -> Result<(), String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_checkout_pr(cwd: RepoDir, pr_id: i64) -> Result<(), String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     // Fetch PR detail to get the source branch name.
@@ -784,7 +785,7 @@ pub(crate) async fn bb_checkout_pr(cwd: String, pr_id: i64) -> Result<(), String
         ));
     }
 
-    checkout_branch(&cwd, &branch)
+    checkout_branch(cwd.as_str(), &branch)
 }
 
 /// The git half of `bb_checkout_pr`: fetch the PR's branch, switch to it.
@@ -856,12 +857,12 @@ pub(crate) async fn bb_pr_comments(cwd: String, pr_id: i64) -> Result<serde_json
 /// Create a comment on a PR.
 #[tauri::command]
 pub(crate) async fn bb_create_comment(
-    cwd: String,
+    cwd: RepoDir,
     pr_id: i64,
     body: String,
 ) -> Result<serde_json::Value, String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let payload = serde_json::json!({ "content": { "raw": body } });
@@ -876,13 +877,13 @@ pub(crate) async fn bb_create_comment(
 /// Update a comment on a PR.
 #[tauri::command]
 pub(crate) async fn bb_update_comment(
-    cwd: String,
+    cwd: RepoDir,
     pr_id: i64,
     comment_id: i64,
     body: String,
 ) -> Result<(), String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let payload = serde_json::json!({ "content": { "raw": body } });
@@ -899,12 +900,12 @@ pub(crate) async fn bb_update_comment(
 /// Delete a comment on a PR.
 #[tauri::command]
 pub(crate) async fn bb_delete_comment(
-    cwd: String,
+    cwd: RepoDir,
     pr_id: i64,
     comment_id: i64,
 ) -> Result<(), String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let url = format!(
@@ -993,9 +994,9 @@ pub(crate) async fn bb_list_reviews(
 
 /// Approve a PR (current user).
 #[tauri::command]
-pub(crate) async fn bb_approve_pr(cwd: String, pr_id: i64) -> Result<(), String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_approve_pr(cwd: RepoDir, pr_id: i64) -> Result<(), String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let url = format!(
@@ -1495,9 +1496,9 @@ pub(crate) async fn bb_list_issues(
 /// Bitbucket has no native draft concept — the convention is a "Draft: " title
 /// prefix. This command strips it via a PUT update on the PR.
 #[tauri::command]
-pub(crate) async fn bb_convert_draft_to_ready(cwd: String, pr_id: i64) -> Result<(), String> {
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+pub(crate) async fn bb_convert_draft_to_ready(cwd: RepoDir, pr_id: i64) -> Result<(), String> {
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     // Step 1: get current title.
@@ -1532,14 +1533,14 @@ pub(crate) async fn bb_convert_draft_to_ready(cwd: String, pr_id: i64) -> Result
 /// sent back for whatever the edit does not change.
 #[tauri::command]
 pub(crate) async fn bb_pr_edit(
-    cwd: String,
+    cwd: RepoDir,
     pr_id: i64,
     title: Option<String>,
     body: Option<String>,
 ) -> Result<(), String> {
     super::pr_edit::edit_fields(&title, &body, "description")?;
-    let (workspace, slug) = parse_workspace_slug(&cwd)?;
-    let (username, app_password) = get_bb_creds(&cwd)?;
+    let (workspace, slug) = parse_workspace_slug(cwd.as_str())?;
+    let (username, app_password) = get_bb_creds(cwd.as_str())?;
     let auth_config = basic_auth_config(&username, &app_password);
 
     let pr_url = format!("{}/pullrequests/{}", repo_api(&workspace, &slug), pr_id);

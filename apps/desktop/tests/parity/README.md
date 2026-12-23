@@ -176,6 +176,12 @@ echo '{"cwd":"/tmp/anyrepo","number":1,"method":"squash"}' \
 Une fois cet appel direct terminé, la suite `pnpm test:parity` passe
 normalement (la décision est mémorisée pour ce binaire).
 
+Une suite qui appelle ces commandes sans vouloir du trousseau (ex.
+`repo-gate.test.mjs`) passe `GITWAND_PROBE_NO_KEYCHAIN=1` au probe, qui lit
+alors un trousseau vide. Elle met aussi de faux `gh`, `glab`, `az` et `curl` en
+tête du `PATH`, et les donne au dev-server par `GITWAND_GH_BIN` et
+`GITWAND_GLAB_BIN` : il préfère sinon ceux de Homebrew.
+
 CI n'est pas affecté : il n'y a ni trousseau ni token configuré sur les
 runners, donc `settings_github_token()` retourne toujours `None` et les deux
 commandes suivent systématiquement le chemin CLI `gh` (le premier `if let

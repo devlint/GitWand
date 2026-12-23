@@ -340,6 +340,12 @@ const FORGE = {
   gh_pr_delete_comment: { method: "DELETE" },
   gh_issue_add_comment: { args: { body: "b" } },
   gh_issue_set_state: { args: { state: "closed" } },
+  gl_checkout_mr: {},
+  gl_enable_auto_merge: { args: { method: "merge" } },
+  gl_disable_auto_merge: {},
+  gitea_checkout_pr: {},
+  az_checkout_pr: {},
+  bb_checkout_pr: {},
 };
 
 describe("a forge write or checkout in a repository nobody opened", () => {
@@ -418,7 +424,7 @@ describe("a write in a repository nobody opened", () => {
   });
 
   it("is asked of every checked command the probe knows", () => {
-    expect([...PROBED].filter((command) => CHECKED.has(command)).length).toBeGreaterThanOrEqual(68);
+    expect([...PROBED].filter((command) => CHECKED.has(command)).length).toBeGreaterThanOrEqual(74);
     // Those converted earlier are refused in the suite of the registry, but a
     // name used there for something else does not count.
     const suite = readFileSync(join(here, "repo-registry.test.mjs"), "utf-8");

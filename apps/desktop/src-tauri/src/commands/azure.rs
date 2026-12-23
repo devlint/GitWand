@@ -35,6 +35,7 @@
 
 use super::curl_util::{bearer_config, curl_with_status, run_curl};
 use crate::git::{git_cmd, hidden_cmd, PATCH_CONFIG, PATCH_FLAGS};
+use crate::repo_registry::RepoDir;
 use crate::stack::meta::validate_branch_name;
 use crate::types::*;
 use rayon::prelude::*;
@@ -1905,7 +1906,7 @@ pub(crate) async fn az_branches(cwd: String) -> Result<Vec<String>, String> {
 
 #[tauri::command]
 pub(crate) async fn az_create_pr(
-    cwd: String,
+    cwd: RepoDir,
     title: String,
     body: String,
     base: Option<String>,
@@ -1914,7 +1915,7 @@ pub(crate) async fn az_create_pr(
 ) -> Result<PullRequest, String> {
     tauri::async_runtime::spawn_blocking(move || {
         rest_create_pr(
-            &cwd,
+            cwd.as_str(),
             title,
             body,
             base.unwrap_or_default(),
@@ -1928,12 +1929,16 @@ pub(crate) async fn az_create_pr(
 
 #[tauri::command]
 pub(crate) async fn az_merge_pr(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     method: Option<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        rest_merge_pr(&cwd, number, &method.unwrap_or_else(|| "merge".to_string()))
+        rest_merge_pr(
+            cwd.as_str(),
+            number,
+            &method.unwrap_or_else(|| "merge".to_string()),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1946,12 +1951,16 @@ pub(crate) async fn az_merge_pr(
 /// pair already shipped for this feature.
 #[tauri::command]
 pub(crate) async fn az_enable_auto_merge(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     method: Option<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        rest_enable_auto_merge(&cwd, number, &method.unwrap_or_else(|| "merge".to_string()))
+        rest_enable_auto_merge(
+            cwd.as_str(),
+            number,
+            &method.unwrap_or_else(|| "merge".to_string()),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1959,15 +1968,15 @@ pub(crate) async fn az_enable_auto_merge(
 
 /// Cancel a queued auto-complete. Takes no method: there is nothing to choose.
 #[tauri::command]
-pub(crate) async fn az_disable_auto_merge(cwd: String, number: i64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || rest_disable_auto_merge(&cwd, number))
+pub(crate) async fn az_disable_auto_merge(cwd: RepoDir, number: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || rest_disable_auto_merge(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_pr_ready(cwd: String, number: i64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_ready(&cwd, number))
+pub(crate) async fn az_pr_ready(cwd: RepoDir, number: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || rest_pr_ready(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1977,19 +1986,19 @@ pub(crate) async fn az_pr_ready(cwd: String, number: i64) -> Result<(), String> 
 /// error message is surfaced as-is.
 #[tauri::command]
 pub(crate) async fn az_pr_edit(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     title: Option<String>,
     body: Option<String>,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_edit(&cwd, number, &title, &body))
+    tauri::async_runtime::spawn_blocking(move || rest_pr_edit(cwd.as_str(), number, &title, &body))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_checkout_pr(cwd: String, number: i64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || rest_checkout_pr(&cwd, number))
+pub(crate) async fn az_checkout_pr(cwd: RepoDir, number: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || rest_checkout_pr(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2006,13 +2015,15 @@ pub(crate) async fn az_pr_comments(
 
 #[tauri::command]
 pub(crate) async fn az_pr_create_comment(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     body: String,
 ) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_create_comment(&cwd, number, &body))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        rest_pr_create_comment(cwd.as_str(), number, &body)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2034,13 +2045,13 @@ pub(crate) async fn az_pr_reviews(
 
 #[tauri::command]
 pub(crate) async fn az_submit_review(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     event: String,
     body: Option<String>,
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        rest_submit_review(&cwd, number, &event, &body.unwrap_or_default())
+        rest_submit_review(cwd.as_str(), number, &event, &body.unwrap_or_default())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2125,24 +2136,28 @@ pub(crate) async fn az_list_likes(
 
 #[tauri::command]
 pub(crate) async fn az_add_like(
-    cwd: String,
+    cwd: RepoDir,
     pr_number: i64,
     composite_id: i64,
 ) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_add_like(&cwd, pr_number, composite_id))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        rest_add_like(cwd.as_str(), pr_number, composite_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn az_delete_like(
-    cwd: String,
+    cwd: RepoDir,
     pr_number: i64,
     composite_id: i64,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || rest_delete_like(&cwd, pr_number, composite_id))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        rest_delete_like(cwd.as_str(), pr_number, composite_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ─── Entra ID device flow ───────────────────────────────────────────────────

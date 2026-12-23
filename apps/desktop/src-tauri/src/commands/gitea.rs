@@ -32,6 +32,7 @@
 
 use super::curl_util::{auth_header_config, curl_with_status};
 use crate::git::{hidden_cmd, parse_remote_owner_repo};
+use crate::repo_registry::RepoDir;
 use crate::types::*;
 
 /// Keychain service for a Settings-managed Gitea token.
@@ -781,11 +782,11 @@ pub(crate) async fn gitea_pr_comments(
 
 #[tauri::command]
 pub(crate) async fn gitea_create_comment(
-    cwd: String,
+    cwd: RepoDir,
     index: i64,
     body: String,
 ) -> Result<serde_json::Value, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/issues/{}/comments", ctx.repo_api(), index);
     let payload = serde_json::json!({ "body": body }).to_string();
     let resp = gitea_curl("POST", &url, Some(&payload), &ctx.auth)?;
@@ -794,11 +795,11 @@ pub(crate) async fn gitea_create_comment(
 
 #[tauri::command]
 pub(crate) async fn gitea_update_comment(
-    cwd: String,
+    cwd: RepoDir,
     comment_id: i64,
     body: String,
 ) -> Result<(), String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/issues/comments/{}", ctx.repo_api(), comment_id);
     let payload = serde_json::json!({ "body": body }).to_string();
     gitea_curl("PATCH", &url, Some(&payload), &ctx.auth)?;
@@ -806,8 +807,8 @@ pub(crate) async fn gitea_update_comment(
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_delete_comment(cwd: String, comment_id: i64) -> Result<(), String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_delete_comment(cwd: RepoDir, comment_id: i64) -> Result<(), String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/issues/comments/{}", ctx.repo_api(), comment_id);
     gitea_curl("DELETE", &url, None, &ctx.auth)?;
     Ok(())
@@ -927,17 +928,17 @@ fn gitea_default_branch(ctx: &GiteaCtx) -> Result<String, String> {
 
 #[tauri::command]
 pub(crate) async fn gitea_create_pr(
-    cwd: String,
+    cwd: RepoDir,
     title: String,
     body: String,
     source_branch: String,
     target_branch: String,
 ) -> Result<PullRequest, String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let head = if source_branch.is_empty() {
         let out = hidden_cmd("git")
             .args(["rev-parse", "--abbrev-ref", "HEAD"])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("git rev-parse: {}", e))?;
         String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -981,11 +982,11 @@ fn should_retry_merge_with_legacy_field(status: i32) -> bool {
 
 #[tauri::command]
 pub(crate) async fn gitea_merge_pr(
-    cwd: String,
+    cwd: RepoDir,
     index: i64,
     method: Option<String>,
 ) -> Result<(), String> {
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/pulls/{}/merge", ctx.repo_api(), index);
     let m = method.unwrap_or_else(|| "merge".to_string());
 
@@ -1100,13 +1101,13 @@ fn gitea_checkout_pr_inner(cwd: &str, index: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_checkout_pr(cwd: String, index: i64) -> Result<(), String> {
-    gitea_checkout_pr_inner(&cwd, index)
+pub(crate) async fn gitea_checkout_pr(cwd: RepoDir, index: i64) -> Result<(), String> {
+    gitea_checkout_pr_inner(cwd.as_str(), index)
 }
 
 #[tauri::command]
-pub(crate) async fn gitea_convert_draft_to_ready(cwd: String, index: i64) -> Result<(), String> {
-    let ctx = gitea_ctx(&cwd)?;
+pub(crate) async fn gitea_convert_draft_to_ready(cwd: RepoDir, index: i64) -> Result<(), String> {
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/pulls/{}", ctx.repo_api(), index);
     let payload = serde_json::json!({ "draft": false }).to_string();
     gitea_curl("PATCH", &url, Some(&payload), &ctx.auth)?;
@@ -1116,13 +1117,13 @@ pub(crate) async fn gitea_convert_draft_to_ready(cwd: String, index: i64) -> Res
 /// Edit a PR's title and/or body (a `None` field is left unchanged).
 #[tauri::command]
 pub(crate) async fn gitea_pr_edit(
-    cwd: String,
+    cwd: RepoDir,
     index: i64,
     title: Option<String>,
     body: Option<String>,
 ) -> Result<(), String> {
     let payload = super::pr_edit::edit_payload(&title, &body, "body")?.to_string();
-    let ctx = gitea_ctx(&cwd)?;
+    let ctx = gitea_ctx(cwd.as_str())?;
     let url = format!("{}/pulls/{}", ctx.repo_api(), index);
     gitea_curl("PATCH", &url, Some(&payload), &ctx.auth)?;
     Ok(())

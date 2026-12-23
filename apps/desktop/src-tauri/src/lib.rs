@@ -671,19 +671,20 @@ pub fn command_parity(
                 .map(parity_ok_marker)
         }
         "gl_checkout_mr" => {
-            tauri::async_runtime::block_on(commands::gitlab::gl_checkout_mr(s("cwd")?, number()?))
+            tauri::async_runtime::block_on(commands::gitlab::gl_checkout_mr(dir("cwd")?, number()?))
                 .map(parity_ok_marker)
         }
-        "gitea_checkout_pr" => {
-            tauri::async_runtime::block_on(commands::gitea::gitea_checkout_pr(s("cwd")?, number()?))
-                .map(parity_ok_marker)
-        }
+        "gitea_checkout_pr" => tauri::async_runtime::block_on(commands::gitea::gitea_checkout_pr(
+            dir("cwd")?,
+            number()?,
+        ))
+        .map(parity_ok_marker),
         "az_checkout_pr" => {
-            tauri::async_runtime::block_on(commands::azure::az_checkout_pr(s("cwd")?, number()?))
+            tauri::async_runtime::block_on(commands::azure::az_checkout_pr(dir("cwd")?, number()?))
                 .map(parity_ok_marker)
         }
         "bb_checkout_pr" => tauri::async_runtime::block_on(commands::bitbucket::bb_checkout_pr(
-            s("cwd")?,
+            dir("cwd")?,
             number()?,
         ))
         .map(parity_ok_marker),
@@ -1497,12 +1498,19 @@ pub fn gh_disable_auto_merge_parity(cwd: String, number: i64) -> Result<(), Stri
 /// remote is checkable here (see the refusal test in `tests/parity/`): no
 /// test arms an auto-merge on a live MR.
 pub fn gl_enable_auto_merge_parity(cwd: String, iid: i64, method: String) -> Result<(), String> {
-    tauri::async_runtime::block_on(commands::gitlab::gl_enable_auto_merge(cwd, iid, method))
+    tauri::async_runtime::block_on(commands::gitlab::gl_enable_auto_merge(
+        RepoDir::parse(&cwd)?,
+        iid,
+        method,
+    ))
 }
 
 /// Parity entry point for `gl_disable_auto_merge`.
 pub fn gl_disable_auto_merge_parity(cwd: String, iid: i64) -> Result<(), String> {
-    tauri::async_runtime::block_on(commands::gitlab::gl_disable_auto_merge(cwd, iid))
+    tauri::async_runtime::block_on(commands::gitlab::gl_disable_auto_merge(
+        RepoDir::parse(&cwd)?,
+        iid,
+    ))
 }
 
 pub fn snapshot_list_parity(cwd: String) -> Result<Vec<git::snapshot::SnapshotMeta>, String> {

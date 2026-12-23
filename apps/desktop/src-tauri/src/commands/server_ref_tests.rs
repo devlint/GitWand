@@ -2,7 +2,7 @@
 //! types: git must read them as names, never as an option nor as a refspec.
 //! The dev-server's side is `tests/parity/server-ref-names.test.mjs`.
 
-use super::{azure, bitbucket, files, gh, ops, read};
+use super::{azure, bitbucket, files, gh, gitea, gitlab, ops, read};
 use crate::git::resolve_default_branch;
 use crate::repo_registry::RepoDir;
 use crate::worktree::base::resolve_default_base;
@@ -488,4 +488,21 @@ fn checkouts_of_the_child() {
     // `gh` and `glab` do the checkout themselves.
     repo.git(&["fetch", "-q", "origin"]);
     checked_out("GitHub", "work", block_on(gh::gh_checkout_pr(dir(), 1)));
+    checked_out("GitLab", "work", block_on(gitlab::gl_checkout_mr(dir(), 1)));
+    let checkout = gitea::gitea_checkout_pr(dir(), 1);
+    checked_out("Gitea", "pr-1", block_on(checkout));
+
+    // Local folders whose paths read as an address of each forge.
+    let origin_at = |path: &str| {
+        let forge = repo.sandbox.join(path);
+        std::fs::create_dir_all(forge.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&bare, &forge).unwrap();
+        repo.git(&["remote", "set-url", "origin", forge.to_str().unwrap()]);
+    };
+    origin_at("ssh.dev.azure.com:v3/org/project/app");
+    let checkout = azure::az_checkout_pr(dir(), 1);
+    checked_out("Azure", "work", block_on(checkout));
+    origin_at("bitbucket.org/team/app");
+    let checkout = bitbucket::bb_checkout_pr(dir(), 1);
+    checked_out("Bitbucket", "work", block_on(checkout));
 }

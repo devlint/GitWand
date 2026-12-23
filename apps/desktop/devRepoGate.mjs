@@ -14,9 +14,6 @@
  * `src-tauri/src/ipc_guard_tests.rs`. Only ever shortened.
  */
 export const PENDING_ROUTES = new Set([
-  // Forge writes and checkouts
-  "/api/gl-enable-auto-merge",
-  "/api/gl-disable-auto-merge",
   // Reads of a repository's contents
   "/api/conflicted-files",
   "/api/tree-conflicts",
