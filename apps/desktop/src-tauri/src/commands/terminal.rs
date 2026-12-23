@@ -1968,17 +1968,7 @@ pub(crate) async fn stop_session(id: u64) -> Result<(), String> {
         match map.get(&id).map(|h| &h.io) {
             Some(SessionIo::Pipe { .. }) => {
                 let h = map.remove(&id);
-                // Between turns nothing will reach EOF: the exit is delivered
-                // here. While a turn runs or is being closed (Finishing), its
-                // reader delivers it.
-                let idle = match h.as_ref().map(|h| &h.io) {
-                    Some(SessionIo::Pipe {
-                        child: None,
-                        turns: Some(t),
-                        ..
-                    }) => *lock_phase(&t.phase) == TurnPhase::Idle,
-                    _ => false,
-                };
+                let idle = h.as_ref().is_some_and(between_turns);
                 (h, idle)
             }
             Some(SessionIo::Pty { .. }) => return Err("not a run".to_string()),
@@ -1986,10 +1976,7 @@ pub(crate) async fn stop_session(id: u64) -> Result<(), String> {
         }
     };
     if deliver_here {
-        if let Some(record) = find_record(id) {
-            super::agent_permissions::session_ended(id);
-            deliver_exit(id, &record, None);
-        }
+        deliver_stop(id);
     }
     if let Some(h) = handle {
         tauri::async_runtime::spawn_blocking(move || close_sessions(vec![h], true))
@@ -2341,6 +2328,47 @@ pub(crate) fn terminal_close_all() {
     close_sessions(drain(), false);
     // One that was being added meanwhile.
     close_sessions(drain(), false);
+}
+
+/// Stops every session as `run_stop` does, for an update about to end GitWand
+/// (Windows). Others can still start: should the install fail, GitWand goes on.
+pub(crate) fn terminal_stop_all() {
+    stop_among(|_| true);
+}
+
+fn stop_among(wanted: impl Fn(u64) -> bool) {
+    let mut stopped: Vec<(u64, SessionHandle)> = {
+        let mut map = lock_sessions();
+        let ids: Vec<u64> = map.keys().copied().filter(|id| wanted(*id)).collect();
+        ids.into_iter()
+            .filter_map(|id| Some((id, map.remove(&id)?)))
+            .collect()
+    };
+    for (id, _) in stopped.iter().filter(|(_, h)| between_turns(h)) {
+        deliver_stop(*id);
+    }
+    close_sessions(stopped.drain(..).map(|(_, h)| h).collect(), false);
+}
+
+/// Between two turns nothing will reach EOF: who stops the run delivers its
+/// exit (`deliver_stop`). While a turn runs or is being closed (Finishing), its
+/// reader delivers it.
+fn between_turns(h: &SessionHandle) -> bool {
+    match &h.io {
+        SessionIo::Pipe {
+            child: None,
+            turns: Some(t),
+            ..
+        } => *lock_phase(&t.phase) == TurnPhase::Idle,
+        _ => false,
+    }
+}
+
+fn deliver_stop(id: u64) {
+    if let Some(record) = find_record(id) {
+        super::agent_permissions::session_ended(id);
+        deliver_exit(id, &record, None);
+    }
 }
 
 /// Stop sessions' processes, not only their leaders, and reap the leaders:
@@ -4593,6 +4621,33 @@ mod per_turn_tests {
             e => panic!("{e:?}"),
         }
         assert_eq!(exit_deliveries::of(id), 1);
+    }
+
+    #[test]
+    fn an_update_stops_sessions_says_so_once_and_lets_others_start() {
+        let dir = scratch_dir("pt-update");
+        let script = format!("echo '{}'", thread_line());
+        let (idle, idle_rx) = start(&dir, &script, None, "", quick_turn);
+        until(&idle_rx, "gitwand/turn-exit");
+        std::thread::sleep(Duration::from_millis(100));
+        let (busy, busy_rx) = start(&dir, "sleep 60", None, "", quick_turn);
+        stop_among(|id| id == idle || id == busy);
+        for (id, rx) in [(idle, idle_rx), (busy, busy_rx)] {
+            let exit = |e| matches!(e, TerminalEvent::Exit { code: None });
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if exit(rx.recv_timeout(left).expect("no exit")) {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(60));
+            assert_eq!(exit_deliveries::of(id), 1);
+        }
+        assert!(sessions_under(&dir).is_empty());
+        let (after, after_rx) = start(&dir, &script, None, "", quick_turn);
+        until(&after_rx, "gitwand/turn-exit");
+        stop(after);
     }
 
     #[test]

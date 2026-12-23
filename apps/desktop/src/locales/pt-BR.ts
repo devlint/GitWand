@@ -2867,6 +2867,8 @@ const ptBR: Locale = {
     tagline: "Descubra as novidades, melhorias e correções desta versão.",
     viewChangelog: "Ver o changelog completo",
     relaunchErrorHint: "Atualização instalada — reinício automático falhou. Feche e reabra o GitWand para aplicar a nova versão.",
+    downloadFailed: "Não foi possível baixar a atualização. Verifique sua conexão e tente novamente.",
+    installFailed: "Não foi possível instalar a atualização. Tente novamente; os terminais, agentes e execuções interrompidos podem ser iniciados de novo.",
   },
 
   // ─── Barra de menu nativa do macOS (v2.0)

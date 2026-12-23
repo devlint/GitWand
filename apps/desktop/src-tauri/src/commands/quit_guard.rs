@@ -6,13 +6,14 @@
 //! (`quit_unsaved_set`), and Rust counts the sessions itself.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 
-use super::native_prompt::{prompt, reply, Prompt, Reply};
+use super::native_prompt::{one_window, prompt, reply, Prompt, Reply};
 use super::terminal::{self, Active};
 
 /// Asking again this long after the question means "just quit".
@@ -45,7 +46,6 @@ pub(crate) struct UnsavedText {
 pub(crate) enum Cause {
     Quit,
     /// Asked by the updater, before it installs.
-    #[allow(dead_code)]
     Update,
 }
 
@@ -362,18 +362,18 @@ enum Step {
     Wait,
 }
 
-fn next_step(state: &Mutex<State>, now: Instant, active: &Active) -> Step {
+fn next_step(state: &Mutex<State>, cause: Cause, now: Instant, active: &Active) -> Step {
     let Ok(mut s) = state.lock() else {
         return Step::Quit;
     };
     let since = |at: Instant| now.saturating_duration_since(at);
     let separate = s.requested.is_none_or(|at| since(at) >= SEPARATE);
     s.requested = Some(now);
-    let Some(question) = quit_prompt(s.locale.as_deref(), Cause::Quit, active, &s.unsaved) else {
+    let Some(question) = quit_prompt(s.locale.as_deref(), cause, active, &s.unsaved) else {
         return Step::Quit;
     };
     match s.asked {
-        Some(at) if separate && since(at) >= INSISTS_AFTER => Step::Quit,
+        Some(at) if cause == Cause::Quit && separate && since(at) >= INSISTS_AFTER => Step::Quit,
         Some(_) => Step::Wait,
         None if s.maybe_unseen.is_some_and(|at| since(at) <= UNSEEN_KEPT) => {
             if separate {
@@ -393,12 +393,13 @@ fn next_step(state: &Mutex<State>, now: Instant, active: &Active) -> Step {
 /// false: a question is on screen, and its answer calls `exit`.
 fn may_quit(
     state: &'static Mutex<State>,
+    cause: Cause,
     now: Instant,
     active: impl FnOnce() -> Active,
     ask: impl FnOnce(&Prompt, Answer),
     exit: Exit,
 ) -> bool {
-    let step = catch_unwind(AssertUnwindSafe(|| next_step(state, now, &active())));
+    let step = catch_unwind(AssertUnwindSafe(|| next_step(state, cause, now, &active())));
     match step.unwrap_or(Step::Quit) {
         Step::Quit => true,
         Step::Wait => false,
@@ -416,31 +417,50 @@ fn may_quit(
     }
 }
 
+/// Whether an update may install now, and stop what runs. As for quitting,
+/// a question that cannot be asked is a yes. False: "Later", or another
+/// question is on screen. `ask` returns once `Answer` is given.
+fn may_update(
+    state: &'static Mutex<State>,
+    now: Instant,
+    active: impl FnOnce() -> Active,
+    ask: impl FnOnce(&Prompt, Answer),
+) -> bool {
+    let agreed = Arc::new(AtomicBool::new(false));
+    let agree = Arc::clone(&agreed);
+    let install = Arc::new(move || agree.store(true, Ordering::SeqCst));
+    may_quit(state, Cause::Update, now, active, ask, install) || agreed.load(Ordering::SeqCst)
+}
+
 /// On a thread of its own, which waits for the answer: the main one is inside
 /// an event, which must end before the window is touched, and stays free while
 /// the question is open. Whatever fails drops `answer`, which quits.
-fn show(app: AppHandle, question: Prompt, mut answer: Answer) {
-    let _ = std::thread::Builder::new().spawn(move || {
-        let Some(window) = app.get_webview_window("main") else {
-            return;
-        };
-        // The question hangs from the window: neither may be hidden, the app
-        // by Cmd+H or the window by the tray.
-        #[cfg(target_os = "macos")]
-        let _ = app.show();
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        answer.launched = Instant::now();
-        let reply = reply(&window, &question);
-        answer.give(reply);
-    });
+fn show(app: AppHandle, question: Prompt, answer: Answer) {
+    let _ = std::thread::Builder::new().spawn(move || ask_on_window(&app, &question, answer));
+}
+
+/// Asks, and waits for the answer: never on the main thread.
+fn ask_on_window(app: &AppHandle, question: &Prompt, mut answer: Answer) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    // The question hangs from the window: neither may be hidden, the app by
+    // Cmd+H or the window by the tray.
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    answer.launched = Instant::now();
+    let reply = reply(&window, question);
+    answer.give(reply);
 }
 
 fn ask_to_quit(app: &AppHandle) -> bool {
     let to_exit = app.clone();
     may_quit(
         &STATE,
+        Cause::Quit,
         Instant::now(),
         terminal::active,
         |question, answer| show(app.clone(), question.clone(), answer),
@@ -453,6 +473,32 @@ pub(crate) fn request_quit(app: &AppHandle) {
     if ask_to_quit(app) {
         app.exit(0);
     }
+}
+
+/// Asks before an update stops what runs; true at once when nothing would be
+/// lost. The page downloads before it, and installs after a yes.
+///
+/// On Windows the installer ends GitWand without `RunEvent::Exit`: a yes stops
+/// the sessions here. Not with `cleanup`, after which nothing can start: an
+/// install can still fail (the user refuses the system's own question), and
+/// GitWand then goes on, able to start sessions again and to clean up when it
+/// quits. Elsewhere the relaunch after the install goes through `cleanup`.
+#[tauri::command]
+pub(crate) async fn quit_confirm_update(app: AppHandle) -> bool {
+    let asked = tauri::async_runtime::spawn_blocking(move || {
+        let ask = |question: &Prompt, answer: Answer| match one_window() {
+            Ok(_alone) => ask_on_window(&app, question, answer),
+            // Another native question is on screen: not now.
+            Err(_) => answer.give(Reply::Declined),
+        };
+        let yes = may_update(&STATE, Instant::now(), terminal::active, ask);
+        if yes && cfg!(windows) {
+            once_within(&Once::new(), CLEANUP_LIMIT, terminal::terminal_stop_all);
+        }
+        yes
+    });
+    // A failure to ask installs.
+    asked.await.unwrap_or(true)
 }
 
 /// The id of the Quit item of both menus. An ordinary item with the usual
@@ -601,7 +647,7 @@ fn once_within(done: &Once, limit: Duration, work: fn()) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     const LOCALES: [&str; 5] = ["en", "fr", "es", "pt-BR", "zh-CN"];
 
@@ -918,6 +964,7 @@ mod tests {
             let exits = Arc::clone(&self.exits);
             may_quit(
                 self.state,
+                Cause::Quit,
                 self.at(at_ms),
                 || active(agents, 0, 0),
                 ask,
@@ -925,6 +972,10 @@ mod tests {
                     exits.fetch_add(1, Ordering::SeqCst);
                 }),
             )
+        }
+
+        fn update(&self, at_ms: u64, agents: usize, ask: impl FnOnce(&Prompt, Answer)) -> bool {
+            may_update(self.state, self.at(at_ms), || active(agents, 0, 0), ask)
         }
 
         /// A request that must show the question; its answer is returned.
@@ -1097,6 +1148,82 @@ mod tests {
     }
 
     #[test]
+    fn an_update_asks_its_own_question_and_only_if_something_would_be_lost() {
+        let case = Case::new();
+        assert!(case.update(0, 0, never));
+        let mut title = String::new();
+        let mut answered = |at: u64, reply| {
+            case.update(at, 1, |p, a| {
+                title = p.title.clone();
+                a.give_at(reply, case.at(at + 900));
+            })
+        };
+        assert!(answered(1000, Reply::Accepted));
+        assert!(!answered(3000, Reply::Declined));
+        assert!(!answered(5000, Reply::Unclear));
+        assert_eq!(title, "Install the update and restart?");
+        assert_eq!(case.exits(), 0);
+    }
+
+    #[test]
+    fn after_later_quitting_asks_as_usual() {
+        let case = Case::new();
+        assert!(!case.update(0, 1, |_, a| a.give_at(Reply::Declined, case.at(900))));
+        let mut title = String::new();
+        assert!(!case.request(1000, 1, |p, a| {
+            title = p.title.clone();
+            a.give_at(Reply::Accepted, case.at(2000));
+        }));
+        assert_eq!(title, "Quit GitWand?");
+        assert_eq!(case.exits(), 1);
+    }
+
+    #[test]
+    fn an_update_that_cannot_ask_installs() {
+        let case = Case::new();
+        assert!(case.update(0, 1, |_, a| drop(a)));
+        assert!(Case::new().update(0, 1, never));
+        assert!(Case::new().update(0, 1, |_, a| a.give(Reply::NotShown)));
+        let case = Case::new();
+        case.poison();
+        assert!(case.update(0, 1, never));
+        assert!(may_update(
+            case.state,
+            case.at(0),
+            || panic!("count"),
+            never
+        ));
+        // Maybe a failure: the next click installs.
+        let case = Case::new();
+        assert!(!case.update(0, 1, |_, a| a.give_at(Reply::Unclear, case.at(50))));
+        assert!(case.update(2000, 1, never));
+    }
+
+    #[test]
+    fn an_update_accepted_while_a_question_is_open_waits_for_the_next_click() {
+        let case = Case::new();
+        let quit = case.asked(0);
+        // However long it has been there: this is not insisting to quit.
+        for ms in [100, 5000, 60_000] {
+            assert!(!case.update(ms, 1, never), "{ms}");
+        }
+        assert_eq!(case.exits(), 0);
+        quit.give_at(Reply::Declined, case.at(61_000));
+        assert!(case.update(62_000, 1, |_, a| a
+            .give_at(Reply::Accepted, case.at(63_000))));
+    }
+
+    #[test]
+    fn quitting_is_possible_while_an_update_asks() {
+        let case = Case::new();
+        assert!(!case.update(0, 1, |_, a| {
+            assert!(!case.request(1000, 1, never));
+            assert!(case.request(2500, 1, never));
+            a.give_at(Reply::Declined, case.at(3000));
+        }));
+    }
+
+    #[test]
     fn a_question_that_fails_or_panics_quits() {
         let case = Case::new();
         // No window, or a dialog that never calls back.
@@ -1112,6 +1239,7 @@ mod tests {
         let case = Case::new();
         assert!(may_quit(
             case.state,
+            Cause::Quit,
             case.at(0),
             || panic!("count"),
             never,
@@ -1194,6 +1322,20 @@ mod tests {
         let (plugin, _) = plugin.split_once("\n}\n").unwrap();
         let plugin: String = plugin.split_whitespace().collect();
         assert!(plugin.contains("iflettauri::RunEvent::Exit=event{cleanup();}"));
+    }
+
+    /// `cleanup` lets nothing start after it, and runs once: an install that
+    /// fails would leave a GitWand that can neither work nor clean up.
+    #[test]
+    fn an_update_never_runs_the_cleanup_of_the_exit() {
+        let here = include_str!("quit_guard.rs");
+        let (_, update) = here.split_once("async fn quit_confirm_update(").unwrap();
+        let (update, _) = update.split_once("\n}\n").unwrap();
+        assert!(!update.contains("cleanup()"));
+        // Elsewhere the exit stops them, once the install has succeeded.
+        assert!(update.contains("yes && cfg!(windows)"));
+        assert!(update.contains("terminal::terminal_stop_all"));
+        assert!(include_str!("../lib.rs").contains("quit_guard::quit_confirm_update,"));
     }
 
     #[test]

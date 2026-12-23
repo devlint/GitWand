@@ -2899,6 +2899,8 @@ const en = {
     tagline: "Discover the new features, refinements, and fixes in this release.",
     viewChangelog: "Read the full changelog",
     relaunchErrorHint: "Update installed — automatic restart failed. Please quit and reopen GitWand to apply the new version.",
+    downloadFailed: "The update could not be downloaded. Check your connection and try again.",
+    installFailed: "The update could not be installed. Try again; terminals, agents and runs that were stopped can be started again.",
   },
 
   // ─── Native macOS menu bar (v2.0) ───────────────────────

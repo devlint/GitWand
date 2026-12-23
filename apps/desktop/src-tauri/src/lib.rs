@@ -2327,6 +2327,7 @@ pub fn run() {
             commands::agent_tray::tray_set_tasks,
             // ── v4: what quitting would lose ──
             commands::quit_guard::quit_unsaved_set,
+            commands::quit_guard::quit_confirm_update,
             commands::quit_guard::app_menu_add_quit,
             // ── v4 agent permissions: held PermissionRequest hooks ──
             commands::agent_permissions::agent_permissions_attach,

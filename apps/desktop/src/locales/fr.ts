@@ -2876,6 +2876,8 @@ const fr: Locale = {
     tagline: "Découvrez les nouveautés, améliorations et correctifs de cette version.",
     viewChangelog: "Voir le changelog complet",
     relaunchErrorHint: "Mise à jour installée — le redémarrage automatique a échoué. Quittez et rouvrez GitWand pour appliquer la nouvelle version.",
+    downloadFailed: "La mise à jour n'a pas pu être téléchargée. Vérifiez votre connexion et réessayez.",
+    installFailed: "La mise à jour n'a pas pu être installée. Réessayez ; les terminaux, agents et exécutions arrêtés peuvent être relancés.",
   },
 
   // ─── Barre de menu native macOS (v2.0)

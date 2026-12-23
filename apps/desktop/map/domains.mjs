@@ -749,6 +749,7 @@ export const DOMAINS = {
       "composables/useAppMenu.ts",
       // The in-app updater (check + install), shared by App.vue and the workspace.
       "composables/useUpdateCheck.ts",
+      "utils/installUpdate.ts",
       // The external editor opener, shared by App.vue and the workspace's Files mode.
       "utils/openInExternalEditor.ts",
       "composables/useCollapseOnOverflow.ts",

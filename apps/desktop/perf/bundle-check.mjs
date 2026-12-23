@@ -463,7 +463,9 @@ const BUDGETS = {
   // authorisation.
   // 2026-12-23: 5869, the 1 KB of main above, the report (useQuitReport) and the
   // forms that count their text; no string; measured, same authorisation.
-  total_max_kb: 5_869,
+  // 2026-12-23: 5871, the update that asks first (installUpdate, lazy) and 2
+  // strings in 5 languages; main stays at 1051; measured, same authorisation.
+  total_max_kb: 5_871,
 };
 
 if (!safeStatDir(DIST)) {
