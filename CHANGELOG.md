@@ -32,13 +32,13 @@ Names chosen by a repository or its remote could reach git as options. Where git
 
   These files are now neither written nor staged. The operation stops, stays in progress and names them, and you choose what to keep in each. Saving with ⌘S or Ctrl+S in the merge editor no longer empties them either, which it did even while you were working on another file (3.10.1 to 3.15.4). With `rerere.enabled` and without `rerere.autoUpdate`, a file that git filled in with a resolution it had recorded is now one of those that ask for a choice.
 
-  If one of your files was emptied, both versions are still in Git's history. To find the commits where a file became empty:
+  If one of your files was emptied by a merge, both versions are still in Git's history. After a rebase, the version of the branch you rebased onto is too; yours is in the reflog, which Git keeps for 30 days by default, or on a remote or a clone that still has the old branch. To find the commits where a file became empty:
 
   ```bash
   git log --all -m --raw --no-abbrev --diff-filter=M --find-object=e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
   ```
 
-  To get a file back from a merge, `git show <merge>^1:<file>` prints our version and `git show <merge>^2:<file>` theirs; add `> <copy>` to write it to a file. A file that one side had deleted may not be listed. For a rebase, the commit as it was before is in the reflog of the branch (`git reflog <branch>`).
+  To get a file back from a merge, `git show <merge>^1:<file>` prints our version and `git show <merge>^2:<file>` theirs; add `> <copy>` to write it to a file. A file that one side had deleted may not be listed. For a rebase, `git reflog <branch>` lists the commits as they were before, and `git show <old commit>:<file>` prints your version; `git show <commit>^:<file>`, with the rebased commit, prints the other.
 - **A symbolic link in conflict is never written through.** When both sides had changed where it points, "Reconstruct conflict" then a save could write the merged text, or conflict markers, into the file it leads to, over your uncommitted changes, and stage our link (2.22.0 to 3.15.4). GitWand now asks which link to keep, also when it leads nowhere or out of the repository, and refuses to save a conflict through a link.
 - **A conflict in a file with accents in its name** can be opened and settled, and is named as it is on disk. `café.ts` was read as `"caf\303\251.ts"` (1.0.1 to 3.15.4). The changes listed under a scope and the merge and rebase previews name such files correctly too.
 - **"Auto-resolve" on a paused rebase says why it stops** when the conflicts left are outside the folder of the scope: it names the files and tells you to show the whole repository. It seemed to do nothing.
