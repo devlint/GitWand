@@ -3351,21 +3351,35 @@ pub(crate) fn git_worktree_remove_impl(
     Ok(())
 }
 
+/// Forgets the worktrees of `paths` whose folder is gone: the ones the user was
+/// shown, never every absent one as `git worktree prune` does. One that came
+/// back or was locked since stays.
 #[tauri::command]
-pub(crate) async fn git_worktree_prune(cwd: RepoDir) -> Result<(), String> {
-    let output = git_cmd()
-        .args(["worktree", "prune"])
-        .current_dir(cwd.as_str())
-        .output()
-        .map_err(|e| format!("Failed to prune worktrees: {}", e))?;
-
-    if !output.status.success() {
+pub(crate) async fn git_worktree_prune(cwd: RepoDir, paths: Vec<String>) -> Result<(), String> {
+    if !cwd.is_checkout() {
         return Err(format!(
-            "git worktree prune failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            "worktrees are forgotten from the repository or one of its worktrees, \
+             not from a folder in it: {}",
+            cwd.as_str()
         ));
     }
-    Ok(())
+    if let Some(p) = paths
+        .iter()
+        .find(|p| !std::path::Path::new(p).is_absolute())
+    {
+        return Err(format!("the worktree path must be absolute: {p}"));
+    }
+    let failed: Vec<String> = paths
+        .iter()
+        .filter_map(|p| {
+            crate::worktree::forget::forget_named(cwd.as_str().as_ref(), p.as_ref()).err()
+        })
+        .collect();
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("\n"))
+    }
 }
 
 #[tauri::command]

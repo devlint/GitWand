@@ -21,6 +21,7 @@ import { isUtf8 } from "node:buffer";
 import { devListRunActions, devListRunBots, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
 import { leftoverConflictMarkers } from "./dev-conflict-markers.mjs";
 import { devTrustStatus, devTrustSet, gitwandrcText, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
+import { devForgetNamedWorktree } from "./dev-worktree-forget.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
 import { devApplyPushBlock } from "./dev-push-block.mjs";
@@ -11925,13 +11926,29 @@ async function handleRequest(req, res) {
       }
     }
 
-    // POST /api/git-worktree-prune  { cwd }
+    // POST /api/git-worktree-prune  { cwd, paths } — mirrors git_worktree_prune
     if (url.pathname === "/api/git-worktree-prune" && req.method === "POST") {
       try {
-        const { cwd } = await readBody(req);
+        const { cwd, paths } = await readBody(req);
         const dir = openedDir(req, res, cwd);
         if (!dir) return;
-        execSync("git worktree prune", { cwd: dir.path, encoding: "utf-8" });
+        // Mirrors git_worktree_prune, refused where a repair is.
+        if (!isCheckoutOfEntry(dir)) {
+          return jsonResponse(req, res, { error: `worktrees are forgotten from the repository or one of its worktrees, not from a folder in it: ${dir.path}` }, 400);
+        }
+        const relativePath = paths.find((p) => !isAbsolute(String(p)));
+        if (relativePath !== undefined) {
+          return jsonResponse(req, res, { error: `the worktree path must be absolute: ${relativePath}` }, 400);
+        }
+        const failed = [];
+        for (const path of paths) {
+          try {
+            devForgetNamedWorktree(dir.path, String(path));
+          } catch (err) {
+            failed.push((err.stderr?.toString() || err.message).trim());
+          }
+        }
+        if (failed.length) throw new Error(failed.join("\n"));
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);

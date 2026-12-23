@@ -73,15 +73,19 @@ export const SELECTED_TASK_KEY = "gitwand-workspace-selected-task";
 /** What both backends put in `branch` for a detached HEAD. */
 const DETACHED_BRANCH = "(detached HEAD)";
 
+/**
+ * Keeps the main task on the tab's spelling (git may add a trailing slash, or
+ * print forward slashes on Windows).
+ */
+const taskPath = (repoPath: string, e: WorktreeEntry) => (e.is_main && samePath(e.path, repoPath) ? repoPath : e.path);
+
 /** Pure. Bare and prunable entries are left out; main first, then the listing's order. */
 export function tasksFromWorktrees(repoPath: string, entries: WorktreeEntry[]): Task[] {
   const tasks: Task[] = entries
     .filter((e) => !e.is_bare && !e.is_prunable)
     .map((e) => ({
       repoPath,
-      // Keep the main task on the tab's spelling (git may add a trailing
-      // slash, or print forward slashes on Windows).
-      path: e.is_main && samePath(e.path, repoPath) ? repoPath : e.path,
+      path: taskPath(repoPath, e),
       branch: e.branch === DETACHED_BRANCH ? "" : e.branch,
       head: e.head,
       isMain: e.is_main,
@@ -405,14 +409,17 @@ export function createTasks(deps: {
     let entered: BlockedState | null = null;
     try {
       if (access) entered = await access.enter(repoPath);
-      tasks = entered ? [] : tasksFromWorktrees(repoPath, await list(repoPath));
+      const entries = entered ? [] : await list(repoPath);
+      tasks = tasksFromWorktrees(repoPath, entries);
       if (entered) failure = null;
       else if (tasks.length === 0) failure = null;
       else {
         try {
+          // The prunable ones too, though not shown: the registry drops what is
+          // not listed, and their disk may only be disconnected.
           const s = await sync(
             repoPath,
-            tasks.map((t) => t.path),
+            entries.filter((e) => !e.is_bare).map((e) => taskPath(repoPath, e)),
           );
           if (s.readonlyError) registryError = s.readonlyError;
           else snapshot = s;

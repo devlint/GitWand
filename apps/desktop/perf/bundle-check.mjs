@@ -502,7 +502,10 @@ const BUDGETS = {
   // rebaseAutoResolve; measured, same authorisation.
   // 2026-12-23: 5898, the 1 KB of main above and its string in 5 languages;
   // measured, same authorisation.
-  total_max_kb: 5_898,
+  // 2026-12-24: 5900, 3.15.6 carried over: "Prune stale" names what it forgets and
+  // asks, in 5 languages (main at 1,087,660 bytes, still 1062); measured, same
+  // authorisation.
+  total_max_kb: 5900,
 };
 
 if (!safeStatDir(DIST)) {

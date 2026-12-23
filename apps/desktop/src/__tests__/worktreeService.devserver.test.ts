@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -265,6 +265,64 @@ describe("dev-server worktree service", { timeout: 30_000 }, () => {
   });
 
   // Same cases as `worktree/settings.rs` and `worktree/create.rs`.
+  describe("another worktree whose folder is out of sight", () => {
+    const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf-8", stdio: "pipe" }).trim();
+
+    /** Detached, with a commit no branch has and a staged file; `back` puts it back and checks it. */
+    function away(path: string) {
+      const wt = join(path, "..", "away");
+      git(path, "worktree", "add", "-q", "--detach", wt);
+      git(wt, "commit", "-q", "--allow-empty", "-m", "only here");
+      writeFileSync(join(wt, "staged.txt"), "staged\n");
+      git(wt, "add", "staged.txt");
+      const head = git(wt, "rev-parse", "HEAD");
+      renameSync(wt, `${wt}-disk`);
+      return () => {
+        renameSync(`${wt}-disk`, wt);
+        expect(git(wt, "rev-parse", "HEAD")).toBe(head);
+        expect(git(wt, "diff", "--cached", "--name-only")).toBe("staged.txt");
+      };
+    }
+
+    it("survives a creation that is undone", () => {
+      const { path } = repo();
+      const back = away(path);
+      writeFileSync(join(path, ".git", "gitwand"), ""); // no record can be written
+      expect(() => devCreateWorktree(path, { name: "undone", kind: "task" })).toThrow();
+      expect(git(path, "worktree", "list")).not.toContain("undone");
+      expect(git(path, "branch", "--list", "task/undone")).toBe("");
+      back();
+    });
+
+    it("survives a removal, the folder still there or deleted by a teardown", () => {
+      const { path } = repo();
+      const back = away(path);
+      for (const deleted of [false, true]) {
+        const wt = devCreateWorktree(path, { name: "mine", kind: "task" }).path;
+        if (deleted) rmSync(wt, { recursive: true });
+        expect(devRemoveWorktree(path, wt, { deleteBranch: true }).branch_deleted).toBe("task/mine");
+        expect(git(path, "worktree", "list")).not.toContain("mine");
+      }
+      back();
+    });
+
+    it("survives a restore that is undone", () => {
+      const { path } = repo();
+      const back = away(path);
+      const headSha = git(path, "rev-parse", "HEAD");
+      const prims = {
+        listSnapshots: () => [{ id: "1-abc", kind: "removal", headSha, worktree: { name: "fix" } }],
+        applySnapshotState: () => {
+          throw new Error("no");
+        },
+      };
+      expect(() => devRestoreAsWorktree(path, "1-abc", null, prims)).toThrow(/could not be restored/);
+      expect(git(path, "worktree", "list")).not.toContain("fix");
+      expect(git(path, "branch", "--list", "restore/*")).toBe("");
+      back();
+    });
+  });
+
   describe("a folder set by the repository", () => {
     const setDir = (path: string, dir: string) =>
       writeFileSync(join(path, ".gitwandrc"), JSON.stringify({ worktree: { dir } }));

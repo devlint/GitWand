@@ -741,7 +741,7 @@ describe("a custom automation, run from the merge editor", () => {
     expect(git(repo, "ls-files", "-s")).toBe(before);
   }
 
-  it.each(Object.entries(KINDS))("does nothing while a file of no concern to it is in conflict: %s", async (_name, kind) => {
+  it.each([...Object.entries(KINDS), ["a text and its markers", { file: "a.txt", sides: TEXT }] as [string, Kind]])("does nothing while a file of no concern to it is in conflict: %s", async (_name, kind) => {
     const s = start(kind);
     await stops(s, rule("echo built >ok.ts"), "ok.ts", unmerged(s.repo).filter((p) => p !== "ok.ts"));
     expect(readFileSync(join(s.repo, "ok.ts"), "utf-8")).toContain("<<<<<<<");
@@ -810,6 +810,14 @@ describe("a custom automation, run from the merge editor", () => {
   it("commits none of them when one still holds its conflict", async () => {
     const s = start(snaps);
     await stops(s, rule("echo built >a.snap", "*.snap"), "a.snap", ["b.snap"]);
+  });
+
+  it("without a commit message, runs whatever else is in conflict, and commits nothing", async () => {
+    const { repo, head, before } = start(KINDS["latin1 text"]);
+    expect(await executeRule(repo, { ...rule("echo built >ok.ts; echo done"), commitMessage: "" }, "ok.ts")).toEqual({ output: "done\n" });
+    expect(readFileSync(join(repo, "ok.ts"), "utf-8")).toBe("built\n");
+    expect(git(repo, "rev-parse", "HEAD")).toBe(head);
+    expect(git(repo, "ls-files", "-s")).toBe(before);
   });
 
   it("commits what the command rebuilt: text, a binary, a deletion", async () => {

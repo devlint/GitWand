@@ -209,6 +209,91 @@ mod tests {
         assert_eq!(e.name.as_deref(), Some("fix"));
     }
 
+    /// What the workspace syncs with: git's list, folder there or not.
+    fn listed(repo: &TempRepo) -> Vec<String> {
+        let all = crate::commands::ops::list_worktrees(&repo.path.to_string_lossy()).unwrap();
+        all.into_iter().map(|w| w.path).collect()
+    }
+
+    #[test]
+    fn a_task_on_a_disk_that_is_not_connected_keeps_its_entry() {
+        let repo = TempRepo::new();
+        let cwd = repo.path.to_string_lossy().to_string();
+        let away = make(&repo, "Fix login");
+        let disk = away.with_file_name("disk");
+        let entry = || {
+            let c = common(&repo);
+            let all = tasks::sync(&c, &listed(&repo)).unwrap();
+            let at = all.into_iter().find(|e| Path::new(&e.path) == away);
+            at.expect("the task is still there")
+        };
+        let before = entry();
+        std::fs::rename(&away, &disk).unwrap();
+
+        // A creation undone: its record cannot be written.
+        let records = common(&repo).join("gitwand/worktrees.json");
+        let kept = std::fs::read(&records).unwrap();
+        std::fs::remove_file(&records).unwrap();
+        std::fs::create_dir(&records).unwrap();
+        let req = CreateRequest {
+            name: "undone".into(),
+            base: None,
+            branch: None,
+            path: None,
+            kind: Kind::Task,
+            source: None,
+        };
+        create_worktree(&repo.path, req, T).unwrap_err();
+        std::fs::remove_dir(&records).unwrap();
+        std::fs::write(&records, kept).unwrap();
+        assert_eq!(entry(), before);
+
+        // A removal, then its folder deleted by a teardown.
+        for deleted in [false, true] {
+            let wt = make(&repo, "other");
+            if deleted {
+                std::fs::remove_dir_all(&wt).unwrap();
+            }
+            remove_worktree(&repo.path, &wt, &RemoveOptions::default(), |_| vec![]).unwrap();
+            assert_eq!(entry(), before);
+        }
+
+        // A restore undone: a file of the snapshot is lost.
+        let wt = make(&repo, "lost");
+        std::fs::write(wt.join("a.txt"), "only in the snapshot").unwrap();
+        let prepared =
+            crate::worktree::remove::prepare_removal(&repo.path, &wt, |_| Ok(vec![])).unwrap();
+        let snap = prepared.snapshot.unwrap();
+        let opts = RemoveOptions {
+            snapshot_id: Some(snap.id.clone()),
+            ..Default::default()
+        };
+        remove_worktree(&repo.path, &wt, &opts, |_| vec![]).unwrap();
+        let blob = repo.git(&["rev-parse", &format!("{}:a.txt", snap.commit)]);
+        let object = repo.path.join(".git/objects").join(&blob[..2]);
+        std::fs::remove_file(object.join(&blob[2..])).unwrap();
+        restore_as_worktree(&repo.path, &snap.id, None, &Default::default(), T).unwrap_err();
+        assert_eq!(entry(), before);
+
+        // A scratch, discarded then merged back.
+        use crate::commands::scratch;
+        for merge in [false, true] {
+            let s = scratch::scratch_worktree_create_impl(cwd.clone(), None, None).unwrap();
+            if merge {
+                scratch::scratch_worktree_merge_back_impl(cwd.clone(), s.path, Some(false))
+                    .unwrap();
+            } else {
+                scratch::scratch_worktree_discard_impl(cwd.clone(), s.path).unwrap();
+            }
+            assert_eq!(entry(), before);
+        }
+
+        std::fs::rename(&disk, &away).unwrap();
+        assert_eq!(entry(), before);
+        assert_eq!(before.name.as_deref(), Some("Fix login"));
+        crate::worktree::test_support::git_at(&away, &["status"]);
+    }
+
     #[test]
     fn a_sync_landing_mid_removal_keeps_the_name() {
         let repo = TempRepo::new();

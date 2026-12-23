@@ -22,7 +22,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REGEN_ECOSYSTEMS, type RegenEcosystem } from "@gitwand/core";
@@ -317,6 +317,38 @@ describe("runRegeneration — failure paths", () => {
     expect(outcome.content).toBeNull();
     expect(outcome.trace.exitCode).toBe(3);
     expect(listWorktrees(repo)).not.toContain("gitwand-regen-");
+  });
+});
+
+describe("runRegeneration — the user's other worktrees", () => {
+  it("keeps one whose folder is out of sight when its own cannot be removed by git", IT_TIMEOUT, async () => {
+    initRepo(repo);
+    writeAndAdd(repo, "package.json", "{}\n");
+    commit(repo, "init");
+    const away = `${repo}-away`;
+    try {
+      git(repo, ["worktree", "add", "--detach", away]);
+      renameSync(away, `${away}-disk`); // a disk that is not connected
+
+      const outcome = await runRegeneration({
+        repoRoot: repo,
+        file: "package-lock.json",
+        // Without its `.git`, `git worktree remove` refuses the folder.
+        ecosystem: {
+          ...ecosystemFor("npm"),
+          network: "offline-capable",
+          command: { bin: "sh", args: ["-c", "rm .git; exit 3"] },
+        },
+        resolvedSources: [{ path: "package.json", content: "{}\n" }],
+      });
+
+      expect(outcome.kind).toBe("spawn-failed");
+      expect(listWorktrees(repo)).not.toContain("gitwand-regen-");
+      renameSync(`${away}-disk`, away);
+      expect(git(away, ["rev-parse", "HEAD"])).toBe(git(repo, ["rev-parse", "HEAD"]));
+    } finally {
+      for (const dir of [away, `${away}-disk`]) rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
