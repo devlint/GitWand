@@ -25,8 +25,9 @@ const SEPARATE: Duration = Duration::from_millis(500);
 /// Nobody reads a question and closes it this fast.
 const UNSEEN: Duration = Duration::from_millis(500);
 
-/// How long a question that may not have been seen is remembered.
-const UNSEEN_KEPT: Duration = Duration::from_secs(20);
+/// How long a question that may not have been seen, or a request to quit that
+/// was ignored, is remembered.
+const REMEMBERED: Duration = Duration::from_secs(20);
 
 /// How long after a yes the install may start: the page starts it at once.
 const YES_KEPT: Duration = Duration::from_secs(30);
@@ -59,26 +60,24 @@ pub(crate) enum Cause {
     Update,
 }
 
-/// The two causes share the one question on screen, and nothing else: a page
-/// can ask for an update in a loop, which must not hold quitting.
+/// The two causes share the one question on screen: a page can ask for an
+/// update in a loop, and reload in one, which must not hold quitting.
 struct State {
-    /// The question on screen.
-    asked: Option<Asked>,
+    /// The question on screen, and since when.
+    asked: Option<(Cause, Instant)>,
     /// The last request to quit, also when it was ignored.
     requested: Option<Instant>,
+    /// Requests to quit ignored over an update question, which does not name
+    /// what quitting loses: the first and the last. Kept for `REMEMBERED` after
+    /// the last, whatever becomes of that question or of the page: no update
+    /// is asked about meanwhile, so that the next request gets its own question.
+    ignored: Option<(Instant, Instant)>,
     /// When a question ended without having been on screen, maybe: for
-    /// `UNSEEN_KEPT`, do not ask that one again.
+    /// `REMEMBERED`, do not ask that one again.
     quit_unseen: Option<Instant>,
     update_unseen: Option<Instant>,
     unsaved: UnsavedText,
     locale: Option<String>,
-}
-
-struct Asked {
-    /// Insisting to quit counts from here: the quit question itself, or the
-    /// first request to quit over the update question, which does not name
-    /// what quitting loses.
-    quit_from: Option<Instant>,
 }
 
 impl State {
@@ -93,6 +92,7 @@ impl State {
         State {
             asked: None,
             requested: None,
+            ignored: None,
             quit_unseen: None,
             update_unseen: None,
             unsaved: UnsavedText {
@@ -123,8 +123,8 @@ fn report(state: &Mutex<State>, unsaved: UnsavedText, locale: Option<String>) {
 }
 
 /// A page starts loading: the text of the one before is gone. The language
-/// stays, for the sessions that survive a reload. What came of a question
-/// does not.
+/// stays, for the sessions that survive a reload, and so does what became of
+/// the requests to quit.
 pub(crate) fn page_replaced() {
     forget_text(&STATE);
     agreement().forget();
@@ -133,7 +133,6 @@ pub(crate) fn page_replaced() {
 fn forget_text(state: &Mutex<State>) {
     if let Ok(mut s) = state.lock() {
         s.unsaved = UnsavedText::default();
-        s.quit_unseen = None;
         s.update_unseen = None;
     }
 }
@@ -419,23 +418,34 @@ fn next_step(state: &Mutex<State>, cause: Cause, now: Instant, active: &Active) 
     let Some(question) = quit_prompt(s.locale.as_deref(), cause, active, &s.unsaved) else {
         return Step::Quit;
     };
-    if let Some(asked) = &mut s.asked {
-        if cause == Cause::Update {
-            return Step::Wait;
-        }
-        let from = *asked.quit_from.get_or_insert(now);
+    let ignored = s.ignored.filter(|(_, last)| since(*last) <= REMEMBERED);
+    if cause == Cause::Update && (s.asked.is_some() || ignored.is_some()) {
+        return Step::Wait;
+    }
+    // Before the question on screen: over an update question too, a request to
+    // quit whose own question was maybe unseen quits.
+    if s.unseen(cause).is_some_and(|at| since(at) <= REMEMBERED) {
+        return if separate { Step::Quit } else { Step::Wait };
+    }
+    if let Some((shown, at)) = s.asked {
+        // Insisting counts from the quit question, or from the first request to
+        // quit over the update question.
+        let from = match shown {
+            Cause::Quit => at,
+            Cause::Update => {
+                let first = ignored.map_or(now, |(first, _)| first);
+                s.ignored = Some((first, now));
+                first
+            }
+        };
         return if separate && since(from) >= INSISTS_AFTER {
             Step::Quit
         } else {
             Step::Wait
         };
     }
-    if s.unseen(cause).is_some_and(|at| since(at) <= UNSEEN_KEPT) {
-        return if separate { Step::Quit } else { Step::Wait };
-    }
-    s.asked = Some(Asked {
-        quit_from: (cause == Cause::Quit).then_some(now),
-    });
+    s.ignored = None;
+    s.asked = Some((cause, now));
     Step::Ask(question)
 }
 
@@ -1335,18 +1345,19 @@ mod tests {
     }
 
     #[test]
-    fn a_maybe_unseen_question_is_forgotten_after_20_s_or_with_its_page() {
+    fn a_maybe_unseen_question_is_forgotten_after_20_s() {
         let unseen = || {
             let case = Case::new();
             case.asked(0).give_at(Reply::Unclear, case.at(100));
             case
         };
         assert!(unseen().request(20_100, 1, never));
-        // Hours later, or a page later: a question again.
+        // Hours later: a question again.
         std::mem::forget(unseen().asked(20_101));
         let case = unseen();
+        // A page that reloads in a loop does not hold quitting.
         forget_text(case.state);
-        std::mem::forget(case.asked(5000));
+        assert!(case.request(5000, 1, never));
         // An ignored request does not make the mark last.
         let case = unseen();
         assert!(!case.request(300, 1, never));
@@ -1463,12 +1474,202 @@ mod tests {
             assert!(case.request(5500, 1, never));
             a.give_at(Reply::Declined, case.at(6000));
         }));
-        // The next question has its own clock.
-        assert!(!case.update(7000, 1, |_, a| {
-            assert!(!case.request(10_000, 1, never));
-            a.give_at(Reply::Declined, case.at(10_500));
+    }
+
+    #[test]
+    fn a_request_to_quit_outlives_the_later_of_an_update() {
+        let ignored = || {
+            let case = Case::new();
+            assert!(!case.update(0, 1, |_, a| {
+                assert!(!case.request(3000, 1, never));
+                a.give_at(Reply::Declined, case.at(4000));
+            }));
+            case
+        };
+        // The page asks again at once: not over the user's request. Nor does a
+        // reload forget it.
+        let case = ignored();
+        assert!(!case.update(4010, 1, never));
+        forget_text(case.state);
+        assert!(!case.update(23_000, 1, never));
+        case.asked(23_100).give_at(Reply::Declined, case.at(24_000));
+        // Its question was shown: the update may ask again.
+        let mut asked = false;
+        assert!(!case.update(24_100, 1, |_, a| {
+            asked = true;
+            a.give_at(Reply::Declined, case.at(25_000));
         }));
-        std::mem::forget(case.asked(11_000));
+        assert!(asked);
+        // Nobody insisted for 20 s.
+        let case = ignored();
+        let mut asked = false;
+        assert!(!case.update(23_001, 1, |_, a| {
+            asked = true;
+            // Nor is this insisting.
+            assert!(!case.request(26_000, 1, never));
+            a.give_at(Reply::Declined, case.at(27_000));
+        }));
+        assert!(asked);
+    }
+
+    #[test]
+    fn requests_to_quit_an_hour_apart_are_not_insisting() {
+        let case = Case::new();
+        assert!(!case.update(0, 1, |_, a| {
+            assert!(!case.request(3000, 1, never));
+            assert!(!case.request(3_603_000, 1, never));
+            assert!(case.request(3_606_000, 1, never));
+            std::mem::forget(a);
+        }));
+    }
+
+    /// `Case`, with the question on screen kept until it is answered.
+    struct Sim {
+        case: Case,
+        now: u64,
+        open: Option<(Cause, u64, Answer)>,
+    }
+
+    impl Sim {
+        fn new() -> Self {
+            let case = Case::new();
+            Sim {
+                case,
+                now: 0,
+                open: None,
+            }
+        }
+
+        fn ask(&mut self, cause: Cause) -> bool {
+            let (now, open) = (self.now, &mut self.open);
+            let exit = Arc::new(|| {});
+            let ask = |_: &Prompt, a| *open = Some((cause, now, a));
+            let running = || active(1, 0, 0);
+            may_quit(
+                self.case.state,
+                cause,
+                self.case.at(now),
+                running,
+                ask,
+                exit,
+            )
+        }
+
+        fn answer(&mut self, reply: Reply) {
+            if let Some((_, _, answer)) = self.open.take() {
+                answer.give_at(reply, self.case.at(self.now));
+            }
+        }
+
+        fn shows(&self, cause: Cause) -> bool {
+            self.open.as_ref().is_some_and(|o| o.0 == cause)
+        }
+    }
+
+    impl Drop for Sim {
+        fn drop(&mut self) {
+            std::mem::forget(self.open.take());
+        }
+    }
+
+    #[test]
+    fn later_again_and_again_does_not_hold_quitting() {
+        for (later, press) in [(1000, 3000), (1500, 2000)] {
+            let mut sim = Sim::new();
+            let mut presses = 0;
+            loop {
+                sim.now += 10;
+                sim.ask(Cause::Update);
+                if sim.open.as_ref().is_some_and(|o| sim.now - o.1 >= later) {
+                    sim.answer(Reply::Declined);
+                    sim.ask(Cause::Update);
+                }
+                if sim.now % press == 1510 {
+                    presses += 1;
+                    if sim.ask(Cause::Quit) || sim.shows(Cause::Quit) {
+                        break;
+                    }
+                    assert!(presses < 3, "{later} {press}");
+                }
+            }
+        }
+    }
+
+    /// Every order of events, from a fixed seed: a page that asks and reloads
+    /// as it likes, answers, and requests to quit.
+    #[test]
+    fn whatever_happens_quitting_is_asked_about_and_possible() {
+        let mut seed = 88_172_645_463_325_252_u64;
+        let mut random = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        // Never an exit at a first request: the question about it is on screen,
+        // or another request came shortly before.
+        for _ in 0..3000 {
+            let mut sim = Sim::new();
+            let mut requested: Option<u64> = None;
+            for _ in 0..40 {
+                sim.now += [10, 90, 300, 600, 2100, 5000, 21_000][random(7) as usize];
+                match random(6) {
+                    0 | 1 => {
+                        let shown = sim.shows(Cause::Quit);
+                        if sim.ask(Cause::Quit) {
+                            let near = requested.is_some_and(|at| sim.now - at <= 20_500);
+                            assert!(shown || near, "{requested:?} {}", sim.now);
+                            break;
+                        }
+                        requested = Some(sim.now);
+                    }
+                    2 | 3 => drop(sim.ask(Cause::Update)),
+                    4 => sim.answer([Reply::Declined, Reply::Unclear][random(2) as usize]),
+                    _ => forget_text(sim.case.state),
+                }
+            }
+        }
+        // Whoever insists gets an exit within 20 s, or the question where one can be
+        // shown: at the third request at the latest.
+        for (shown, press) in [
+            (true, 600),
+            (true, 2500),
+            (true, 6000),
+            (false, 600),
+            (false, 2500),
+            (false, 6000),
+        ] {
+            for _ in 0..100 {
+                let mut sim = Sim::new();
+                for _ in 0..random(12) {
+                    sim.now += random(3000);
+                    match random(4) {
+                        0 => drop(sim.ask(Cause::Update)),
+                        1 => sim.answer(Reply::Declined),
+                        2 => forget_text(sim.case.state),
+                        _ => drop(sim.ask(Cause::Quit)),
+                    }
+                }
+                let (begin, mut done) = (sim.now, false);
+                while !done && sim.now < begin + 20_000 {
+                    sim.now += 50;
+                    if !shown && sim.open.as_ref().is_some_and(|o| sim.now > o.1) {
+                        sim.answer(Reply::Unclear);
+                    }
+                    sim.ask(Cause::Update);
+                    if random(10) == 0 {
+                        forget_text(sim.case.state);
+                    }
+                    if random(20) == 0 && sim.shows(Cause::Update) {
+                        sim.answer(Reply::Declined);
+                    }
+                    if (sim.now - begin).is_multiple_of(press) {
+                        done = sim.ask(Cause::Quit) || (shown && sim.shows(Cause::Quit));
+                    }
+                }
+                assert!(done, "shown {shown}, every {press} ms");
+            }
+        }
     }
 
     /// A page may call `quit_confirm_update` in a loop.
@@ -1506,6 +1707,13 @@ mod tests {
             case.update(100, 1, |_, a| a.give_at(reply, case.at(120)));
             assert!(case.request(1000, 1, never), "{reply:?}");
         }
+        // Nor does the update question on screen hide it.
+        let case = Case::new();
+        case.asked(0).give_at(Reply::Unclear, case.at(20));
+        assert!(!case.update(100, 1, |_, a| {
+            assert!(case.request(1000, 1, never));
+            std::mem::forget(a);
+        }));
     }
 
     /// The install may fail after a yes.
