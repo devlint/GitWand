@@ -2417,6 +2417,11 @@ pub(crate) mod tests {
                 assert!(refused.unwrap_err().contains("reloaded"), "{name}");
                 assert!(left.is_empty(), "{name}");
                 assert!(!ran.exists(), "{name} was started");
+                // Vibe's run folder, and OpenCode's entry in its own registry.
+                let folders = crate::commands::ai::run_dirs_made_here();
+                assert_eq!(folders.len(), usize::from(name == "vibe"), "{name}");
+                assert!(folders.iter().all(|dir| wait_gone_path(dir)), "{name}");
+                assert!(!opencode_run::has_run_in(&r.task), "{name}");
 
                 // It has not yet: the run waits for it, away from the old channel.
                 let (waiting, rx) = run(&|_| {
@@ -2428,6 +2433,7 @@ pub(crate) mod tests {
                 terminal::close_session_ids(&[waiting]);
                 assert!(listed.iter().any(|s| s.id == waiting), "{name}");
                 assert!(rx.try_recv().is_err(), "{name}: the old page's channel");
+                crate::commands::ai::run_dirs_made_here();
             }
         }
 

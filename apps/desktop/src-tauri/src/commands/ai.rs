@@ -1331,6 +1331,16 @@ pub(crate) struct AiRunDir {
     path: PathBuf,
 }
 
+#[cfg(test)]
+thread_local!(static RUN_DIRS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) });
+
+/// The run folders this thread made since the last call: the other tests
+/// share the folder they are in.
+#[cfg(test)]
+pub(crate) fn run_dirs_made_here() -> Vec<PathBuf> {
+    RUN_DIRS.take()
+}
+
 impl AiRunDir {
     pub(crate) fn create(base: &std::path::Path, git_repo: bool) -> Result<AiRunDir, String> {
         let path = base.join(format!("run-{}", random_token()));
@@ -1348,6 +1358,8 @@ impl AiRunDir {
             )
         })?;
         let dir = AiRunDir { path };
+        #[cfg(test)]
+        RUN_DIRS.with_borrow_mut(|made| made.push(dir.path.clone()));
         if git_repo {
             let ok = git_cmd()
                 .args(["init", "-q"])

@@ -599,6 +599,12 @@ fn oc_run(id: u64) -> Option<Arc<OcRun>> {
     oc_runs().get(&id).cloned()
 }
 
+#[cfg(test)]
+pub(crate) fn has_run_in(cwd: &Path) -> bool {
+    let cwd = cwd.canonicalize().unwrap();
+    oc_runs().values().any(|run| run.cwd.starts_with(&cwd))
+}
+
 pub(crate) fn is_opencode_run(id: u64) -> bool {
     oc_runs().contains_key(&id)
 }
