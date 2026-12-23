@@ -2430,26 +2430,21 @@ export async function shellExec(cwd: string, command: string): Promise<string> {
 
 /**
  * Read the .gitwandrc configuration from a repository root (Phase 7.4).
- * Returns the raw JSON string, or "" if not found.
+ * Returns the raw JSON string, or "" if not found. Rejects when it could not be read.
  * Searches: .gitwandrc → .gitwandrc.json → package.json#gitwand
  */
 export async function readGitwandrc(cwd: string): Promise<string> {
   if (isTauri()) {
     return (await tauriInvoke("read_gitwandrc", { cwd })) as string;
   }
-  // In browser dev mode, try to fetch from a potential dev endpoint
-  try {
-    const res = await devFetch(`${DEV_SERVER}/api/read-gitwandrc`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd }),
-    });
-    if (res.ok) return await res.text();
-  } catch (err) {
-    if (repoNotOpenedPath(err) !== null) throw err;
-    // ignore — no .gitwandrc in dev mode is fine
-  }
-  return "";
+  const res = await devFetch(`${DEV_SERVER}/api/read-gitwandrc`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd }),
+  });
+  // The route answers 200 and "" when there is none: anything else is a failed read.
+  if (!res.ok) throw new Error(`Failed to read .gitwandrc: ${res.status}`);
+  return res.text();
 }
 
 /**

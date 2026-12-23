@@ -111,7 +111,7 @@ describe("in dev:web", () => {
     expect(refused).toHaveBeenCalledTimes(1);
   });
 
-  it("the remote and the .gitwandrc let a refusal through, and still swallow the rest", async () => {
+  it("the remote and the .gitwandrc let a refusal through; a .gitwandrc that could not be read is not an absent one", async () => {
     server(false);
     for (const read of [gitRemoteInfo, readGitwandrc]) {
       expect(await caught(read("/r")), read.name).toBeInstanceOf(RepoNotOpenedError);
@@ -124,8 +124,10 @@ describe("in dev:web", () => {
     for (const failure of failures) {
       vi.stubGlobal("fetch", failure);
       expect(await gitRemoteInfo("/r")).toEqual(none);
-      expect(await readGitwandrc("/r")).toBe("");
+      expect(await caught(readGitwandrc("/r"))).toBeInstanceOf(Error);
     }
+    vi.stubGlobal("fetch", async () => new Response(""));
+    expect(await readGitwandrc("/r")).toBe("");
   });
 
   it("whether a path exists: a failed answer is not a no", async () => {

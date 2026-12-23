@@ -4377,15 +4377,19 @@ useAppMenu(
     },
     openOnForge: async () => {
       if (!repoFolderPath.value) return;
-      const info = await gitRemoteInfo(repoFolderPath.value);
-      if (!info.owner || !info.repo) return;
-      const url =
-        info.provider === "gitlab"
-          ? `https://gitlab.com/${info.owner}/${info.repo}`
-          : info.provider === "bitbucket"
-            ? `https://bitbucket.org/${info.owner}/${info.repo}`
-            : `https://github.com/${info.owner}/${info.repo}`;
-      void openExternalUrl(url);
+      try {
+        const info = await gitRemoteInfo(repoFolderPath.value);
+        if (!info.owner || !info.repo) return;
+        const url =
+          info.provider === "gitlab"
+            ? `https://gitlab.com/${info.owner}/${info.repo}`
+            : info.provider === "bitbucket"
+              ? `https://bitbucket.org/${info.owner}/${info.repo}`
+              : `https://github.com/${info.owner}/${info.repo}`;
+        void openExternalUrl(url);
+      } catch (err: any) {
+        repoError.value = err?.message ?? String(err);
+      }
     },
     toggleTheme,
     checkForUpdates: runUpdateCheck,

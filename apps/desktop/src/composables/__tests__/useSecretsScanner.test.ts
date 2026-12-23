@@ -127,6 +127,44 @@ describe("useSecretsScanner", () => {
     expect(scanner.findings.value.map((f) => f.patternId)).toEqual(["github_pat_classic"]);
   });
 
+  it("a .gitwandrc that could not be read is read again: its own settings apply at the next scan", async () => {
+    vi.mocked(scanSecrets).mockResolvedValue([]);
+    vi.mocked(readGitwandrc).mockRejectedValueOnce(new Error("away"));
+    vi.mocked(readGitwandrc).mockResolvedValue(JSON.stringify({ secrets: { ignore: ["fixtures/**"] } }));
+    const scanner = useSecretsScanner();
+
+    expect((await scanner.resolveConfig("/repo", SETTINGS)).ignore).toEqual([]);
+    expect((await scanner.resolveConfig("/repo", SETTINGS)).ignore).toEqual(["fixtures/**"]);
+    await scanner.resolveConfig("/repo", SETTINGS);
+    expect(readGitwandrc).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["cannot be read", () => Promise.reject(new Error("away"))],
+    ["is not plain JSON", async () => '{ "policy": "strict", // ours\n }'],
+  ])("ignorePattern writes nothing and fails when the .gitwandrc %s", async (_, read) => {
+    vi.mocked(scanSecrets).mockResolvedValue([finding()]);
+    const scanner = useSecretsScanner();
+    await scanner.scanNow("/repo", SETTINGS);
+    vi.mocked(readGitwandrc).mockImplementation(read);
+
+    await expect(scanner.ignorePattern("/repo", "aws_access_key_id")).rejects.toThrow();
+
+    expect(writeGitwandrc).not.toHaveBeenCalled();
+    expect(scanner.findings.value).toHaveLength(1);
+  });
+
+  it("ignorePattern keeps the repository's other settings", async () => {
+    vi.mocked(scanSecrets).mockResolvedValue([finding()]);
+    vi.mocked(readGitwandrc).mockResolvedValue(JSON.stringify({ policy: "strict", secrets: { ignore: ["x.ts"] } }));
+    const scanner = useSecretsScanner();
+    await scanner.scanNow("/repo", SETTINGS);
+
+    await scanner.ignorePattern("/repo", "aws_access_key_id");
+
+    expect(writeGitwandrc).toHaveBeenCalledWith("/repo", { policy: "strict", secrets: { ignore: ["x.ts", "src/config.ts"] } });
+  });
+
   it("ignorePattern is a no-op when no known finding has that patternId", async () => {
     vi.mocked(scanSecrets).mockResolvedValue([finding({ patternId: "aws_access_key_id" })]);
     const scanner = useSecretsScanner({ debounceMs: 100 });
