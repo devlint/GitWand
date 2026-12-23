@@ -2322,6 +2322,7 @@ pub fn run() {
             commands::agent_tray::tray_set_tasks,
             // ── v4: what quitting would lose ──
             commands::quit_guard::quit_unsaved_set,
+            commands::quit_guard::app_menu_add_quit,
             // ── v4 agent permissions: held PermissionRequest hooks ──
             commands::agent_permissions::agent_permissions_attach,
             commands::agent_permissions::agent_permissions_detach,
@@ -2364,11 +2365,16 @@ pub fn run() {
                 commands::render_fallback::launch_succeeded();
             }
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                // What it held is stopped by the exit that follows, below.
-                page::replaced(window.label());
+        .on_menu_event(|app, event| commands::quit_guard::on_menu_event(app, event.id().as_ref()))
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                if commands::quit_guard::keeps_open(window.app_handle()) {
+                    api.prevent_close();
+                }
             }
+            // What it held is stopped by the exit that follows, below.
+            tauri::WindowEvent::Destroyed => page::replaced(window.label()),
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while running GitWand")

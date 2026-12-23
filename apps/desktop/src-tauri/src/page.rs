@@ -81,7 +81,7 @@ mod tests {
         let lib = include_str!("lib.rs");
         for event in [
             "PageLoadEvent::Started {\n",
-            "WindowEvent::Destroyed = event {\n",
+            "tauri::WindowEvent::Destroyed => ",
         ] {
             let (_, block) = lib.split_once(event).expect(event);
             let first = block

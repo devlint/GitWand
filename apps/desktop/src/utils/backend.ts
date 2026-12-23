@@ -5284,6 +5284,15 @@ export async function quitUnsavedSet(unsaved: UnsavedText, locale: string): Prom
   if (isTauri()) await tauriInvoke<void>("quit_unsaved_set", { unsaved, locale });
 }
 
+/**
+ * Ends a submenu of the native menu being built with Quit, which Rust makes
+ * and handles: it works when the page does not. Before `setAsAppMenu`, so that
+ * no menu without it is ever installed.
+ */
+export async function appMenuAddQuit(submenu: { rid: number }, locale: string): Promise<void> {
+  if (isTauri()) await tauriInvoke<void>("app_menu_add_quit", { submenu: submenu.rid, locale });
+}
+
 // ─── Clipboard ───────────────────────────────────────────────────────────
 // In the packaged app we go through the clipboard-manager plugin: WebKitGTK
 // (Linux Tauri) does not implement navigator.clipboard.readText(), so a plain

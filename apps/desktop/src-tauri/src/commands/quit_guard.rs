@@ -336,23 +336,29 @@ fn may_quit(
     }
 }
 
+/// On a thread of its own: the menu and the close button call from inside an
+/// event of the main thread, which must end before the window is touched.
+/// Whatever fails drops `answer`, which quits.
+fn show(app: AppHandle, question: Prompt, answer: Answer) {
+    let _ = std::thread::Builder::new().spawn(move || {
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        // The question hangs from the window, which may be hidden.
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        ask_native_then(&window, &question, move |yes| answer.give(yes));
+    });
+}
+
 fn ask_to_quit(app: &AppHandle) -> bool {
     let to_exit = app.clone();
     may_quit(
         &STATE,
         Instant::now(),
         terminal::active,
-        |question, answer| {
-            // No window: `answer` is dropped, which quits.
-            let Some(window) = app.get_webview_window("main") else {
-                return;
-            };
-            // The question hangs from the window, which may be hidden.
-            let _ = window.show();
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-            ask_native_then(&window, question, move |yes| answer.give(yes));
-        },
+        |question, answer| show(app.clone(), question.clone(), answer),
         Arc::new(move || to_exit.exit(0)),
     )
 }
@@ -362,6 +368,56 @@ pub(crate) fn request_quit(app: &AppHandle) {
     if ask_to_quit(app) {
         app.exit(0);
     }
+}
+
+/// The id of the Quit item of both menus. An ordinary item with the usual
+/// shortcut: the system's own sends `terminate:`, which nothing can hold back.
+const MENU_QUIT: &str = "app:quit";
+
+/// App-wide: receives every menu event, acts on Quit only.
+pub(crate) fn on_menu_event(app: &AppHandle, id: &str) {
+    if id == MENU_QUIT {
+        request_quit(app);
+    }
+}
+
+/// The window's close button. True: it must stay open, a question is on it.
+pub(crate) fn keeps_open(app: &AppHandle) -> bool {
+    !ask_to_quit(app)
+}
+
+/// The item's id, label and shortcut.
+fn quit_item(locale: Option<&str>) -> (&'static str, &'static str, &'static str) {
+    let label = match locale.unwrap_or("en") {
+        "fr" => "Quitter GitWand",
+        "es" => "Salir de GitWand",
+        "pt-BR" => "Sair do GitWand",
+        "zh-CN" => "退出 GitWand",
+        _ => "Quit GitWand",
+    };
+    (MENU_QUIT, label, "CmdOrCtrl+Q")
+}
+
+/// Ends `submenu`, one of the menu the page is building, with the Quit item.
+/// Made here, and handled here, so that it works when the page does not.
+///
+/// Off the main thread: another menu command may hold the resources while it
+/// waits for that thread.
+#[tauri::command(async)]
+pub(crate) fn app_menu_add_quit(
+    window: tauri::WebviewWindow,
+    submenu: u32,
+    locale: Option<String>,
+) -> Result<(), String> {
+    use tauri::menu::{MenuItem, Submenu};
+    let submenu = window
+        .resources_table()
+        .get::<Submenu<tauri::Wry>>(submenu)
+        .map_err(|e| e.to_string())?;
+    let (id, label, accelerator) = quit_item(locale.as_deref());
+    MenuItem::with_id(&window, id, label, true, Some(accelerator))
+        .and_then(|item| submenu.append(&item))
+        .map_err(|e| e.to_string())
 }
 
 /// Stops every process GitWand started, once per process whatever calls it.
@@ -832,5 +888,44 @@ mod tests {
         let (load, _) = load.split_once("PageLoadEvent::Finished").unwrap();
         let (_, main) = load.split_once("webview.label() == \"main\" {").unwrap();
         assert!(main.contains("quit_guard::page_replaced()"));
+    }
+
+    #[test]
+    fn the_quit_item_in_five_languages() {
+        for (locale, label) in [
+            (None, "Quit GitWand"),
+            (Some("en"), "Quit GitWand"),
+            (Some("fr"), "Quitter GitWand"),
+            (Some("es"), "Salir de GitWand"),
+            (Some("pt-BR"), "Sair do GitWand"),
+            (Some("zh-CN"), "退出 GitWand"),
+        ] {
+            assert_eq!(quit_item(locale), ("app:quit", label, "CmdOrCtrl+Q"));
+        }
+    }
+
+    /// The menu, the tray and the close button all ask, and nothing else does.
+    #[test]
+    fn three_ways_out_ask_and_no_other_event_does() {
+        let lib = include_str!("../lib.rs");
+        let tray = include_str!("agent_tray.rs");
+        let here = include_str!("quit_guard.rs");
+        let (here, _) = here.split_once("#[cfg(test)]").unwrap();
+        let squeezed = |s: &str| s.split_whitespace().collect::<String>();
+        let (lib, tray, here) = (squeezed(lib), squeezed(tray), squeezed(here));
+        assert!(lib.contains(
+            ".on_menu_event(|app,event|commands::quit_guard::on_menu_event(app,event.id().as_ref()))"
+        ));
+        // Held back only while there is a question.
+        assert!(lib.contains(
+            "tauri::WindowEvent::CloseRequested{api,..}ifwindow.label()==\"main\"=>{\
+             ifcommands::quit_guard::keeps_open(window.app_handle()){api.prevent_close();}}"
+        ));
+        assert_eq!(lib.matches("prevent_close").count(), 1);
+        assert!(!lib.contains("prevent_exit"));
+        assert!(tray.contains("TrayAction::Quit=>crate::commands::quit_guard::request_quit(app)"));
+        assert_eq!(tray.matches("request_quit").count(), 1);
+        assert!(here.contains("ifid==MENU_QUIT{request_quit(app);}"));
+        assert_eq!(here.matches("request_quit(").count(), 2);
     }
 }

@@ -56,6 +56,10 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   ai_api_key_set: { route: "/api/ai-api-key" },
   ai_http_request: { route: "/api/ai-http-request" },
   ai_revoke_endpoint: { route: "/api/ai-revoke-endpoint" },
+  app_menu_add_quit: {
+    desktopOnly:
+      "Adds Quit to the native macOS menu, which dev:web does not have.",
+  },
   antigravity_cli_prompt: { route: "/api/antigravity-cli-prompt" },
   antigravity_list_models: { route: "/api/antigravity-models" },
   claude_cli_login: { route: "/api/claude-cli-login" },
