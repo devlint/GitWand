@@ -26,6 +26,9 @@ export function remoteNames(cwd, git = "git") {
   return execFileSync(git, ["remote"], { cwd, encoding: "utf-8" }).split("\n").filter(Boolean);
 }
 
+/** Mirrors `may_be_address` in `commands/read.rs`: not the plain name of a remote. */
+export const mayBeAddress = (remote) => remote === ".." || /[\\/:]/.test(remote);
+
 /**
  * Mirrors `listed_remote` in `commands/ops.rs`: a remote by its name. git would
  * also take an address, a folder or a program to run (`ext::…`), and read a

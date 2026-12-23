@@ -109,7 +109,7 @@ pub(crate) fn git_status_libgit2(cwd: &str) -> Result<GitStatus, String> {
 
     // ── Push remote (triangular workflow) — CLI fallback ────────────────
     let (push_remote, ahead_push, tracked) = compute_push_remote_via_cli(cwd, remote.as_deref());
-    let push_to_address = !tracked && pushes_to_address(cwd, &branch);
+    let push_to_address = !tracked && libgit2_pushes_to_address(&repo, &branch);
 
     let main_commit_count = compute_main_commit_count(cwd, &branch);
 
@@ -369,8 +369,60 @@ fn compute_push_remote_via_cli(cwd: &str, upstream: Option<&str>) -> (Option<Str
 /// Whether `branch` is configured to push to an address instead of one of the
 /// remotes (`gh pr checkout` of a fork writes one): git keeps no copy of what
 /// is there, so its counts would describe another branch. True as well when
-/// the remotes cannot be read.
+/// the configuration cannot be read. The plain name of a remote this
+/// repository does not have (a global `remote.pushDefault`) is no address.
 fn pushes_to_address(cwd: &str, branch: &str) -> bool {
+    match git2::Repository::open(cwd) {
+        Ok(repo) => libgit2_pushes_to_address(&repo, branch),
+        Err(_) => pushes_to_address_via_cli(cwd, branch),
+    }
+}
+
+/// `pushes_to_address` without a git process: the status runs all the time.
+fn libgit2_pushes_to_address(repo: &git2::Repository, branch: &str) -> bool {
+    read_push_address(repo, branch).unwrap_or(true)
+}
+
+fn read_push_address(repo: &git2::Repository, branch: &str) -> Result<bool, git2::Error> {
+    // No such branch (detached, unborn): nothing is pushed.
+    if repo.find_branch(branch, git2::BranchType::Local).is_err() {
+        return Ok(false);
+    }
+    let config = repo.config()?.snapshot()?;
+    // As git's `pushremote_for_branch`: the first one that is set, even empty.
+    let mut to = None;
+    for key in [
+        format!("branch.{branch}.pushRemote"),
+        "remote.pushDefault".to_string(),
+        format!("branch.{branch}.remote"),
+    ] {
+        match config.get_string(&key) {
+            Ok(value) => {
+                to = Some(value);
+                break;
+            }
+            Err(e) if e.code() == git2::ErrorCode::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let Some(to) = to.filter(|to| may_be_address(to)) else {
+        return Ok(false);
+    };
+    // A remote may be named `team/eu`. As `git remote`, any key names it.
+    let prefix = format!("remote.{to}.");
+    let mut named = false;
+    config.entries(Some("^remote\\..*"))?.for_each(|entry| {
+        named |= entry
+            .name()
+            .and_then(|key| key.strip_prefix(&prefix))
+            .is_some_and(|variable| !variable.contains('.'));
+    })?;
+    Ok(!named || to.starts_with('/'))
+}
+
+/// `pushes_to_address` as git itself reads the configuration: the reference,
+/// and for a repository libgit2 cannot open.
+fn pushes_to_address_via_cli(cwd: &str, branch: &str) -> bool {
     let out = git_cmd()
         .args(["for-each-ref", "--format=%(push:remotename)"])
         .arg(format!("refs/heads/{branch}"))
@@ -379,10 +431,15 @@ fn pushes_to_address(cwd: &str, branch: &str) -> bool {
     let Ok(out) = out else { return true };
     let to = String::from_utf8_lossy(&out.stdout);
     let to = to.trim_end_matches(['\n', '\r']);
-    if to.is_empty() || to == "." {
-        return false;
-    }
-    !super::ops::remote_names(cwd).is_ok_and(|names| names.iter().any(|n| n == to))
+    may_be_address(to)
+        && !super::ops::remote_names(cwd).is_ok_and(|names| names.iter().any(|n| n == to))
+}
+
+/// Whether what git's configuration calls a remote may be an address: not the
+/// plain name of one. Mirrored by `mayBeAddress` (dev-git-exec.mjs and
+/// utils/listedRemote.ts).
+fn may_be_address(remote: &str) -> bool {
+    remote == ".." || remote.contains(['/', '\\', ':'])
 }
 
 /// CLI-backed implementation of `git_status`. Kept as the reference for the
@@ -4162,6 +4219,81 @@ mod pathspec_tests {
             tauri::async_runtime::block_on(git_rev_count(opened(&repo.path), None, None, None))
                 .expect("git_rev_count on empty repo failed");
         assert_eq!(count, 0);
+    }
+
+    // ── Push to an address ────────────────────────────────────
+
+    /// The status reads it through libgit2: git's own answer, case by case.
+    #[test]
+    fn an_address_to_push_to_is_read_as_git_reads_it() {
+        let repo = TempRepo::new();
+        repo.write("f", "1");
+        repo.commit_all("one");
+        repo.git(&["checkout", "-q", "-B", "team/patch"]);
+        repo.git(&["remote", "add", "origin", "https://example.invalid/a.git"]);
+        repo.git(&["remote", "add", "team/eu", "https://example.invalid/eu.git"]);
+        // A name only another variable gives: `git remote` lists it.
+        repo.git(&["config", "remote.team/us.prune", "true"]);
+        repo.git(&[
+            "config",
+            "remote.team/a.b.url",
+            "https://example.invalid/b.git",
+        ]);
+        let both = |context: &str| {
+            let opened = git2::Repository::open(&repo.path).unwrap();
+            let fast = libgit2_pushes_to_address(&opened, "team/patch");
+            let git = pushes_to_address_via_cli(&repo.cwd(), "team/patch");
+            assert_eq!(fast, git, "{context}");
+            fast
+        };
+        assert!(!both("linked to nothing"));
+        let keys = [
+            "branch.team/patch.remote",
+            "remote.pushDefault",
+            "branch.team/patch.pushRemote",
+        ];
+        let values = [
+            ("https://example.invalid/f.git", true),
+            ("git@example.invalid:f.git", true),
+            ("../fork", true),
+            ("..", true),
+            ("/fork", true),
+            ("team/a", true),
+            ("C:fork", true),
+            (".", false),
+            ("", false),
+            ("origin", false),
+            ("mine", false),
+            ("team/eu", false),
+            ("team/us", false),
+            ("team/a.b", false),
+        ];
+        for key in keys {
+            for (value, address) in values {
+                repo.git(&["config", key, value]);
+                assert_eq!(both(&format!("{key}={value}")), address, "{key}={value}");
+            }
+            repo.git(&["config", "--unset", key]);
+        }
+        // Which of the three wins, and the last value of one.
+        let address = "https://example.invalid/f.git";
+        for (i, key) in keys.iter().enumerate() {
+            repo.git(&["config", key, if i % 2 == 0 { address } else { "" }]);
+            assert_eq!(both(key), i % 2 == 0, "{key} wins");
+        }
+        repo.git(&["config", "--add", keys[2], "origin"]);
+        assert!(!both("the last value"));
+        // A worktree's own configuration and an included file.
+        repo.git(&["config", "--unset-all", keys[2]]);
+        repo.git(&["config", "extensions.worktreeConfig", "true"]);
+        repo.git(&["config", "--worktree", "remote.pushDefault", address]);
+        assert!(both("config.worktree"));
+        repo.git(&["config", "--worktree", "--unset", "remote.pushDefault"]);
+        repo.write("more", &format!("[remote]\n\tpushDefault = {address}\n"));
+        repo.git(&["config", "include.path", "../more"]);
+        assert!(both("include.path"));
+        repo.git(&["checkout", "-q", "--detach"]);
+        assert!(!git_status_libgit2(&repo.cwd()).unwrap().push_to_address);
     }
 
     // ── Step 5: scoped git_status ─────────────────────────────

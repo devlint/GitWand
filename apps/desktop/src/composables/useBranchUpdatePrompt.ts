@@ -12,7 +12,7 @@
  */
 
 import { gitExec, gitFetch } from "../utils/backend";
-import { isListedRemote } from "../utils/listedRemote";
+import { isAddress, isListedRemote } from "../utils/listedRemote";
 import { remoteBranchOf, trackingRefOf } from "../utils/refspec";
 import { loadSettings, normaliseCwd, saveSettings } from "./useSettings";
 
@@ -204,19 +204,19 @@ async function pushRefs(
 }
 
 /**
- * Whether the checked-out branch is linked to remotes of the repository only,
- * to push and to fetch. False when git's configuration holds an address
- * instead (`gh pr checkout` of a fork writes one), or when that cannot be
- * read. Git then reports no upstream, which reads as a branch to publish: a
+ * Whether the checked-out branch is linked to no address, to push and to
+ * fetch. False when git's configuration holds one instead of a remote's name
+ * (`gh pr checkout` of a fork writes one), or when that cannot be read. Git then reports no upstream, which reads as a branch to publish: a
  * push would send it to origin, not where it comes from. `.` is this
- * repository (a stacked branch), and a branch linked to nothing is fine.
+ * repository (a stacked branch), and a branch linked to nothing is fine; so
+ * is the name of a remote this repository does not have: git publishes then.
  */
 export async function linkedToRemotes(cwd: string): Promise<boolean> {
   try {
     const refs = await pushRefs(cwd);
     if (!refs) return true;
     for (const remote of new Set([refs.pushRemote, refs.upstreamRemote])) {
-      if (remote !== "" && remote !== "." && !(await isListedRemote(cwd, remote))) return false;
+      if (await isAddress(cwd, remote)) return false;
     }
     return true;
   } catch {
@@ -231,13 +231,15 @@ export async function linkedToRemotes(cwd: string): Promise<boolean> {
  * `branch.<b>.pushRemote`) is fetched here. Best-effort: offline, the last
  * fetched state is what the user is shown, and the push itself will fail.
  *
- * False when the branch is not `linkedToRemotes`: nothing is contacted, and
- * nothing can be said of what a force push would replace.
+ * False when the branch is not `linkedToRemotes`, or pushes to a remote this
+ * repository does not have: nothing is contacted, and nothing can be said of
+ * what a force push would replace.
  */
 export async function fetchPushRemote(cwd: string): Promise<boolean> {
   if (!(await linkedToRemotes(cwd))) return false;
   try {
     const refs = await pushRefs(cwd);
+    if (refs?.pushRemote && refs.pushRemote !== "." && !(await isListedRemote(cwd, refs.pushRemote))) return false;
     // The app's fetch command (repo lock, prune), on that remote.
     if (refs?.pushRemote && refs.pushRemote !== refs.upstreamRemote) await gitFetch(cwd, undefined, refs.pushRemote);
   } catch {

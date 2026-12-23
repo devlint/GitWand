@@ -20,6 +20,7 @@ import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { assertParity } from "./harness.mjs";
+import { runProbe } from "./probe.mjs";
 import { fixtureClean, fixtureDirty, fixtureGoneUpstream } from "./fixtures.mjs";
 
 describe("parity: git-status", () => {
@@ -88,11 +89,13 @@ describe("parity: git-status", () => {
         httpPath: `/api/git-status?cwd=${encodeURIComponent(cwd)}`,
       });
       expect(node.pushToAddress).toBe(rust.pushToAddress);
+      // The app reads it through libgit2.
+      expect(runProbe("git-status-fast", { cwd }).value.push_to_address).toBe(rust.pushToAddress);
       return rust.pushToAddress;
     };
     expect(await read()).toBe(false);
     for (const key of ["branch.main.remote", "remote.pushDefault", "branch.main.pushRemote"]) {
-      for (const [value, expected] of [[address, true], [".", false], ["origin", false]]) {
+      for (const [value, expected] of [[address, true], [".", false], ["origin", false], ["mine", false], ["../fork.git", true], ["", false]]) {
         git("config", key, value);
         expect(await read(), `${key} ${value}`).toBe(expected);
       }

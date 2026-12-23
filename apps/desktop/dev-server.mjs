@@ -37,7 +37,7 @@ import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackChe
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
 import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, isWorktreeOf, newFolder, newFolderNameError, openedFile, pathInCommits, placeTaken, UNTRACKED } from "./devRepoRegistry.mjs";
 import { createRepoGate } from "./devRepoGate.mjs";
-import { checkGitExec, checkListedRemote, checkRebaseStep, checkRevision, remoteNames } from "./dev-git-exec.mjs";
+import { checkGitExec, checkListedRemote, checkRebaseStep, checkRevision, mayBeAddress, remoteNames } from "./dev-git-exec.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
@@ -6186,7 +6186,7 @@ async function handleRequest(req, res) {
           try {
             const to = await gitSpawnInput(["for-each-ref", "--format=%(push:remotename)", `refs/heads/${branch}`], resolvedCwd);
             const name = (to.stdout || "").replace(/[\r\n]+$/, "");
-            pushToAddress = name !== "" && name !== "." && !remoteNames(resolvedCwd, GIT).includes(name);
+            pushToAddress = mayBeAddress(name) && !remoteNames(resolvedCwd, GIT).includes(name);
           } catch {
             pushToAddress = true;
           }

@@ -126,10 +126,12 @@ const NO_FACTS: Facts = { status: null, repoState: null, standing: null };
  * Pull's offer and refusal from one task's facts. Fails closed: without a status or a
  * repository state (a read failed), nothing is offered; nor while the remote chip is unknown
  * (before the first fetch, offline, no branch): a Pull beside "…" would claim a known count.
+ * A branch pushed to an address is the exception: its chip is unknown for the push only, and
+ * Pull is counted against the upstream.
  */
 function pullFor(f: Facts, meta: FetchMeta, agent: AgentState, anyway: boolean): { offer: PullOffer; refusal: Refusal | null } {
   if (!f.status || !f.repoState) return { offer: null, refusal: null };
-  if (remoteChip(f.status, meta, f.repoState.state).kind === "unknown") return { offer: null, refusal: null };
+  if (remoteChip({ ...f.status, pushToAddress: false }, meta, f.repoState.state).kind === "unknown") return { offer: null, refusal: null };
   const offer = pullOffer(f.status, f.repoState.state);
   const refusal = pullRefusal({
     offer,

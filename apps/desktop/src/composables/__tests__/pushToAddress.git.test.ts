@@ -132,6 +132,40 @@ describe("a branch linked to an address", () => {
     expect(git(origin, "rev-parse", "patch")).toBe(git(me, "rev-parse", "HEAD"));
   });
 
+  // A global `remote.pushDefault=mine`, for the repositories that have it.
+  it.each([["remote.pushDefault"], ["branch.patch.pushRemote"], ["branch.patch.remote"]])(
+    "%s: a remote's name this repository does not have is no address: it is published",
+    async (key) => {
+      git(me, "config", key, "mine");
+      const { couldNotCheck, push } = await forcePush();
+      expect(couldNotCheck).not.toHaveBeenCalled();
+      expect(push).toHaveBeenCalledTimes(1);
+
+      const repo = useGitRepo();
+      repo.folderPath.value = me;
+      repo.status.value = await getGitStatus(me);
+      await repo.push();
+      expect(repo.error.value).toBeNull();
+      expect(git(origin, "rev-parse", "patch")).toBe(git(me, "rev-parse", "HEAD"));
+    },
+  );
+
+  it.each(["../fork.git", "..", "C:fork", "host:fork.git", "https://example.invalid/fork.git"])(
+    "%s is an address",
+    async (address) => {
+      git(me, "config", "remote.pushDefault", address);
+      const { couldNotCheck, push } = await forcePush();
+      expect(couldNotCheck).toHaveBeenCalledTimes(1);
+      expect(push).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a force push to a remote this repository does not have is not checked", async () => {
+    git(me, "config", "branch.patch.pushRemote", "mine");
+    expect(await fetchPushRemote(me)).toBe(false);
+    expect(vi.mocked(gitFetch)).not.toHaveBeenCalled();
+  });
+
   it("remotes that cannot be read: not checked, nothing fetched", async () => {
     git(me, "config", "branch.patch.pushRemote", "origin");
     unreadable = true;
