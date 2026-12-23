@@ -4909,7 +4909,24 @@ fn listed_remote(cwd: &str, name: &str) -> Result<(), String> {
     if reads_as_name && remote_names(cwd)?.iter().any(|n| n == name) {
         return Ok(());
     }
-    Err(format!("not a remote of this repository: {name}"))
+    Err(format!(
+        "not a remote of this repository: {}",
+        without_user_info(name)
+    ))
+}
+
+/// An address without what comes before its host, which may be a password or a
+/// token: `https://user:token@host/x` gives `https://host/x`. Cut at the last
+/// `@`, since a secret may hold any character. A name, which has no `:`, is
+/// given back as it is.
+fn without_user_info(given: &str) -> String {
+    let start = given.find("://").map_or(0, |i| i + 3);
+    match given.rfind('@') {
+        Some(at) if at >= start && given.contains(':') => {
+            format!("{}{}", &given[..start], &given[at + 1..])
+        }
+        _ => given.to_string(),
+    }
 }
 
 // Async + spawn_blocking: a synchronous Tauri command runs on the webview main

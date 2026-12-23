@@ -112,6 +112,22 @@ describe.each(Object.entries(COMMANDS))("%s", (command, call) => {
     expect(state()).toEqual(before);
   });
 
+  it("refuses an address without repeating the credentials in it", async () => {
+    const addresses = [
+      ["https://user:token@127.0.0.1:9/x.git", "https://127.0.0.1:9/x.git"],
+      ["https://token@127.0.0.1:9/x.git", "https://127.0.0.1:9/x.git"],
+      ["https://user:to@k/en@127.0.0.1:9/x.git", "https://127.0.0.1:9/x.git"],
+      ["user:token@127.0.0.1/x.git", "127.0.0.1/x.git"],
+      ["token@127.0.0.1:x.git", "127.0.0.1:x.git"],
+      ["--upload-pack=https://user:token@127.0.0.1:9/", "--upload-pack=https://127.0.0.1:9/"],
+      ["team@work/fork", "team@work/fork"],
+    ];
+    for (const [remote, shown] of addresses) {
+      const refused = `not a remote of this repository: ${shown}`;
+      expect({ node: await nodeError(call, remote), rust: rustError(command, call, remote) }, remote).toEqual({ node: refused, rust: refused });
+    }
+  });
+
   it("refuses a listed name git would read as an option", async () => {
     git(repo, "config", "remote.--all.url", origin);
     expect(git(repo, "remote").split("\n")).toContain("--all");

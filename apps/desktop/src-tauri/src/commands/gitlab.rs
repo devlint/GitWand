@@ -1271,7 +1271,6 @@ fn gl_merge_args(iid: i64, method: &str) -> Vec<String> {
     args
 }
 
-#[tauri::command]
 fn gl_merge_mr_inner(cwd: String, iid: i64, method: String) -> Result<(), String> {
     let args = gl_merge_args(iid, &method);
 
@@ -1417,7 +1416,6 @@ pub(crate) async fn gl_disable_auto_merge(cwd: String, iid: i64) -> Result<(), S
 }
 
 /// Checkout a MR branch locally using `glab mr checkout`.
-#[tauri::command]
 fn gl_checkout_mr_inner(cwd: String, iid: i64) -> Result<(), String> {
     let mut cmd = hidden_cmd("glab");
     cmd.args(["mr", "checkout", &iid.to_string()])
@@ -1524,7 +1522,6 @@ fn gl_flatten_discussions(discussions: &[serde_json::Value]) -> Vec<serde_json::
 /// up (`path`/`line` stay empty TypeScript-side) — only *creating* an
 /// anchored comment already used the Discussions API, via
 /// `gl_mr_create_discussion`.
-#[tauri::command]
 fn gl_mr_notes_inner(cwd: String, iid: i64) -> Result<serde_json::Value, String> {
     let endpoint = format!(
         "projects/:fullpath/merge_requests/{}/discussions?per_page=100",
@@ -1657,7 +1654,6 @@ pub(crate) async fn gl_mr_delete_note(cwd: String, iid: i64, note_id: i64) -> Re
 }
 
 /// Approve a MR using `glab mr approve`.
-#[tauri::command]
 fn gl_approve_mr_inner(cwd: String, iid: i64) -> Result<(), String> {
     let mut cmd = hidden_cmd("glab");
     cmd.args(["mr", "approve", &iid.to_string()])
