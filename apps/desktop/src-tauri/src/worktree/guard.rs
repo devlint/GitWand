@@ -35,6 +35,9 @@ pub struct GuardReport {
     /// The repo defines `teardown` and this worktree is recorded: removal
     /// waits for teardown, or for the user to skip or override it.
     pub teardown_required: bool,
+    /// The repo's config is there and not used, so a teardown it may define
+    /// does not run. `None` when this worktree is not recorded.
+    pub refused_config: Option<crate::commands::ops::RefusedConfig>,
     /// The checked-out branch, `None` when detached.
     pub branch: Option<String>,
     /// The reason given to `git worktree lock --reason`, if any.
@@ -192,14 +195,14 @@ pub(crate) fn guard(repo: &Path, worktree: &Path) -> Result<GuardReport, String>
         reasons.push("other-tool".to_string());
     }
 
-    let teardown_required = recorded && {
+    let (mut teardown_required, mut refused_config) = (false, None);
+    if recorded {
         let main = crate::commands::worktree_trust::main_worktree_root(&repo.to_string_lossy())?;
-        crate::commands::worktree_trust::hooks_from_rc_text(
-            &crate::commands::ops::read_gitwandrc_text(&main),
-        )
-        .teardown
-        .is_some()
-    };
+        let text = crate::commands::ops::read_gitwandrc_text(&main);
+        let hooks = crate::commands::worktree_trust::hooks_from_rc_text(&text);
+        teardown_required = hooks.teardown.is_some();
+        refused_config = crate::commands::ops::refused_gitwandrc(&main);
+    }
 
     Ok(GuardReport {
         untouchable: !reasons.is_empty(),
@@ -207,6 +210,7 @@ pub(crate) fn guard(repo: &Path, worktree: &Path) -> Result<GuardReport, String>
         owned,
         recorded,
         teardown_required,
+        refused_config,
         branch: entry.branch,
         lock_reason: entry.locked.filter(|r| !r.is_empty()),
         ignored: None,

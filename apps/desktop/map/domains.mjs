@@ -603,6 +603,8 @@ export const DOMAINS = {
       // The base line of a creation form, shared by the worktree manager and the
       // workspace's new-task dialog.
       "utils/worktreeBaseLine.ts",
+      // The sentence about a .gitwandrc the backend does not use.
+      "utils/refusedConfig.ts",
       // The question about a folder the repository's settings chose (lazy).
       "utils/worktreeDirConsent.ts",
       "utils/worktreeParser.ts",

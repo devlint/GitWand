@@ -254,7 +254,9 @@ const BUDGETS = {
   // (deleteMergedBranch); measured, same authorisation.
   // 2026-12-23: down to 1049, the workspace panel's commands and strings are gone;
   // measured.
-  main_max_kb: 1049,
+  // 2026-12-23: 1050, a .gitwandrc that is not used is said (4 strings of en.ts);
+  // measured, same authorisation.
+  main_max_kb: 1050,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -454,7 +456,9 @@ const BUDGETS = {
   // measured, same authorisation.
   // 2026-12-23: down to 5860, the same, its strings in 5 languages included;
   // measured.
-  total_max_kb: 5_860,
+  // 2026-12-23: 5864, the same 4 strings in 5 languages; measured, same
+  // authorisation.
+  total_max_kb: 5_864,
 };
 
 if (!safeStatDir(DIST)) {

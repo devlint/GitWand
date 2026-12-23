@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { resolveBin } from "./dev-bin.mjs";
 import { safeRepoPath } from "./dev-safe-path.mjs";
-import { fileOfMainWorktree } from "./devRepoRegistry.mjs";
+import { UNTRACKED, fileOfMainWorktree } from "./devRepoRegistry.mjs";
 
 const GIT = resolveBin("git");
 
@@ -91,6 +91,31 @@ export function readRcText(root) {
 }
 
 /**
+ * The config of a main worktree that is there and that `readRcText` does not
+ * use, with why; null otherwise. Mirror of Rust's `refused_gitwandrc`.
+ */
+export function refusedRc(root) {
+  const file = [".gitwandrc", ".gitwandrc.json"].find((name) => lstatSync(join(root, name), { throwIfNoEntry: false }));
+  if (!file) return null;
+  try {
+    readRc(file, fileOfMainWorktree(root, file, { safeRepoPath, git: GIT }));
+    return null;
+  } catch (e) {
+    const reason = e.message.startsWith(UNTRACKED) ? "untracked" : e.message.startsWith("path escapes cwd") ? "outside" : "unreadable";
+    return { file, reason };
+  }
+}
+
+/** The text of the config `name`, at `path`; throws when it cannot be read. */
+function readRc(name, path) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
+  } catch (e) {
+    throw new Error(`Failed to read ${name}: ${e.message}`);
+  }
+}
+
+/**
  * `.gitwandrc` → `.gitwandrc.json` → package.json#gitwand, "" when there is
  * none; throws when one is there but cannot be read. `open` gives the path of
  * one that is there, or null to pass it over. Mirror of Rust's
@@ -102,12 +127,7 @@ export function gitwandrcText(dir, open) {
     if (!lstatSync(join(dir, name), { throwIfNoEntry: false })) continue;
     const path = open(name);
     if (path === null) continue;
-    let text;
-    try {
-      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
-    } catch (e) {
-      throw new Error(`Failed to read ${name}: ${e.message}`);
-    }
+    const text = readRc(name, path);
     if (name !== "package.json") return text;
     let config;
     try {
@@ -125,7 +145,7 @@ export function devTrustStatus(cwd, storePath = devTrustStorePath()) {
   const hooks = devHooksFromRcText(readRcText(repoRoot));
   const hash = devHooksHash(hooks);
   const trusted = hash === null || loadStore(storePath)[repoRoot] === hash;
-  return { hooks, hash, trusted, repoRoot };
+  return { hooks, hash, trusted, repoRoot, refusedConfig: refusedRc(repoRoot) };
 }
 
 /** Throws `STALE_HOOKS` (and stores nothing) when the hooks changed. */

@@ -5528,6 +5528,35 @@ pub(crate) fn read_gitwandrc_text(root: &std::path::Path) -> String {
     gitwandrc_text(root, open).unwrap_or_default()
 }
 
+/// A configuration that is there and that GitWand does not use.
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct RefusedConfig {
+    /// `.gitwandrc` or `.gitwandrc.json`.
+    pub file: String,
+    /// `"outside"` (a link out of the repository), `"untracked"` (in a
+    /// home-level one) or `"unreadable"`.
+    pub reason: String,
+}
+
+/// The config of a main worktree that `read_gitwandrc_text` counts as none
+/// although it is there. Never a `package.json`: that one says nothing about
+/// GitWand by being there.
+pub(crate) fn refused_gitwandrc(root: &std::path::Path) -> Option<RefusedConfig> {
+    let file = [".gitwandrc", ".gitwandrc.json"]
+        .into_iter()
+        .find(|name| root.join(name).symlink_metadata().is_ok())?;
+    let reason = match crate::repo_registry::file_of_main_worktree(root, file) {
+        Ok(path) if std::fs::read_to_string(&path).is_ok() => return None,
+        Err(e) if e.starts_with(UNTRACKED) => "untracked",
+        Err(e) if e.starts_with("path escapes cwd") => "outside",
+        _ => "unreadable",
+    };
+    Some(RefusedConfig {
+        file: file.to_string(),
+        reason: reason.to_string(),
+    })
+}
+
 /// Raw text of a directory's GitWand config: `.gitwandrc`, then
 /// `.gitwandrc.json`, then the `gitwand` object of `package.json`. Empty when
 /// none exists; one that is there but cannot be read is an error, or a caller

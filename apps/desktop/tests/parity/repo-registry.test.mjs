@@ -945,6 +945,12 @@ describe("parity: the reads of an opened repository", () => {
       expect(probe("worktree_hooks_trust", { cwd })).toEqual(body);
       return body;
     };
+    /** What a removal says of the configuration, on both sides. */
+    const refusedAtRemoval = async (dev, probe, cwd, path) => {
+      const { body } = await post(dev, "/api/worktree-guard", { cwd, path });
+      expect(probe("worktree_guard", { cwd, path })).toEqual(body);
+      return body.refused_config;
+    };
     /** A new worktree on each side, in `dir`. */
     const create = async (dev, probe, cwd, dir) => {
       const node = await post(dev, "/api/worktree-create", { cwd, name: "one", kind: "task" });
@@ -957,12 +963,17 @@ describe("parity: the reads of an opened repository", () => {
       const worktree = { ...hooks, dir: "../elsewhere" };
       put(home, { [name]: JSON.stringify(name === "package.json" ? { gitwand: { worktree } } : { worktree }) });
       await withOpened([home], async (dev, probe) => {
-        expect(await status(dev, probe, home)).toMatchObject(none);
+        // Many homes have a package.json: it is not said to configure GitWand.
+        const refusedConfig = name === "package.json" ? null : { file: name, reason: "untracked" };
+        expect(await status(dev, probe, home)).toMatchObject({ ...none, refusedConfig });
         await create(dev, probe, home, `${home}.worktrees`);
+        const one = join(`${home}.worktrees`, "one");
+        expect(await refusedAtRemoval(dev, probe, home, one)).toEqual(refusedConfig);
         // Asked from a linked worktree, it is still the main one's.
-        expect(await status(dev, probe, join(`${home}.worktrees`, "one"))).toMatchObject(none);
+        expect(await status(dev, probe, one)).toMatchObject({ ...none, refusedConfig });
         git(home, "add", name);
-        expect(await status(dev, probe, home)).toMatchObject({ hooks, trusted: false });
+        expect(await status(dev, probe, home)).toMatchObject({ hooks, trusted: false, refusedConfig: null });
+        expect(await refusedAtRemoval(dev, probe, home, one)).toBe(null);
       }, asHome(home));
     });
 
@@ -971,15 +982,24 @@ describe("parity: the reads of an opened repository", () => {
       put(at("hooks-link-out"), { rc: JSON.stringify({ worktree: { ...hooks, dir: "../elsewhere" } }) });
       symlinkSync(at("hooks-link-out/rc"), join(repo, ".gitwandrc"));
       await withOpened([repo], async (dev, probe) => {
-        expect(await status(dev, probe, repo)).toMatchObject(none);
+        const refusedConfig = { file: ".gitwandrc", reason: "outside" };
+        expect(await status(dev, probe, repo)).toMatchObject({ ...none, refusedConfig });
         await create(dev, probe, repo, `${repo}.worktrees`);
+        expect(await refusedAtRemoval(dev, probe, repo, join(`${repo}.worktrees`, "one"))).toEqual(refusedConfig);
+        // Its hooks run for no worktree made outside GitWand: nothing to say.
+        git(repo, "worktree", "add", "-q", "-b", "other", at("hooks-link-other"));
+        expect(await refusedAtRemoval(dev, probe, repo, at("hooks-link-other"))).toBe(null);
+        unlinkSync(join(repo, ".gitwandrc"));
+        expect(await status(dev, probe, repo)).toMatchObject({ ...none, refusedConfig: null });
+        symlinkSync("gone", join(repo, ".gitwandrc"));
+        expect(await status(dev, probe, repo)).toMatchObject({ ...none, refusedConfig: { file: ".gitwandrc", reason: "unreadable" } });
         // A link inside it does.
-        rmSync(join(repo, ".gitwandrc"));
+        unlinkSync(join(repo, ".gitwandrc"));
         put(repo, { "conf/rc": JSON.stringify({ worktree: hooks }) });
         symlinkSync("conf/rc", join(repo, ".gitwandrc"));
-        expect(await status(dev, probe, repo)).toMatchObject({ hooks, trusted: false });
+        expect(await status(dev, probe, repo)).toMatchObject({ hooks, trusted: false, refusedConfig: null });
       });
-    });
+    }, 60_000);
   });
 
   it.skipIf(process.platform === "win32")("answer the same through a symlinked spelling of the folder", async () => {

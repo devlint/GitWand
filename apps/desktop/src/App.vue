@@ -168,7 +168,7 @@ import {
 } from "./composables/branchPickerBridge";
 import { openInExternalEditor } from "./utils/openInExternalEditor";
 import { gitStash, gitStashPop, gitStashList, gitDiscard, gitAddToGitignore, gitDeleteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
-import { useWorktreeCreation, registerCreationConfirm, registerSetupRunner } from "./composables/useWorktreeCreation";
+import { useWorktreeCreation, registerCreationConfirm, registerCreationWarning, registerSetupRunner } from "./composables/useWorktreeCreation";
 import { registerRemovalHost } from "./composables/useWorktreeRemoval";
 import { registerMergeBackHost } from "./composables/useWorktreeMergeBack";
 import { registerRestackHost, useStacks } from "./composables/useStacks";
@@ -2193,6 +2193,7 @@ watch(() => repoFolderPath.value ?? (blocked.value ? activeRepoPath.value : null
 // it ends on a ✓/✗ line. Registered once: useWorktreeCreation calls it.
 const worktreeCreation = useWorktreeCreation();
 registerCreationConfirm(askConfirmLater);
+registerCreationWarning((text) => showDetailToast(text, null, 0, { key: "refused-config" }));
 
 // The hook runners show the panel; output is buffered by the router
 // (terminalOutput.ts) even if the panel never mounts.

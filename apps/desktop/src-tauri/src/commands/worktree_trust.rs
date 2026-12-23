@@ -137,6 +137,8 @@ pub struct HookTrustStatus {
     pub trusted: bool,
     /// Canonical main worktree root, the key of the trust store.
     pub repo_root: String,
+    /// The config is there and not used: `hooks` is empty for that reason.
+    pub refused_config: Option<super::ops::RefusedConfig>,
 }
 
 /// The main worktree's root, canonicalized, for any checkout of the repo
@@ -183,6 +185,7 @@ fn trust_status_at(cwd: &str, store: &Path) -> Result<HookTrustStatus, String> {
         hash,
         trusted,
         repo_root,
+        refused_config: super::ops::refused_gitwandrc(&root),
     })
 }
 

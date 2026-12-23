@@ -9,6 +9,7 @@ import { computed, onMounted, ref } from "vue";
 import { useI18n } from "../composables/useI18n";
 import { useWorktreeRemoval } from "../composables/useWorktreeRemoval";
 import type { RemoveOutcome } from "../utils/backend";
+import { refusedConfigText } from "../utils/refusedConfig";
 import BaseModal from "./BaseModal.vue";
 
 const props = withDefaults(
@@ -52,9 +53,9 @@ onMounted(async () => {
     name: name.value,
     deleteBranch: props.deleteBranch,
   });
-  // Files no snapshot holds: removing them always takes a confirmation.
+  // Files no snapshot holds, or a teardown that will not run: always a confirmation.
   const g = st.value.guard;
-  if (props.autoStart && st.value.phase === "confirm" && g?.owned && g.ignored?.count === 0) await remove();
+  if (props.autoStart && st.value.phase === "confirm" && g?.owned && g.ignored?.count === 0 && !g.refused_config) await remove();
   else finishIfDone();
 });
 
@@ -120,6 +121,7 @@ function reasonText(r: string): string {
         </div>
         <p class="wrd-muted">{{ t("worktree.removeNotKept") }}</p>
         <p v-if="st.guard.teardown_required" class="wrd-muted">{{ t("worktree.removeTeardownWillRun") }}</p>
+        <p v-if="st.guard.refused_config" class="wrd-warn" data-testid="refused-config">{{ refusedConfigText(st.guard.refused_config) }}</p>
         <div v-if="!st.guard.owned" class="wrd-warn">
           <p>{{ t("worktree.removeNotOwned") }}</p>
           <label class="wrd-check">

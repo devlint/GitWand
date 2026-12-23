@@ -4302,6 +4302,14 @@ export interface WorktreeHooks {
   url: string | null;
 }
 
+/** A GitWand configuration that is there and that the backend does not use. */
+export interface RefusedConfig {
+  /** `.gitwandrc` or `.gitwandrc.json`. */
+  file: string;
+  /** A link out of the repository, or not tracked in a home-level one. */
+  reason: "outside" | "untracked" | "unreadable";
+}
+
 export interface HookTrustStatus {
   hooks: WorktreeHooks;
   /** SHA-256 of the hooks; null when the repo defines none. */
@@ -4310,6 +4318,8 @@ export interface HookTrustStatus {
   trusted: boolean;
   /** Canonical main worktree root, the key of the trust store. */
   repoRoot: string;
+  /** Said once a worktree is created: its hooks and settings did not apply. */
+  refusedConfig?: RefusedConfig | null;
 }
 
 /** v3.13 — Whether the user trusts this repository's worktree hooks. */
@@ -4547,6 +4557,8 @@ export interface WorktreeGuard {
   recorded: boolean;
   /** The repo defines `teardown` and this worktree is recorded. */
   teardown_required: boolean;
+  /** Its teardown, if any, does not run. Null for a worktree not recorded. */
+  refused_config?: RefusedConfig | null;
   branch: string | null;
   lock_reason: string | null;
   /**
