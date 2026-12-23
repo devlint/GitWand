@@ -33,7 +33,9 @@ Some conflicts leave no marker in the file: an image changed on both sides, a fi
 
 GitWand now leaves these files alone. It stops, names them, and lets you choose what to keep. ⌘S in the merge editor no longer touches them either. And when a resolution cannot be saved, because the file is read-only for instance, GitWand says so instead of staging the unresolved file.
 
-If you merged or rebased binary or non-UTF-8 files with GitWand, check that none of them is empty. Unless you turned snapshots off, the Time Machine holds a snapshot taken just before.
+If you merged or rebased binary or non-UTF-8 files with GitWand, check that none of them is empty. If one is, both versions are still in Git's history, and the 3.15.5 entry of [CHANGELOG.md](https://github.com/devlint/GitWand/blob/main/CHANGELOG.md) gives the commands that find the commit and bring the file back.
+
+Two more kinds of conflict are now handled for what they are. A symbolic link changed on both sides is a choice between two links, never a text to write into the file it points to. And a file with accents in its name, such as `café.ts`, can be opened and settled like any other.
 
 ### One file means one file
 
