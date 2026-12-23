@@ -11,7 +11,7 @@
 //! never a text.
 
 use crate::commands::native_prompt::{
-    ask_native, blocking, disguises, lines_of, one_window, prompt, Ask, Prompt, MAX_LINES,
+    ask_native, blocking, disguises_folder, lines_of, one_window, prompt, Ask, Prompt, MAX_LINES,
 };
 use crate::commands::ops::check_clone_destination;
 use crate::repo_registry::{
@@ -356,12 +356,12 @@ fn questions(paths: &[String]) -> Vec<Range<usize>> {
 /// a question could not show it truthfully.
 fn listable_root(reg: &Registry, path: &str) -> Option<PathBuf> {
     let dir = Path::new(path);
-    if !dir.is_absolute() || disguises(path) {
+    if !dir.is_absolute() || disguises_folder(path) {
         return None;
     }
     let root = root_to_open(dir)?;
     let shown = display_path(&root);
-    let clear = root.to_str().is_some() && !disguises(&shown);
+    let clear = root.to_str().is_some() && !disguises_folder(&shown);
     (clear && lines_of(&shown) <= MAX_LINES_OF_ONE && reg.broad_folder(&root, dir).is_none())
         .then_some(root)
 }
@@ -1126,6 +1126,8 @@ mod tests {
         .iter()
         .map(|c| init(&repo.sandbox.join(format!("x{c}y"))))
         .collect();
+        bad.push(init(&repo.sandbox.join("a\u{489}")));
+        bad.push(init(&repo.sandbox.join("evil\u{310}\u{323}\u{310}\u{323}")));
         // A clean spelling of a disguised folder.
         let link = repo.sandbox.join("link");
         std::os::unix::fs::symlink(&bad[0], &link).unwrap();
@@ -1135,7 +1137,18 @@ mod tests {
         let got = migrate(&r, &given, &never).unwrap();
         assert_eq!(got.left_out, bad);
         assert!(r.list().is_empty());
-        assert!(!disguises("/Users/léa/プロジェクト/a b"));
+        assert!(!disguises_folder("/Users/léa/プロジェクト/a b"));
+    }
+
+    #[test]
+    fn an_emoji_or_accented_folder_is_listed() {
+        let repo = TempRepo::new();
+        let good =
+            ["⚙\u{fe0f} config", "Vie\u{323}\u{302}t"].map(|name| init(&repo.sandbox.join(name)));
+        let r = reg();
+        let given: Vec<&str> = good.iter().map(String::as_str).collect();
+        let got = migrate(&r, &given, &|_| true).unwrap();
+        assert_eq!((got.admitted.len(), got.left_out.len()), (2, 0));
     }
 
     #[test]
@@ -1154,9 +1167,9 @@ mod tests {
         hidden.extend('\u{1d173}'..='\u{1d17a}');
         hidden.extend('\u{fff0}'..='\u{fffb}');
         for c in hidden {
-            assert!(disguises(&format!("/x{c}y")), "{c:?}");
+            assert!(disguises_folder(&format!("/x{c}y")), "{c:?}");
         }
-        assert!(!disguises("/e\u{301}/한/ᄒ"));
+        assert!(!disguises_folder("/e\u{301}/한/ᄒ"));
     }
 
     #[cfg(unix)]

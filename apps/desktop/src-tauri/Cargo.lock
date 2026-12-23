@@ -1650,6 +1650,7 @@ dependencies = [
  "dirs 5.0.1",
  "getrandom 0.4.3",
  "git2",
+ "gtk",
  "keyring",
  "libc",
  "notify",

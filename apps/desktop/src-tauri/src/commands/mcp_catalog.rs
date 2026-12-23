@@ -1136,7 +1136,10 @@ mod tests {
                 .install_as(name, &run("x", &[]), &[CURSOR], &never)
                 .is_err());
         }
-        assert!(parsed(json!({"command":"/opt/é/日本","args":["--a=;$(b)","e\u{301}"]})).is_ok());
+        assert!(
+            parsed(json!({"command":"/opt/é/日本","args":["--a=;$(b)","Vie\u{323}\u{302}t"]}))
+                .is_ok()
+        );
         assert!(!home.at(CURSOR).exists());
     }
 
@@ -1162,6 +1165,10 @@ mod tests {
             "\u{17b4}",
             "\u{2065}",
             "\u{1bca0}",
+            // Marks stacked over the lines above and below; an emoji.
+            "\u{489}",
+            "\u{310}\u{323}\u{310}\u{323}",
+            "⚙\u{fe0f}",
         ] {
             let bad = format!("a{bad}b");
             for entry in [
