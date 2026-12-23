@@ -8,6 +8,7 @@
 //! the whole `git rebase`, exactly as `git_rebase_onto` does.
 
 use crate::git::*;
+use crate::repo_registry::RepoDir;
 use crate::stack::{
     detect, guard, meta, restack, MergedParentHint, PreviewedRestack, RestackPlan, RestackRun,
     StackMeta, StackReport,
@@ -30,21 +31,21 @@ pub(crate) async fn stack_status(
 
 #[tauri::command]
 pub(crate) async fn stack_set_parent(
-    cwd: String,
+    cwd: RepoDir,
     branch: String,
     parent: String,
     configured_trunk: Option<String>,
 ) -> Result<StackMeta, String> {
-    let _repo = repo_lock::write(&cwd);
-    let repo = Path::new(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
+    let repo = Path::new(cwd.as_str());
     let trunk = meta::trunk(repo, configured_trunk.as_deref());
     meta::set_parent(repo, trunk.as_deref(), &branch, &parent)
 }
 
 #[tauri::command]
-pub(crate) async fn stack_unset(cwd: String, branch: String) -> Result<(), String> {
-    let _repo = repo_lock::write(&cwd);
-    meta::unset(Path::new(&cwd), &branch)
+pub(crate) async fn stack_unset(cwd: RepoDir, branch: String) -> Result<(), String> {
+    let _repo = repo_lock::write(cwd.as_str());
+    meta::unset(Path::new(cwd.as_str()), &branch)
 }
 
 #[tauri::command]
@@ -66,15 +67,15 @@ pub(crate) async fn stack_restack_plan(
 
 #[tauri::command]
 pub(crate) async fn git_restack(
-    cwd: String,
+    cwd: RepoDir,
     branch: String,
     configured_trunk: Option<String>,
     merged_parents: Vec<MergedParentHint>,
     previewed: PreviewedRestack,
 ) -> Result<RestackRun, String> {
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     restack::run(
-        Path::new(&cwd),
+        Path::new(cwd.as_str()),
         configured_trunk.as_deref(),
         &branch,
         &merged_parents,
@@ -87,10 +88,10 @@ pub(crate) async fn git_restack(
 /// it still points at the tip that offer verified (compare-and-swap).
 #[tauri::command]
 pub(crate) async fn stack_delete_merged_parent(
-    cwd: String,
+    cwd: RepoDir,
     branch: String,
     tip: String,
 ) -> Result<(), String> {
-    let _repo = repo_lock::write(&cwd);
-    restack::delete_merged_parent(Path::new(&cwd), &branch, &tip)
+    let _repo = repo_lock::write(cwd.as_str());
+    restack::delete_merged_parent(Path::new(cwd.as_str()), &branch, &tip)
 }

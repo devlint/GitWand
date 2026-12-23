@@ -331,18 +331,17 @@ fn the_default_branch_is_never_an_option() {
 #[test]
 fn a_listed_branch_is_never_an_option_of_checkout() {
     let repo = TempRepo::new();
-    let dir = cwd(&repo);
     repo.git(&["update-ref", "refs/heads/-f", "HEAD"]);
     repo.write("README.md", "not committed\n");
     let refused = |r: Result<(), String>, what: &str| {
         let err = r.expect_err(what);
         assert!(err.starts_with("not a revision"), "{what}: {err}");
     };
-    let switched = block_on(ops::git_switch_branch(dir.clone(), "-f".into(), None));
+    let switched = block_on(ops::git_switch_branch(opened(&repo), "-f".into(), None));
     let kept = || std::fs::read_to_string(repo.path.join("README.md")).unwrap();
     assert_eq!(kept(), "not committed\n", "switch");
     refused(switched.map(|_| ()), "switch");
-    let checked_out = block_on(ops::git_checkout_commit(dir.clone(), "-f".into(), None));
+    let checked_out = block_on(ops::git_checkout_commit(opened(&repo), "-f".into(), None));
     assert_eq!(kept(), "not committed\n", "checkout");
     refused(checked_out.map(|_| ()), "checkout");
 }
@@ -350,26 +349,25 @@ fn a_listed_branch_is_never_an_option_of_checkout() {
 #[test]
 fn a_listed_branch_is_never_an_option_of_the_branch_commands() {
     let repo = TempRepo::new();
-    let dir = cwd(&repo);
     repo.git(&["branch", "work"]);
     let refused = |r: Result<(), String>, what: &str| {
         let err = r.expect_err(what);
         assert!(err.starts_with("not a revision"), "{what}: {err}");
     };
     let opt = || "--quiet".to_string();
-    let merged = block_on(ops::git_merge(dir.clone(), opt(), None));
+    let merged = block_on(ops::git_merge(opened(&repo), opt(), None));
     refused(merged.map(|_| ()), "merge");
     for checkout in [false, true] {
         for (name, start) in [("new".to_string(), Some(opt())), (opt(), None)] {
-            let made = block_on(ops::git_create_branch(dir.clone(), name, checkout, start));
+            let made = block_on(ops::git_create_branch(opened(&repo), name, checkout, start));
             refused(made, "create");
         }
     }
-    let deleted = block_on(ops::git_delete_branch(dir.clone(), opt(), true));
+    let deleted = block_on(ops::git_delete_branch(opened(&repo), opt(), true));
     refused(deleted, "delete");
     for (old, new) in [(opt(), "work2".to_string()), ("work".to_string(), opt())] {
         refused(
-            block_on(ops::git_rename_branch(dir.clone(), old, new)),
+            block_on(ops::git_rename_branch(opened(&repo), old, new)),
             "rename",
         );
     }

@@ -494,7 +494,7 @@ pub fn list_repo_dir_parity(
 /// parity test drives two independent fixture clones rather than comparing two
 /// runs against one working tree.
 pub fn git_rebase_onto_parity(cwd: String, onto: String) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::block_on(commands::ops::git_rebase_onto(cwd, onto))
+    tauri::async_runtime::block_on(commands::ops::git_rebase_onto(RepoDir::parse(&cwd)?, onto))
         .map(|r| serde_json::json!({ "conflict": r.conflict }))
 }
 
@@ -506,8 +506,12 @@ pub fn git_operation_action_parity(
     operation: String,
     action: String,
 ) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::block_on(commands::ops::git_operation_action(cwd, operation, action))
-        .map(|r| serde_json::json!({ "halted": r.halted }))
+    tauri::async_runtime::block_on(commands::ops::git_operation_action(
+        RepoDir::parse(&cwd)?,
+        operation,
+        action,
+    ))
+    .map(|r| serde_json::json!({ "halted": r.halted }))
 }
 
 fn parity_opt(args: &serde_json::Value, key: &str) -> Option<String> {
@@ -583,50 +587,52 @@ pub fn command_parity(
     // for a reason that has nothing to do with the refusal under test.
     match command.as_str() {
         "git_merge" => tauri::async_runtime::block_on(commands::ops::git_merge(
-            s("cwd")?,
+            dir("cwd")?,
             s("branch")?,
             Some(false),
         ))
         .map(|r| serde_json::json!({ "success": r.success, "message": r.message })),
         "git_cherry_pick" => tauri::async_runtime::block_on(commands::ops::git_cherry_pick(
-            s("cwd")?,
+            dir("cwd")?,
             vec![s("hash")?],
             None,
         ))
         .map(|r| serde_json::json!({ "success": r.success, "message": r.message })),
         "git_revert_commit" => tauri::async_runtime::block_on(commands::ops::git_revert_commit(
-            s("cwd")?,
+            dir("cwd")?,
             s("hash")?,
             None,
         ))
         .map(|r| serde_json::json!({ "success": r.success, "message": r.message })),
         "git_reset_to_commit" => tauri::async_runtime::block_on(
-            commands::ops::git_reset_to_commit(s("cwd")?, s("hash")?, s("mode")?, Some(false)),
+            commands::ops::git_reset_to_commit(dir("cwd")?, s("hash")?, s("mode")?, Some(false)),
         )
         .map(parity_ok_marker),
         "git_discard" => tauri::async_runtime::block_on(commands::ops::git_discard(
-            s("cwd")?,
+            dir("cwd")?,
             vec![s("path")?],
             false,
             Some(false),
         ))
         .map(parity_ok_marker),
-        "git_stash" => tauri::async_runtime::block_on(commands::ops::git_stash(s("cwd")?, None))
+        "git_stash" => tauri::async_runtime::block_on(commands::ops::git_stash(dir("cwd")?, None))
             .map(parity_ok_marker),
         // Takes no index, unlike git_stash_apply.
-        "git_stash_pop" => tauri::async_runtime::block_on(commands::ops::git_stash_pop(s("cwd")?))
-            .map(parity_ok_marker),
+        "git_stash_pop" => {
+            tauri::async_runtime::block_on(commands::ops::git_stash_pop(dir("cwd")?))
+                .map(parity_ok_marker)
+        }
         "git_stash_apply" => tauri::async_runtime::block_on(commands::ops::git_stash_apply(
-            s("cwd")?,
+            dir("cwd")?,
             args.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
         ))
         .map(parity_ok_marker),
         "git_checkout_commit" => tauri::async_runtime::block_on(
-            commands::ops::git_checkout_commit(s("cwd")?, s("hash")?, Some(false)),
+            commands::ops::git_checkout_commit(dir("cwd")?, s("hash")?, Some(false)),
         )
         .map(parity_ok_marker),
         "git_switch_branch" => tauri::async_runtime::block_on(commands::ops::git_switch_branch(
-            s("cwd")?,
+            dir("cwd")?,
             s("branch")?,
             Some(false),
         ))
@@ -636,12 +642,12 @@ pub fn command_parity(
         )
         .map(parity_ok_marker),
         "git_amend_commit" => tauri::async_runtime::block_on(commands::ops::git_amend_commit(
-            s("cwd")?,
+            dir("cwd")?,
             s("message")?,
         ))
         .map(parity_ok_marker),
         "git_commit" => tauri::async_runtime::block_on(commands::ops::git_commit(
-            s("cwd")?,
+            dir("cwd")?,
             s("message")?,
             None,
             None,
@@ -649,14 +655,14 @@ pub fn command_parity(
         ))
         .map(parity_ok_marker),
         "git_create_branch" => tauri::async_runtime::block_on(commands::ops::git_create_branch(
-            s("cwd")?,
+            dir("cwd")?,
             s("name")?,
             args["checkout"].as_bool().unwrap_or(false),
             parity_opt(&args, "startPoint"),
         ))
         .map(parity_ok_marker),
         "git_delete_branch" => tauri::async_runtime::block_on(commands::ops::git_delete_branch(
-            s("cwd")?,
+            dir("cwd")?,
             s("name")?,
             false,
         ))
@@ -696,13 +702,14 @@ pub fn command_parity(
                 .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
         }
         "git_stage" => {
-            tauri::async_runtime::block_on(commands::ops::git_stage(s("cwd")?, vec![s("path")?]))
+            tauri::async_runtime::block_on(commands::ops::git_stage(dir("cwd")?, vec![s("path")?]))
                 .map(parity_ok_marker)
         }
-        "git_unstage" => {
-            tauri::async_runtime::block_on(commands::ops::git_unstage(s("cwd")?, vec![s("path")?]))
-                .map(parity_ok_marker)
-        }
+        "git_unstage" => tauri::async_runtime::block_on(commands::ops::git_unstage(
+            dir("cwd")?,
+            vec![s("path")?],
+        ))
+        .map(parity_ok_marker),
         "git_file_log" => tauri::async_runtime::block_on(commands::read::git_file_log(
             s("cwd")?,
             s("path")?,
@@ -733,32 +740,33 @@ pub fn command_parity(
                 })
                 .ok_or_else(|| "missing required arg 'paths' for git_untrack_paths".to_string())?;
             tauri::async_runtime::block_on(commands::tracked_ignored::git_untrack_paths(
-                s("cwd")?,
+                dir("cwd")?,
                 paths,
             ))
             .map(parity_ok_marker)
         }
         "git_stage_patch" => {
-            tauri::async_runtime::block_on(commands::ops::git_stage_patch(s("cwd")?, s("patch")?))
+            tauri::async_runtime::block_on(commands::ops::git_stage_patch(dir("cwd")?, s("patch")?))
                 .map(parity_ok_marker)
         }
-        "git_unstage_patch" => {
-            tauri::async_runtime::block_on(commands::ops::git_unstage_patch(s("cwd")?, s("patch")?))
-                .map(parity_ok_marker)
-        }
+        "git_unstage_patch" => tauri::async_runtime::block_on(commands::ops::git_unstage_patch(
+            dir("cwd")?,
+            s("patch")?,
+        ))
+        .map(parity_ok_marker),
         "git_split_commit" => tauri::async_runtime::block_on(commands::ops::git_split_commit(
-            s("cwd")?,
+            dir("cwd")?,
             s("firstPatch")?,
             s("firstMessage")?,
             s("secondMessage")?,
         ))
         .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         "git_stash_clear" => {
-            tauri::async_runtime::block_on(commands::ops::git_stash_clear(s("cwd")?))
+            tauri::async_runtime::block_on(commands::ops::git_stash_clear(dir("cwd")?))
                 .map(parity_ok_marker)
         }
         "git_stash_drop" => tauri::async_runtime::block_on(commands::ops::git_stash_drop(
-            s("cwd")?,
+            dir("cwd")?,
             args.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
         ))
         .map(parity_ok_marker),
@@ -917,18 +925,18 @@ pub fn command_parity(
         )
         .map(parity_ok_marker),
         "git_create_tag" => tauri::async_runtime::block_on(commands::ops::git_create_tag(
-            s("cwd")?,
+            dir("cwd")?,
             s("name")?,
             s("sha")?,
             None,
         ))
         .map(parity_ok_marker),
         "git_delete_tag" => {
-            tauri::async_runtime::block_on(commands::ops::git_delete_tag(s("cwd")?, s("name")?))
+            tauri::async_runtime::block_on(commands::ops::git_delete_tag(dir("cwd")?, s("name")?))
                 .map(parity_ok_marker)
         }
         "git_rename_branch" => tauri::async_runtime::block_on(commands::ops::git_rename_branch(
-            s("cwd")?,
+            dir("cwd")?,
             s("oldName")?,
             s("newName")?,
         ))
@@ -1281,18 +1289,18 @@ pub fn command_parity(
         ))
         .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         "stack_set_parent" => tauri::async_runtime::block_on(commands::stack::stack_set_parent(
-            s("cwd")?,
+            dir("cwd")?,
             s("branch")?,
             s("parent")?,
             parity_opt(&args, "trunk"),
         ))
         .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         "stack_delete_merged_parent" => tauri::async_runtime::block_on(
-            commands::stack::stack_delete_merged_parent(s("cwd")?, s("branch")?, s("tip")?),
+            commands::stack::stack_delete_merged_parent(dir("cwd")?, s("branch")?, s("tip")?),
         )
         .map(parity_ok_marker),
         "stack_unset" => {
-            tauri::async_runtime::block_on(commands::stack::stack_unset(s("cwd")?, s("branch")?))
+            tauri::async_runtime::block_on(commands::stack::stack_unset(dir("cwd")?, s("branch")?))
                 .map(parity_ok_marker)
         }
         "stack_restack_plan" => {
@@ -1312,7 +1320,7 @@ pub fn command_parity(
             )
             .map_err(|e| format!("invalid arg 'previewed': {e}"))?;
             tauri::async_runtime::block_on(commands::stack::git_restack(
-                s("cwd")?,
+                dir("cwd")?,
                 s("branch")?,
                 parity_opt(&args, "trunk"),
                 parity_merged_parents(&args)?,
@@ -1541,7 +1549,9 @@ pub fn git_submodule_branches_parity(
 pub fn git_commit_submodule_changes_parity(
     cwd: String,
 ) -> Result<std::collections::HashMap<String, Vec<types::CommitSubmoduleChange>>, String> {
-    tauri::async_runtime::block_on(commands::ops::git_commit_submodule_changes(cwd))
+    tauri::async_runtime::block_on(commands::ops::git_commit_submodule_changes(RepoDir::parse(
+        &cwd,
+    )?))
 }
 
 /// v3.5.0 — secrets scanner parity entry point. `config` is accepted as a raw
@@ -2726,6 +2736,7 @@ mod command_parity_tests {
     #[test]
     fn stack_arms_parse_their_arguments_and_reach_the_command() {
         let repo = crate::worktree::test_support::TempRepo::new();
+        crate::repo_registry::seed_in_memory(&repo.path).unwrap();
         let cwd = repo.path.to_str().unwrap();
         let sha = "0".repeat(40);
         let r = command_parity(
@@ -2806,9 +2817,11 @@ mod command_parity_tests {
     fn refuses_a_call_missing_a_required_argument() {
         // `git_merge` needs a branch; the dispatcher must say so rather than
         // passing an empty string to git.
+        let repo = crate::worktree::test_support::TempRepo::new();
+        crate::repo_registry::seed_in_memory(&repo.path).unwrap();
         let err = command_parity(
             "git_merge".to_string(),
-            serde_json::json!({ "cwd": "/tmp" }),
+            serde_json::json!({ "cwd": repo.path }),
         )
         .unwrap_err();
         assert!(err.contains("branch"), "error names the missing arg: {err}");

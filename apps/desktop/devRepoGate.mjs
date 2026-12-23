@@ -14,43 +14,6 @@
  * `src-tauri/src/ipc_guard_tests.rs`. Only ever shortened.
  */
 export const PENDING_ROUTES = new Set([
-  // Local writes
-  "/api/resolve-tree-conflict",
-  "/api/git-stage",
-  "/api/git-unstage",
-  "/api/git-untrack-paths",
-  "/api/git-stage-patch",
-  "/api/git-unstage-patch",
-  "/api/git-commit",
-  "/api/git-amend-commit",
-  "/api/git-split-commit",
-  "/api/git-merge",
-  "/api/git-operation-action",
-  "/api/git-bisect-start",
-  "/api/git-bisect-mark",
-  "/api/git-bisect-reset",
-  "/api/git-rebase-onto",
-  "/api/stack-set-parent",
-  "/api/stack-unset",
-  "/api/stack-delete-merged-parent",
-  "/api/git-restack",
-  "/api/git-discard",
-  "/api/git-create-branch",
-  "/api/git-switch-branch",
-  "/api/git-delete-branch",
-  "/api/git-rename-branch",
-  "/api/git-stash",
-  "/api/git-stash-pop",
-  "/api/git-cherry-pick",
-  "/api/git-stash-apply",
-  "/api/git-stash-drop",
-  "/api/git-stash-clear",
-  "/api/git-commit-submodule-changes",
-  "/api/git-checkout-commit",
-  "/api/git-reset-to-commit",
-  "/api/git-revert-commit",
-  "/api/git-create-tag",
-  "/api/git-delete-tag",
   // Push, pull, fetch, submodules
   "/api/git-push",
   "/api/git-pull",
@@ -170,6 +133,7 @@ const PICKED_PARENT = "a new folder in a parent picked before: cloneDestination"
 const TASK = "requireOpened, in the route: taskPath is a worktree";
 const WORKSPACE = "workspaceFileOf: an opened repository or workspace folder";
 
+const PATHSPECS = "files, after `--`: git refuses one outside the repository of cwd";
 const CONFIRMED = "compared with the folder the worktree gets, never used as one";
 const FILES = "files of the repository, only compared or given to git log after --";
 
@@ -205,6 +169,11 @@ export const EXEMPT_FOLDERS = new Map([
   ["/api/workspace-write workspace", "only written in the workspace file; its folders are not opened by it"],
   ["/api/list-dir path", "folder names only, for the picker that stands in for the native one"],
   // Beside a `cwd`.
+  ["/api/git-stage paths", PATHSPECS],
+  ["/api/git-unstage paths", PATHSPECS],
+  ["/api/git-discard paths", PATHSPECS],
+  ["/api/git-untrack-paths paths", PATHSPECS],
+  ["/api/git-create-branch checkout", "a yes or no, not a folder"],
   ["/api/list-repo-dir dir", "relative: devListRepoDir keeps it in cwd"],
   ["/api/worktree-create confirmedDir", CONFIRMED],
   ["/api/worktree-create pathFromSettings", "a yes or no, not a folder"],

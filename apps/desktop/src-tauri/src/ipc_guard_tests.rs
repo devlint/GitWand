@@ -12,43 +12,6 @@ use std::path::Path;
 /// Commands that still take any folder. Only ever shortened: a new command
 /// takes a `RepoDir`.
 const PENDING: &[&str] = &[
-    // Local writes
-    "resolve_tree_conflict",
-    "git_stage",
-    "git_unstage",
-    "git_untrack_paths",
-    "git_stage_patch",
-    "git_unstage_patch",
-    "git_commit",
-    "git_amend_commit",
-    "git_split_commit",
-    "git_merge",
-    "git_operation_action",
-    "git_bisect_start",
-    "git_bisect_mark",
-    "git_bisect_reset",
-    "git_rebase_onto",
-    "stack_set_parent",
-    "stack_unset",
-    "stack_delete_merged_parent",
-    "git_restack",
-    "git_discard",
-    "git_create_branch",
-    "git_switch_branch",
-    "git_delete_branch",
-    "git_rename_branch",
-    "git_stash",
-    "git_stash_pop",
-    "git_cherry_pick",
-    "git_stash_apply",
-    "git_stash_drop",
-    "git_stash_clear",
-    "git_commit_submodule_changes",
-    "git_checkout_commit",
-    "git_reset_to_commit",
-    "git_revert_commit",
-    "git_create_tag",
-    "git_delete_tag",
     // Push, pull, fetch, submodules
     "git_push",
     "git_pull",
@@ -300,6 +263,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "only sent to the forge, as the comment to create",
     ),
     // Beside a `RepoDir`.
+    ("git_stage.paths", PATHSPECS),
+    ("git_unstage.paths", PATHSPECS),
+    ("git_discard.paths", PATHSPECS),
+    ("git_untrack_paths.paths", PATHSPECS),
     (
         "list_repo_dir.dir",
         "relative: build_repo_dir_listing keeps it in cwd",
@@ -323,6 +290,7 @@ const REGISTRY: &str = "the registry itself: it opens nothing without a native a
 const PICKED_PARENT: &str = "a new folder in a parent picked natively: clone_destination";
 const MCP_FILES: &str = "only the known configuration files of the MCP clients";
 
+const PATHSPECS: &str = "files, after `--`: git refuses one outside the repository of cwd";
 const CONFIRMED: &str = "compared with the folder the worktree gets, never used as one";
 const SCRATCH: &str = "validate_scratch_path: a registered scratch worktree of the repository";
 
