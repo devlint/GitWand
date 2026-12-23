@@ -794,6 +794,19 @@ describe("a custom automation, run from the merge editor", () => {
     for (const f of ["a.snap", "b.snap"]) expect(git(repo, "show", `HEAD:${f}`)).toBe("built");
   });
 
+  it("commits nothing of a file renamed on both sides, whose markers are longer", async () => {
+    const lines = "a\nb\nc\nd\ne\nf\ng\nh\n";
+    const s = start({
+      file: "a.snap",
+      extra: (repo, side) => {
+        for (const f of ["base.snap", "ours.snap", "theirs.snap"]) rmSync(join(repo, f), { force: true });
+        writeFileSync(join(repo, `${side}.snap`), `${lines}${side}\n`);
+        writeFileSync(join(repo, "ok.ts"), "same\n");
+      },
+    });
+    await stops(s, rule("true", "*.snap"), "ours.snap", ["ours.snap", "theirs.snap"]);
+  });
+
   it("commits none of them when one still holds its conflict", async () => {
     const s = start(snaps);
     await stops(s, rule("echo built >a.snap", "*.snap"), "a.snap", ["b.snap"]);

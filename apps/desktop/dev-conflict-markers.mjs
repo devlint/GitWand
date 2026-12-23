@@ -14,7 +14,10 @@ function conflictMarkerSize(cwd, path, git) {
   return size > 0 && size < 2 ** 31 ? size : 7;
 }
 
-/** Whether a line of `bytes` opens or closes a conflict. Mirrors `has_marker_line`. */
+/**
+ * Whether a line of `bytes` opens or closes a conflict in a file whose markers
+ * are `size` long now. Mirrors `has_marker_line`.
+ */
 export function hasMarkerLine(bytes, size) {
   // Without its NULs, UTF-16 reads like the rest.
   return bytes.toString("latin1").replaceAll("\0", "").split("\n").some((line) => {
@@ -22,23 +25,24 @@ export function hasMarkerLine(bytes, size) {
     if (c !== "<" && c !== ">") return false;
     let n = 1;
     while (line[n] === c) n++;
-    return n === size && (n === line.length || " \t\r".includes(line[n]));
+    return [7, 8, size, size + 1].includes(n) && (n === line.length || " \t\r".includes(line[n]));
   });
 }
 
 /**
- * Those of `paths` whose file still holds conflict markers. `check` refuses a
- * path (throws), `fileOf` gives the file to read.
+ * Those of `paths`, named from the root `top` of the checkout, whose file still
+ * holds conflict markers. `check` refuses a path (throws), `fileOf` gives the
+ * file to read.
  */
-export function leftoverConflictMarkers(cwd, paths, { git, check, fileOf }) {
+export function leftoverConflictMarkers(top, paths, { git, check, fileOf }) {
   return paths.filter((path) => {
     check(path);
     let stat;
-    try { stat = lstatSync(join(cwd, path)); } catch (e) {
+    try { stat = lstatSync(join(top, path)); } catch (e) {
       if (e.code === "ENOENT" || e.code === "ENOTDIR") return false;
       throw e;
     }
     // Neither a link nor a submodule holds markers of its own.
-    return stat.isFile() && hasMarkerLine(readFileSync(fileOf(path)), conflictMarkerSize(cwd, path, git));
+    return stat.isFile() && hasMarkerLine(readFileSync(fileOf(path)), conflictMarkerSize(top, path, git));
   });
 }

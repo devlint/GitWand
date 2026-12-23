@@ -30,9 +30,9 @@ describe("parity: leftover-conflict-markers", () => {
   });
 
   /** What both answer: the paths, or `{ error }`. */
-  async function check(cwd, paths) {
-    const rust = runProbe("command-parity", { command: "leftover_conflict_markers", args: { cwd, paths } });
-    const res = await dev.fetch("/api/leftover-conflict-markers", {
+  async function check(cwd, paths, server = dev, env = undefined) {
+    const rust = runProbe("command-parity", { command: "leftover_conflict_markers", args: { cwd, paths } }, env);
+    const res = await server.fetch("/api/leftover-conflict-markers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cwd, paths }),
@@ -88,13 +88,77 @@ describe("parity: leftover-conflict-markers", () => {
     expect(await check(cwd, names)).toEqual([]);
   });
 
-  it("a line that is not one of the length git uses", async () => {
+  it("only lines of a length git uses", async () => {
     const cwd = conflict(TEXTS);
-    writeFileSync(join(cwd, "ten.big"), "<<<<<<< an example\n>>>>>>> of a conflict\n");
-    writeFileSync(join(cwd, "a.txt"), "<<<<<<<< 8\n>>>>>>>x\n <<<<<<< x\n=======\n");
+    const none = "<<<<<< 6\n<<<<<<<<< 9\n<<<<<<<<<<<< 12\n>>>>>>>x\n <<<<<<< x\n=======\n";
+    writeFileSync(join(cwd, "ten.big"), none);
+    writeFileSync(join(cwd, "a.txt"), `${none}<<<<<<<<<< 10\n`);
     expect(await check(cwd, ["ten.big", "a.txt"])).toEqual([]);
     writeFileSync(join(cwd, "a.txt"), "kept\n>>>>>>> topic");
     expect(await check(cwd, ["a.txt"])).toEqual(["a.txt"]);
+    for (const n of [7, 8, 10, 11]) {
+      writeFileSync(join(cwd, "ten.big"), `kept\n${">".repeat(n)} topic\n`);
+      expect(await check(cwd, ["ten.big"]), String(n)).toEqual(["ten.big"]);
+    }
+  });
+
+  /** `ours` and `theirs`: run in the repository, on the file `f` of the base. */
+  function merged(base, ours, theirs) {
+    const cwd = mkTempRepo("gw-markers-");
+    const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf-8" });
+    const commit = (change) => {
+      change((name, text) => writeFileSync(join(cwd, name), text), git);
+      git("add", "-A");
+      git("commit", "-q", "-m", "side");
+    };
+    commit(base);
+    git("checkout", "-q", "-b", "topic");
+    commit(theirs);
+    git("checkout", "-q", "-");
+    commit(ours);
+    git("merge", "topic");
+    return cwd;
+  }
+  const LINES = Array.from({ length: 20 }, (_, i) => `line ${i}\n`).join("");
+
+  it("the longer ones of a file renamed on both sides", async () => {
+    const rename = (name, side) => (write, git) => {
+      git("mv", "f.txt", name);
+      write(name, `${LINES}${side}\n`);
+    };
+    const cwd = merged((write) => write("f.txt", `${LINES}base\n`), rename("ours.txt", "ours"), rename("theirs.txt", "theirs"));
+    expect(readFileSync(join(cwd, "ours.txt"), "utf-8")).toMatch(/^<{8} HEAD:ours\.txt$/m);
+    expect(await check(cwd, ["ours.txt", "theirs.txt"])).toEqual(["ours.txt", "theirs.txt"]);
+  });
+
+  it("those written before their side brought another length", async () => {
+    const cwd = merged(
+      (write) => write("f.big", "base\n"),
+      (write) => write("f.big", "ours\n"),
+      (write) => {
+        write("f.big", "theirs\n");
+        write(".gitattributes", ATTRIBUTES);
+      },
+    );
+    expect(readFileSync(join(cwd, "f.big"), "utf-8")).toMatch(/^<{7} HEAD$/m);
+    expect(readFileSync(join(cwd, ".gitattributes"), "utf-8")).toBe(ATTRIBUTES);
+    expect(await check(cwd, ["f.big"])).toEqual(["f.big"]);
+  });
+
+  it("from a sub-folder: the names are those of git, from the root", async () => {
+    const cwd = conflict(TEXTS);
+    expect(await check(join(cwd, "sub"), names)).toEqual(names);
+  });
+
+  it("from a sub-folder opened alone: an error, not a file without markers", async () => {
+    const sub = join(conflict(TEXTS), "sub");
+    const env = { GITWAND_DEV_OPEN_REPOS: sub };
+    const alone = await startDevServer({ env });
+    try {
+      expect(await check(sub, ["sub/été.txt"], alone, env)).toEqual({ error: expect.stringContaining("repo-not-opened") });
+    } finally {
+      await alone.stop();
+    }
   });
 
   it("a binary, an absent file or folder, a folder and a link hold none", async () => {

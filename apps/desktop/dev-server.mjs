@@ -5323,13 +5323,12 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/leftover-conflict-markers" && req.method === "POST") {
       const { cwd, paths } = await readBody(req);
       if (!cwd || !Array.isArray(paths)) return jsonResponse(req, res, { error: "Missing cwd or paths" }, 400);
-      const folder = openedDir(req, res, cwd);
-      if (folder === null) return;
       try {
-        const resolvedCwd = resolve(cwd);
-        return jsonResponse(req, res, leftoverConflictMarkers(resolvedCwd, paths, {
+        const top = await combinedToplevel(resolve(cwd));
+        const folder = repoRegistry.requireOpened(top);
+        return jsonResponse(req, res, leftoverConflictMarkers(top, paths, {
           git: GIT,
-          check: (path) => safeRepoEntry(resolvedCwd, path),
+          check: (path) => safeRepoEntry(top, path),
           fileOf: (path) => openedFile(folder, path, { safeRepoPath, git: GIT }),
         }));
       } catch (e) {

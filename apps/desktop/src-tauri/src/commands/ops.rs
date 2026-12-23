@@ -5312,7 +5312,10 @@ fn conflict_marker_size(cwd: &str, path: &str) -> Result<usize, String> {
     Ok(size.filter(|n| *n > 0).map_or(7, |n| n as usize))
 }
 
-/// Whether a line of `bytes` opens or closes a conflict, its markers `size` long.
+/// Whether a line of `bytes` opens or closes a conflict in a file whose markers
+/// are `size` long now. Git may have written it with the default length, when
+/// the merge itself brought `size`, and writes one character more when both
+/// sides renamed the file.
 fn has_marker_line(bytes: &[u8], size: usize) -> bool {
     // Without its NULs, UTF-16 reads like the rest.
     let bytes: Vec<u8> = bytes.iter().copied().filter(|b| *b != 0).collect();
@@ -5321,11 +5324,14 @@ fn has_marker_line(bytes: &[u8], size: usize) -> bool {
             return false;
         };
         let n = line.iter().take_while(|b| *b == c).count();
-        n == size && matches!(line.get(n), None | Some(b' ' | b'\t' | b'\r'))
+        [7, 8, size, size + 1].contains(&n)
+            && matches!(line.get(n), None | Some(b' ' | b'\t' | b'\r'))
     })
 }
 
-/// Those of `paths` whose file on disk still holds conflict markers. In its
+/// Those of `paths`, named from the root of the checkout as
+/// `get_conflicted_files` does, whose file on disk still holds conflict markers.
+/// From a sub-folder the root has to be opened too: an error otherwise. In their
 /// bytes: `git diff --check` skips a file declared `-diff`, as lockfiles and
 /// snapshots often are. A file that is there and cannot be read is an error,
 /// not a file without markers.
@@ -5336,10 +5342,11 @@ pub(crate) async fn leftover_conflict_markers(
 ) -> Result<Vec<String>, String> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
     let _repo = repo_lock::read(cwd.as_str());
+    let top = RepoDir::parse(&crate::combined::replay::toplevel(cwd.as_str())?)?;
     let mut left = Vec::new();
     for path in paths {
-        safe_repo_entry(cwd.as_str(), &path)?;
-        match std::path::Path::new(cwd.as_str())
+        safe_repo_entry(top.as_str(), &path)?;
+        match std::path::Path::new(top.as_str())
             .join(&path)
             .symlink_metadata()
         {
@@ -5349,8 +5356,8 @@ pub(crate) async fn leftover_conflict_markers(
             Err(e) if matches!(e.kind(), NotFound | NotADirectory) => continue,
             Err(e) => return Err(format!("{path}: {e}")),
         }
-        let bytes = std::fs::read(cwd.file(&path)?).map_err(|e| format!("{path}: {e}"))?;
-        if has_marker_line(&bytes, conflict_marker_size(cwd.as_str(), &path)?) {
+        let bytes = std::fs::read(top.file(&path)?).map_err(|e| format!("{path}: {e}"))?;
+        if has_marker_line(&bytes, conflict_marker_size(top.as_str(), &path)?) {
             left.push(path);
         }
     }

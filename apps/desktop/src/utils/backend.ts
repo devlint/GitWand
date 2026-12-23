@@ -317,8 +317,9 @@ export async function resolveTreeConflict(
 }
 
 /**
- * Those of `paths` whose file on disk still holds conflict markers, looked for
- * in its bytes, whatever its encoding, at the length git uses for it. Absent
+ * Those of `paths`, named from the root of the checkout as `getConflictedFiles`
+ * does, whose file on disk still holds conflict markers, looked for in its
+ * bytes, whatever its encoding, at the lengths git uses for it. Absent
  * files, links and submodules hold none; a file that cannot be read throws.
  */
 export async function leftoverConflictMarkers(cwd: string, paths: string[]): Promise<string[]> {

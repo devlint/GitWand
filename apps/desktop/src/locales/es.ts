@@ -2286,7 +2286,7 @@ const es: Locale = {
     // Custom automation
     automationRun: "Ejecutar automatización",
     automationRunning: "Ejecutando…",
-    automationStopped: "La automatización se detuvo y no se hizo ningún commit. Resuelve estos archivos en el editor de fusión: {0}. Están en conflicto, o una de sus líneas parece un marcador de conflicto.",
+    automationStopped: "La automatización se detuvo y no se hizo ningún commit. Resuelve estos archivos en el editor de fusión y vuelve a ejecutar la automatización: {0}. Están en conflicto, o una de sus líneas parece un marcador de conflicto.",
     // Resolution memory
     memoryApply: "Memoria",
     memoryBannerHint: "Regla guardada: {0}",

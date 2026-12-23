@@ -2296,7 +2296,7 @@ const fr: Locale = {
     // Custom automation
     automationRun: "Lancer l'automatisation",
     automationRunning: "En cours…",
-    automationStopped: "L'automatisation s'est arrêtée et rien n'a été commité. Réglez ces fichiers dans l'éditeur de fusion : {0}. Ils sont en conflit, ou une de leurs lignes ressemble à un marqueur de conflit.",
+    automationStopped: "L'automatisation s'est arrêtée et rien n'a été commité. Réglez ces fichiers dans l'éditeur de fusion, puis relancez l'automatisation : {0}. Ils sont en conflit, ou une de leurs lignes ressemble à un marqueur de conflit.",
     // Resolution memory
     memoryApply: "Mémoire",
     memoryBannerHint: "Règle mémorisée : {0}",
