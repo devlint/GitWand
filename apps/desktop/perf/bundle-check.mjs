@@ -269,7 +269,10 @@ const BUDGETS = {
   // 2026-12-23: 1057, 3.15.5 carried over: the check before a submodule is opened
   // (useSubmoduleTabs, 3 strings) and what to run for a worktree that is out of
   // sight (2 strings); measured at 1,082,402 bytes, same authorisation.
-  main_max_kb: 1057,
+  // 2026-12-23: 1058, a submodule's tab is looked at with each admission check, in
+  // both interfaces (2 strings of en.ts); measured at 1,082,929 bytes, same
+  // authorisation.
+  main_max_kb: 1058,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -483,7 +486,9 @@ const BUDGETS = {
   // authorisation.
   // 2026-12-23: 5885, the 3 KB of main above and their strings in 5 languages;
   // measured, same authorisation.
-  total_max_kb: 5_885,
+  // 2026-12-23: 5886, the 1 KB of main above and its 2 strings in 5 languages;
+  // measured, same authorisation.
+  total_max_kb: 5_886,
 };
 
 if (!safeStatDir(DIST)) {

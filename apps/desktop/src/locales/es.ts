@@ -2795,6 +2795,8 @@ const es: Locale = {
     notOpened: "GitWand no tiene acceso a esta carpeta en este equipo.",
     missing: "Esta carpeta ya no está, o su disco no está conectado.",
     notARepository: "GitWand no encontró ningún repositorio Git utilizable en esta carpeta.",
+    notInitialized: "Este submódulo no está inicializado: no hay un repositorio propio que abrir. Use primero «Init & Update» en Submódulos.",
+    refused: "Git encontraría aquí un repositorio ajeno al que lo rodea y podría ejecutar un programa que indique. Si confía en esta carpeta, ábrala con «Abrir…».",
     noAnswer: "Esta carpeta no respondió. Puede que su disco sea lento o esté en una red inaccesible.",
     tryAgain: "Reintentar",
     trying: "Reintentando…",

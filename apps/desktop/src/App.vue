@@ -725,8 +725,6 @@ const { opening: repoOpening, blocked, notice: repoNotice, openRepo, liveFolder,
   loaded: repoFolderPath,
   load: loadRepo,
   close: closeRepo,
-  // A restored tab on a submodule: what is there may have changed.
-  mayLoad: submoduleTabs.mayOpen,
   // Restore the persisted monorepo scope before loading, so the first
   // status/log fetch is already scoped (avoids a flash of the full repo).
   prepare: loadScope,
@@ -1462,7 +1460,6 @@ async function handleOpenFolder() {
 }
 
 async function handleOpenPath(path: string) {
-  if (!(await submoduleTabs.mayOpen(path))) return;
   if (openTab(path)) await openRepo(path);
 }
 

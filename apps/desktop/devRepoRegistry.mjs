@@ -17,7 +17,7 @@
 
 import { spawnSync } from "node:child_process";
 import { isUtf8 } from "node:buffer";
-import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { checkEmbeddedRepo } from "./dev-submodules.mjs";
@@ -339,17 +339,46 @@ function hasDotGit(dir) {
 }
 
 /**
+ * Whether git passes over the `.git` of `dir`, a folder that is damaged, and
+ * goes on with `dir` itself, then above. Mirrors `is_passed_over`: less than
+ * git accepts, never more.
+ */
+function isPassedOver(dir) {
+  const dotGit = join(dir, ".git");
+  if (!isDir(dotGit)) return false;
+  const head = join(dotGit, "HEAD");
+  const namesACommit = () => {
+    if (lstatSync(head).isSymbolicLink()) return readlinkSync(head).startsWith("refs/");
+    const text = readLink(head) ?? "";
+    return /^(ref:[ \t\r\n]*refs\/|([0-9a-f]{40}|[0-9a-f]{64})\s*$)/i.test(text);
+  };
+  // Entered, not only seen: git asks for that too.
+  const canEnter = (name) => isDir(join(dotGit, name)) && present(join(dotGit, name, "x")) !== null;
+  try {
+    return !(namesACommit() && canEnter("objects") && canEnter("refs"));
+  } catch {
+    return true;
+  }
+}
+
+/**
  * What git run in `dir` finds before the opened `root`, which is not looked at:
  * the checkout there, `null` for none, `false` for a folder it takes for a git
  * folder, or that cannot be told from one. Mirrors `found_below`.
  */
 function foundBelow(dir, root) {
+  // The first checkout, when its `.git` is damaged.
+  let damaged = null;
   for (const d of upTo(dir, root)) {
-    if (hasDotGit(d)) return d;
+    if (hasDotGit(d)) {
+      // Two repositories, one for git and one for libgit2.
+      if (!isPassedOver(d)) return damaged === null && d;
+      damaged ??= d;
+    }
     // A `.git` folder belongs to the folder above it.
     if (basename(d) !== ".git" && gitMayTake(d)) return false;
   }
-  return null;
+  return damaged;
 }
 
 /** Whether git finds a repository from `dir`. Mirrors `repo_root_of(dir).is_some()`. */

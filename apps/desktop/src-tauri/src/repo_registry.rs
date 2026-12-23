@@ -504,18 +504,62 @@ fn has_dot_git(dir: &Path) -> bool {
     }
 }
 
+/// Whether git passes over the `.git` of `dir`, a folder that is damaged, and
+/// goes on with `dir` itself, then above. libgit2 may still use it. Less than
+/// `is_git_directory` (git's setup.c) accepts, never more. A `.git` file that
+/// leads to a damaged folder stops git.
+fn is_passed_over(dir: &Path) -> bool {
+    let dot_git = dir.join(".git");
+    if !dot_git.is_dir() {
+        return false;
+    }
+    let head = dot_git.join("HEAD");
+    let names_a_commit = match std::fs::read_link(&head) {
+        Ok(target) => target.to_str().is_some_and(|t| t.starts_with("refs/")),
+        Err(_) => read_link_file(&head).is_ok_and(|text| match text.strip_prefix("ref:") {
+            Some(name) => name
+                .trim_start_matches([' ', '\t', '\r', '\n'])
+                .starts_with("refs/"),
+            None => {
+                let id = text.trim_end();
+                matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+            }
+        }),
+    };
+    // Entered, not only seen: git asks for that too.
+    let can_enter = |name: &str| {
+        let folder = dot_git.join(name);
+        folder.is_dir()
+            && folder
+                .join("x")
+                .symlink_metadata()
+                .map_or_else(|e| e.kind() == ErrorKind::NotFound, |_| true)
+    };
+    !(names_a_commit && can_enter("objects") && can_enter("refs"))
+}
+
 /// `root` is not looked at: it is what was opened.
 fn found_below(dir: &Path, root: &Path) -> Below {
+    // The first checkout, when its `.git` is damaged.
+    let mut damaged = None;
     for d in up_to(dir, root) {
         if has_dot_git(d) {
-            return Below::Checkout(d.to_path_buf());
+            if !is_passed_over(d) {
+                // Two repositories, one for git and one for libgit2.
+                return if damaged.is_some() {
+                    Below::GitFolder
+                } else {
+                    Below::Checkout(d.to_path_buf())
+                };
+            }
+            damaged.get_or_insert_with(|| d.to_path_buf());
         }
         // A `.git` folder belongs to the folder above it.
         if !is_named_dot_git(d) && git_may_take(d) {
             return Below::GitFolder;
         }
     }
-    Below::Nothing
+    damaged.map_or(Below::Nothing, Below::Checkout)
 }
 
 /// Whether the checkout at `top`, below the opened `root`, is as open as it: a

@@ -11,6 +11,7 @@ vi.mock("../../utils/backend", () => ({
   repoAdmissionCheck: vi.fn(),
   repoOpenDialog: vi.fn(),
   repoRegistryForget: vi.fn(),
+  gitCheckEmbeddedRepo: vi.fn(),
 }));
 
 type Backend = typeof import("../../utils/backend");
@@ -535,5 +536,62 @@ describe("what makes the states be read again", () => {
       expect(a.stateOf("/b")).toBe("not-opened");
       expect(looks("/b")).toBe(2);
     });
+  });
+});
+
+describe("a submodule opened from the repository around it", () => {
+  let look: ReturnType<typeof vi.mocked<Backend["gitCheckEmbeddedRepo"]>>;
+  beforeEach(async () => {
+    const stored: Record<string, string> = { "gitwand-submodule-tabs": JSON.stringify([["/r/x", { repo: "/r", path: "x" }]]) };
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => stored[k] ?? null,
+      setItem: (k: string, v: string) => void (stored[k] = v),
+      removeItem: (k: string) => void delete stored[k],
+    });
+    look = vi.mocked((await import("../../utils/backend")).gitCheckEmbeddedRepo).mockReset().mockResolvedValue("ok");
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is looked at with each check, and no other folder is", async () => {
+    says({ "/r": "admitted", "/r/x": "admitted", "/plain": "admitted" });
+    const a = useRepoAdmission();
+    await a.refresh(["/r", "/r/x", "/plain"]);
+    expect(look.mock.calls).toEqual([["/r", "x"]]);
+    expect(backend.repoAdmissionCheck).toHaveBeenCalledTimes(3);
+    expect(["/r", "/r/x", "/plain"].map(a.isUsable)).toEqual([true, true, true]);
+  });
+
+  it.each([
+    ["admitted", "refused", "refused"],
+    ["not-opened", "refused", "refused"],
+    ["admitted", "not-initialized", "not-initialized"],
+    ["not-opened", "ok", "not-opened"],
+  ] as const)("%s and %s: %s, whoever asks", async (state, there, shown) => {
+    says({ "/r/x": state });
+    look.mockResolvedValue(there);
+    expect(await useRepoAdmission().enter("/r/x")).toBe(shown);
+    expect(useRepoAdmission().isUsable("/r/x")).toBe(false);
+  });
+
+  it("is not used when it cannot be looked at, and a refusal keeps its reason", async () => {
+    look.mockRejectedValue(new Error("away"));
+    says({ "/r/x": "admitted" });
+    expect(await useRepoAdmission().enter("/r/x")).toBe("no-answer");
+    says({ "/r/x": "not-opened" });
+    expect(await useRepoAdmission().enter("/r/x")).toBe("not-opened");
+    look.mockClear();
+    says({ "/r/x": "missing" });
+    expect(await useRepoAdmission().enter("/r/x")).toBe("missing");
+    expect(look).not.toHaveBeenCalled();
+  });
+
+  it("picked by the user, it opens", async () => {
+    says({ "/r/x": "admitted" });
+    look.mockResolvedValue("refused");
+    const a = useRepoAdmission();
+    expect(await a.enter("/r/x")).toBe("refused");
+    backend.repoOpenDialog.mockResolvedValue({ path: "/r/x", registered: true, sessionOnly: null });
+    await a.pickRepo("/r/x");
+    expect(a.blockOf("/r/x")).toBeNull();
   });
 });

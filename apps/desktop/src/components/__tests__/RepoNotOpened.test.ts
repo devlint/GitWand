@@ -42,6 +42,19 @@ describe.each([
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
+  it("refused: why, and Open for a folder the user trusts", () => {
+    const { host, onOpen } = mount(component, { ...props, state: "refused" });
+    expect(host.textContent).toContain(t("repoAccess.refused"));
+    host.querySelector("button")!.click();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("not-initialized: where to initialize it, no button", () => {
+    const { host } = mount(component, { ...props, state: "not-initialized" });
+    expect(host.textContent).toContain("Init & Update");
+    expect(host.querySelector("button")).toBeNull();
+  });
+
   it("missing: it may have moved, so Open is there too", () => {
     const { host, onOpen } = mount(component, { ...props, state: "missing" });
     expect(host.textContent).toContain("This folder is not there any more, or its disk is not connected.");

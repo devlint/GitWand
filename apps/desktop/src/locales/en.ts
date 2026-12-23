@@ -2827,6 +2827,8 @@ const en = {
     notOpened: "GitWand does not have access to this folder on this machine.",
     missing: "This folder is not there any more, or its disk is not connected.",
     notARepository: "GitWand found no usable Git repository in this folder.",
+    notInitialized: "This submodule is not initialized: there is no repository of its own to open. Use “Init & Update” in Submodules first.",
+    refused: "Git would find a repository here that is not part of the one around it, and could run a program it names. If you trust this folder, open it with “Open…”.",
     noAnswer: "This folder did not answer. Its disk may be slow, or on a network that cannot be reached.",
     tryAgain: "Try again",
     trying: "Trying again…",

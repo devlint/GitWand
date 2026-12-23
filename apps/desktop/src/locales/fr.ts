@@ -2804,6 +2804,8 @@ const fr: Locale = {
     notOpened: "GitWand n'a pas accès à ce dossier sur cette machine.",
     missing: "Ce dossier n'est plus là, ou son disque n'est pas connecté.",
     notARepository: "GitWand n'a pas trouvé de dépôt Git utilisable dans ce dossier.",
+    notInitialized: "Ce sous-module n’est pas initialisé\u00a0: il n’y a pas de dépôt propre à ouvrir. Utilisez d’abord «\u00a0Init & Update\u00a0» dans Submodules.",
+    refused: "Git trouverait ici un dépôt étranger à celui qui l’entoure et pourrait exécuter un programme qu’il désigne. Si vous faites confiance à ce dossier, ouvrez-le avec «\u00a0Ouvrir…\u00a0».",
     noAnswer: "Ce dossier n'a pas répondu. Son disque est peut-être lent, ou sur un réseau injoignable.",
     tryAgain: "Réessayer",
     trying: "Nouvel essai…",

@@ -63,7 +63,6 @@ function gate(first: string | null, over: Partial<Parameters<typeof useRepoGate>
       loaded,
       load: async (p) => void (log.push(`load ${p}`), (loaded.value = p)),
       close: () => void (log.push("close"), (loaded.value = null)),
-      mayLoad: async () => true,
       prepare: async (p) => void log.push(`prepare ${p}`),
       shown: async (p) => void log.push(`shown ${p}`),
       resume: async (p) => void log.push(`resume ${p}`),

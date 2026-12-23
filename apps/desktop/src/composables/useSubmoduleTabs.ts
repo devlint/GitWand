@@ -7,9 +7,9 @@ import { useI18n } from "./useI18n";
  * only looks like a repository, so the backend looks at it first.
  *
  * Where such a tab came from is remembered: what is on disk may have changed
- * when the tab is restored, or opened again from the recent folders. A folder
- * picked in the system's window has no origin and is never checked
- * (`useRepoAdmission.pickRepo` calls `forgetOrigin`).
+ * when the tab is restored, or opened again from the recent folders.
+ * `useRepoAdmission` asks `lookInside` with each of its checks. A folder picked
+ * in the system's window has no origin (`pickRepo` calls `forgetOrigin`).
  */
 interface Origin {
   repo: string;
@@ -49,6 +49,12 @@ export function forgetOrigin(path: string) {
   if (origins.delete(withoutTrailingSlash(path))) save(origins);
 }
 
+/** What is at `path` now, when it was opened from a repository around it; `null` otherwise. Rejects when it cannot tell. */
+export async function lookInside(path: string) {
+  const origin = load().get(withoutTrailingSlash(path));
+  return origin ? gitCheckEmbeddedRepo(origin.repo, origin.path) : null;
+}
+
 export function useSubmoduleTabs(options: {
   openTab: (path: string) => unknown;
   /** The open tabs and the recent folders: what can be opened again. */
@@ -86,11 +92,5 @@ export function useSubmoduleTabs(options: {
     save(origins);
   }
 
-  /** Whether git may run at `path`, a tab or a recent folder. */
-  async function mayOpen(path: string): Promise<boolean> {
-    const origin = load().get(withoutTrailingSlash(path));
-    return origin === undefined || check(origin);
-  }
-
-  return { openInside, mayOpen };
+  return { openInside };
 }

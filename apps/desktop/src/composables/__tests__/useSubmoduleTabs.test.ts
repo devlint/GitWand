@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 const check = vi.hoisted(() => vi.fn());
 vi.mock("../../utils/backend", () => ({ gitCheckEmbeddedRepo: check }));
-import { forgetOrigin, useSubmoduleTabs } from "../useSubmoduleTabs";
+import { forgetOrigin, lookInside, useSubmoduleTabs } from "../useSubmoduleTabs";
 
 let stored: Record<string, string>;
 let opened: string[];
@@ -48,19 +48,17 @@ describe("useSubmoduleTabs", () => {
     expect(told[2]).toContain("no answer");
   });
 
-  it("checks a restored tab again, but never a folder the user picked", async () => {
+  it("looks again at a restored tab, but never at a folder the user picked", async () => {
     await tabs().openInside("/r", "x");
     // After a restart.
-    const after = tabs();
     check.mockClear().mockResolvedValue("refused");
-    expect(await after.mayOpen("/elsewhere")).toBe(true);
+    expect(await lookInside("/elsewhere")).toBe(null);
     expect(check).not.toHaveBeenCalled();
-    expect(await after.mayOpen("/r/x/")).toBe(false);
+    expect(await lookInside("/r/x/")).toBe("refused");
     expect(check).toHaveBeenCalledWith("/r", "x");
     // As the picker does, from either interface.
     forgetOrigin("/r/x");
-    expect(await after.mayOpen("/r/x")).toBe(true);
-    expect(await tabs().mayOpen("/r/x")).toBe(true);
+    expect(await lookInside("/r/x")).toBe(null);
   });
 
   it("forgets where a tab came from only when it is neither open nor recent", async () => {
@@ -78,18 +76,15 @@ describe("useSubmoduleTabs", () => {
       "/r/open", "/r/recent", "/r/other 59",
     ]);
     // After a restart, too.
-    for (const now of [first, tabs()]) {
-      check.mockClear().mockResolvedValue("refused");
-      expect(await now.mayOpen("/r/open")).toBe(false);
-      expect(await now.mayOpen("/r/recent")).toBe(false);
-      expect(check.mock.calls).toEqual([["/r", "open"], ["/r", "recent"]]);
-    }
+    check.mockClear().mockResolvedValue("refused");
+    for (const path of ["/r/open", "/r/recent"]) expect(await lookInside(path)).toBe("refused");
+    expect(check.mock.calls).toEqual([["/r", "open"], ["/r", "recent"]]);
   });
 
   it("reads nothing from a damaged store", async () => {
     for (const text of ["{", "{}", '[["/r/x"],["/r/x",{"repo":1}],null]']) {
       stored["gitwand-submodule-tabs"] = text;
-      expect(await tabs().mayOpen("/r/x")).toBe(true);
+      expect(await lookInside("/r/x")).toBe(null);
     }
   });
 });
@@ -118,12 +113,9 @@ describe("wiring", () => {
       const label = locale.match(/\n {4}openFolder: "(.+)"/)?.[1];
       expect(label, code).toBeTruthy();
       expect(locale.match(/\n {4}openRefused: "(.+)"/)?.[1], code).toContain(label);
+      const access = locale.slice(locale.indexOf("\n  repoAccess: {"));
+      expect(access.match(/\n {4}refused: "(.+)"/)?.[1], code).toContain(access.match(/\n {4}open: "(.+)"/)![1]);
     }
   });
 
-  it("a restored tab or a recent folder is checked before git runs", () => {
-    // `useRepoGate` asks it before a load.
-    expect(app).toContain("  mayLoad: submoduleTabs.mayOpen,");
-    expect(app).toMatch(/async function handleOpenPath\(path: string\) \{\n  if \(!\(await submoduleTabs\.mayOpen\(path\)\)\) return;/);
-  });
 });

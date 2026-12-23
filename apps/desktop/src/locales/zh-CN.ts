@@ -2804,6 +2804,8 @@ const zhCN: Locale = {
     notOpened: "GitWand 在这台电脑上无权访问此文件夹。",
     missing: "此文件夹已不存在，或其所在磁盘未连接。",
     notARepository: "GitWand 在此文件夹中未找到可用的 Git 仓库。",
+    notInitialized: "此子模块尚未初始化：没有可打开的独立仓库。请先在“子模块”中执行“初始化 & 更新”。",
+    refused: "Git 会在此处找到不属于外层仓库的另一个仓库，并可能运行其指定的程序。如果您信任此文件夹，请使用“打开…”打开它。",
     noAnswer: "此文件夹没有响应。其磁盘可能较慢，或位于无法访问的网络上。",
     tryAgain: "重试",
     trying: "正在重试…",

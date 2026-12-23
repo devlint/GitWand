@@ -1040,6 +1040,23 @@ describe("WorkspaceShell — review follow-ups", () => {
       expect(notice("/r2")).toBeNull();
     });
 
+    it("a restored submodule where git would find another repository is not listed, and says so", async () => {
+      localStorage.setItem("gitwand-submodule-tabs", JSON.stringify([["/r2", { repo: "/", path: "r2" }]]));
+      const look = vi.spyOn(await import("../../utils/backend"), "gitCheckEmbeddedRepo").mockResolvedValue("refused");
+      try {
+        await mountShell();
+        expect(look).toHaveBeenCalledWith("/", "r2");
+        expect(listCalls("/r1")).toBeGreaterThan(0);
+        expect(listCalls("/r2")).toBe(0);
+        expect(notice("/r2")!.textContent).toContain(t("repoAccess.refused"));
+        vi.mocked(repoOpenDialog).mockResolvedValueOnce({ path: "/r2", registered: true, sessionOnly: null });
+        notice("/r2")!.querySelector<HTMLElement>("button")!.click();
+        await vi.waitFor(() => expect(rows(group("/r2"))).not.toHaveLength(0));
+      } finally {
+        look.mockRestore();
+      }
+    });
+
     it("another folder picked opens that one, and leaves it as it was", async () => {
       refused.set("/r2", "not-opened");
       await mountShell();

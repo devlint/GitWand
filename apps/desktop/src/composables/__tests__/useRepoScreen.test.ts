@@ -56,7 +56,6 @@ async function screen(first: string | null = "/a") {
     loaded,
     load: async (p: string) => void (loaded.value = p),
     close: () => void (loaded.value = null),
-    mayLoad: async () => true,
     prepare: async () => {},
     shown: async () => {},
     resume: vi.fn(async () => {}),

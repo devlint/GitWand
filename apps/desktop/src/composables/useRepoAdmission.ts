@@ -9,16 +9,30 @@ import {
 import { onRepoRefused } from "../utils/repoRefusal";
 import { reportSessionOnly } from "../utils/sessionOnly";
 import { useI18n } from "./useI18n";
-import { forgetOrigin } from "./useSubmoduleTabs";
+import { forgetOrigin, lookInside } from "./useSubmoduleTabs";
 
 /**
  * Whether the backend may work in the folders the interface shows. It keeps
  * the list of opened folders; this only mirrors its answers, shared by the
  * classic interface and the workspace. In the main chunk: keep it small.
  */
-export type AdmissionState = AdmissionReport["state"] | "no-answer" | "unknown";
+export type AdmissionState = AdmissionReport["state"] | InsideState | "no-answer" | "unknown";
+/** A submodule or a nested repository opened from the one around it, where git would find another. */
+type InsideState = "not-initialized" | "refused";
 /** The states in which a repository is not loaded, and its folder says why. */
 export type BlockedState = Exclude<AdmissionState, "admitted" | "unknown">;
+
+/** The backend's answer, and what is there now when it was opened from the repository around it. */
+async function reportOf(path: string): Promise<Report | undefined> {
+  const [report] = await repoAdmissionCheck([path]);
+  if (report?.state !== "admitted" && report?.state !== "not-opened") return report;
+  const inside = await lookInside(path).catch((err) => {
+    // Not looked at: never used, but a refusal keeps its reason.
+    if (report.state === "admitted") throw err;
+    return null;
+  });
+  return inside === null || inside === "ok" ? report : { state: inside };
+}
 
 /** The most folders the backend takes at once (`MAX_LISTED` in Rust). */
 const MAX_LISTED = 25;
@@ -94,14 +108,14 @@ function check(path: string, again = true): Promise<Report> {
     void check(path, false);
   };
   const ask = () =>
-    new Promise<AdmissionReport>((resolve, reject) => {
+    new Promise<Report>((resolve, reject) => {
       let late = false;
       const timer = setTimeout(() => {
         late = true;
         reject(new Error("no answer"));
       }, CHECK_MS);
-      repoAdmissionCheck([path])
-        .then(([report]) => (report ? resolve(report) : reject(new Error("no answer"))), reject)
+      reportOf(path)
+        .then((report) => (report ? resolve(report) : reject(new Error("no answer"))), reject)
         .finally(() => {
           clearTimeout(timer);
           if (late) back();
