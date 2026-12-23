@@ -67,8 +67,11 @@ fn dialog_text(body: &str, is_a_format: bool) -> String {
 }
 
 /// Attached to the window the request came from: on Windows a dialog without a
-/// parent can open behind the app. Blocks: call from a blocking thread.
-pub(crate) fn ask_native(window: &tauri::WebviewWindow, p: &Prompt) -> bool {
+/// parent can open behind the app.
+fn dialog(
+    window: &tauri::WebviewWindow,
+    p: &Prompt,
+) -> tauri_plugin_dialog::MessageDialogBuilder<tauri::Wry> {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
     window
         .dialog()
@@ -80,7 +83,21 @@ pub(crate) fn ask_native(window: &tauri::WebviewWindow, p: &Prompt) -> bool {
             p.accept.clone(),
             p.decline.clone(),
         ))
-        .blocking_show()
+}
+
+/// Blocks: call from a blocking thread.
+pub(crate) fn ask_native(window: &tauri::WebviewWindow, p: &Prompt) -> bool {
+    dialog(window, p).blocking_show()
+}
+
+/// Returns at once, so it can be called on the main thread. `answer` is called
+/// from another one, or dropped if the question could not be asked.
+pub(crate) fn ask_native_then(
+    window: &tauri::WebviewWindow,
+    p: &Prompt,
+    answer: impl FnOnce(bool) + Send + 'static,
+) {
+    dialog(window, p).show(answer);
 }
 
 /// Held while a picker or a question is on screen, until its answer is

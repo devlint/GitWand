@@ -27,6 +27,7 @@ pub(crate) mod ops;
 #[cfg(test)]
 mod ops_fast_forward_tests;
 pub(crate) mod pr_edit;
+pub(crate) mod quit_guard;
 pub(crate) mod read;
 pub(crate) mod render_fallback;
 pub(crate) mod repo_registry;

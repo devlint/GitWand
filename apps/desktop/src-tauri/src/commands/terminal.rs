@@ -182,6 +182,24 @@ impl SessionHandle {
         }
     }
 
+    /// Whether an interactive shell waits for a command: it is itself in its
+    /// terminal's foreground. A shell replaced by a program (`exec`) looks the
+    /// same. Windows cannot tell: never.
+    fn at_its_prompt(&self) -> bool {
+        #[cfg(unix)]
+        if let (SessionIo::Pty { master, .. }, Some(leader)) = (&self.io, self.leader) {
+            // Called on the main thread: a resize that holds it is not waited
+            // for, and the shell then counts as busy.
+            let master = match master.try_lock() {
+                Ok(m) => m,
+                Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return false,
+            };
+            return master.process_group_leader() == Some(leader as libc::pid_t);
+        }
+        false
+    }
+
     /// The terminal's foreground process group (a PTY only).
     #[cfg(unix)]
     fn foreground_group(&self) -> Option<libc::pid_t> {
@@ -762,6 +780,8 @@ struct Registry {
     listed_by: Option<Page>,
     /// Records whose session ended with no page attached, oldest first.
     ended: Vec<(u64, Instant)>,
+    /// GitWand is quitting: nothing starts any more.
+    closing: bool,
 }
 
 /// A session whose page was reloaded before it was added.
@@ -771,6 +791,9 @@ impl Registry {
     /// Whether a page would find a session `page` asked for: `page` itself, or
     /// the one that replaced it, unless it has already listed the sessions.
     fn would_be_found(&self, page: Option<&Page>) -> bool {
+        if self.closing {
+            return false;
+        }
         page.is_none_or(Page::is_current) || !self.listed_by.as_ref().is_some_and(Page::is_current)
     }
 
@@ -2235,6 +2258,46 @@ pub(crate) async fn terminal_close(id: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// What quitting would stop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Active {
+    pub(crate) shells: usize,
+    pub(crate) agents: usize,
+    pub(crate) runs: usize,
+}
+
+/// The sessions with something running in them.
+pub(crate) fn active() -> Active {
+    active_among(|_| true)
+}
+
+fn active_among(wanted: impl Fn(u64) -> bool) -> Active {
+    // The registry first, and alone: never held with the sessions.
+    let kinds: HashMap<u64, String> = lock_registry()
+        .records
+        .iter()
+        .map(|(id, r)| (*id, r.kind.clone()))
+        .collect();
+    let mut active = Active::default();
+    for (id, h) in lock_sessions().iter_mut().filter(|(id, _)| wanted(**id)) {
+        // A run between two turns has no process, and still is a run.
+        if matches!(&h.io, SessionIo::Pipe { turns: Some(_), .. }) {
+            active.runs += 1;
+            continue;
+        }
+        if !h.still_running() {
+            continue;
+        }
+        match (&h.io, kinds.get(id).map(String::as_str)) {
+            (SessionIo::Pipe { .. }, _) => active.runs += 1,
+            (SessionIo::Pty { .. }, Some("shell")) if h.at_its_prompt() => {}
+            (SessionIo::Pty { .. }, Some("shell" | "command") | None) => active.shells += 1,
+            (SessionIo::Pty { .. }, Some(_)) => active.agents += 1,
+        }
+    }
+    active
+}
+
 /// The open sessions whose working directory is `root` or inside it
 /// (component-wise).
 pub(crate) fn sessions_under(root: &std::path::Path) -> Vec<u64> {
@@ -2266,13 +2329,18 @@ pub(crate) fn close_session_ids(ids: &[u64]) -> std::collections::HashSet<u32> {
     leaders
 }
 
-/// Tue toutes les sessions (appelé au quit de l'app, sur le thread de la
-/// boucle d'événements) : grâce SIGHUP courte (100 ms au total, pas par
-/// session), sans attendre les leaders ensuite.
+/// Stops every session, because GitWand is quitting: nothing starts after it.
+/// A short grace period (100 ms in all, not for each), and no wait for the
+/// leaders after it. Called by `quit_guard::cleanup` only.
 pub(crate) fn terminal_close_all() {
-    *lock_registry() = Registry::default();
-    let handles: Vec<SessionHandle> = lock_sessions().drain().map(|(_, h)| h).collect();
-    close_sessions(handles, false);
+    *lock_registry() = Registry {
+        closing: true,
+        ..Registry::default()
+    };
+    let drain = || lock_sessions().drain().map(|(_, h)| h).collect::<Vec<_>>();
+    close_sessions(drain(), false);
+    // One that was being added meanwhile.
+    close_sessions(drain(), false);
 }
 
 /// Stop sessions' processes, not only their leaders, and reap the leaders:
@@ -2970,6 +3038,142 @@ pub(crate) mod tests {
         let leaders = close_session_ids(&[id]);
         assert!(leaders.contains(&(leader as u32)));
         assert!(wait_gone(bg), "the background job must be stopped too");
+    }
+
+    fn count_of(id: u64) -> Active {
+        active_among(|other| other == id)
+    }
+
+    fn until(what: &str, mut ok: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ok() {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    const SHELL: Active = Active {
+        shells: 1,
+        agents: 0,
+        runs: 0,
+    };
+    const AGENT: Active = Active {
+        shells: 0,
+        agents: 1,
+        runs: 0,
+    };
+    const RUN: Active = Active {
+        shells: 0,
+        agents: 0,
+        runs: 1,
+    };
+
+    #[test]
+    fn a_shell_counts_while_it_runs_something_and_not_at_its_prompt() {
+        let dir = scratch_dir("active-shell");
+        let shell = SpawnKind::Shell(Some("/bin/sh".into()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink = split_sink(move |c| tx.send(c).is_ok(), |_| {});
+        let id = spawn_session(spec(&dir, shell, HashMap::new()), sink).unwrap();
+        // The answer, not the echo of what is typed.
+        let ready = |mark: &str| {
+            let mut seen = String::new();
+            until(mark, || {
+                seen.extend(rx.try_iter());
+                seen.contains(mark)
+            });
+        };
+        terminal_write(id, "echo re''ady\n".into()).unwrap();
+        ready("ready");
+        until("idle at the prompt", || count_of(id) == Active::default());
+        terminal_write(id, "sleep 60\n".into()).unwrap();
+        until("busy", || count_of(id) == SHELL);
+        terminal_write(id, "\u{3}".into()).unwrap();
+        until("idle again", || count_of(id) == Active::default());
+        close_session_ids(&[id]);
+        assert_eq!(count_of(id), Active::default());
+    }
+
+    #[test]
+    fn agents_commands_and_runs_always_count_until_they_exit() {
+        let dir = scratch_dir("active-others");
+        // A hook's command has no prompt: its shell is in the foreground.
+        let id = spawn_session(
+            spec(&dir, sh("sleep 60"), HashMap::new()),
+            split_sink(|_| true, |_| {}),
+        )
+        .unwrap();
+        assert_eq!(count_of(id), SHELL);
+        // The same session, had it been opened for an agent.
+        {
+            let mut registry = lock_registry();
+            let old = registry.records.remove(&id).unwrap();
+            let agent = SessionRecord {
+                cwd: old.cwd.clone(),
+                kind: "claude".to_string(),
+                size: Mutex::new((80, 24)),
+                output: Mutex::new(SessionOutput {
+                    buffer: ReplayBuffer::default(),
+                    sink: None,
+                    exit: None,
+                }),
+            };
+            registry.records.insert(id, Arc::new(agent));
+        }
+        assert_eq!(count_of(id), AGENT);
+        // The leader is gone, and something else keeps the terminal open.
+        let leader = lock_sessions()[&id].leader.unwrap() as libc::pid_t;
+        signal_pids(&[leader], libc::SIGKILL);
+        until("an exited session", || count_of(id) == Active::default());
+        close_session_ids(&[id]);
+
+        let (run, spec) = pipe_spec(&dir, "sleep 60", None);
+        spawn_pipe_session(spec, split_sink(|_| true, |_| {})).unwrap();
+        assert_eq!(count_of(run), RUN);
+        close_session_ids(&[run]);
+        assert_eq!(count_of(run), Active::default());
+    }
+
+    #[test]
+    fn quitting_does_not_wait_for_a_process_that_ignores_the_hang_up() {
+        let dir = scratch_dir("quit-stubborn");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let id = spawn_session(
+            spec(
+                &dir,
+                sh("trap '' HUP; echo pid $$; while :; do sleep 1; done"),
+                HashMap::new(),
+            ),
+            split_sink(move |c| tx.send(c).is_ok(), |_| {}),
+        )
+        .unwrap();
+        let mut seen = String::new();
+        until("its pid", || {
+            seen.extend(rx.try_iter());
+            seen.contains("pid ")
+        });
+        let handle = lock_sessions().remove(&id).unwrap();
+        let leader = handle.leader.unwrap() as libc::pid_t;
+        let start = Instant::now();
+        close_sessions(vec![handle], false);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        // Killed, and still to be reaped: nothing waited for it.
+        let mut status = 0;
+        // SAFETY: `leader` is a child of this process, not reaped yet.
+        assert_eq!(unsafe { libc::waitpid(leader, &mut status, 0) }, leader);
+        assert!(libc::WIFSIGNALED(status) && libc::WTERMSIG(status) == libc::SIGKILL);
+        lock_registry().remove(id);
+    }
+
+    #[test]
+    fn nothing_starts_once_gitwand_is_quitting() {
+        let mut registry = Registry {
+            closing: true,
+            ..Registry::default()
+        };
+        assert!(!registry.would_be_found(None));
+        assert!(!registry.add(1, &live_record(), None));
+        assert!(registry.records.is_empty());
     }
 
     #[test]

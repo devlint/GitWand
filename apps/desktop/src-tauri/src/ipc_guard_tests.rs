@@ -129,6 +129,7 @@ const TYPES: &[(&str, &str)] = &[
     ("SnapshotSession", "the ids of an agent's session"),
     ("SourceArg", "a branch or a PR number"),
     ("TrayLabels", "texts of the tray menu"),
+    ("UnsavedText", "counts and flags"),
 ];
 
 /// Types that hold nothing but what their parameter's name says.

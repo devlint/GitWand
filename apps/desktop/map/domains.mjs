@@ -967,7 +967,7 @@ export const DOMAINS = {
       "workspace/useWorkspaceNotices.ts",
       "workspace/workspaceMenu.ts",
     ],
-    rustModules: ["commands/network.rs"],
+    rustModules: ["commands/network.rs", "commands/quit_guard.rs"],
     tests: {
       unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useCollapsedRepos, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityChrome, activityFeedSingleton, prFeedSink, prDiff, prReads, useWorkspacePrs, homeItems, homeOpen, HomeView, WorkspaceHome, TaskSidebarHome, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability, taskNode, repoAvatar, taskStats, taskAhead, useTaskStats, useRestoreCount, TaskLauncher, WorkspaceEmpty, helpTopics, HelpPane; background runs: runReaders (claude, codex, vibe, opencode, runFixture), runState, runAgents, actionFile, actionVariables, actionTrust, actionCatalog, actionResolve, botFile, botStore, botCatalog, botCiSource, botDecide, botLaunch, useBotEngine, useBotControls, BotList, BotEnableDialog, WorkspaceBots, personalActions, useSettings-runActions, runRecords, runLaunch, useActionLaunch, actionRun, runActivity, runChrome, useRuns, RunLaunchForm, RunView, RunResumeStrip, WorkspaceRuns, useSettings-runLimits.",
       parity: "none",

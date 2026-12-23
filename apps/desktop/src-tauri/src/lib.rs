@@ -2320,6 +2320,8 @@ pub fn run() {
             commands::claude_hooks::claude_hooks_remove,
             // ── v4 agent status: tray menu (macOS, Windows) ──
             commands::agent_tray::tray_set_tasks,
+            // ── v4: what quitting would lose ──
+            commands::quit_guard::quit_unsaved_set,
             // ── v4 agent permissions: held PermissionRequest hooks ──
             commands::agent_permissions::agent_permissions_attach,
             commands::agent_permissions::agent_permissions_detach,
@@ -2353,6 +2355,8 @@ pub fn run() {
                     // A reload keeps its sessions; the new page re-attaches.
                     // Until then their output goes to their replay buffers.
                     commands::terminal::detach_all();
+                    // The text it held is gone.
+                    commands::quit_guard::page_replaced();
                 }
             }
             // The webview came up: this launch got past the EGL abort.
@@ -2362,13 +2366,19 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
+                // What it held is stopped by the exit that follows, below.
                 page::replaced(window.label());
-                commands::terminal::terminal_close_all();
-                commands::watcher::stop_all_for_webview(window.label());
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running GitWand");
+        .build(tauri::generate_context!())
+        .expect("error while running GitWand")
+        .run(|_app, event| {
+            // The one event that every way out goes through, also those that
+            // cannot be asked about: Dock › Quit, a log out, a relaunch.
+            if let tauri::RunEvent::Exit = event {
+                commands::quit_guard::cleanup();
+            }
+        });
 }
 
 // `parse_wip_status` lives in `src/git/parse.rs`. Tests below import it via

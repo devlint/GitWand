@@ -347,6 +347,10 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
     desktopOnly:
       "Sends an analytics event; dev:web sends no telemetry, so the wrapper returns before any call and there is nothing for a route to stand in for.",
   },
+  quit_unsaved_set: {
+    desktopOnly:
+      "Tells Rust what the native question asked on quit must list; dev:web has no window to quit, and closing its tab is the browser's own question.",
+  },
   // `packagedOnly`: the native windows. Without them the page is the trust
   // root in dev:web, and its picker's answer is taken as the user's.
   repo_admission_check: { route: "/api/repo-admission-check" },

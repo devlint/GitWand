@@ -5266,6 +5266,24 @@ export async function installUpdate(
   }
 }
 
+// ─── Quitting ────────────────────────────────────────────────────────────
+
+/** Text saved nowhere: counts and flags, never the text itself. */
+export interface UnsavedText {
+  files: number;
+  merge: boolean;
+  prText: boolean;
+  drafts: number;
+}
+
+/**
+ * Tells Rust, in advance, what the question asked on quit must list, and in
+ * which language. Quitting never waits for the page. Nothing in `dev:web`.
+ */
+export async function quitUnsavedSet(unsaved: UnsavedText, locale: string): Promise<void> {
+  if (isTauri()) await tauriInvoke<void>("quit_unsaved_set", { unsaved, locale });
+}
+
 // ─── Clipboard ───────────────────────────────────────────────────────────
 // In the packaged app we go through the clipboard-manager plugin: WebKitGTK
 // (Linux Tauri) does not implement navigator.clipboard.readText(), so a plain
