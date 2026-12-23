@@ -56,7 +56,7 @@ const EXEMPT: &[(&str, &str)] = &[
     ("git_file_diff.to_path", HISTORICAL),
     (
         "git_submodule_branches.submodule_path",
-        "safe_repo_path, then is_gitlink: only a submodule of the index",
+        "is_gitlink, then RepoDir::submodule: only a submodule of the index, as open as its repository",
     ),
     (
         "task_file_diff.old_path",

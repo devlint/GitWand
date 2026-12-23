@@ -267,12 +267,17 @@ fn locate(canonical: &Path) -> Option<Located> {
             Err(_) => return None,
         }
         // A `.git` folder belongs to the folder above it.
-        if !is_named_dot_git(dir) && is_git_root(dir) {
+        if !is_named_dot_git(dir) && git_may_take(dir) {
+            let common = dir.join("commondir");
             return Some(Located {
                 root: dir.to_path_buf(),
                 top: dir.to_path_buf(),
                 linked: false,
-                git_dir: dir.to_path_buf(),
+                git_dir: if is_absent(&common) {
+                    dir.to_path_buf()
+                } else {
+                    resolve_link(dir, &read_link_file(&common).ok()?)?
+                },
                 named: OnceCell::new(),
             });
         }
@@ -291,7 +296,7 @@ pub fn is_outside_any_repository(dir: &Path) -> bool {
             .join(".git")
             .symlink_metadata()
             .is_err_and(|e| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory));
-        absent && (is_named_dot_git(d) || !is_git_root(d))
+        absent && (is_named_dot_git(d) || !git_may_take(d))
     })
 }
 
@@ -316,6 +321,22 @@ fn is_git_dir(dir: &Path) -> bool {
     dir.join("HEAD").symlink_metadata().is_ok()
         && dir.join("objects").is_dir()
         && dir.join("refs").is_dir()
+}
+
+/// Whether nothing at all is at `path`. What cannot be looked at may be there.
+fn is_absent(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_err_and(|e| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
+}
+
+/// Whether git run in `dir` may take it for a git folder, whoever wrote its
+/// files: they may be tracked ones. More than `is_git_directory` (git's
+/// setup.c) accepts, which reads `HEAD` and looks for `objects` and `refs` where
+/// `commondir` says: libgit2 takes any `HEAD`, and a wrong yes only means that
+/// the folder has to be opened by itself.
+pub fn git_may_take(dir: &Path) -> bool {
+    let has = |name: &str| !is_absent(&dir.join(name));
+    has("HEAD") && (has("commondir") || (has("objects") && has("refs")))
 }
 
 /// The repository of the checkout at `top`, `None` when `top` has no `.git` or
@@ -420,6 +441,146 @@ fn core_worktree(git_dir: &Path) -> Option<PathBuf> {
         let text = read_link_file(&git_dir.join(name)).ok()?;
         resolve_link(git_dir, &core_worktree_in(&text)?)
     })
+}
+
+/// Whether the git folder `git_dir` works on another folder than `top`, or
+/// may: a configuration that cannot be read, or that names a checkout in a way
+/// `core_worktree_in` does not follow.
+fn works_elsewhere(git_dir: &Path, top: &Path) -> bool {
+    ["config", "config.worktree"].iter().any(|name| {
+        let file = git_dir.join(name);
+        if is_absent(&file) {
+            return false;
+        }
+        let Ok(text) = read_link_file(&file) else {
+            return true;
+        };
+        let after_a_header = text.lines().any(|line| {
+            let key = line.split('=').next().unwrap_or_default();
+            key.rsplit_once(']')
+                .is_some_and(|(_, key)| key.trim().eq_ignore_ascii_case("worktree"))
+        });
+        after_a_header
+            || core_worktree_in(&text)
+                .is_some_and(|named| resolve_link(git_dir, &named).as_deref() != Some(top))
+    })
+}
+
+// ─── Repositories below an opened folder ──────────────────────
+
+/// What git run in a folder finds before the root of the checkout that holds it.
+enum Below {
+    /// Nothing: it works in that checkout.
+    Nothing,
+    /// The checkout there, which has a `.git` of its own.
+    Checkout(PathBuf),
+    /// A folder it takes for a git folder, or that cannot be told from one.
+    GitFolder,
+}
+
+/// `dir` and the folders above it, up to `root` (left out).
+fn up_to<'a>(dir: &'a Path, root: &Path) -> impl Iterator<Item = &'a Path> {
+    let levels = dir.components().count();
+    dir.ancestors()
+        .take(levels.saturating_sub(root.components().count()))
+}
+
+/// Whether git uses the `.git` of `dir`. It ignores a folder that is no git
+/// folder, and goes on looking.
+fn has_dot_git(dir: &Path) -> bool {
+    let dot_git = dir.join(".git");
+    match dot_git.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => git_may_take(&dot_git),
+        Ok(_) => true,
+        Err(_) => !is_absent(&dot_git),
+    }
+}
+
+/// `root` is not looked at: it is what was opened.
+fn found_below(dir: &Path, root: &Path) -> Below {
+    for d in up_to(dir, root) {
+        if has_dot_git(d) {
+            return Below::Checkout(d.to_path_buf());
+        }
+        // A `.git` folder belongs to the folder above it.
+        if !is_named_dot_git(d) && git_may_take(d) {
+            return Below::GitFolder;
+        }
+    }
+    Below::Nothing
+}
+
+/// Whether the checkout at `top`, below the opened `root`, is as open as it: a
+/// nested repository, a submodule, or a linked worktree of an opened
+/// repository. Not a `.git` that leads to another repository or another folder.
+///
+/// No tracked file is ever named `.git` and no command writes one, so a page
+/// or a clone cannot make such a checkout; this holds whoever made it.
+fn is_open_below(
+    repos: &[OpenedRepo],
+    top: &Path,
+    root: &Path,
+    home: Option<&Path>,
+    depth: u8,
+) -> bool {
+    let Some(git_dir) = dot_git_target(top) else {
+        return false;
+    };
+    if !is_absent(&git_dir.join("commondir")) {
+        return from_dot_git(top).is_some_and(|found| {
+            found.linked && is_worktree_below(repos, &found, root, home, depth)
+        });
+    }
+    if !git_may_take(&git_dir) || works_elsewhere(&git_dir, top) {
+        return false;
+    }
+    if git_dir.starts_with(top) {
+        // `git-new-workdir` links these to another repository's.
+        return ["config", "objects", "refs"].iter().all(|name| {
+            let part = git_dir.join(name).symlink_metadata();
+            !part.is_ok_and(|m| m.file_type().is_symlink())
+        });
+    }
+    // A submodule: its git folder is in that of the checkout around it.
+    let levels = top.components().count() - root.components().count();
+    let around = top
+        .ancestors()
+        .skip(1)
+        .take(levels)
+        .find(|dir| has_dot_git(dir));
+    around.is_some_and(|around| {
+        dot_git_target(around).is_some_and(|own| git_dir.starts_with(own.join("modules")))
+            && (up_to(around, root).next().is_none()
+                || is_open_below(repos, around, root, home, depth))
+    })
+}
+
+/// Whether the linked worktree `found`, below the opened `root`, is one of the
+/// repository of `root`, of another opened one, or of one below an opened one.
+fn is_worktree_below(
+    repos: &[OpenedRepo],
+    found: &Located,
+    root: &Path,
+    home: Option<&Path>,
+    depth: u8,
+) -> bool {
+    let is_owner = |e: &OpenedRepo| {
+        e.kind == Kind::Repo && !e.broad && owns(e, found) && !is_broad(Path::new(&e.path), home)
+    };
+    if locate(root).is_some_and(|l| l.git_dir == found.git_dir) || repos.iter().any(is_owner) {
+        return true;
+    }
+    let main = if is_named_dot_git(&found.git_dir) {
+        Some(found.root.clone())
+    } else {
+        core_worktree(&found.git_dir)
+            .filter(|main| dot_git_target(main).as_ref() == Some(&found.git_dir))
+    };
+    // Worktrees that hold each other's repository would never end.
+    depth < 4
+        && main.is_some_and(|main| {
+            admission_at(repos, &main, home, depth + 1).is_some_and(|a| !a.entry().broad)
+        })
 }
 
 /// Whether the linked checkout `found` is one of the repository opened at
@@ -571,7 +732,7 @@ fn in_git_folder_with<'a>(path: &'a Path, mut checkout: Option<&'a Path>) -> boo
         }
         if is_checkout(dir) {
             checkout = checkout.or(Some(dir));
-        } else if is_git_dir(dir) {
+        } else if git_may_take(dir) {
             let place = checkout
                 .and_then(|top| top.strip_prefix(dir).ok())
                 .and_then(|below| below.iter().next());
@@ -995,16 +1156,20 @@ impl Registry {
             git_dir: repo.git_dir,
             named: OnceCell::new(),
         };
+        let repos = self.state().repos.clone();
         let covers = |e: &OpenedRepo| {
             let holds = || {
                 let (Some(place), Some(root)) = (&place, entry_key(e)) else {
                     return false;
                 };
+                let opened = || Path::new(&e.path).canonicalize().ok();
                 place.starts_with(root)
+                    && opened().is_some_and(|root| {
+                        is_worktree_below(&repos, &found, &root, self.home.as_deref(), 0)
+                    })
             };
             (!e.broad && holds()) || owns(e, &found)
         };
-        let repos = self.state().repos.clone();
         if repos.iter().any(|e| e.kind == Kind::Repo && covers(e)) {
             return Ok(());
         }
@@ -1290,6 +1455,16 @@ fn destination(path: &Path) -> Result<PathBuf, String> {
 
 /// The entry that covers the canonical folder `dir`, if any.
 fn admission_in(repos: &[OpenedRepo], dir: &Path, home: Option<&Path>) -> Option<Admission> {
+    admission_at(repos, dir, home, 0)
+}
+
+/// `depth`: how many repositories were followed from the folder asked about.
+fn admission_at(
+    repos: &[OpenedRepo],
+    dir: &Path,
+    home: Option<&Path>,
+    depth: u8,
+) -> Option<Admission> {
     let dir_key = key(dir)?;
     // The entry as it holds for the checkout at `top`.
     let entry_at = |e: &OpenedRepo, top: &Path| OpenedRepo {
@@ -1308,19 +1483,23 @@ fn admission_in(repos: &[OpenedRepo], dir: &Path, home: Option<&Path>) -> Option
     if let Some((_, e)) = roots.iter().find(|(k, _)| *k == dir_key) {
         return Some(Admission::Root(entry_at(e, dir)));
     }
-    // The checkout the folder is in, the only one a broad root speaks for:
-    // it does not cover the repositories below it, or opening the home
-    // directory would open every one of them.
-    let nearest = locate(dir);
-    let is_nearest = |top: &Path| nearest.as_ref().is_some_and(|l| l.top == top);
+    // What git finds between the folder and the root is not always the root's.
     for (k, e) in roots.iter().filter(|(k, _)| dir_key.starts_with(k)) {
-        let own = || {
-            nearest
-                .as_ref()
-                .is_some_and(|l| !l.linked && key(&l.root).as_ref() == Some(k))
-        };
+        // `dir` may be spelled otherwise than the entry (Windows).
+        let root = dir.ancestors().nth(up_to(dir, k).count())?;
         let e = entry_at(e, Path::new(&e.path));
-        if !e.broad || own() {
+        let is_open = match found_below(dir, root) {
+            // A broad root speaks for its own checkout only, and not for the
+            // repositories below it, or opening the home directory would open
+            // every one of them.
+            Below::Nothing => {
+                !e.broad
+                    || locate(root).is_some_and(|l| !l.linked && key(&l.root).as_ref() == Some(k))
+            }
+            Below::Checkout(top) => !e.broad && is_open_below(repos, &top, root, home, depth),
+            Below::GitFolder => false,
+        };
+        if is_open {
             return Some(Admission::Inside(e));
         }
     }
@@ -1336,7 +1515,12 @@ fn admission_in(repos: &[OpenedRepo], dir: &Path, home: Option<&Path>) -> Option
                 .find(|(k, _)| *k == root)
                 .or_else(|| roots.iter().find(|(_, e)| owns(e, &l)))?;
             let e = entry_at(e, &l.top);
-            (!e.broad || is_nearest(&l.top)).then_some(Admission::LinkedWorktree(e))
+            let is_open = match found_below(dir, &l.top) {
+                Below::Nothing => true,
+                Below::Checkout(top) => !e.broad && is_open_below(repos, &top, &l.top, home, depth),
+                Below::GitFolder => false,
+            };
+            is_open.then_some(Admission::LinkedWorktree(e))
         })
 }
 
@@ -1508,6 +1692,31 @@ impl RepoDir {
             }
         }
         Ok(None)
+    }
+
+    /// The folder of a submodule, for a command that runs git there. That the
+    /// index has a submodule at `rel` says nothing of what is at that place:
+    /// the usual refusal when git would find a repository that is not opened.
+    pub fn submodule(&self, rel: &str) -> Result<PathBuf, String> {
+        let dir = crate::git::safe_repo_path(&self.canonical, rel)?;
+        let refused = || AdmitError::NotOpened(dir.clone()).to_string();
+        let own = Path::new(&self.canonical)
+            .canonicalize()
+            .ok()
+            .and_then(|own| locate(&own))
+            .ok_or_else(refused)?;
+        let repos = REGISTRY.state().repos.clone();
+        let home = REGISTRY.home.as_deref();
+        let is_open = match found_below(&dir, &own.top) {
+            Below::Nothing => true,
+            Below::Checkout(top) => is_open_below(&repos, &top, &own.top, home, 0),
+            Below::GitFolder => false,
+        };
+        if is_open || REGISTRY.admit(&dir).is_ok() {
+            Ok(dir)
+        } else {
+            Err(refused())
+        }
     }
 
     /// What the webview sent: only for a command that stores the path for the
@@ -3063,6 +3272,71 @@ mod tests {
         for rel in ["HEAD", "refs/keep", "refs/nested/a"] {
             assert!(dir.file(rel).is_ok(), "{rel}");
         }
+    }
+
+    /// `tests/parity/embedded-repository.test.mjs` runs what this prevents.
+    #[test]
+    fn a_tracked_folder_git_may_take_is_not_the_repository() {
+        let repo = TempRepo::new();
+        let victim = repo.sandbox.join("victim");
+        init_repo(&victim);
+        write_git_dir_files(&repo.path.join("x"));
+        repo.write("z/HEAD", "ref: refs/heads/main\n");
+        repo.write(
+            "z/commondir",
+            &format!("{}\n", victim.join(".git").display()),
+        );
+        repo.write("notes/HEAD", "of the department\n");
+        repo.write("z/below/a.txt", "a");
+        let wt = repo.sandbox.join("wt");
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "layout"]);
+        repo.git(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+        for home in [None, Some(repo.path.clone())] {
+            let r = Registry::new(home);
+            open(&r, &repo.path);
+            for top in [&repo.path, &wt] {
+                assert!(r.admit(&top.join("notes")).is_ok());
+                for name in ["x", "x/refs", "z", "z/below"] {
+                    let dir = top.join(name);
+                    assert_not_opened(r.admit(&dir), &dir);
+                }
+            }
+            // Picked, it is a repository of its own.
+            for name in ["x", "z"] {
+                let dir = repo.path.join(name);
+                assert_eq!(root_to_open(&dir), Some(dir.clone()));
+                open(&r, &dir);
+                assert!(matches!(r.admit(&dir), Ok(Admission::Root(_))));
+            }
+            assert!(r.admit(&repo.path.join("x/refs")).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_dot_git_below_the_root_leads_nowhere_else() {
+        let repo = TempRepo::new();
+        let r = with_repo(&repo);
+        let victim = repo.sandbox.join("victim");
+        init_repo(&victim);
+        let file = repo.path.join("file");
+        std::fs::create_dir_all(&file).unwrap();
+        let link = format!("gitdir: {}\n", victim.join(".git").display());
+        std::fs::write(file.join(".git"), link).unwrap();
+        assert_not_opened(r.admit(&file), &file);
+
+        let nested = repo.path.join("nested");
+        init_repo(&nested);
+        assert!(matches!(r.admit(&nested), Ok(Admission::Inside(_))));
+        for config in ["[core]\n\tworktree = ", "[core] worktree = "] {
+            let config = format!("{config}{}\n", victim.display());
+            std::fs::write(nested.join(".git/config"), config).unwrap();
+            assert_not_opened(r.admit(&nested), &nested);
+        }
+        std::fs::remove_file(nested.join(".git/config")).unwrap();
+        assert!(r.admit(&nested).is_ok());
+        std::fs::write(nested.join(".git/commondir"), "../../.git\n").unwrap();
+        assert_not_opened(r.admit(&nested), &nested);
     }
 
     #[cfg(unix)]

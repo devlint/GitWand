@@ -39,7 +39,7 @@ import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isIn
 import { safeRepoPath } from "./dev-safe-path.mjs";
 import { createRepoGate } from "./devRepoGate.mjs";
 import { checkGitExec, checkListedRemote, checkRebaseStep, checkRevision } from "./dev-git-exec.mjs";
-import { remoteIsAddress, remoteNames } from "./dev-remote-address.mjs";
+import { remoteIsAddress, remoteNames, submoduleUrlError } from "./dev-remote-address.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
@@ -12113,7 +12113,8 @@ async function handleRequest(req, res) {
           const rest = line.slice(1);
           const p = rest.slice(rest.indexOf(" ") + 1).split(" ")[0];
           if (!p) continue;
-          const subDir = join(cwd, p);
+          let subDir;
+          try { subDir = repoRegistry.submoduleOf(repoRegistry.requireOpened(cwd), p, { safeRepoPath }); } catch { continue; }
           if (!existsSync(join(subDir, ".git"))) continue;
           const branch = pathToBranch[p] || null;
           try {
@@ -12197,6 +12198,8 @@ async function handleRequest(req, res) {
         }
         const reserved = newFolderNameError(smPath);
         if (reserved) return jsonResponse(req, res, { error: reserved }, 400);
+        const local = submoduleUrlError(cwd, String(smUrl), GIT);
+        if (local) return jsonResponse(req, res, { error: local }, 400);
         // Argument array, like the Rust command: no shell, no interpolation.
         execFileSync(GIT, ["submodule", "add", "--", smUrl, smPath], { cwd: resolve(cwd), encoding: "utf-8" });
         return jsonResponse(req, res, {});
@@ -12220,6 +12223,7 @@ async function handleRequest(req, res) {
         if (inIndex.status !== 0) throw new Error(`git ls-files failed: ${(inIndex.stderr || "").trim()}`);
         const isGitlink = (entry) => entry.startsWith("160000 ") && entry.slice(entry.indexOf("\t") + 1) === subPath;
         if (!inIndex.stdout.split("\0").some(isGitlink)) throw new Error(`not a submodule of this repository: ${subPath}`);
+        repoRegistry.submoduleOf(repoRegistry.requireOpened(cwd), subPath, { safeRepoPath });
         // spawnSync (no shell) — the `%(HEAD)` format token contains parens
         // that break /bin/sh if passed through execSync's string form.
         const r = spawnSync(GIT, ["branch", "--format=%(HEAD)%(refname:short)"], { cwd: subDir, encoding: "utf-8" });

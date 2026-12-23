@@ -476,7 +476,7 @@ describe("parity: registry of opened repositories", () => {
       expectStates(dev, probe, [
         [repo, "admitted"],
         [join(repo, "refs"), "admitted"],
-        [fake, "admitted"],
+        [fake, "not-opened"],
         [victim, "not-opened"],
         [bareWt, "not-opened"],
         [fifo, "not-opened"],
@@ -1253,9 +1253,12 @@ describe("parity: processes, worktrees and snapshots", () => {
         expect((await post(dev, "/api/git-worktree-repair", { cwd })).status).toBe(200);
         probe("git_worktree_repair", { cwd, paths: [] });
       }
-      for (const inside of [join(repo, "src"), join(within, "src"), planted, plantedWt, liar]) {
+      for (const inside of [join(repo, "src"), join(within, "src")]) {
         await expectRefused(dev, probe, [["git_worktree_repair", { cwd: inside, paths: [] }]],
           `worktrees are repaired from the repository or one of its worktrees, not from a folder in it: ${inside}`);
+      }
+      for (const inside of [planted, plantedWt, liar]) {
+        await expectRefused(dev, probe, [["git_worktree_repair", { cwd: inside, paths: [] }]], `repo-not-opened: ${inside}`);
       }
     });
   });
@@ -1584,8 +1587,9 @@ describe("parity: worktrees of submodules and of separate git folders", () => {
     await withOpened([sup], (dev, probe) =>
       expectFails(dev, probe, [
         ["read_file", { cwd: join(store, "in.worktrees/plain"), path: "f" }],
-        ["read_file", { cwd: join(store, "in"), path: "config" }],
       ], /git folder/));
+    await withOpened([sup], (dev, probe) =>
+      expectFails(dev, probe, [["read_file", { cwd: join(store, "in"), path: "config" }]], /^repo-not-opened: /));
     // They can be written to and removed.
     const second = linked(sub, join(store, "in.worktrees/w"));
     rmSync(bare, { recursive: true });

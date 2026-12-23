@@ -457,7 +457,9 @@ fn remote_is_address(cwd: &str, remote: &str) -> Result<bool, String> {
 fn plain_name_is_address(repo: &git2::Repository, name: &str) -> bool {
     let top = repo.workdir().unwrap_or_else(|| repo.path());
     let is_repository = |dir: std::path::PathBuf| {
-        dir.join(".git").exists() || (dir.join("HEAD").exists() && dir.join("objects").exists())
+        dir.join(".git").exists()
+            || (dir.join("HEAD").exists() && dir.join("objects").exists())
+            || crate::repo_registry::git_may_take(&dir)
     };
     if is_repository(top.join(name)) || is_repository(top.join(format!("{name}.git"))) {
         return true;

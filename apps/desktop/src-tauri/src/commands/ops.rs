@@ -2820,7 +2820,7 @@ pub(crate) async fn git_submodule_check_updates(
         .into_par_iter()
         .filter_map(|path| {
             // Resolve + validate the submodule working directory.
-            let sub_dir = safe_repo_path(cwd.as_str(), &path).ok()?;
+            let sub_dir = cwd.submodule(&path).ok()?;
             if !sub_dir.join(".git").exists() {
                 return None;
             }
@@ -2979,6 +2979,67 @@ pub(crate) async fn git_submodule_update_one(cwd: RepoDir, path: String) -> Resu
     Ok(())
 }
 
+/// Whether git reads `url` as a folder of this computer: `file://`, or no
+/// address of a server at all (`url_is_local_not_ssh` in git's connect.c).
+fn is_local_url(url: &str) -> bool {
+    let host = url.split(['/', '\\']).next().unwrap_or_default();
+    let is_drive = cfg!(windows) && host.len() == 2;
+    !host.contains(':') || is_drive || host.to_ascii_lowercase().starts_with("file:")
+}
+
+/// How many folders the path of a server's address has: `a/b` in
+/// `https://host/a/b` and in `host:a/b`.
+fn url_depth(url: &str) -> usize {
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/').map_or("", |(_, path)| path),
+        None => url.split_once(':').map_or("", |(_, path)| path),
+    };
+    path.split('/').filter(|name| !name.is_empty()).count()
+}
+
+/// The address git resolves a submodule's relative one against: that of the
+/// current branch's remote, or of `origin`. `None`: git takes the folder of the
+/// repository.
+fn submodule_base_url(cwd: &str) -> Option<String> {
+    let ask = |args: &[&str]| {
+        let out = git_cmd().args(args).current_dir(cwd).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !text.is_empty()).then_some(text)
+    };
+    let remote = ask(&["symbolic-ref", "--short", "-q", "HEAD"])
+        .and_then(|branch| ask(&["config", "--get", &format!("branch.{branch}.remote")]))
+        .unwrap_or_else(|| "origin".to_string());
+    ask(&["config", "--get", &format!("remote.{remote}.url")])
+}
+
+/// Refuses to add a submodule from a folder of this computer: git would copy a
+/// repository nobody opened, where it is old or `protocol.file.allow` says so.
+fn check_submodule_url(cwd: &str, url: &str) -> Result<(), String> {
+    let mut up = 0;
+    let mut rest = url;
+    while let Some(next) = rest.strip_prefix("../").or_else(|| rest.strip_prefix("./")) {
+        up += usize::from(rest.starts_with(".."));
+        rest = next;
+    }
+    let is_local = if rest.len() < url.len() {
+        // Above the server's root, git goes on with a folder of the repository.
+        submodule_base_url(cwd).is_none_or(|base| is_local_url(&base) || up > url_depth(&base))
+    } else {
+        // Whatever it looks like, git first looks for a folder of that name.
+        let root = Path::new(cwd);
+        is_local_url(url)
+            || ["", ".git", ".bundle"]
+                .iter()
+                .any(|end| root.join(format!("{url}{end}")).exists())
+    };
+    if is_local {
+        return Err(format!(
+            "a submodule is added from a server's address, not from a folder of this computer: {url}"
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn git_submodule_add(
     cwd: RepoDir,
@@ -2991,6 +3052,7 @@ pub(crate) async fn git_submodule_add(
         }
     }
     check_new_folder_name(&path)?;
+    check_submodule_url(cwd.as_str(), &url)?;
     let _repo = repo_lock::write(cwd.as_str());
     let output = git_cmd()
         .args(["submodule", "add", "--", &url, &path])
@@ -3048,6 +3110,7 @@ pub(crate) async fn git_submodule_branches(
             "not a submodule of this repository: {submodule_path}"
         ));
     }
+    let sub_dir = cwd.submodule(&submodule_path)?;
 
     let output = git_cmd()
         .args(["branch", "--format=%(HEAD)%(refname:short)"])
@@ -4225,6 +4288,30 @@ mod clone_fetch_channel_tests {
             let err = result.expect_err(&dest);
             assert!(err.contains("reserved by Git"), "{dest}: {err}");
             assert!(!parent.join(".git").exists(), "{dest} was created");
+        }
+    }
+
+    #[test]
+    fn local_addresses_of_submodules() {
+        for (url, local) in [
+            ("https://h/a.git", false),
+            ("git@h:a/b.git", false),
+            ("ssh://git@h/a", false),
+            ("/a/b", true),
+            ("a/b:c", true),
+            ("file:///a", true),
+            ("File://h/a", true),
+            ("C:/a", cfg!(windows)),
+        ] {
+            assert_eq!(is_local_url(url), local, "{url}");
+        }
+        for (url, depth) in [
+            ("https://h/a/b.git", 2),
+            ("https://h", 0),
+            ("git@h:a/b/", 2),
+            ("h:a", 1),
+        ] {
+            assert_eq!(url_depth(url), depth, "{url}");
         }
     }
 

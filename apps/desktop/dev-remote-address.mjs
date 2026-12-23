@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { gitMayTake } from "./devRepoRegistry.mjs";
 
 /** The names of the repository's remotes. Mirrors `remote_names`. */
 export function remoteNames(cwd, git = "git") {
@@ -25,7 +26,7 @@ function plainNameIsAddress(cwd, name, git) {
   try {
     const bare = run(["rev-parse", "--is-bare-repository"]) === "true";
     const top = run(["rev-parse", bare ? "--absolute-git-dir" : "--show-toplevel"]);
-    const isRepository = (dir) => existsSync(join(dir, ".git")) || (existsSync(join(dir, "HEAD")) && existsSync(join(dir, "objects")));
+    const isRepository = (dir) => existsSync(join(dir, ".git")) || (existsSync(join(dir, "HEAD")) && existsSync(join(dir, "objects"))) || gitMayTake(dir);
     if (isRepository(join(top, name)) || isRepository(join(top, `${name}.git`))) return true;
     const config = run(["config", "--list", "--null"]).split("\0").map((entry) => entry.split("\n"));
     if (config.some(([key, ...value]) => /^url\..*\.pushinsteadof$/s.test(key) && name.startsWith(value.join("\n")))) return true;
@@ -33,4 +34,40 @@ function plainNameIsAddress(cwd, name, git) {
   } catch {
     return true;
   }
+}
+
+/** Mirrors `is_local_url` in `commands/ops.rs`: `file://`, or no server's address at all. */
+function isLocalUrl(url) {
+  const host = url.split(/[\\/]/)[0];
+  return !host.includes(":") || (process.platform === "win32" && host.length === 2) || /^file:/i.test(host);
+}
+
+/** Mirrors `url_depth`: how many folders the path of a server's address has. */
+function urlDepth(url) {
+  const path = url.includes("://") ? url.replace(/^.*?:\/\/[^/]*/s, "") : url.slice(url.indexOf(":") + 1);
+  return path.split("/").filter(Boolean).length;
+}
+
+/** Mirrors `submodule_base_url`: what git resolves a submodule's relative address against, or null. */
+function submoduleBaseUrl(cwd, git) {
+  const ask = (args) => {
+    try { return execFileSync(git, args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; }
+    catch { return null; }
+  };
+  const branch = ask(["symbolic-ref", "--short", "-q", "HEAD"]);
+  const remote = (branch && ask(["config", "--get", `branch.${branch}.remote`])) ?? "origin";
+  return ask(["config", "--get", `remote.${remote}.url`]);
+}
+
+/** Mirrors `check_submodule_url`, which says why: the refusal, or null. */
+export function submoduleUrlError(cwd, url, git = "git") {
+  const [dots] = /^(\.\.?\/)*/.exec(url);
+  let isLocal;
+  if (dots) {
+    const base = submoduleBaseUrl(cwd, git);
+    isLocal = base === null || isLocalUrl(base) || dots.split("../").length - 1 > urlDepth(base);
+  } else {
+    isLocal = isLocalUrl(url) || ["", ".git", ".bundle"].some((end) => existsSync(join(cwd, url + end)));
+  }
+  return isLocal ? `a submodule is added from a server's address, not from a folder of this computer: ${url}` : null;
 }

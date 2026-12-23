@@ -125,6 +125,16 @@ const isGitRoot = (dir) =>
   isGitDir(dir) && (basename(dir) === ".git" || present(join(dir, ".git")) === false);
 
 /**
+ * Whether git run in `dir` may take it for a git folder, whoever wrote its
+ * files. Mirrors `git_may_take`: more than git accepts, and what cannot be
+ * looked at counts.
+ */
+export function gitMayTake(dir) {
+  const has = (name) => present(join(dir, name)) !== false;
+  return has("HEAD") && (has("commondir") || (has("objects") && has("refs")));
+}
+
+/**
  * Text of a git link file: `null` when it is absent, throws when unusable.
  * Only a regular file: reading a FIFO put in its place would never return.
  */
@@ -195,6 +205,21 @@ function coreWorktree(gitDir) {
   }
   return null;
 }
+
+/** Mirrors `works_elsewhere`: whether `gitDir` works, or may, on another folder than `top`. */
+const worksElsewhere = (gitDir, top) =>
+  ["config", "config.worktree"].some((name) => {
+    const file = join(gitDir, name);
+    if (present(file) === false) return false;
+    try {
+      const text = readLink(file) ?? "";
+      if (text.split("\n").some((line) => /\]\s*worktree\s*$/i.test(line.split("=")[0]))) return true;
+      const named = coreWorktreeIn(text);
+      return named !== null && canonicalize(linkTarget(gitDir, named)) !== top;
+    } catch {
+      return true;
+    }
+  });
 
 /**
  * The checkouts, as keys, that the git folders holding `found` point back at,
@@ -280,7 +305,46 @@ function locate(dir) {
     if (dotGit === null) return null;
     if (dotGit) return fromDotGit(d);
     // A `.git` folder belongs to the folder above it.
-    if (basename(d) !== ".git" && isGitRoot(d)) return { root: d, top: d, linked: false, gitDir: d };
+    if (basename(d) !== ".git" && gitMayTake(d)) {
+      try {
+        const common = present(join(d, "commondir")) === false ? null : readLink(join(d, "commondir"));
+        return { root: d, top: d, linked: false, gitDir: common === null ? d : canonicalize(linkTarget(d, common)) };
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+/** `dir` and the folders above it, up to `root` (left out). Mirrors `up_to`. */
+function* upTo(dir, root) {
+  for (const d of ancestors(dir)) {
+    if (d === root) return;
+    yield d;
+  }
+}
+
+/** Mirrors `has_dot_git`: whether git uses the `.git` of `dir`. */
+function hasDotGit(dir) {
+  const dotGit = join(dir, ".git");
+  try {
+    return lstatSync(dotGit).isDirectory() ? gitMayTake(dotGit) : true;
+  } catch {
+    return present(dotGit) !== false;
+  }
+}
+
+/**
+ * What git run in `dir` finds before the opened `root`, which is not looked at:
+ * the checkout there, `null` for none, `false` for a folder it takes for a git
+ * folder, or that cannot be told from one. Mirrors `found_below`.
+ */
+function foundBelow(dir, root) {
+  for (const d of upTo(dir, root)) {
+    if (hasDotGit(d)) return d;
+    // A `.git` folder belongs to the folder above it.
+    if (basename(d) !== ".git" && gitMayTake(d)) return false;
   }
   return null;
 }
@@ -296,7 +360,7 @@ export function isInRepository(dir) {
  */
 const isOutsideAnyRepository = (dir) =>
   [...ancestors(dir)].every(
-    (d) => present(join(d, ".git")) === false && (basename(d) === ".git" || !isGitRoot(d)),
+    (d) => present(join(d, ".git")) === false && (basename(d) === ".git" || !gitMayTake(d)),
   );
 
 /** Mirrors `root_to_open`: a submodule's worktree is opened by its own folder. */
@@ -341,7 +405,7 @@ export function inGitFolder(path, checkout = null) {
   for (const dir of ancestors(path)) {
     if (dir === task) return false;
     if (isCheckout(dir)) checkout ??= dir;
-    else if (isGitDir(dir)) {
+    else if (gitMayTake(dir)) {
       const place = checkout === null ? null : relative(dir, checkout).split(sep)[0];
       if (place === null || gitOwn.includes(place.toLowerCase())) return true;
     }
@@ -583,8 +647,59 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     return isBroad(root, home) || Boolean(top && isBroad(top, home));
   }
 
-  /** The entry that covers the canonical folder `dir`. Mirrors `admission_in`. */
-  function admission(dir) {
+  /**
+   * Whether the checkout at `top`, below the opened `root`, is as open as it.
+   * Mirrors `is_open_below`, which says why.
+   */
+  function isOpenBelow(top, root, depth = 0) {
+    try {
+      const gitDir = dotGitTarget(top);
+      if (present(join(gitDir, "commondir")) !== false) {
+        const found = fromDotGit(top);
+        return Boolean(found?.linked) && isWorktreeBelow(found, root, depth);
+      }
+      if (!gitMayTake(gitDir) || worksElsewhere(gitDir, top)) return false;
+      if (isUnder(gitDir, top)) {
+        // `git-new-workdir` links these to another repository's.
+        return ["config", "objects", "refs"].every((name) => {
+          try { return !lstatSync(join(gitDir, name)).isSymbolicLink(); } catch { return true; }
+        });
+      }
+      // A submodule: its git folder is in that of the checkout around it.
+      const around = [...upTo(dirname(top), root), root].find(hasDotGit);
+      return around !== undefined
+        && isUnder(gitDir, join(dotGitTarget(around), "modules"))
+        && (around === root || isOpenBelow(around, root, depth));
+    } catch {
+      return false;
+    }
+  }
+
+  /** Mirrors `is_worktree_below`: a linked worktree of an opened repository, or of one below it. */
+  function isWorktreeBelow(found, root, depth = 0) {
+    const isOwner = (e) => e.kind === "repo" && !e.broad && owns(e, found) && !isBroad(e.path, home);
+    if (locate(root)?.gitDir === found.gitDir || entries.some(isOwner)) return true;
+    let main = found.root;
+    if (basename(found.gitDir) !== ".git") {
+      main = coreWorktree(found.gitDir);
+      try { if (main === null || dotGitTarget(main) !== found.gitDir) return false; } catch { return false; }
+    }
+    // Worktrees that hold each other's repository would never end.
+    const opened = depth < 4 && admission(main, depth + 1);
+    return Boolean(opened) && !opened.entry.broad;
+  }
+
+  /** Mirrors `RepoDir::submodule`: the folder of a submodule, for git to run in. */
+  function submoduleOf(dir, rel, { safeRepoPath }) {
+    const path = safeRepoPath(dir.path, rel);
+    const top = locate(dir.path)?.top;
+    const below = top === undefined ? false : foundBelow(path, top);
+    if (below === null || (below && isOpenBelow(below, top)) || isAdmitted(path)) return path;
+    throw new RepoNotOpened(path);
+  }
+
+  /** The entry that covers the canonical folder `dir`. Mirrors `admission_at`. */
+  function admission(dir, depth = 0) {
     const k = key(dir);
     // The nearest root first: it answers without a home-level one's limits.
     const roots = entries
@@ -593,13 +708,20 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     const exact = roots.find((e) => key(e.path) === k);
     if (exact) return { how: "root", entry: entryAt(exact, dir) };
 
+    // What git finds between the folder and the root is not always the root's.
     // A home-level root speaks for its own checkout only, not for the
     // repositories below it.
-    const nearest = locate(dir);
     const inside = roots
       .filter((e) => isUnder(k, key(e.path)))
       .map((e) => entryAt(e, e.path))
-      .find((e) => !e.broad || (nearest && !nearest.linked && key(nearest.root) === key(e.path)));
+      .find((e) => {
+        const root = [...ancestors(dir)].find((d) => key(d) === key(e.path));
+        const below = foundBelow(dir, root);
+        if (below !== null) return below !== false && !e.broad && isOpenBelow(below, root, depth);
+        if (!e.broad) return true;
+        const own = locate(root);
+        return Boolean(own) && !own.linked && key(own.root) === key(e.path);
+      });
     if (inside) return { how: "inside", entry: inside };
 
     // Every checkout above, not only the nearest: a submodule in a task's
@@ -609,7 +731,9 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
       if (!found?.linked) continue;
       const main = roots.find((e) => key(e.path) === key(found.root)) ?? roots.find((e) => owns(e, found));
       const entry = main && entryAt(main, found.top);
-      if (entry && (!entry.broad || nearest?.top === found.top)) {
+      if (!entry) continue;
+      const below = foundBelow(dir, found.top);
+      if (below === null || (below && !entry.broad && isOpenBelow(below, found.top, depth))) {
         return { how: "linked-worktree", entry };
       }
     }
@@ -647,7 +771,11 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     const target = destination(dest);
     const root = basename(gitDir) === ".git" ? dirname(gitDir) : gitDir;
     const found = { root, top: target, linked: true, gitDir };
-    const covers = (e) => (!e.broad && isUnder(key(target), key(e.path))) || owns(e, found);
+    const holds = (e) => {
+      const opened = !e.broad && isUnder(key(target), key(e.path)) ? tryCanonicalize(e.path) : null;
+      return opened !== null && isWorktreeBelow(found, opened);
+    };
+    const covers = (e) => holds(e) || owns(e, found);
     if (entries.some((e) => e.kind === "repo" && covers(e))) return;
     // A worktree of a submodule can be opened alone: the repository that would
     // open the new one is not.
@@ -830,7 +958,7 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   for (const path of seed) register(path, "repo", "dialog");
 
   return {
-    admit, checkNewWorktree, requireOpened, register, forget, list, check, open, admitListed,
+    admit, checkNewWorktree, requireOpened, submoduleOf, register, forget, list, check, open, admitListed,
     pickParent, cloneDestination, registerClone,
   };
 }

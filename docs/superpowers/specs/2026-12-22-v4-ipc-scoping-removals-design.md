@@ -41,6 +41,8 @@ the design below disagree, this section describes the code.
   `.git` file naming a git folder inside the repository, or one whose `core.worktree` points back).
   With `git init --separate-git-dir` and no `core.worktree`, a worktree outside the repository's folder
   cannot be told from a forged one: its creation is refused with a message.
+- A folder inside an opened repository is refused when git may take it, or one between it and the root,
+  for another repository: tracked files that look like a git folder, or a `.git` that leads elsewhere.
 - `RepoDir` holds two spellings: `as_str()` (canonical, no `\\?\`) and `given()` (what the page sent).
 
 **The native windows**
@@ -48,7 +50,7 @@ the design below disagree, this section describes the code.
   the answer is recorded once. Each listed folder has 5 s to answer, all at the same time; one that
   does not is in no question, is returned in `noAnswer` and is never added late. What is registered is checked again against what
   the question showed.
-- `repo_open_dialog` takes a `purpose`: `repo`, `workspace-dir` or `scope` (registers nothing).
+- `repo_open_dialog` takes a `purpose`: `repo` or `scope` (registers nothing).
 - A new clone, fork or worktree is also refused in a git folder and in the home folder's `.config`.
   A worktree may still go anywhere else, after the question of 3.15.5; a native picker for its parent
   is left.

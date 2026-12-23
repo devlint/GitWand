@@ -947,6 +947,26 @@ mod tests {
     }
 
     #[test]
+    fn picking_a_folder_git_takes_for_a_repository_registers_it() {
+        let repo = TempRepo::new();
+        let victim = init(&repo.sandbox.join("victim"));
+        repo.commit("z/HEAD", "ref: refs/heads/main\n", "head");
+        repo.commit("z/commondir", &format!("{victim}/.git\n"), "z");
+        std::fs::create_dir(repo.path.join("file")).unwrap();
+        repo.write("file/.git", &format!("gitdir: {victim}/.git\n"));
+        let r = reg();
+        open(&r, &repo.path, &never);
+        for name in ["z", "file"] {
+            let dir = repo.path.join(name);
+            assert!(r.admit(&dir).is_err(), "{name}");
+            assert!(open(&r, &dir, &never).unwrap().registered, "{name}");
+            assert!(r.admit(&dir).is_ok(), "{name}");
+        }
+        let own = ["", "/z", "/file"].map(|name| plain_path(&repo.path) + name);
+        assert_eq!(paths_of(&r), own);
+    }
+
+    #[test]
     fn a_pick_always_ends_admitted() {
         // An outside worktree of a submodule, and one of a repository whose
         // git folder is kept elsewhere.
