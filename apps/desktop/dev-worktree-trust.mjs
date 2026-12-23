@@ -74,7 +74,8 @@ export function mainWorktreeRoot(cwd) {
   if (first.includes("bare")) throw new Error("This repository is bare: it has no main worktree.");
   const line = first.find((l) => l.startsWith("worktree "));
   if (!line) throw new Error("git worktree list returned no worktree");
-  return realpathSync(line.slice("worktree ".length));
+  // `.native`, as in `safeRepoPath`: a link may spell the path in another case.
+  return realpathSync.native(line.slice("worktree ".length));
 }
 
 /**

@@ -1000,6 +1000,19 @@ describe("parity: the reads of an opened repository", () => {
         expect(await status(dev, probe, repo)).toMatchObject({ hooks, trusted: false, refusedConfig: null });
       });
     }, 60_000);
+
+    it.runIf(process.platform === "darwin")("counts from a worktree whose .git file spells the repository in another case", async () => {
+      const repo = initRepo(at("hooks-case"));
+      put(repo, { ".gitwandrc": JSON.stringify({ worktree: hooks }) });
+      const task = at("hooks-case-task");
+      git(repo, "worktree", "add", "-q", "-b", "task", task);
+      const link = readFileSync(join(task, ".git"), "utf-8");
+      writeFileSync(join(task, ".git"), link.replace("hooks-case/", "HOOKS-Case/"));
+      expect(git(task, "worktree", "list")).toContain("HOOKS-Case");
+      await withOpened([repo], async (dev, probe) => {
+        expect(await status(dev, probe, task)).toMatchObject({ hooks, repoRoot: repo });
+      });
+    });
   });
 
   it.skipIf(process.platform === "win32")("answer the same through a symlinked spelling of the folder", async () => {
