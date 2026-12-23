@@ -5408,8 +5408,9 @@ async function handleRequest(req, res) {
   // The hook endpoint sits outside /api: curl, no Origin, bearer token only.
   if (url.pathname === "/hook") return handleAgentHook(req, res, url);
 
-  // Every other route: a page of another site reads and starts nothing.
-  if (rejectCrossOrigin(req, res)) return;
+  // Every other route: a page of another site reads and starts nothing. The
+  // image route has its own check: an <img> of the dev page sends no Origin.
+  if (url.pathname !== "/api/image-proxy" && rejectCrossOrigin(req, res)) return;
 
   try {
     // GET /api/conflicted-files?cwd=/path/to/repo
