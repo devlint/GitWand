@@ -1924,7 +1924,7 @@ const {
   fetch: () => (repoFolderPath.value ? gitFetch(repoFolderPath.value) : Promise.resolve()),
   refresh: () => repoRefresh(true),
   requireOnline: () => requireOnline("push"),
-  couldNotCheck: () => (repoError.value = t("header.forcePushUnmapped")),
+  couldNotCheck: () => (repoError.value = t("header.pushToAddress")),
   push: (leaseSha) => handlePush(true, leaseSha),
 });
 

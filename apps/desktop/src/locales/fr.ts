@@ -92,6 +92,7 @@ const fr: Locale = {
     pullAutostashConflict: "Pull effectu\u00e9, mais la restauration de tes changements a produit des conflits \u2014 r\u00e9sous-les dans la vue Changements. Tes changements sont en s\u00e9curit\u00e9 dans le stash.",
     forcePushRemoteMoved: "Force push refus\u00e9 : la branche distante a chang\u00e9 apr\u00e8s ta d\u00e9cision de forcer le push (quelqu'un a peut-\u00eatre pouss\u00e9, ou elle a \u00e9t\u00e9 supprim\u00e9e). Rien n'a \u00e9t\u00e9 \u00e9cras\u00e9. Relance le force push pour voir ce qu'elle contient maintenant.",
     forcePushUnmapped: "Force push refus\u00e9 : GitWand ne peut pas savoir quelle branche distante ce push met \u00e0 jour (son refspec de fetch ne permet pas de la retrouver), donc il ne peut pas prot\u00e9ger ses commits. Fais le force push depuis un terminal si c'est voulu.",
+    pushToAddress: "Rien n'a été récupéré ni poussé : cette branche est liée à une adresse (celle d'un fork, par exemple) au lieu d'un remote du dépôt, ou les remotes n'ont pas pu être lus. GitWand n'a pas pu vérifier ce qui s'y trouve. Ajoute cette adresse comme remote et lie-lui la branche, ou pousse depuis un terminal.",
     pushDone: "Push termin\u00e9",
     stashDone: "Changements stashed",
     mergeDone: "Merge termin\u00e9",

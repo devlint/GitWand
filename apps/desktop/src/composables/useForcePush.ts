@@ -10,7 +10,7 @@
  * same stale one.
  */
 import { ref, watch, type Ref } from "vue";
-import { fetchPushRemote, forcePushTarget } from "./useBranchUpdatePrompt";
+import { fetchPushRemote, forcePushTarget, linkedToRemotes } from "./useBranchUpdatePrompt";
 
 /** Trunks a force push always confirms, under their local or remote name. */
 export const PROTECTED_TRUNKS = new Set(["main", "master"]);
@@ -45,7 +45,7 @@ export interface ForcePushDeps {
   refresh: () => Promise<unknown>;
   /** Online check before the decision's fetch (false: give up, it reported why). */
   requireOnline: () => Promise<boolean>;
-  /** The destination is no remote of the repository: nothing was pushed, say why. */
+  /** The branch is linked to an address, not to a remote: nothing was fetched or pushed, say why. */
   couldNotCheck: () => void;
   /** Push with force and this lease (null: the backend's fallback). */
   push: (leaseSha: string | null) => Promise<unknown>;
@@ -72,6 +72,11 @@ export function useForcePush(deps: ForcePushDeps) {
     try {
       // Offline: say so now rather than after the fetch times out.
       if (!(await deps.requireOnline())) return;
+      // Before any fetch, and for a publish too: see `linkedToRemotes`.
+      if (!(await linkedToRemotes(cwd))) {
+        if (deps.folderPath.value === cwd && deps.currentBranch() === branch) deps.couldNotCheck();
+        return;
+      }
       await deps.fetch().catch(() => null);
       // The fetch moved remote-tracking refs: the header and log follow it,
       // whether or not the push goes ahead.

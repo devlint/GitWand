@@ -594,6 +594,11 @@ export interface GitStatus {
   mainCommitCount: number;
   /** Push remote when it differs from upstream (fork / triangular workflow). */
   pushRemote: string | null;
+  /**
+   * The branch pushes to an address instead of a remote (`gh pr checkout` of a
+   * fork), or its remotes could not be read: what it has there is not known.
+   */
+  pushToAddress?: boolean;
   /** Commits ahead of the push remote (relevant when pushRemote differs from remote). */
   aheadPush: number;
   staged: FileChange[];
@@ -621,6 +626,7 @@ export async function getGitStatus(cwd: string, pathspec?: string): Promise<GitS
       behind: number;
       main_commit_count: number;
       push_remote: string | null;
+      push_to_address: boolean;
       ahead_push: number;
       staged: Array<{ path: string; status: string; old_path?: string }>;
       unstaged: Array<{ path: string; status: string; old_path?: string }>;
@@ -636,6 +642,7 @@ export async function getGitStatus(cwd: string, pathspec?: string): Promise<GitS
       behind: raw.behind,
       mainCommitCount: raw.main_commit_count,
       pushRemote: raw.push_remote ?? null,
+      pushToAddress: raw.push_to_address,
       aheadPush: raw.ahead_push ?? 0,
       staged: raw.staged.map((f) => ({
         path: f.path,

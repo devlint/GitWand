@@ -4,6 +4,7 @@
 import { gitExec, type GitStatus } from "../utils/backend";
 
 export type PushStanding =
+  | { kind: "unchecked" } // pushes to an address: what is there is not known
   | { kind: "unpublished" } // no upstream, no same-named remote branch
   // A same-named remote branch exists but no upstream: push sets it. The counts are against
   // that remote branch (ahead 0: pushed without -u, nothing left to push).
@@ -19,6 +20,7 @@ export type PushStanding =
  * where to go. With neither an upstream nor a push remote, whether a remote branch exists.
  */
 export function pushStanding(s: GitStatus): PushStanding {
+  if (s.pushToAddress) return { kind: "unchecked" };
   const triangular = s.pushRemote !== null;
   if (s.remote === null && !triangular) {
     return s.remoteBranchExists ? { kind: "untracked", ahead: s.ahead, behind: s.behind } : { kind: "unpublished" };
@@ -31,7 +33,7 @@ export function pushStanding(s: GitStatus): PushStanding {
   return { kind: "up-to-date" };
 }
 
-/** Push is offered: nothing published yet, a remote branch to adopt, or commits to send. Behind / diverged / up to date: no button. */
+/** Push is offered: nothing published yet, a remote branch to adopt, or commits to send. Behind / diverged / up to date / unchecked: no button. */
 export function canPush(p: PushStanding | null): boolean {
   return p?.kind === "unpublished" || p?.kind === "untracked" || p?.kind === "ahead";
 }

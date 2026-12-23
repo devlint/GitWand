@@ -4923,7 +4923,7 @@ fn shortlog_top(cwd: &str, revspec: &str) -> Option<ShortlogEntry> {
 // ─── Git exec / autocomplete ─────────────────────────────────
 
 /// The names of the repository's remotes.
-fn remote_names(cwd: &str) -> Result<Vec<String>, String> {
+pub(crate) fn remote_names(cwd: &str) -> Result<Vec<String>, String> {
     let out = git_cmd()
         .arg("remote")
         .current_dir(cwd)

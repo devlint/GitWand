@@ -446,7 +446,9 @@ const BUDGETS = {
   // 2026-12-23: 5864, the 1 KB of main above; measured, same authorisation.
   // 2026-12-23: 5865, an unreadable .gitwandrc in the settings, 1 string in 5
   // languages; measured, same authorisation.
-  total_max_kb: 5_865,
+  // 2026-12-23: 5866, a branch linked to an address, 1 string in 5 languages;
+  // measured, same authorisation.
+  total_max_kb: 5_866,
 };
 
 if (!safeStatDir(DIST)) {

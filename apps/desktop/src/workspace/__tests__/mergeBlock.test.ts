@@ -44,6 +44,11 @@ describe("mergeBlock", () => {
     expect(mergeBlock(pr(), { head: OTHER, push: { kind: "ahead", ahead: 1 } })).toEqual({ kind: "unpushed" }));
   it("a null local head with nothing unpushed does not block", () =>
     expect(mergeBlock(pr(), { head: null, push: PUSHED })).toBeNull());
+  it("pushed to an address: only the same head proves that the PR holds the work", () => {
+    const push: PushStanding = { kind: "unchecked" };
+    expect(mergeBlock(pr(), { head: OID, push })).toBeNull();
+    for (const head of [OTHER, null]) expect(mergeBlock(pr(), { head, push })).toEqual({ kind: "unknown" });
+  });
   it("the push standing not read yet: unknown", () =>
     expect(mergeBlock(pr(), { head: OID, push: null })).toEqual({ kind: "unknown" }));
   it("ci-failing", () => expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0, failed: [] } }), AT)).toEqual({ kind: "ci-failing" }));

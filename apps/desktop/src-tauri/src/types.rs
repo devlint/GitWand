@@ -56,6 +56,9 @@ pub struct GitStatus {
     pub behind: i32,
     pub main_commit_count: i32,
     pub push_remote: Option<String>,
+    /// The branch pushes to an address, not to one of the remotes: what it
+    /// has there is not known. See `pushes_to_address`.
+    pub push_to_address: bool,
     pub ahead_push: i32,
     pub staged: Vec<FileChange>,
     pub unstaged: Vec<FileChange>,

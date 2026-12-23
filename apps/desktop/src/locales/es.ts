@@ -98,6 +98,7 @@ const es: Locale = {
     pullAutostashConflict: "Pull realizado, pero al restaurar tus cambios hubo conflictos — resúelvelos en la vista Cambios. Tus cambios están a salvo en el stash.",
     forcePushRemoteMoved: "Force push rechazado: la rama remota cambió después de que decidieras forzar el push (puede que alguien haya hecho push, o que se haya eliminado). No se ha sobrescrito nada. Vuelve a hacer force push para ver lo que contiene ahora.",
     forcePushUnmapped: "Force push rechazado: GitWand no puede saber qué rama remota actualiza este push (su refspec de fetch no permite deducirla), así que no puede proteger sus commits. Haz el force push desde una terminal si es lo que quieres.",
+    pushToAddress: "No se ha hecho fetch ni push: esta rama está vinculada a una dirección (la de un fork, por ejemplo) en lugar de a un remoto del repositorio, o no se han podido leer los remotos. GitWand no ha podido comprobar lo que hay allí. Añade esa dirección como remoto y vincula la rama a él, o haz push desde una terminal.",
     pushDone: "Push completado",
     stashDone: "Cambios guardados en stash",
     mergeDone: "Merge completado",

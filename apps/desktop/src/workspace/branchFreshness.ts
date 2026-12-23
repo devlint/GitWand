@@ -37,6 +37,8 @@ export function noBranch(status: GitStatus, state?: RepoOperationState["state"] 
  */
 export function remoteChip(status: GitStatus | null, meta: FetchMeta, state?: RepoOperationState["state"] | null): RemoteChip {
   if (status && noBranch(status, state)) return { kind: "unknown", reason: "no-branch", lastOk: meta.lastOk };
+  // Pushed to an address: no fetch of a remote says anything of it.
+  if (status?.pushToAddress) return { kind: "unknown", reason: "failed", lastOk: null };
   if (
     status &&
     !meta.hasRemote &&
@@ -53,6 +55,8 @@ export function remoteChip(status: GitStatus | null, meta: FetchMeta, state?: Re
   const stale = meta.lastError !== null;
   const p = pushStanding(status);
   switch (p.kind) {
+    case "unchecked":
+      return { kind: "unknown", reason: "failed", lastOk: null };
     case "unpublished":
       return { kind: "unpublished" };
     case "up-to-date":
@@ -102,7 +106,7 @@ export type PullOffer = { kind: "ff" } | { kind: "rebase" } | null;
 /** Pull is offered against the upstream only: fast-forward when behind, rebase when diverged. None without a branch (`noBranch`). */
 export function pullOffer(status: GitStatus | null, state?: RepoOperationState["state"] | null): PullOffer {
   if (!status || noBranch(status, state)) return null;
-  const p = pushStanding(status);
+  const p = pushStanding({ ...status, pushToAddress: false });
   if (p.kind === "behind") return { kind: "ff" };
   if (p.kind === "diverged") return { kind: "rebase" };
   return null;

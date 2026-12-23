@@ -53,6 +53,15 @@ describe("remoteChip", () => {
   it("is unpublished after a fetch for a never-pushed branch", () => {
     expect(remoteChip(unpublished(), OK)).toEqual({ kind: "unpublished" });
   });
+  it("could not be checked where the branch pushes to an address: not up to date, nor not pushed", () => {
+    for (const s of [status(), status({ behind: 2 }), unpublished()]) {
+      const to = { ...s, pushToAddress: true };
+      expect(remoteChip(to, OK)).toEqual({ kind: "unknown", reason: "failed", lastOk: null });
+      expect(pushOffered(to)).toBe(false);
+    }
+    // Pull is about the upstream, a remote of the repository.
+    expect(pullOffer({ ...status({ behind: 2 }), pushToAddress: true })).toEqual({ kind: "ff" });
+  });
   it("is up-to-date", () => {
     expect(remoteChip(status(), OK)).toEqual({ kind: "up-to-date", stale: false, lastOk: 1000 });
   });

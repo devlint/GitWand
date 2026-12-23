@@ -17,6 +17,7 @@
  */
 
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
+import { execFileSync } from "node:child_process";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { assertParity } from "./harness.mjs";
 import { fixtureClean, fixtureDirty, fixtureGoneUpstream } from "./fixtures.mjs";
@@ -71,6 +72,31 @@ describe("parity: git-status", () => {
     for (const side of [rust, node]) {
       expect(side.remote).toBeNull();
       expect(side.remoteBranchExists).toBe(false);
+    }
+  });
+
+  // `gh pr checkout` d'un fork écrit une adresse à la place d'un nom.
+  it("une branche liée à une adresse le dit, pas une branche liée à un remote", async () => {
+    const cwd = fixtureClean();
+    const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf-8" });
+    git("remote", "add", "origin", "https://example.invalid/a.git");
+    const address = "https://example.invalid/fork.git";
+    const read = async () => {
+      const { rust, node } = await assertParity(dev, {
+        command: "git-status",
+        args: { cwd },
+        httpPath: `/api/git-status?cwd=${encodeURIComponent(cwd)}`,
+      });
+      expect(node.pushToAddress).toBe(rust.pushToAddress);
+      return rust.pushToAddress;
+    };
+    expect(await read()).toBe(false);
+    for (const key of ["branch.main.remote", "remote.pushDefault", "branch.main.pushRemote"]) {
+      for (const [value, expected] of [[address, true], [".", false], ["origin", false]]) {
+        git("config", key, value);
+        expect(await read(), `${key} ${value}`).toBe(expected);
+      }
+      git("config", "--unset", key);
     }
   });
 });

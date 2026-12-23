@@ -68,6 +68,8 @@ const pushLine = computed(() => {
   switch (p.kind) {
     case "behind":
       return twCount(p.behind, "integration.pushBehindOne", "integration.pushBehindOther");
+    case "unchecked":
+      return tw("freshness.state.failed");
     case "unpublished":
       return tw("integration.pushUnpublished");
     case "untracked":
@@ -81,11 +83,11 @@ const pushLine = computed(() => {
   }
   return "";
 });
-/** Behind / diverged: a sentence, no button. Up to date: nothing to push. */
+/** Behind / diverged / unchecked: a sentence, no button. Up to date: nothing to push. */
 const canPush = computed(() => pushCanPush(props.push));
 /** A draft with commits to push shows both Push and Ready for review: Push leads (one primary per surface). */
 const readyLead = computed(() => (canPush.value ? "ws-btn--secondary" : lead.value));
-const pushWarns = computed(() => props.push?.kind === "behind" || props.push?.kind === "diverged");
+const pushWarns = computed(() => props.push?.kind === "behind" || props.push?.kind === "diverged" || props.push?.kind === "unchecked");
 
 const refusalLine = computed(() => refusalSentence(props.refusal, "integration.pushAgentWorking"));
 

@@ -98,6 +98,7 @@ const en = {
     pullAutostashConflict: "Pull done, but restoring your changes hit conflicts — resolve them in the Changes view. Your changes are safe in the stash.",
     forcePushRemoteMoved: "Force push refused: the remote branch changed after you chose to force push (someone may have pushed, or it was deleted). Nothing was overwritten. Force push again to see what it holds now.",
     forcePushUnmapped: "Force push refused: GitWand cannot tell which remote branch this push updates (its fetch refspec does not map it back), so it cannot protect the commits there. Force push from a terminal if you mean to.",
+    pushToAddress: "Nothing was fetched or pushed: this branch is linked to an address (a fork's, for example) instead of one of the repository's remotes, or the remotes could not be read. GitWand could not check what is there. Add that address as a remote and link the branch to it, or push from a terminal.",
     pushDone: "Push completed",
     stashDone: "Changes stashed",
     mergeDone: "Merge completed",

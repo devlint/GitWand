@@ -7,6 +7,7 @@ const target = vi.fn();
 const checked = vi.fn(async () => true);
 vi.mock("../useBranchUpdatePrompt", () => ({
   fetchPushRemote: () => checked(),
+  linkedToRemotes: async () => true,
   forcePushTarget: (...a: unknown[]) => target(...a),
 }));
 

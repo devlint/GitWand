@@ -108,7 +108,8 @@ pub(crate) fn git_status_libgit2(cwd: &str) -> Result<GitStatus, String> {
     let (staged, unstaged, untracked, conflicted) = libgit2_file_statuses(&repo)?;
 
     // ── Push remote (triangular workflow) — CLI fallback ────────────────
-    let (push_remote, ahead_push) = compute_push_remote_via_cli(cwd, remote.as_deref());
+    let (push_remote, ahead_push, tracked) = compute_push_remote_via_cli(cwd, remote.as_deref());
+    let push_to_address = !tracked && pushes_to_address(cwd, &branch);
 
     let main_commit_count = compute_main_commit_count(cwd, &branch);
 
@@ -120,6 +121,7 @@ pub(crate) fn git_status_libgit2(cwd: &str) -> Result<GitStatus, String> {
         behind,
         main_commit_count,
         push_remote,
+        push_to_address,
         ahead_push,
         staged,
         unstaged,
@@ -336,18 +338,19 @@ fn libgit2_file_statuses(repo: &git2::Repository) -> FileStatusesResult {
 /// Triangular-workflow detection — uses git CLI for `@{push}` resolution
 /// since libgit2 has no first-class equivalent. Returns (push_remote_ref,
 /// ahead_count) only when the push remote differs from the upstream;
-/// otherwise (None, 0) so the UI shows a single ahead badge.
-fn compute_push_remote_via_cli(cwd: &str, upstream: Option<&str>) -> (Option<String>, i32) {
+/// otherwise (None, 0) so the UI shows a single ahead badge. The last one says
+/// whether `@{push}` resolved, which it never does to an address.
+fn compute_push_remote_via_cli(cwd: &str, upstream: Option<&str>) -> (Option<String>, i32, bool) {
     let push_out = git_cmd()
         .args(["rev-parse", "--abbrev-ref", "@{push}"])
         .current_dir(cwd)
         .output();
     let push_ref = match push_out {
         Ok(p) if p.status.success() => String::from_utf8_lossy(&p.stdout).trim().to_string(),
-        _ => return (None, 0),
+        _ => return (None, 0, false),
     };
     if push_ref.is_empty() || Some(push_ref.as_str()) == upstream {
-        return (None, 0);
+        return (None, 0, !push_ref.is_empty());
     }
     let count_out = git_cmd()
         .args(["rev-list", "--count", &format!("{}..HEAD", push_ref)])
@@ -660,6 +663,7 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
                     .output();
                 if let Ok(o) = rl {
                     if o.status.success() {
+    let mut tracked = false;
                         ahead_push = String::from_utf8_lossy(&o.stdout)
                             .trim()
                             .parse()
@@ -670,6 +674,7 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
             }
         }
     }
+            tracked = !push_ref.is_empty();
 
     let main_commit_count = compute_main_commit_count(&cwd, &branch);
 
@@ -690,6 +695,7 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
 }
 
 /// Find a remote-tracking ref "<remote>/<branch>" (origin preferred) when no
+    let push_to_address = !tracked && pushes_to_address(&cwd, &branch);
 /// upstream is configured. Returns the short ref name (e.g.
 /// "origin/feature") or None. Uses exact `rev-parse --verify` lookups so a
 /// branch named "x" never matches an unrelated "remote/foo/x".
@@ -700,6 +706,7 @@ fn find_untracked_remote_ref_cli(cwd: &str, branch: &str) -> Option<String> {
     }
     let remotes_raw = String::from_utf8_lossy(&remotes_out.stdout);
     let names: Vec<String> = remotes_raw
+        push_to_address,
         .lines()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -859,7 +866,8 @@ pub(crate) async fn git_diff(cwd: RepoDir, path: String, staged: bool) -> Result
             .map(|o| o.status.success())
             .unwrap_or(false);
 
-    if is_untracked {
+    // Deleted, from the index too: nothing left to read.
+    if is_untracked && root.join(&git_path).symlink_metadata().is_ok() {
         // `--no-index` reads the file itself: the rules of `read_file`.
         dir.file(&path)?;
         if let Ok(fb) = git_cmd()

@@ -6163,11 +6163,13 @@ async function handleRequest(req, res) {
         // remote (+ ahead count) when it differs from the upstream.
         let pushRemote = null;
         let aheadPush = 0;
+        let pushTracked = false;
         try {
           const pr = await gitSpawnInput(["rev-parse", "--abbrev-ref", "@{push}"], resolvedCwd);
           if (pr.code === 0) {
             const pushRef = (pr.stdout || "").trim();
             const upstreamRef = remote || "";
+            pushTracked = pushRef !== "";
             if (pushRef && pushRef !== upstreamRef) {
               const rl = await gitSpawnInput(["rev-list", "--count", `${pushRef}..HEAD`], resolvedCwd);
               if (rl.code === 0) aheadPush = parseInt((rl.stdout || "").trim(), 10) || 0;
@@ -6176,6 +6178,18 @@ async function handleRequest(req, res) {
           }
         } catch {
           // no push remote configured — leave (null, 0)
+        }
+
+        // Mirrors pushes_to_address (read.rs).
+        let pushToAddress = false;
+        if (!pushTracked) {
+          try {
+            const to = await gitSpawnInput(["for-each-ref", "--format=%(push:remotename)", `refs/heads/${branch}`], resolvedCwd);
+            const name = (to.stdout || "").replace(/[\r\n]+$/, "");
+            pushToAddress = name !== "" && name !== "." && !remoteNames(resolvedCwd, GIT).includes(name);
+          } catch {
+            pushToAddress = true;
+          }
         }
 
         let mainCommitCount = 1;
@@ -6193,7 +6207,7 @@ async function handleRequest(req, res) {
           }
         }
 
-        return jsonResponse(req, res, { branch, remote, remoteBranchExists, ahead, behind, mainCommitCount, pushRemote, aheadPush, staged, unstaged, untracked, conflicted });
+        return jsonResponse(req, res, { branch, remote, remoteBranchExists, ahead, behind, mainCommitCount, pushRemote, pushToAddress, aheadPush, staged, unstaged, untracked, conflicted });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }

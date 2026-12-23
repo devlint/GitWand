@@ -61,6 +61,7 @@ import {
   evaluateAutoForcePush,
   isForcePushRemoteMoved,
   forcePushRejectionLine,
+  linkedToRemotes,
 } from "./useBranchUpdatePrompt";
 import { t } from "./useI18n";
 import { resolveConflictOperation } from "../utils/conflictOperation";
@@ -1392,7 +1393,8 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
     return (
       message.startsWith("push: ") ||
       message.startsWith(t("header.forcePushRemoteMoved")) ||
-      message.startsWith(t("header.forcePushUnmapped"))
+      message.startsWith(t("header.forcePushUnmapped")) ||
+      message.startsWith(t("header.pushToAddress"))
     );
   }
 
@@ -1415,6 +1417,14 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
       // this covers both a genuine first publish and a branch that exists on
       // the remote but lost its tracking config.
       const publish = needsUpstream.value;
+      // No upstream because the branch is linked to an address (a fork's):
+      // publishing would send it to origin instead, and link it there.
+      const cwd = folderPath.value;
+      if (publish && !(await linkedToRemotes(cwd))) {
+        if (folderPath.value === cwd) error.value = t("header.pushToAddress");
+        return;
+      }
+      if (folderPath.value !== cwd) return;
       // A force push leases the remote tip it was judged against (by the user,
       // or by the divergence probe), so it is refused if the remote moved since.
       // `undefined`: no decision was made, the auto-detected lease applies
