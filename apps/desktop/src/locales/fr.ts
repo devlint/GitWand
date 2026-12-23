@@ -703,7 +703,7 @@ const fr: Locale = {
       occupied: "{0} est extraite dans un autre worktree ({1}). Le restack la laisserait en arrière.",
       occupied_rebasing: "{0} est en cours de rebase dans un autre worktree ({1}). Terminez ou annulez ce rebase d'abord.",
       occupied_missing: "{0} est encore retenue par le worktree {1}, introuvable. S'il a été déplacé : git worktree repair <nouveau dossier>. Si son disque n'est pas connecté, connectez-le : un élagage l'oublierait. Si vous l'avez supprimé : git worktree remove <ce dossier>, après git worktree unlock s'il est verrouillé.",
-      occupied_replaced: "{0} est encore retenue par le worktree {1}, mais ce dossier n'y mène plus ou est illisible. S'il a été déplacé : git worktree repair <nouveau dossier>. Si son lien est cassé : git worktree repair. Si vous l'avez supprimé : écartez ce qui a pris sa place, puis « Élaguer » dans le gestionnaire de worktrees, après git worktree unlock s'il est verrouillé.",
+      occupied_replaced: "{0} est encore retenue par le worktree {1}, mais ce dossier n'y mène plus ou est illisible. S'il a été déplacé : git worktree repair <nouveau dossier>. Si son lien est cassé : git worktree repair. Si vous l'avez supprimé : écartez ce qui s'y trouve, puis git worktree remove <ce dossier>, après git worktree unlock s'il est verrouillé.",
       parent_behind: "{0} a {1} commit(s) de retard sur sa branche distante. Récupérez-la d'abord.",
       no_remote_trunk: "Pas de branche origin pour le tronc : faites d'abord un fetch d'origin.",
       merged_work_missing: "Le travail fusionné n'est pas encore dans {0} : mettez {0} à jour d'abord.",

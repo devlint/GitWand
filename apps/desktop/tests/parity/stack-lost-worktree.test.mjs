@@ -128,7 +128,7 @@ const HINT = {
   replaced:
     " That folder no longer leads to the worktree, or cannot be read." +
     " If it moved, run `git worktree repair <new folder>`. If its link is broken, run `git worktree repair`." +
-    " If you deleted it, move away what took its place and use \"Prune stale\" in the worktree manager," +
+    " If you deleted it, move away what is there and run `git worktree remove <that folder>`," +
     " after `git worktree unlock` if it is locked.",
 };
 /** Something is at the folder's place, or it is there and closed. */

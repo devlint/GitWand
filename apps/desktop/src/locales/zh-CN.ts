@@ -698,7 +698,7 @@ const zhCN: Locale = {
       occupied: "{0} 已在另一个 worktree（{1}）中检出。重新堆叠会将其遗留在原处。",
       occupied_rebasing: "{0} 正在另一个工作树（{1}）中变基。请先完成或中止该变基。",
       occupied_missing: "{0} 仍被工作树 {1} 占用，但找不到该工作树。如果已移动：git worktree repair <新文件夹>。如果所在磁盘未连接，请连接它：清理会将其遗忘。如果已删除：git worktree remove <该文件夹>（若已锁定，请先 git worktree unlock）。",
-      occupied_replaced: "{0} 仍被工作树 {1} 占用，但该文件夹已不再指向它或无法读取。如果已移动：git worktree repair <新文件夹>。如果链接已损坏：git worktree repair。如果已删除：先移走占用其位置的内容，再使用工作树管理器中的“清理过期”（若已锁定，请先 git worktree unlock）。",
+      occupied_replaced: "{0} 仍被工作树 {1} 占用，但该文件夹已不再指向它或无法读取。如果已移动：git worktree repair <新文件夹>。如果链接已损坏：git worktree repair。如果已删除：先移走该位置的内容，再执行 git worktree remove <该文件夹>（若已锁定，请先 git worktree unlock）。",
       parent_behind: "{0} 落后其远程 {1} 个提交。请先拉取。",
       no_remote_trunk: "主干没有 origin 分支：请先从 origin 获取。",
       merged_work_missing: "已合并的工作尚未进入 {0}：请先更新 {0}。",

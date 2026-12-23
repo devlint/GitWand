@@ -710,7 +710,7 @@ const en = {
       occupied: "{0} is checked out in another worktree ({1}). Restacking would leave it behind.",
       occupied_rebasing: "{0} is being rebased in another worktree ({1}). Finish or abort that rebase first.",
       occupied_missing: "{0} is still held by the worktree {1}, which cannot be found. If it moved: git worktree repair <new folder>. If its disk is not connected, connect it: pruning would forget it. If you deleted it: git worktree remove <that folder>, after git worktree unlock if it is locked.",
-      occupied_replaced: "{0} is still held by the worktree {1}, but that folder no longer leads to it or cannot be read. If it moved: git worktree repair <new folder>. If its link is broken: git worktree repair. If you deleted it: move away what took its place, then “Prune stale” in the worktree manager, after git worktree unlock if it is locked.",
+      occupied_replaced: "{0} is still held by the worktree {1}, but that folder no longer leads to it or cannot be read. If it moved: git worktree repair <new folder>. If its link is broken: git worktree repair. If you deleted it: move away what is there, then git worktree remove <that folder>, after git worktree unlock if it is locked.",
       parent_behind: "{0} is {1} commit(s) behind its remote. Pull it first.",
       no_remote_trunk: "No origin branch for the trunk: fetch from origin first.",
       merged_work_missing: "The merged work is not in {0} yet: update {0} first.",

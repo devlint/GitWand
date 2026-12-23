@@ -699,7 +699,7 @@ const ptBR: Locale = {
       occupied: "{0} está em checkout em outro worktree ({1}). Reempilhar o deixaria para trás.",
       occupied_rebasing: "{0} está em rebase em outra worktree ({1}). Conclua ou aborte esse rebase primeiro.",
       occupied_missing: "{0} ainda está retida pela worktree {1}, que não foi encontrada. Se ela foi movida: git worktree repair <nova pasta>. Se o disco não está conectado, conecte-o: uma limpeza a esqueceria. Se você a excluiu: git worktree remove <essa pasta>, depois de git worktree unlock se estiver bloqueada.",
-      occupied_replaced: "{0} ainda está retida pela worktree {1}, mas essa pasta não leva mais a ela ou não pode ser lida. Se ela foi movida: git worktree repair <nova pasta>. Se o vínculo está quebrado: git worktree repair. Se você a excluiu: retire o que ocupou o lugar dela e depois “Limpar obsoletos” no gerenciador de worktrees, após git worktree unlock se estiver bloqueada.",
+      occupied_replaced: "{0} ainda está retida pela worktree {1}, mas essa pasta não leva mais a ela ou não pode ser lida. Se ela foi movida: git worktree repair <nova pasta>. Se o vínculo está quebrado: git worktree repair. Se você a excluiu: retire o que está lá e depois git worktree remove <essa pasta>, após git worktree unlock se estiver bloqueada.",
       parent_behind: "{0} está {1} commit(s) atrás do remoto. Faça pull primeiro.",
       no_remote_trunk: "Não há branch origin para o tronco: faça fetch de origin primeiro.",
       merged_work_missing: "O trabalho mesclado ainda não está em {0}: atualize {0} primeiro.",
