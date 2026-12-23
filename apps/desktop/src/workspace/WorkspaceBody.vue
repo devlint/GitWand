@@ -93,6 +93,7 @@ import { startAgentNotifications } from "./useAgentAttention";
 import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
 import { useLeaving, type IntegrationWork } from "./useLeaving";
+import { forgetGoneTaskDrafts } from "./useTaskCommit";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
 import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "./sessionChrome";
@@ -455,6 +456,7 @@ watch(titlesByPath, (_titles, beforeTitles) => {
   toolWindows.forgetExcept(paths);
   // The task holding the issue form is gone: its draft shows as a modal.
   if (issueHostOf.value !== null && !paths.includes(issueHostOf.value.path)) issueHostOf.value = null;
+  forgetGoneTaskDrafts(groups.value);
   // Read before the render that unmounts FilesMode, which disposes the task's
   // file tabs (this watcher is "pre": it runs ahead of that render).
   for (const [path, title] of beforeTitles ?? []) {

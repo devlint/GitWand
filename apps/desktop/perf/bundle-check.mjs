@@ -259,7 +259,10 @@ const BUDGETS = {
   // 2026-12-23: 1051, the typed texts quitting would lose, counted where the stores
   // in main hold them (utils/unsavedWork; the report itself is lazy); measured at
   // 1,076,691 bytes, same authorisation.
-  main_max_kb: 1051,
+  // 2026-12-23: 1052, what quitting really loses of a merge (useGitWand,
+  // useRepoScreen) and what the AI wrote told from what was typed; measured at
+  // 1,077,649 bytes, same authorisation.
+  main_max_kb: 1052,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -465,7 +468,9 @@ const BUDGETS = {
   // forms that count their text; no string; measured, same authorisation.
   // 2026-12-23: 5871, the update that asks first (installUpdate, lazy) and 2
   // strings in 5 languages; main stays at 1051; measured, same authorisation.
-  total_max_kb: 5_871,
+  // 2026-12-23: 5874, the 1 KB of main above and the forms the AI fills; no
+  // string; measured, same authorisation.
+  total_max_kb: 5_874,
 };
 
 if (!safeStatDir(DIST)) {

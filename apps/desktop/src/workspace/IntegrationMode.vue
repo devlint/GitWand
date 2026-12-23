@@ -166,12 +166,10 @@ watch(snapshot, (s) => {
 });
 
 /** The residual view, during a merge. */
-const residualRef = ref<{ editing: string | null } | null>(null);
+const residualRef = ref<{ editing: string | null; typed: string | null } | null>(null);
 /** The conflicted files with a decision, or text being typed, that is on screen only. */
-const unsavedFiles = computed(() => {
-  const typed = residualRef.value?.editing;
-  return [...new Set([...residual.unsaved.value, ...(typed ? [typed] : [])])];
-});
+const withDecided = (path?: string | null) => [...new Set([...residual.unsaved.value, ...(path ? [path] : [])])];
+const unsavedFiles = computed(() => withDecided(residualRef.value?.editing));
 
 // ── The residual lock (D15): an active run of resolve-conflicts in this task.
 const activity = inject(RUN_ACTIVITY_KEY, null);
@@ -573,6 +571,8 @@ defineExpose({
   unsavedFiles: () => unsavedFiles.value,
   /** A pull request's title or description is on screen only. */
   writingPr: () => flow.writing.value,
+  /** What quitting would lose of both: decided or typed, not merely open or written by the AI. */
+  lost: () => ({ files: withDecided(residualRef.value?.typed), prText: flow.typed.value }),
 });
 </script>
 

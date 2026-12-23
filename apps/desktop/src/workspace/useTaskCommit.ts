@@ -17,6 +17,8 @@ import { planDiscard, selectDiscardEntries, summarizeDiscard } from "../utils/di
 import { COMMIT_SIGNATURE, isTypedMessage } from "../utils/commitSignature";
 import { countDrafts } from "../utils/unsavedWork";
 import { tw, twCount } from "../utils/workspaceStrings";
+import { samePath } from "./paths";
+import type { TaskGroup } from "./useTasks";
 
 export type CommitBlocker = "nothingStaged" | "noSummary" | "committing" | "conflicts" | null;
 
@@ -60,6 +62,8 @@ interface Draft {
   description: Ref<string>;
   // Shared with every instance on the path, so two panels cannot commit at once.
   committing: Ref<boolean>;
+  /** The message as the AI wrote it. */
+  generated: Ref<{ subject: string; body: string }>;
   /** Quitting no longer asks about it. */
   uncount: () => void;
 }
@@ -70,6 +74,27 @@ const drafts = new Map<string, Draft>();
 export function forgetTaskDraft(path: string): void {
   drafts.get(path)?.uncount();
   drafts.delete(path);
+}
+
+/** The repository that last listed each path. */
+const listedBy = new Map<string, string>();
+
+/**
+ * Forgets the drafts whose worktree is gone, removed outside GitWand included:
+ * its repository is open and its list is good, without it. A closed or refused
+ * repository, a list that failed or came back empty, a task only archived tell
+ * nothing: a draft kept for nothing asks once too often, the reverse loses it.
+ */
+export function forgetGoneTaskDrafts(groups: readonly TaskGroup[]): void {
+  for (const g of groups) for (const t of g.tasks) listedBy.set(t.path, g.repoPath);
+  for (const path of [...drafts.keys()]) {
+    if (groups.some((g) => g.tasks.some((t) => samePath(t.path, path)))) continue;
+    const group = groups.find((g) => g.repoPath === listedBy.get(path));
+    if (!group || group.blocked || !group.tasks.length || group.tasks.some((t) => t.error !== null)) continue;
+    if (group.archived.some((a) => samePath(a.path, path) && !a.removed && !a.gone)) continue;
+    forgetTaskDraft(path);
+    listedBy.delete(path);
+  }
 }
 
 /** Test hook: forget every draft. */
@@ -88,9 +113,12 @@ function draftFor(path: string): Draft {
   if (!d) {
     const summary = ref("");
     const description = ref(descriptionDefault());
+    const generated = ref({ subject: "", body: "" });
     // For as long as the draft itself, whatever shows it.
-    const uncount = countDrafts(() => (isTypedMessage(summary.value, description.value, settings.value.commitTemplates) ? 1 : 0));
-    d = { summary, description, committing: ref(false), uncount };
+    const uncount = countDrafts(() =>
+      isTypedMessage(summary.value, description.value, [...(settings.value.commitTemplates ?? []), generated.value]) ? 1 : 0,
+    );
+    d = { summary, description, committing: ref(false), generated, uncount };
     drafts.set(path, d);
   }
   return d;
@@ -102,6 +130,7 @@ function draftFor(path: string): Draft {
  */
 export function setTaskDraftMessage(path: string, summary: string, description: string): void {
   const d = draftFor(path);
+  d.generated.value = { subject: summary, body: description };
   d.summary.value = summary;
   d.description.value = description;
 }

@@ -34,7 +34,9 @@ const expandedDiff = ref<string>("");
 
 const composerOpen = ref(false);
 const stashMessage = ref("");
-useTypedDraft(() => composerOpen.value && isTyped(stashMessage.value));
+/** As the AI wrote it. */
+const suggested = ref("");
+useTypedDraft(() => composerOpen.value && isTyped(stashMessage.value, suggested.value));
 const { isGenerating: isGeneratingMessage, generate: generateStashMessage } =
   useStashMessage();
 const ai = useAIProvider();
@@ -78,7 +80,7 @@ async function suggestMessage() {
     const suggestion = await generateStashMessage(props.cwd, {
       locale: locale.value,
     });
-    if (suggestion) stashMessage.value = suggestion;
+    if (suggestion) stashMessage.value = suggested.value = suggestion;
   } catch (err: any) {
     error.value = err.message;
   }

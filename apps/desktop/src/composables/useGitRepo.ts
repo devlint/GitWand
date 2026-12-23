@@ -337,7 +337,17 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
   }
 
   const commitDescription = ref(getCommitSignatureDefault());
-  useTypedDraft(() => isTypedMessage(commitSummary.value, commitDescription.value, settings.value.commitTemplates));
+  /** The message as the AI wrote it. */
+  const generatedMessage = ref({ subject: "", body: "" });
+  const messageTyped = () =>
+    isTypedMessage(commitSummary.value, commitDescription.value, [...(settings.value.commitTemplates ?? []), generatedMessage.value]);
+  useTypedDraft(messageTyped);
+  /** Fills the message from the AI. `translated`: it says what was there, still the user's if they typed it. */
+  function setGeneratedMessage(subject: string, body: string, translated = false) {
+    generatedMessage.value = translated && messageTyped() ? { subject: "", body: "" } : { subject, body };
+    commitSummary.value = subject;
+    commitDescription.value = body;
+  }
   const isCommitting = ref(false);
   const isPushing = ref(false);
   const isPulling = ref(false);
@@ -2115,6 +2125,7 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
     stagedFingerprint,
     commitSummary,
     commitDescription,
+    setGeneratedMessage,
     canCommit,
     canPush,
     canPull,

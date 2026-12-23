@@ -1,10 +1,12 @@
 import { computed, getCurrentScope, onScopeDispose, watch } from "vue";
 import { isTauri, quitUnsavedSet, type UnsavedText } from "../utils/backend";
-import { reloadIsAgreed, unsavedNow } from "../utils/unsavedWork";
+import { lostOnQuit, reloadIsAgreed } from "../utils/unsavedWork";
 import { useI18n } from "./useI18n";
 
 /** The shortest time between two reports. */
 const EVERY_MS = 300;
+/** How long after a failed report it is sent once more. */
+const AGAIN_MS = 2000;
 
 /**
  * Tells Rust, in advance, how much text quitting would lose, and the language
@@ -16,24 +18,31 @@ const EVERY_MS = 300;
 export function useQuitReport(): void {
   const { locale } = useI18n();
   const unsaved = computed<UnsavedText>(() => {
-    const { files, merge, prText, drafts } = unsavedNow();
+    const { files, merge, prText, drafts } = lostOnQuit();
     return { files: files.length, merge, prText, drafts };
   });
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let sentAt = -Infinity;
-  function send() {
+  let stopped = false;
+  function send(again = true) {
     timer = undefined;
-    sentAt = Date.now();
-    // Each report is the whole state: the next change makes up for a lost one.
-    quitUnsavedSet(unsaved.value, locale.value).catch((e) => console.warn("[quit] unsaved text not reported:", e));
+    // Not the wall clock: set back, it would hold the reports.
+    sentAt = performance.now();
+    // Each report is the whole state: the next one makes up for a lost one.
+    quitUnsavedSet(unsaved.value, locale.value).catch((e) => {
+      console.warn("[quit] unsaved text not reported:", e);
+      if (again && !stopped) timer ??= setTimeout(send, AGAIN_MS, false);
+    });
   }
   watch(
     () => [...Object.values(unsaved.value), locale.value].join(),
     () => {
-      const wait = sentAt + EVERY_MS - Date.now();
-      if (wait <= 0 && timer === undefined) send();
-      else timer ??= setTimeout(send, wait);
+      // The same moment if a report was due, sooner if it was a second try.
+      clearTimeout(timer);
+      const wait = sentAt + EVERY_MS - performance.now();
+      if (wait <= 0) send();
+      else timer = setTimeout(send, wait);
     },
     { immediate: true },
   );
@@ -45,6 +54,7 @@ export function useQuitReport(): void {
   if (!isTauri()) window.addEventListener("beforeunload", onLeave);
   if (getCurrentScope()) {
     onScopeDispose(() => {
+      stopped = true;
       clearTimeout(timer);
       window.removeEventListener("beforeunload", onLeave);
     });

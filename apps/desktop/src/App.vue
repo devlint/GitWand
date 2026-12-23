@@ -232,6 +232,8 @@ const {
   canUndo,
   canRedo,
   openPath: mergeOpenPath,
+  folderPath: mergeFolderPath,
+  unsavedPaths: mergeUnsavedPaths,
   resolveAll,
   resolveFile,
   resolveHunkManual,
@@ -287,6 +289,7 @@ const {
   stagedFingerprint,
   commitSummary,
   commitDescription,
+  setGeneratedMessage,
   canCommit,
   isCommitting,
   canPush,
@@ -613,10 +616,9 @@ provide(OPEN_SETTINGS_KEY, (tab, section) => {
   settingsInitialSection.value = section;
   showSettings.value = true;
 });
-provide(COMMIT_MESSAGE_SINK_KEY, (cwd, summary, description) => {
+provide(COMMIT_MESSAGE_SINK_KEY, (cwd, summary, description, translated) => {
   if (cwd !== (repoFolderPath.value ?? "")) return;
-  commitSummary.value = summary;
-  commitDescription.value = description;
+  setGeneratedMessage(summary, description, translated);
 });
 provide("askConfirm", askConfirm);
 provide(SHOW_REPO_KEY, async (path) => {
@@ -703,7 +705,14 @@ async function loadProjectWorktrees(projectPath: string) {
 // active worktree in place — via the submenu — reloads the right checkout
 // without opening a new tab.
 const { isUsable, enter, confirmClone, pickRepo } = useRepoAdmission();
-const mergeEditorRef = ref<{ editing: boolean } | null>(null);
+const mergeEditorRef = ref<{ editing: boolean; typed: boolean } | null>(null);
+/** Of the merge, what is on screen only: a file git still has in conflict, or text typed in the editor. */
+const mergeLost = computed(
+  () =>
+    !!mergeEditorRef.value?.typed ||
+    (mergeFolderPath.value === repoFolderPath.value &&
+      mergeUnsavedPaths.value.some((p) => repoStatus.value?.conflicted.includes(p))),
+);
 const mainEl = ref<HTMLElement | null>(null);
 const { opening: repoOpening, blocked, notice: repoNotice, openRepo, liveFolder, blockedText, openBlocked, retryBlocked } = useRepoScreen({
   active: activeRepoPath,
@@ -722,7 +731,7 @@ const { opening: repoOpening, blocked, notice: repoNotice, openRepo, liveFolder,
   async resume() {
     await Promise.all([repoRefresh(), refreshRepoState(), loadStashes()]);
   },
-  work: () => ({ canUndo: canUndo.value, conflicted: repoStats.value.conflicted, editors: [diffViewerRef.value, mergeEditorRef.value] }),
+  work: () => ({ canUndo: canUndo.value, conflicted: repoStats.value.conflicted, editors: [diffViewerRef.value, mergeEditorRef.value], lost: mergeLost.value }),
   files: useFileExplorer(),
   ask: askConfirmLater,
   error: repoError,
@@ -3690,7 +3699,9 @@ const pendingDirtySwitchFiles = computed<DirtyFile[]>(() => {
 // ─── Stash-and-switch modal (Phase 1.3.3) ──────────────
 const pendingSwitchBranch = ref<string | null>(null);
 const switchStashMessage = ref("");
-useTypedDraft(() => pendingSwitchBranch.value !== null && isTyped(switchStashMessage.value));
+/** As the AI wrote it. */
+const switchStashSuggested = ref("");
+useTypedDraft(() => pendingSwitchBranch.value !== null && isTyped(switchStashMessage.value, switchStashSuggested.value));
 const {
   isGenerating: isGeneratingSwitchStashMessage,
   generate: generateSwitchStashMessage,
@@ -3752,7 +3763,7 @@ async function suggestSwitchStashMessage() {
     const suggestion = await generateSwitchStashMessage(repoFolderPath.value, {
       locale: uiLocale.value,
     });
-    if (suggestion) switchStashMessage.value = suggestion;
+    if (suggestion) switchStashMessage.value = switchStashSuggested.value = suggestion;
   } catch {
     // Error already captured on the composable — surfaced via switchStashAiError
   }

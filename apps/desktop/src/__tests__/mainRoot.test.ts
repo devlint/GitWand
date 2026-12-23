@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   migrations: [] as string[][],
   /** Roots created at each start of the quit report. */
   reports: [] as number[],
+  /** Loads of the quit report that fail. */
+  reportFails: 0,
   /** createGitWandApp calls already made when the question was asked. */
   createdAtAsk: [] as number[],
   /** What the migration answers; the app does not wait for it. */
@@ -42,8 +44,6 @@ vi.mock("../composables/terminalOutput", () => ({
   }),
 }));
 
-vi.mock("../composables/useQuitReport", () => ({ useQuitReport: () => void h.reports.push(h.created.length) }));
-
 // The question about the folders already known: its own rules are in
 // useRepoAdmission.test.ts; here, what it is given, and that nothing waits for it.
 vi.mock("../composables/useRepoAdmission", () => ({
@@ -63,6 +63,10 @@ async function startMain() {
     if (h.shellFails) throw new Error("Failed to fetch dynamically imported module");
     return { default: { name: "WorkspaceShellStub" } };
   });
+  vi.doMock("../composables/useQuitReport", () => {
+    if (h.reportFails-- > 0) throw new Error("Failed to fetch dynamically imported module");
+    return { useQuitReport: () => void h.reports.push(h.created.length) };
+  });
   await import("../main");
 }
 
@@ -81,6 +85,7 @@ describe("main.ts root", () => {
     h.restoreCalls.length = 0;
     h.migrations.length = 0;
     h.reports.length = 0;
+    h.reportFails = 0;
     h.createdAtAsk.length = 0;
     h.migrated = Promise.resolve();
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -104,6 +109,18 @@ describe("main.ts root", () => {
     localStorage.setItem("gitwand-settings", JSON.stringify({ workspacePreview }));
     await runMain();
     await vi.waitFor(() => expect(h.reports).toEqual([1]));
+  });
+
+  it("a quit report that does not load is loaded once more, then said", async () => {
+    h.reportFails = 1;
+    await runMain();
+    await vi.waitFor(() => expect(h.reports).toEqual([1]), { timeout: 4000 });
+    expect(console.error).not.toHaveBeenCalled();
+    h.reports.length = h.created.length = 0;
+    h.reportFails = 2;
+    await runMain();
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalledWith(expect.stringContaining("[quit]"), expect.anything()), { timeout: 4000 });
+    expect(h.reports).toEqual([]);
   });
 
   it("mounts the workspace shell when the preview is on", async () => {

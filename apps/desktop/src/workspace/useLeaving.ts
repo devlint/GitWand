@@ -16,6 +16,8 @@ export interface IntegrationWork {
   unsavedFiles(): string[];
   /** A pull request's title or description. */
   writingPr(): boolean;
+  /** Of these, what the user decided or typed: a box just opened, or what the AI wrote, is not. */
+  lost(): { files: string[]; prText: boolean };
 }
 
 /**
@@ -44,11 +46,20 @@ export function useLeaving(deps: {
     merge: false,
     prText: paths.some((p) => deps.integrationOf(p)?.writingPr()),
   });
+  const quitting = (): UnsavedIn => {
+    const lost = deps.taskPaths.value.map((p) => ({ path: p, ...deps.integrationOf(p)?.lost() }));
+    return {
+      files: lost.flatMap((l) => [...files.unsavedPaths(l.path), ...(l.files ?? [])]),
+      merge: false,
+      prText: lost.some((l) => l.prText),
+    };
+  };
   // Asked before Settings forgets a repository: nothing is lost at once, as its
   // tasks keep their modes, but nothing can be saved there any more.
   offerUnsavedWork({
     folders: () => deps.taskPaths.value.filter((p) => holdsUnsaved(what([p]))),
     what,
+    quitting,
     async mayForget(folders, entry) {
       const ok = await deps.confirmLater({
         title: t("files.unsavedTitle"),

@@ -144,7 +144,9 @@ export function useCommitActions(deps: Deps) {
     deleteTagHasRemote: false,
   });
 
-  useTypedDraft(() => modal.value.type === "tag" && isTyped(modal.value.tagMessage));
+  /** As the AI wrote it. */
+  const tagSuggested = ref("");
+  useTypedDraft(() => modal.value.type === "tag" && isTyped(modal.value.tagMessage, tagSuggested.value));
 
   function closeModal() {
     modal.value = {
@@ -372,7 +374,7 @@ export function useCommitActions(deps: Deps) {
     try {
       const suggestion = await tagAI.suggest(cwd);
       modal.value.tagName = suggestion.name;
-      modal.value.tagMessage = suggestion.message;
+      modal.value.tagMessage = tagSuggested.value = suggestion.message;
     } catch (err: any) {
       modal.value.error = err?.message ?? String(err);
     } finally {

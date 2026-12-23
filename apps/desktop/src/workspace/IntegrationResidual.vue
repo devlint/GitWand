@@ -65,8 +65,11 @@ watch(
 );
 
 /** The lazy merge editor, once there: text may be typed in one of its conflicts. */
-const editorRef = ref<{ editing: boolean } | null>(null);
-defineExpose({ editing: computed(() => (editorRef.value?.editing ? current.value?.path ?? null : null)) });
+const editorRef = ref<{ editing: boolean; typed: boolean } | null>(null);
+defineExpose({
+  editing: computed(() => (editorRef.value?.editing ? current.value?.path ?? null : null)),
+  typed: computed(() => (editorRef.value?.typed ? current.value?.path ?? null : null)),
+});
 
 const finishHintId = useId();
 

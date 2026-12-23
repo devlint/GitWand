@@ -1,4 +1,4 @@
-import { ref, computed, toRaw } from "vue";
+import { ref, computed, shallowReactive, toRaw } from "vue";
 import { parseGitwandrc, type MergeResult, type ConflictHunk, type GitWandOptions, type MergePolicy, type LlmFallbackConfig, type MergeContext } from "@gitwand/core";
 // `resolve`, `resolveAsync` and `parseConflictMarkers` are loaded lazily via
 // `engine()` (see ../utils/coreEngine.ts) — they pull in the classifier +
@@ -343,6 +343,11 @@ export function useGitWand(
   const files = ref<ConflictFile[]>([]);
   const selectedPath = ref<string | null>(null);
   const folderPath = ref<string | null>(null);
+
+  /** Each file's content as loaded or last saved. */
+  const kept = shallowReactive(new Map<string, string>());
+  /** The files decided on screen only, whatever there is to undo. */
+  const unsavedPaths = computed(() => files.value.filter((f) => kept.has(f.path) && kept.get(f.path) !== f.content).map((f) => f.path));
 
   // Phase 7.4 — Options de résolution issues du .gitwandrc du repo courant
   const resolveOptions = ref<GitWandOptions>({});
@@ -757,6 +762,8 @@ export function useGitWand(
     }
 
     files.value = loaded;
+    kept.clear();
+    for (const f of loaded) kept.set(f.path, f.content);
     if (loaded.length > 0) {
       selectedPath.value = loaded[0].path;
     }
@@ -1086,7 +1093,9 @@ export function useGitWand(
     if (!file || !folderPath.value) return;
 
     try {
-      await writeFile(folderPath.value, path, file.content);
+      const { content } = file;
+      await writeFile(folderPath.value, path, content);
+      kept.set(path, content);
     } catch (err: any) {
       error.value = `Erreur sauvegarde: ${err.message}`;
     }
@@ -1132,7 +1141,9 @@ export function useGitWand(
     await Promise.all(
       files.value.map(async (file, index) => {
         try {
-          await writeFile(folderPath.value!, file.path, file.content);
+          const { content } = file;
+          await writeFile(folderPath.value!, file.path, content);
+          kept.set(file.path, content);
         } catch (err) {
           failures.push({ index, path: file.path, err });
         }
@@ -1186,6 +1197,7 @@ export function useGitWand(
     folderPath,
     loading,
     error,
+    unsavedPaths,
     canUndo,
     canRedo,
     resolveAll,

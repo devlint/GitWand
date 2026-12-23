@@ -414,6 +414,18 @@ describe("useIntegrationFlow — the form", () => {
     expect(t.deps.ask).toHaveBeenCalledTimes(1);
   });
 
+  it("typed: the user's words, not the prefill nor what Generate wrote", async () => {
+    const t = setup({ standing: shallowRef<PrStanding>({ kind: "none" } as never) });
+    await settle();
+    expect(t.flow.typed.value).toBe(false);
+    await t.flow.onGenerate();
+    expect([t.flow.form.value.title, t.flow.writing.value, t.flow.typed.value]).toEqual(["Gen title", true, false]);
+    t.flow.setForm({ body: "Gen body, mine" });
+    expect(t.flow.typed.value).toBe(true);
+    t.flow.setForm({ body: "Gen body" });
+    expect(t.flow.typed.value).toBe(false);
+  });
+
   it("text typed while Generate runs is kept", async () => {
     const answer = deferred<{ title: string; body: string }>();
     const t = formSetup({ generate: vi.fn(() => answer.promise) });

@@ -25,6 +25,8 @@ export interface UnsavedWork {
   folders(): string[];
   /** What they hold, or these ones alone. */
   what(folders?: string[]): UnsavedIn;
+  /** What quitting would really lose, when `what()`, which also guards what is merely open, says more. */
+  quitting?(): UnsavedIn;
   /**
    * Asks before `entry` is forgotten, which `folders` lose their access with:
    * `null` for a no, else what to call once the removal is over.
@@ -41,9 +43,12 @@ const offered = shallowRef<UnsavedWork | null>(null);
 
 export const unsavedWork = (): UnsavedWork | null => offered.value;
 
-/** What would be lost now, in all the folders or in these (`drafts` belong to none). */
-export const unsavedNow = (folders?: string[]): Unsaved => ({
-  ...(offered.value?.what(folders) ?? { files: [], merge: false, prText: false }),
+const NOTHING: UnsavedIn = { files: [], merge: false, prText: false };
+/** What would be lost now, in all the folders or in these. */
+export const unsavedNow = (folders?: string[]): UnsavedIn => offered.value?.what(folders) ?? NOTHING;
+/** What the quit report counts. */
+export const lostOnQuit = (): Unsaved => ({
+  ...((offered.value?.quitting ?? offered.value?.what)?.() ?? NOTHING),
   drafts: typedDrafts(),
 });
 export const holdsUnsaved = ({ files, merge, prText }: UnsavedIn): boolean => files.length > 0 || merge || prText;

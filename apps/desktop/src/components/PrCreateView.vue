@@ -24,7 +24,7 @@ import { getTemplateLang, useAiTemplates } from "../composables/useAiTemplates";
 import AiSparkle from "./AiSparkle.vue";
 import AiTemplateMenu from "./AiTemplateMenu.vue";
 import AiContextButton from "./AiContextButton.vue";
-import { getAiExtraContext } from "../composables/useAiExtraContext";
+import { getAiExtraContext, setAiExtraContext } from "../composables/useAiExtraContext";
 
 const props = defineProps<{
   currentBranch: string;
@@ -66,8 +66,8 @@ async function generateWithAI() {
       { locale: prLang, extraContext: getAiExtraContext(AI_CTX_SCOPE, cwd) },
     );
     if (p.cwd.value !== cwd) return;
-    if (result.title) p.newPrTitle.value = result.title;
-    if (result.body) p.newPrBody.value = result.body;
+    if (result.title) p.newPrTitle.value = p.newPrPrefill.value.title = result.title;
+    if (result.body) p.newPrBody.value = p.newPrPrefill.value.body = result.body;
   } catch {
     // lastError is set by the composable and survives navigation.
   }
@@ -327,7 +327,9 @@ const isCurrentBranchPublished = computed<boolean>(() => {
 
 async function onSubmit() {
   if (!canSubmit.value) return;
-  await p.createPr();
+  const cwd = props.cwd;
+  // What was written for this one says nothing of the next.
+  if (await p.createPr()) setAiExtraContext(AI_CTX_SCOPE, cwd, "");
 }
 
 function onCancel() {

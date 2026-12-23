@@ -30,6 +30,7 @@ import {
   isTauri,
   type McpConfigFile,
 } from "../utils/backend";
+import { useTypedDraft } from "../utils/unsavedWork";
 
 const props = defineProps<{ cwd?: string }>();
 
@@ -105,6 +106,8 @@ async function uninstallGitwand() {
 
 const rawInput = ref("");
 const inputMode = computed<InputMode>(() => classifyInput(rawInput.value));
+// An address or a package, about to be installed; not words looked for.
+useTypedDraft(() => inputMode.value !== "search");
 
 // When mode is "search" use the composable filter; no category filter (field doesn't exist)
 const searchResults = computed(() =>

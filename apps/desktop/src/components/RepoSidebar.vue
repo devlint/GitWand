@@ -716,7 +716,7 @@ onUnmounted(() => document.removeEventListener("click", onDocClick));
 // switch), when emit() is a no-op. The App-level sink still reaches the draft.
 const commitMessageSink = inject(COMMIT_MESSAGE_SINK_KEY, null);
 
-function applyMessage(cwd: string, msg: string) {
+function applyMessage(cwd: string, msg: string, translated = false) {
   const [summary, ...rest] = msg.split("\n");
   let body = rest.join("\n").trim();
 
@@ -731,7 +731,7 @@ function applyMessage(cwd: string, msg: string) {
   } catch { /* ignore */ }
 
   if (commitMessageSink) {
-    commitMessageSink(cwd, summary.trim(), body);
+    commitMessageSink(cwd, summary.trim(), body, translated);
   } else {
     emit("update:commitSummary", summary.trim());
     emit("update:commitDescription", body);
@@ -762,7 +762,7 @@ async function onAiTranslate(targetLocale: string) {
   const cwd = props.cwd;
   try {
     const msg = await translateCommitMsg(currentMsg, targetLocale, cwd);
-    applyMessage(cwd, msg);
+    applyMessage(cwd, msg, true);
   } catch {
     // aiError is set by the composable.
   }

@@ -6,7 +6,7 @@ import { effectScope, nextTick, ref, type EffectScope } from "vue";
 const h = vi.hoisted(() => ({ tauri: true, set: vi.fn(async (..._a: unknown[]) => {}) }));
 vi.mock("../../utils/backend", () => ({ isTauri: () => h.tauri, quitUnsavedSet: h.set }));
 
-import { countDrafts, holdsUnsaved, isTyped, offerUnsavedWork, typedDrafts, unsavedNow, useTypedDraft } from "../../utils/unsavedWork";
+import { countDrafts, isTyped, lostOnQuit, offerUnsavedWork, typedDrafts, unsavedNow, useTypedDraft } from "../../utils/unsavedWork";
 import { useI18n } from "../useI18n";
 import { useQuitReport } from "../useQuitReport";
 
@@ -52,10 +52,12 @@ describe("a typed text", () => {
     expect(typedDrafts()).toBe(0);
   });
 
-  it("is not in the questions about a folder", () => {
-    scope.run(() => useTypedDraft(() => true));
-    expect(unsavedNow()).toEqual({ files: [], merge: false, prText: false, drafts: 1 });
-    expect(holdsUnsaved(unsavedNow())).toBe(false);
+  it("is not in the questions about a folder, which do not even read it", () => {
+    const read = vi.fn(() => true);
+    scope.run(() => useTypedDraft(read));
+    expect(unsavedNow()).toEqual({ files: [], merge: false, prText: false });
+    expect(read).not.toHaveBeenCalled();
+    expect(lostOnQuit().drafts).toBe(1);
   });
 });
 
@@ -120,6 +122,35 @@ describe("the report", () => {
     setLocale("fr");
     await later();
     expect(last()).toEqual({ unsaved: NOTHING, locale: "fr" });
+  });
+
+  it("a failed call is made once more by itself, then waits for a change", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    h.set.mockRejectedValue(new Error("gone"));
+    start();
+    await later(60_000);
+    expect(reports()).toHaveLength(2);
+    expect(last()).toEqual({ unsaved: NOTHING, locale: "en" });
+  });
+
+  it("nothing is sent once stopped, not even the second try", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    h.set.mockRejectedValue(new Error("gone"));
+    start();
+    scope.stop();
+    await later(60_000);
+    expect(reports()).toHaveLength(1);
+  });
+
+  it("the clock set back does not hold a report", async () => {
+    const on = ref(false);
+    scope.run(() => useTypedDraft(() => on.value));
+    start();
+    await later();
+    vi.setSystemTime(Date.now() - 3_600_000);
+    on.value = true;
+    await later();
+    expect(reports()).toHaveLength(2);
   });
 
   it("a failed call is made again at the next change", async () => {

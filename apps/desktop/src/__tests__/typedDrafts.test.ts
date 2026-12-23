@@ -27,6 +27,22 @@ vi.mock("../utils/backend", async (actual) => ({
   gitExec: async () => ({ stdout: "abc\tabcdef\tfix\tann\tnow\n", stderr: "", exitCode: 0 }),
   readGitwandrc: async () => null,
 }));
+const ai = vi.hoisted(() => ({ pr: vi.fn() }));
+vi.mock("../composables/usePrDescription", async (actual) => {
+  const m = await actual<typeof import("../composables/usePrDescription")>();
+  return { ...m, usePrDescription: () => ({ ...m.usePrDescription(), generate: ai.pr }) };
+});
+vi.mock("../composables/useAIProvider", async (actual) => {
+  const m = await actual<typeof import("../composables/useAIProvider")>();
+  return { ...m, useAIProvider: () => ({ ...m.useAIProvider(), isAvailable: { value: true } }) };
+});
+vi.mock("../composables/useStashMessage", async () => {
+  const { ref } = await import("vue");
+  return { useStashMessage: () => ({ isGenerating: ref(false), lastError: ref(null), generate: async () => "AI stash" }) };
+});
+vi.mock("../composables/useTagSuggestion", () => ({
+  useTagSuggestion: () => ({ isGenerating: { value: false }, suggest: async () => ({ name: "v2", message: "AI tag" }) }),
+}));
 vi.mock("../utils/backend-runs", () => ({
   runAgentInfo: async () => ({ installed: true, supported: true, login: "subscription", platformRefused: false }),
   runStart: vi.fn(),
@@ -39,12 +55,13 @@ import { COMMIT_SIGNATURE, isTypedMessage } from "../utils/commitSignature";
 import { t } from "../composables/useI18n";
 import { useGitRepo } from "../composables/useGitRepo";
 import { useCreateIssue } from "../composables/useCreateIssue";
+import { useCommitActions } from "../composables/useCommitActions";
 import { useIssuePanel } from "../composables/useIssuePanel";
 import { PR_PANEL_KEY, usePrPanel } from "../composables/usePrPanel";
 import { usePrDescription } from "../composables/usePrDescription";
 import { getAiExtraContext, setAiExtraContext, useAiExtraContext } from "../composables/useAiExtraContext";
 import { getReleaseNotesDraft, setReleaseNotes } from "../composables/releaseNotesState";
-import { forgetTaskDraft, resetTaskCommitDrafts, useTaskCommit } from "../workspace/useTaskCommit";
+import { forgetTaskDraft, resetTaskCommitDrafts, setTaskDraftMessage, useTaskCommit } from "../workspace/useTaskCommit";
 import type { TerminalTab } from "../composables/useTerminalSessions";
 
 let scope: EffectScope;
@@ -147,6 +164,53 @@ describe("a commit message", () => {
   });
 });
 
+describe("what the AI wrote", () => {
+  it("a commit message, classic: untouched does not count, edited does; the user's own words translated do", () => {
+    const repo = scope.run(() => useGitRepo())!;
+    repo.setGeneratedMessage("feat: x", `Body\n\n${COMMIT_SIGNATURE}`);
+    expect([repo.commitSummary.value, typedDrafts()]).toEqual(["feat: x", 0]);
+    repo.commitSummary.value = "feat: x and y";
+    expect(typedDrafts()).toBe(1);
+    repo.setGeneratedMessage("fonction : x et y", "", true);
+    expect(typedDrafts()).toBe(1);
+    repo.setGeneratedMessage("feat: x", "");
+    repo.setGeneratedMessage("fonction : x", "", true);
+    expect(typedDrafts()).toBe(0);
+  });
+
+  it("a commit message, workspace", () => {
+    const a = scope.run(() => useTaskCommit(ref("/a"), { refresh: () => {}, confirm: async () => true, onError: () => {} }))!;
+    setTaskDraftMessage("/a", "feat: x", `Body\n\n${COMMIT_SIGNATURE}`);
+    expect(typedDrafts()).toBe(0);
+    a.description.value = "Body, mine";
+    expect(typedDrafts()).toBe(1);
+  });
+
+  it("the message of a stash", async () => {
+    const { default: Stash } = await import("../components/StashManager.vue");
+    await mount(Stash, { cwd: "/r" });
+    await click($(".sm-new-btn") ?? button(/stash/i));
+    await click($(".sm-btn--ai"));
+    expect($<HTMLInputElement>("input[type=text]").value).toBe("AI stash");
+    expect(typedDrafts()).toBe(0);
+    await type($("input[type=text]"), "AI stash, mine");
+    expect(typedDrafts()).toBe(1);
+  });
+
+  it("the message of a tag", async () => {
+    const no = async () => {};
+    const actions = scope.run(() => useCommitActions({
+      repoFolderPath: ref("/r"), repoError: ref(null), loadBranches: no, repoRefresh: no, cherryPick: no,
+      deleteBranch: no, deleteRemoteBranch: no, deleteTag: no, deleteRemoteTag: no,
+    } as never))!;
+    actions.handleTagCommit({ hash: "abc" } as never);
+    await actions.suggestTagWithAI();
+    expect([actions.commitActionModal.value.tagMessage, typedDrafts()]).toEqual(["AI tag", 0]);
+    actions.commitActionModal.value.tagMessage = "Mine";
+    expect(typedDrafts()).toBe(1);
+  });
+});
+
 describe("texts kept by a store", () => {
   it("an issue: what was written over its prefill, while the form is open", async () => {
     const issue = scope.run(() =>
@@ -199,6 +263,30 @@ describe("texts kept by a store", () => {
     expect(typedDrafts()).toBe(0);
     await type($("textarea"), "Because");
     expect(typedDrafts()).toBe(1);
+  });
+
+  it("a pull request: what the AI wrote does not count until edited; created, its context for the AI goes", async () => {
+    const { default: Create } = await import("../components/PrCreateView.vue");
+    const p = scope.run(() => usePrPanel(ref("/r")))!;
+    ai.pr.mockResolvedValue({ title: "AI title", body: "AI body" });
+    vi.stubGlobal("confirm", () => true);
+    await mount(Create, { currentBranch: "feat/x", branches: [{ name: "feat/x", isRemote: false, upstream: "origin/feat/x" }], cwd: "/r" }, { [PR_PANEL_KEY as symbol]: p });
+    await click($(".pcv-ai-btn"));
+    expect([p.newPrTitle.value, p.newPrBody.value, typedDrafts()]).toEqual(["AI title", "AI body", 0]);
+    await type($("textarea"), "AI body, mine");
+    expect(typedDrafts()).toBe(1);
+    setAiExtraContext("pr-create", "/r", "closes #12");
+    p.newPrBase.value = "main";
+    const createPr = vi.fn(async () => false);
+    p.createPr = createPr as never;
+    const submit = () => $("textarea").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    submit();
+    await flush();
+    expect([createPr.mock.calls.length, getAiExtraContext("pr-create", "/r")]).toEqual([1, "closes #12"]);
+    createPr.mockResolvedValue(true);
+    submit();
+    await flush();
+    expect(getAiExtraContext("pr-create", "/r")).toBe("");
   });
 
   it("review comments do not: usePrCache keeps them on disk", () => {
@@ -314,7 +402,8 @@ describe("texts of a form, until it closes", () => {
     const view = await mount(Diff, { diff, filePath: "a.ts", comments: [] });
     await click($(".pid-suggest-btn"));
     expect(typedDrafts()).toBe(0);
-    await type($("textarea"), "new");
+    // Indentation is part of a line.
+    await type($("textarea"), "  old");
     expect(typedDrafts()).toBe(1);
     await click($(".pid-cancel-btn"));
     expect(typedDrafts()).toBe(0);
@@ -381,6 +470,10 @@ describe("texts of a form, until it closes", () => {
     expect(typedDrafts()).toBe(1);
     await click($(".rb-reword-ok"));
     expect(typedDrafts()).toBe(1);
+    // Another action: the message will not be used.
+    await click($(".rb-action-badge"));
+    await click([...document.querySelectorAll<HTMLElement>(".rb-action-menu-item")].find((e) => /pick/.test(e.textContent!))!);
+    expect(typedDrafts()).toBe(0);
   });
 
   it("templates being written in Settings", async () => {
@@ -395,6 +488,15 @@ describe("texts of a form, until it closes", () => {
     await click($(".sp-ait-add"));
     expect(typedDrafts()).toBe(0);
     await type($(".sp-ait-prompt") as HTMLTextAreaElement, "You write");
+    expect(typedDrafts()).toBe(1);
+  });
+
+  it("an address or a package to install as an MCP server, not a search", async () => {
+    const { default: Mcp } = await import("../components/SettingsMcpTab.vue");
+    await mount(Mcp, { cwd: "/r" });
+    await type($(".sm-search"), "two words");
+    expect(typedDrafts()).toBe(0);
+    await type($(".sm-search"), "https://example.org/mcp");
     expect(typedDrafts()).toBe(1);
   });
 
@@ -423,7 +525,8 @@ describe("texts of a form, until it closes", () => {
 
 /**
  * A new text area is counted, or listed here with what keeps its text. One-line
- * fields (names, paths, addresses, filters) are read by eye.
+ * fields (names, paths, addresses, filters) are read by eye. A code editor is
+ * a text area too.
  */
 describe("every text area", () => {
   const KEPT_ELSEWHERE: Record<string, string> = {
@@ -435,6 +538,7 @@ describe("every text area", () => {
     "workspace/TaskCommitPanel.vue": "useTaskCommit",
     "workspace/IntegrationPublish.vue": "useIntegrationFlow, as `prText`",
     "components/PullRequestPanel.vue": "mounted nowhere",
+    "components/MergeEditor.vue": "`typed`, read as `merge` (App.vue) or `files` (IntegrationMode)",
   };
   const src = join(__dirname, "..");
   const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".vue"));
@@ -442,7 +546,7 @@ describe("every text area", () => {
   it("tells the quit report", () => {
     const silent = files
       .map((f) => [relative(src, join(src, f)).replaceAll("\\", "/"), readFileSync(join(src, f), "utf-8")] as const)
-      .filter(([, text]) => text.includes("<textarea") && !text.includes("useTypedDraft("))
+      .filter(([, text]) => /<(textarea|CodeEditor)\b/.test(text) && !text.includes("useTypedDraft("))
       .map(([f]) => f);
     expect(silent.sort()).toEqual(Object.keys(KEPT_ELSEWHERE).sort());
   });

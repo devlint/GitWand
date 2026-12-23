@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, defineAsyncComponent, nextTick, watch, onMounted, onUnmounted, inject } from "vue";
 import { TOGGLE_GIT_TREE_KEY } from "../composables/branchPickerBridge";
+import { useTypedDraft } from "../utils/unsavedWork";
 import type { GitDiff, DiffLine } from "../utils/backend";
 import { lineKeyFor } from "../utils/diffLineKey";
 import { useI18n } from "../composables/useI18n";
@@ -108,6 +109,9 @@ const CodeEditor = defineAsyncComponent(() => import("./CodeEditor.vue"));
 
 const editingHunkIdx = ref<number | null>(null);
 const editDraft = ref("");
+/** The hunk as it is, which the box opens with. */
+const editStart = ref("");
+useTypedDraft(() => editingHunkIdx.value !== null && editDraft.value !== editStart.value);
 const editError = ref<string | null>(null);
 
 /** Editing is possible at all: parent opted in, inline mode, a real path. */
@@ -120,7 +124,7 @@ function startHunkEdit(hunkIdx: number) {
   const hunk = props.diff?.hunks[hunkIdx];
   if (!hunk) return;
   editError.value = null;
-  editDraft.value = hunkPostImage(hunk);
+  editDraft.value = editStart.value = hunkPostImage(hunk);
   editingHunkIdx.value = hunkIdx;
 }
 

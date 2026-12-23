@@ -266,7 +266,7 @@ useTypedDraft(
   () =>
     !rebase.progress.value?.inProgress &&
     rebase.todoEntries.value.some(
-      (e, i) => isTyped(i === editingIndex.value ? editMessage.value : e.newMessage ?? "", e.message),
+      (e, i) => e.action === "reword" && isTyped(i === editingIndex.value ? editMessage.value : e.newMessage ?? "", e.message),
     ),
 );
 

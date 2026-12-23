@@ -233,7 +233,8 @@ const suggestLine = ref<ComposeLine | null>(null);
 const suggestText = ref("");
 /** The line as it is, which the box opens with. */
 const suggestStart = ref("");
-useTypedDraft(() => suggestLine.value !== null && isTyped(suggestText.value, suggestStart.value));
+// Compared as is: indentation is part of a line.
+useTypedDraft(() => suggestLine.value !== null && suggestText.value !== suggestStart.value);
 
 function openSuggest(hunkIdx: number, lineIdx: number, dl: DiffLine) {
   // Suggestions only make sense on the new-file side.
