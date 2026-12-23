@@ -476,7 +476,9 @@ const BUDGETS = {
   // string; measured, same authorisation.
   // 2026-12-23: 5876, the 1 KB of main above and its string in 5 languages;
   // measured, same authorisation.
-  total_max_kb: 5_876,
+  // 2026-12-23: 5878, one more sentence of the help in 5 languages; measured, same
+  // authorisation.
+  total_max_kb: 5_878,
 };
 
 if (!safeStatDir(DIST)) {

@@ -2,7 +2,8 @@
 
 Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: **slices S2 (D1 to D9) and
 S5 are built** (`v4-ipc-registry`, then `v4-ipc-every-command`, not merged); what differs is in "As
-built (S2)" and "As built (S5)" below. From S1, only `list_repo_tree` (D14) is gone. S3 and S4 are not
+built (S2)" and "As built (S5)" below. The native questions for MCP servers and quitting, from the
+decisions of 2026-12-23, are built too (`v4-native-questions`, not merged). From S1, only `list_repo_tree` (D14) is gone. S3 and S4 are not
 started. Decisions 1 to 4 taken by the maintainer on 2026-12-22 (see the end); the rest of what is
 not built is still the author's draft.
 

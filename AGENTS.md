@@ -170,6 +170,16 @@ App settings exist in two places that must always stay aligned:
 
 When adding a new settings field, add it to **both** files in the same commit.
 
+### Typed text and failed saves
+
+- A text field whose content is lost on quit registers with `useTypedDraft`
+  (`utils/unsavedWork.ts`; `countDrafts` for a store). It counts when it holds
+  words that differ from what the field started with (`isTyped`).
+- Not counted: text the AI wrote and nobody edited, text kept on disk, searches,
+  names, paths, account forms.
+- A file whose write failed is never staged: `git add` would clear its conflict
+  with the markers still in it. Save and stage through `utils/stageSaved.ts`.
+
 ### Sanitize user-generated HTML
 
 Any content derived from user input (PR descriptions, markdown rendered to HTML,
@@ -334,12 +344,15 @@ is a regression risk.
 GitWand supports 5 languages. Every user-visible string must have a key in all
 locale files.
 
-One exception: a native dialog the backend shows so that the webview cannot
-draw or answer it keeps its 5 translations in Rust: the AI endpoint question and
-its refusal message (`open_endpoint_prompt` in `commands/ai_http.rs`), and in
-`commands/repo_registry.rs` the two questions about folders (keep the known
-ones, open a home-level repository) and the titles of the folder pickers.
-The frontend only passes the locale code, never the text. Keep them in step
+One exception: a native question or message the backend shows so that the webview
+cannot draw or answer it keeps its 5 translations in Rust: the AI endpoint
+(`commands/ai_http.rs`), the folders and the titles of their pickers
+(`commands/repo_registry.rs`), adding an MCP server (`commands/mcp_catalog.rs`),
+quitting, an update and an update that failed (`commands/quit_guard.rs`).
+A new question goes through `ask_native` in `commands/native_prompt.rs` (`reply`
+when a refusal must be told from a failure to ask), never through the dialog
+plugin: Enter and Escape must decline. The frontend passes the locale code,
+counts and flags, never a sentence. Keep the translations in step
 with the locale files when a language is added. Other backend error strings
 (the `Err` of a Rust command, shown as the error detail) stay in English, as
 they always have; this exception is only for text the backend shows itself.

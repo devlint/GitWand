@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Status (2026-12-23):** Tasks 1 to 6 are built on `v4-native-questions`, not merged. Of Task 7, the documentation is done; the whole suites, the dev:web QA and the trials in the packaged app are owed. Where the code differs from this plan, the code is right.
+
 **Goal:** no MCP server enters another program's configuration without the user reading its exact command in a native window, and quitting asks once, only when something would be lost.
 
 **Architecture:** both questions are asked by Rust, in the 5 languages. Part A (Tasks 1, 2) puts one inside `mcp_install_server`. Part B (Tasks 3 to 6) gives every way out that GitWand can see one Rust function, `request_quit`. Rust counts sessions and runs itself; the page tells it in advance what typed text it holds, so Rust never waits for a page that may not answer.

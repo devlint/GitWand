@@ -946,7 +946,7 @@ const dict: Record<WorkspaceKey, string> = {
   "help.runs.note1": "选择“可以修改此任务中的文件”时，Claude Code 和 OpenCode 会直接修改任务工作树内的文件而不询问；命令以及工作树之外的任何操作都会先询问你。选择“只读”时，它们不会修改任何内容。",
   "help.runs.note2": "当 Claude Code 或 OpenCode 请求权限时，运行会等待你：一张卡片会显示该请求以及“允许”和“拒绝”，任务所在行会提示需要回答，铃铛也会列出它。",
   "help.runs.note3": "Codex 和 Vibe 在后台运行中无法询问。Codex 在沙箱中工作：选择“可以修改此任务中的文件”时，它只能在任务的工作树内写入。Vibe 会修改工作树中的文件，但拒绝执行命令。在这两种情况下，被拒绝的操作会失败，并告知智能体。",
-  "help.runs.note4": "如果你关闭运行的标签页或退出 GitWand，运行就会停止。之后它会列在“会话”模式的顶部，并带有“继续”：它会在同一对话中用新的指令接着运行。",
+  "help.runs.note4": "如果你关闭运行的标签页或退出 GitWand，运行就会停止。退出前会先询问，但从程序坞退出、注销或关机时除外。之后该运行会列在“会话”模式的顶部，并带有“继续”：它会在同一对话中用新的指令接着运行。",
   "help.runs.note5": "每个智能体都使用它在这台电脑上的安装和登录：请先安装并登录。Codex 运行暂不支持 Windows。",
   "help.runs.note6": "运行只在拥有自己工作树的任务中进行，绝不在主检出中进行。",
   "help.runs.note7": "运行无法通过 git 推送：GitWand 启动每次运行时都带有使 git push 失败的 Git 设置，并把自己的 git 包装程序放在运行 PATH 中系统 git 的前面。包装程序只运行 git 自身的命令（在运行开始时列出）：它会拒绝 git push、git send-pack、git http-push 和任何 git 别名（无论别名是如何写入的），以及之后才作为 git 命令加入 PATH 的程序；git config 和 git remote 照常可用。在 macOS 和 Linux 上，git 自己启动的 git（git rebase --exec、钩子）也会经过包装程序。你仓库的配置和钩子不会被更改。这是一道防护，而不是保证。它拦不住通过 gh 或代码托管平台 API 发布的智能体，或运行用自身代码发布的 git 程序（如 git lfs push）的智能体。用完整路径运行 git 或修改自身 PATH 的智能体会绕过包装程序：此时带 URL 的 git send-pack、别名或清空的环境变量都能通过。在 Windows 上，git 自己启动的 git 会先找到系统的 git，存在同样的缺口，在 shell 中设置的 GIT_CONFIG_GLOBAL 或 GIT_CONFIG_PARAMETERS 也可能为它带来推送 URL；在 cmd 或 PowerShell 中，未加引号且含有 =、逗号或分号的选项值可能让包装程序看不到真正的命令。早于 2.18 的 git 无法列出自己的命令，因此运行会被拒绝；对于有自己推送 URL 的远程仓库，智能体 PATH 中较旧的 git（2.46.0 之前）也可能不受拦截。发布仍然被指令禁止，对 Claude Code 还有权限卡片把关。",
