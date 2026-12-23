@@ -217,6 +217,7 @@ import { resolveDirtySwitchAction, type DirtyFile } from "./utils/branchSwitchDe
 import { resolveDirtyPullAction } from "./utils/pullDirtyDecision";
 import { planDiscard, selectDiscardEntries, summarizeDiscard } from "./utils/discardPlan";
 import { requireOnline } from "./utils/networkGuard";
+import { stageSaved, type SaveFailure } from "./utils/stageSaved";
 // UpdateModal moved above (lazy-loaded); its state lives in useUpdateCheck.
 
 const { theme, toggle: toggleTheme } = useTheme();
@@ -961,6 +962,9 @@ async function advanceToNextConflictOrFinalize() {
   // Continue button is the only way forward, for every operation (design §6).
 }
 
+const saveFailedText = (failed: SaveFailure[]) =>
+  t("diff.saveFailed", failed.map((f) => `${f.path} (${f.message})`).join(", "));
+
 async function checkAndSaveIfResolved(filePath: string) {
   const file = mergeFiles.value.find((f) => f.path === filePath);
   if (!file) return;
@@ -972,8 +976,12 @@ async function checkAndSaveIfResolved(filePath: string) {
   if (!repoFolderPath.value) return;
 
   try {
-    await saveFile(filePath);
-    await stageFiles([filePath]);
+    const failed = await stageSaved([filePath], () => saveFile(filePath), stageFiles);
+    if (failed.length > 0) {
+      // Still in conflict for git, its resolution on screen only.
+      repoError.value = saveFailedText(failed);
+      return;
+    }
     await advanceToNextConflictOrFinalize();
   } catch (err: any) {
     repoError.value = `save: ${err?.message || String(err)}`;
@@ -3116,12 +3124,15 @@ async function onRebaseBannerAutoResolve() {
       // Resolve this step.
       await mergeOpenPath(cwd);
       await resolveAll({ shouldApply: applyPredicateFor });
-      await saveAllFiles();
       const resolved = mergeFiles.value
         .filter((f) => f.result.stats.totalConflicts === 0)
         .map((f) => f.path);
-      if (resolved.length) await stageFiles(resolved);
+      const failed = await stageSaved(resolved, saveAllFiles, stageFiles);
       await repoRefresh();
+      if (failed.length > 0) {
+        repoError.value = saveFailedText(failed);
+        return;
+      }
       // Couldn't fully resolve this step → stop and hand back to the user.
       if (repoStatus.value && repoStatus.value.conflicted.length > 0) break;
       // Step clear → advance the rebase and loop.
@@ -3981,7 +3992,7 @@ function onKeyDown(e: KeyboardEvent) {
     void repoRedo();
   } else if (mod && e.key === "s") {
     e.preventDefault();
-    if (showingMergeEditor.value) saveAllFiles();
+    if (showingMergeEditor.value) void saveAllFiles().then((failed) => { if (failed.length > 0) repoError.value = saveFailedText(failed); });
   } else if (mod && e.shiftKey && e.key === "N") {
     // Cmd/Ctrl+Shift+N — quick-create worktree
     if (hasRepo.value) {

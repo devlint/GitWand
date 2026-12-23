@@ -29,6 +29,7 @@ import { createSemaphore } from "../utils/concurrentMap";
 import { parseLlmFallbackFromRc } from "../utils/llmFallbackRc";
 import { makeGitRunner, readHeadSha, effectiveHistoryConfig } from "./useConflictHistory";
 import { loadSettings } from "./useSettings";
+import type { SaveFailure } from "../utils/stageSaved";
 
 /**
  * Reads the index via `git show` ×3 + runs `git merge-file` per call — up to 4
@@ -1086,18 +1087,22 @@ export function useGitWand(
   }
 
   /**
-   * Save a resolved file back to disk.
+   * Save a resolved file back to disk. Never throws: what could not be written
+   * is returned (and in `error`), and must not be staged (utils/stageSaved.ts).
    */
-  async function saveFile(path: string) {
+  async function saveFile(path: string): Promise<SaveFailure[]> {
     const file = files.value.find((f) => f.path === path);
-    if (!file || !folderPath.value) return;
+    if (!file || !folderPath.value) return [{ path, message: "not open" }];
 
     try {
       const { content } = file;
       await writeFile(folderPath.value, path, content);
       kept.set(path, content);
+      return [];
     } catch (err: any) {
-      error.value = `Erreur sauvegarde: ${err.message}`;
+      const message = err?.message ?? String(err);
+      error.value = `Erreur sauvegarde: ${message}`;
+      return [{ path, message }];
     }
   }
 
@@ -1116,9 +1121,12 @@ export function useGitWand(
    * bien sur disque. Comportement antérieur : bail-on-first, laissait les
    * fichiers restants non sauvés — perte de travail lors d'un simple
    * permission error isolé.
+   *
+   * Renvoie les fichiers non écrits : ils ne doivent pas être indexés
+   * (utils/stageSaved.ts).
    */
-  async function saveAllFiles() {
-    if (!folderPath.value) return;
+  async function saveAllFiles(): Promise<SaveFailure[]> {
+    if (!folderPath.value) return files.value.map(({ path }) => ({ path, message: "not open" }));
 
     // v3.8 Time Machine: writing every resolved file back is exactly the
     // "more auto-apply" the snapshot safety net exists for, and unlike the
@@ -1154,13 +1162,13 @@ export function useGitWand(
       // Rapport stable : premier échec selon l'ordre d'origine, pas selon
       // l'ordre dans lequel les promesses se résolvent.
       failures.sort((a, b) => a.index - b.index);
-      const first = failures[0];
-      const msg = first.err instanceof Error ? first.err.message : String(first.err);
-      error.value = `Erreur sauvegarde ${first.path}: ${msg}`;
-      return;
+      const failed = failures.map(({ path, err }) => ({ path, message: err instanceof Error ? err.message : String(err) }));
+      error.value = `Erreur sauvegarde ${failed[0].path}: ${failed[0].message}`;
+      return failed;
     }
 
     error.value = null;
+    return [];
   }
 
   function selectFile(path: string) {

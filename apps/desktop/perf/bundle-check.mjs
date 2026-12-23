@@ -264,7 +264,9 @@ const BUDGETS = {
   // 1,077,649 bytes, same authorisation.
   // 2026-12-23: 1053, a failed update is told to Rust and forgotten (backend.ts, in
   // main already); measured at 1,078,038 bytes, same authorisation.
-  main_max_kb: 1053,
+  // 2026-12-23: 1054, a resolution whose save failed is not staged, and said (App,
+  // useGitWand, 1 string of en.ts); measured at 1,079,036 bytes, same authorisation.
+  main_max_kb: 1054,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -472,7 +474,9 @@ const BUDGETS = {
   // strings in 5 languages; main stays at 1051; measured, same authorisation.
   // 2026-12-23: 5874, the 1 KB of main above and the forms the AI fills; no
   // string; measured, same authorisation.
-  total_max_kb: 5_874,
+  // 2026-12-23: 5876, the 1 KB of main above and its string in 5 languages;
+  // measured, same authorisation.
+  total_max_kb: 5_876,
 };
 
 if (!safeStatDir(DIST)) {

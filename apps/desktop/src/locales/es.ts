@@ -409,6 +409,7 @@ const es: Locale = {
     editHunk: "Editar este hunk",
     editBusy: "Termina primero el hunk que est\u00e1s editando",
     editStale: "El archivo cambi\u00f3 desde que se calcul\u00f3 este diff. Actualiza e int\u00e9ntalo de nuevo.",
+    saveFailed: "No se pudo guardar {0}. Sin preparar, sigue en conflicto.",
     newFolder: "Carpeta nueva",
     newFolderCount: "{0} archivo(s)",
     nestedRepo: "Repositorio Git anidado",
