@@ -223,8 +223,9 @@ pub(crate) fn create_worktree_in(
 
     let rollback = |e: String| -> String {
         let p = path.to_string_lossy().to_string();
-        let _ = git(&main, &["worktree", "remove", "--force", &p]);
-        let _ = super::forget::forget(&main, &path);
+        if git(&main, &["worktree", "remove", "--force", &p]).is_err() {
+            let _ = super::forget::forget(&main, &path);
+        }
         if !checkout {
             let _ = git(&main, &["branch", "-D", &branch]);
         }

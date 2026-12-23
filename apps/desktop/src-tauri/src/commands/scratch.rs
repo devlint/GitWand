@@ -682,8 +682,8 @@ fn remove_scratch(
                 ],
             );
         }
+        let _ = forget(repo_root, scratch);
     }
-    let _ = forget(repo_root, scratch);
     let ours = |b: &&str| {
         b.starts_with("gitwand-scratch-") || recorded.as_ref().is_some_and(|r| r.branch == *b)
     };

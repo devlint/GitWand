@@ -19,7 +19,7 @@ import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
-import { devForgetWorktree } from "./dev-worktree-forget.mjs";
+import { devForgetNamedWorktree } from "./dev-worktree-forget.mjs";
 import { leftoverConflictMarkers } from "./dev-conflict-markers.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
@@ -10686,7 +10686,7 @@ async function handleRequest(req, res) {
         const failed = [];
         for (const path of paths) {
           try {
-            devForgetWorktree(resolve(cwd), String(path));
+            devForgetNamedWorktree(resolve(cwd), String(path));
           } catch (err) {
             failed.push((err.stderr?.toString() || err.message).trim());
           }

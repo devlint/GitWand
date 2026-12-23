@@ -177,9 +177,10 @@ pub(crate) fn remove_worktree(
         }
         args.push(&path_arg);
         git(&main, &args).map_err(|e| format!("git worktree remove failed: {e}"))?;
+    } else {
+        // A teardown deleted the directory.
+        let _ = crate::worktree::forget::forget(&main, &path);
     }
-    // `git worktree remove` did it, unless a teardown deleted the directory.
-    let _ = crate::worktree::forget::forget(&main, &path);
 
     let mut outcome = RemoveOutcome::default();
     if let Some(branch) = entry.branch {
@@ -464,6 +465,23 @@ mod tests {
             assert!(!repo.git(&["worktree", "list"]).contains("mine"));
         }
         away.assert_survives();
+    }
+
+    /// git takes one of the two, whichever its folder lists first, and refuses
+    /// when it is the wrong one: several names, so that it is the right one once.
+    #[test]
+    fn removal_keeps_a_worktree_moved_by_hand_from_the_same_place() {
+        for name in ["a", "b", "c", "y", "z"] {
+            let repo = TempRepo::new();
+            let moved = task(&repo, name);
+            let wt = task(&repo, "mine");
+            std::fs::rename(&moved, moved.with_file_name("by-hand")).unwrap();
+            let entry = repo.path.join(".git/worktrees").join(name);
+            // Both registered at `mine`.
+            std::fs::write(entry.join("gitdir"), format!("{}/.git\n", wt.display())).unwrap();
+            let _ = remove_worktree(&repo.path, &wt, &RemoveOptions::default(), nothing);
+            assert!(entry.join("HEAD").exists(), "{name}");
+        }
     }
 
     #[test]

@@ -62,8 +62,8 @@ impl Holder {
     pub(crate) fn hint(&self) -> &'static str {
         match self.missing {
             None => "",
-            Some(MISSING) => " That worktree cannot be found. If it moved, run `git worktree repair <new folder>`. If its disk is not connected, connect it: pruning would forget it. If you deleted it, run `git worktree prune`, after `git worktree unlock` if it is locked.",
-            Some(_) => " That folder no longer leads to the worktree, or cannot be read. If it moved, run `git worktree repair <new folder>`. If its link is broken, run `git worktree repair`. If you deleted it, move away what took its place and run `git worktree prune`, after `git worktree unlock` if it is locked.",
+            Some(MISSING) => " That worktree cannot be found. If it moved, run `git worktree repair <new folder>`. If its disk is not connected, connect it: pruning would forget it. If you deleted it, run `git worktree remove <that folder>`, after `git worktree unlock` if it is locked.",
+            Some(_) => " That folder no longer leads to the worktree, or cannot be read. If it moved, run `git worktree repair <new folder>`. If its link is broken, run `git worktree repair`. If you deleted it, move away what took its place and use \"Prune stale\" in the worktree manager, after `git worktree unlock` if it is locked.",
         }
     }
 }
@@ -576,14 +576,32 @@ mod tests {
         r.git(&["worktree", "lock", wt.to_str().unwrap()]);
         lose("replaced by another repository")(&r, &wt);
         std::fs::remove_dir_all(wt.with_file_name("moved")).unwrap();
-        r.git(&["worktree", "prune"]);
+        let button = || crate::worktree::forget::forget_named(&r.path, &wt).unwrap();
+        button();
         assert_eq!(state(&r), Some(Some(REPLACED)));
         std::fs::remove_dir_all(&wt).unwrap();
-        r.git(&["worktree", "prune"]);
+        button();
         assert_eq!(state(&r), Some(Some(MISSING)));
         r.git(&["worktree", "unlock", wt.to_str().unwrap()]);
-        r.git(&["worktree", "prune"]);
+        button();
         assert_eq!(state(&r), None);
+        // Deleted, locked or not: that folder only.
+        for locked in [false, true] {
+            let r = TempRepo::new();
+            let wt = step2_in_worktree(&r);
+            let away = crate::worktree::test_support::Away::new(&r.path);
+            let place = wt.to_str().unwrap();
+            if locked {
+                r.git(&["worktree", "lock", place]);
+            }
+            std::fs::remove_dir_all(&wt).unwrap();
+            if locked {
+                r.git(&["worktree", "unlock", place]);
+            }
+            r.git(&["worktree", "remove", place]);
+            assert_eq!(state(&r), None);
+            away.assert_survives();
+        }
     }
 
     #[test]

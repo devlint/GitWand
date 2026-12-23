@@ -101,6 +101,32 @@ describe("parity: git-worktree-prune", () => {
     expect(held).toEqual(["main"]);
   });
 
+  it.skipIf(process.platform === "win32")("forgets one registered through what is now a broken link", async () => {
+    const held = await both(async ({ trees, add, prune }) => {
+      const path = add("one");
+      renameSync(trees, `${trees}.elsewhere`);
+      symlinkSync(join(trees, "..", "nowhere"), trees);
+      expect(await prune(path)).toBeNull();
+      expect(existsSync(join(`${trees}.elsewhere`, "one", ".git"))).toBe(true);
+    });
+    expect(held).toEqual(["main"]);
+  });
+
+  it("forgets both of two registered at one place, unless one is locked", async () => {
+    const held = await both(async ({ cwd, add, prune }) => {
+      const [one, two] = ["one", "two"].map(add);
+      for (const path of [one, two]) rmSync(path, { recursive: true });
+      const entry = join(cwd, ".git", "worktrees", "two");
+      writeFileSync(join(entry, "gitdir"), `${one}/.git\n`);
+      writeFileSync(join(entry, "locked"), "");
+      expect(await prune(one)).toBe(`registered twice, and locked: ${one}`);
+      expect(existsSync(join(cwd, ".git", "worktrees", "one"))).toBe(true);
+      rmSync(join(entry, "locked"));
+      expect(await prune(one, one)).toBeNull();
+    });
+    expect(held).toEqual(["main"]);
+  });
+
   it("finds a relative registration", async () => {
     const held = await both(async ({ cwd, add, prune }) => {
       for (const name of ["gone", "half"]) {

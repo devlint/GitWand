@@ -71,6 +71,7 @@ describe("WorktreeManager: prune stale", () => {
       const { message, danger } = ask.mock.calls[0][0];
       expect(message).toContain("\n/Volumes/usb/a (a)\n/wt/b\n");
       expect(message).toContain("disk that is not connected");
+      expect(message).toContain("git worktree repair <new folder>");
       expect(message).not.toContain("/wt/live");
       expect(danger).toBe(true);
     }
@@ -82,6 +83,19 @@ describe("WorktreeManager: prune stale", () => {
     buttons()[0].click();
     await settle();
     expect(gitWorktreePrune).toHaveBeenCalledWith("/r", ["/Volumes/usb/a", "/wt/b"]);
+  });
+
+  it("reads the list again after a failure, and keeps the error", async () => {
+    ask.mockResolvedValue(true);
+    vi.mocked(gitWorktreePrune).mockImplementationOnce(async () => {
+      vi.mocked(gitWorktreeList).mockResolvedValue(stale.slice(0, 3)); // /wt/b was forgotten
+      throw new Error("denied");
+    });
+    buttons()[0].click();
+    await settle();
+    expect(document.body.textContent).not.toContain("/wt/b");
+    expect(document.querySelectorAll(".badge-prunable")).toHaveLength(1);
+    expect(document.querySelector(".wt-error")?.textContent).toContain("denied");
   });
 
   it("asks nothing when the disk is back", async () => {

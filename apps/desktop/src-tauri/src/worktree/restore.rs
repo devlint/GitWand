@@ -133,8 +133,9 @@ pub(crate) fn restore_as_worktree(
         Ok(())
     });
     if let Err(e) = restored {
-        let _ = git(&main, &["worktree", "remove", "--force", &created.path]);
-        let _ = crate::worktree::forget::forget(&main, &path);
+        if git(&main, &["worktree", "remove", "--force", &created.path]).is_err() {
+            let _ = crate::worktree::forget::forget(&main, &path);
+        }
         let _ = git(&main, &["branch", "-D", &branch]);
         let _ = record::remove(&common, &path);
         return Err(format!("The snapshot could not be restored: {e}"));

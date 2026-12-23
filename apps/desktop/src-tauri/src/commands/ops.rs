@@ -3175,7 +3175,7 @@ pub(crate) fn git_worktree_remove_impl(
 pub(crate) async fn git_worktree_prune(cwd: String, paths: Vec<String>) -> Result<(), String> {
     let failed: Vec<String> = paths
         .iter()
-        .filter_map(|p| crate::worktree::forget::forget(cwd.as_ref(), p.as_ref()).err())
+        .filter_map(|p| crate::worktree::forget::forget_named(cwd.as_ref(), p.as_ref()).err())
         .collect();
     if failed.is_empty() {
         Ok(())

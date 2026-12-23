@@ -14,7 +14,6 @@ const attempt = (f) => {
     return null;
   }
 };
-const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 /** Mirror of `settled`: where `path` leads, although its end may not exist. */
 function settled(path) {
@@ -55,15 +54,38 @@ function folderOf(entry) {
   return basename(dotGit) === ".git" ? settled(dirname(dotGit)) : null;
 }
 
+/** Mirror of `entries_at`. */
+function entriesAt(repo, worktree) {
+  const folder = settled(worktree);
+  if (folder === null) return { folder: worktree, entries: [] };
+  const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    cwd: repo,
+    encoding: "utf-8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+  const root = join(common, "worktrees");
+  const all = (attempt(() => readdirSync(root)) ?? []).map((name) => join(root, name));
+  return { folder, entries: all.filter((e) => folderOf(e) === folder) };
+}
+
+/** Mirror of `drop_entry`: looks once more, and never touches the folder. */
+function dropEntry(entry, folder) {
+  if (folderOf(entry) !== folder || !absent(join(entry, "locked")) || !absent(join(folder, ".git"))) return;
+  rmSync(entry, { recursive: true });
+}
+
 /** Mirror of `forget::forget`. */
 export function devForgetWorktree(repo, worktree) {
-  const folder = settled(worktree);
-  if (folder === null) return;
-  const root = join(git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), "worktrees");
-  const found = (attempt(() => readdirSync(root)) ?? []).map((name) => join(root, name)).filter((e) => folderOf(e) === folder);
-  if (found.length === 0) return;
-  if (found.length > 1) throw new Error(`registered twice: ${folder}`);
-  if (!absent(join(found[0], "locked")) || !absent(join(folder, ".git"))) return;
-  if (attempt(() => lstatSync(folder)) === null) git(repo, ["worktree", "remove", folder]);
-  else rmSync(found[0], { recursive: true });
+  const { folder, entries } = entriesAt(repo, worktree);
+  if (entries.length > 1) throw new Error(`registered twice: ${folder}`);
+  for (const entry of entries) dropEntry(entry, folder);
+}
+
+/** Mirror of `forget::forget_named`. */
+export function devForgetNamedWorktree(repo, worktree) {
+  const { folder, entries } = entriesAt(repo, worktree);
+  if (entries.length > 1 && !entries.every((e) => absent(join(e, "locked")))) {
+    throw new Error(`registered twice, and locked: ${folder}`);
+  }
+  for (const entry of entries) dropEntry(entry, folder);
 }

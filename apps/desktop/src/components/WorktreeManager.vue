@@ -203,6 +203,7 @@ async function prune() {
     await gitWorktreePrune(cwd, stale.map((wt) => wt.path));
     await loadWorktrees();
   } catch (err: any) {
+    await loadWorktrees(); // some may be forgotten
     error.value = t("worktree.errorPrune").replace("{0}", String(err?.message ?? err));
   } finally {
     pruning.value = false;

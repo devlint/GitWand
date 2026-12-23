@@ -483,8 +483,9 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
       git(main, ["config", `branch.${branch}.gitwandSource`, base.base_ref]);
     }
   } catch (e) {
-    try { git(main, ["worktree", "remove", "--force", path]); } catch { /* best effort */ }
-    try { devForgetWorktree(main, path); } catch { /* best effort */ }
+    if (gitOk(main, ["worktree", "remove", "--force", path]) === null) {
+      try { devForgetWorktree(main, path); } catch { /* best effort */ }
+    }
     if (!checkout) try { git(main, ["branch", "-D", branch]); } catch { /* best effort */ }
     throw e;
   }
@@ -752,9 +753,10 @@ export function devRemoveWorktree(repo, worktree, opts = {}) {
       gitOk(main, ["rev-parse", "--verify", "--quiet", `refs/gitwand/snapshots/${id}`]) !== null;
     const r = spawnSync("git", ["worktree", "remove", ...(force ? ["--force"] : []), path], { cwd: main, encoding: "utf-8" });
     if (r.status !== 0) throw new Error(`git worktree remove failed: ${(r.stderr ?? "").trim()}`);
+  } else {
+    // A teardown deleted the directory.
+    try { devForgetWorktree(main, path); } catch { /* best effort */ }
   }
-  // `git worktree remove` did it, unless a teardown deleted the directory.
-  try { devForgetWorktree(main, path); } catch { /* best effort */ }
   const outcome = { branch_deleted: null, warnings: [] };
   if (entry.branch) {
     const target = rec?.source_branch ? `refs/heads/${rec.source_branch}` : "HEAD";
@@ -1011,8 +1013,9 @@ export function devRestoreAsWorktree(repo, id, name, { listSnapshots, applySnaps
     git(main, ["config", `branch.${branch}.gitwandBase`, baseCommit]);
     git(main, ["config", `branch.${branch}.gitwandSource`, baseRef]);
   } catch (e) {
-    gitOk(main, ["worktree", "remove", "--force", created.path]);
-    try { devForgetWorktree(main, created.path); } catch { /* best effort */ }
+    if (gitOk(main, ["worktree", "remove", "--force", created.path]) === null) {
+      try { devForgetWorktree(main, created.path); } catch { /* best effort */ }
+    }
     gitOk(main, ["branch", "-D", branch]);
     saveRecords(common, devLoadRecords(common).filter((r) => real(r.path) !== real(created.path)));
     throw new Error(`The snapshot could not be restored: ${e.message}`);

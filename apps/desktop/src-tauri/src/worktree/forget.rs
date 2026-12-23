@@ -66,44 +66,53 @@ fn folder_of(entry: &Path) -> Option<PathBuf> {
     settled(dot_git.parent()?)
 }
 
+/// The entries registered at `worktree`, and where that is.
+fn entries_at(repo: &Path, worktree: &Path) -> Result<(PathBuf, Vec<PathBuf>), String> {
+    let Some(folder) = settled(worktree) else {
+        return Ok((worktree.to_path_buf(), Vec::new()));
+    };
+    let Ok(all) = std::fs::read_dir(common_dir(repo)?.join("worktrees")) else {
+        return Ok((folder, Vec::new()));
+    };
+    let is_at = |entry: &PathBuf| folder_of(entry).is_some_and(|f| key(&f) == key(&folder));
+    let found = all.flatten().map(|e| e.path()).filter(is_at).collect();
+    Ok((folder, found))
+}
+
+/// Deletes an entry, once more after looking: the disk may be back, or the
+/// worktree locked, since. Never the folder, which `git worktree remove` would
+/// delete if it came back clean, ignored files included; git also refuses one
+/// left without its `.git`, and one whose place it no longer resolves.
+fn drop_entry(entry: &Path, folder: &Path) -> Result<(), String> {
+    let same = folder_of(entry).is_some_and(|f| key(&f) == key(folder));
+    if !same || !absent(&entry.join("locked")) || !absent(&folder.join(".git")) {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(entry).map_err(|e| format!("{}: {e}", display_path(entry)))
+}
+
 /// Unregisters `worktree`, of the repository `repo`, once its folder or the
 /// `.git` in it is gone. Does nothing when it is still there, locked, or not a
-/// worktree of this repository.
+/// worktree of this repository. Refuses when another one is registered at the
+/// same place: moved by hand, it may still be in use.
 pub(crate) fn forget(repo: &Path, worktree: &Path) -> Result<(), String> {
-    let Some(folder) = settled(worktree) else {
-        return Ok(());
-    };
-    let Ok(entries) = std::fs::read_dir(common_dir(repo)?.join("worktrees")) else {
-        return Ok(());
-    };
-    let found: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|e| folder_of(e).is_some_and(|f| key(&f) == key(&folder)))
-        .collect();
-    let entry = match found.as_slice() {
-        [] => return Ok(()),
-        [entry] => entry,
-        _ => return Err(format!("registered twice: {}", display_path(&folder))),
-    };
-    if !absent(&entry.join("locked")) || !absent(&folder.join(".git")) {
-        return Ok(());
+    let (folder, entries) = entries_at(repo, worktree)?;
+    match entries.as_slice() {
+        [] => Ok(()),
+        [entry] => drop_entry(entry, &folder),
+        _ => Err(format!("registered twice: {}", display_path(&folder))),
     }
-    if folder.symlink_metadata().is_err() {
-        let out = crate::git::git_cmd()
-            .args(["worktree", "remove", &display_path(&folder)])
-            .current_dir(repo)
-            .output()
-            .map_err(|e| format!("cannot run git: {e}"))?;
-        return if out.status.success() {
-            Ok(())
-        } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-        };
+}
+
+/// `forget` for a path the user was shown and agreed to: all that is
+/// registered there goes, unless part of it is locked.
+pub(crate) fn forget_named(repo: &Path, worktree: &Path) -> Result<(), String> {
+    let (folder, entries) = entries_at(repo, worktree)?;
+    if entries.len() > 1 && !entries.iter().all(|e| absent(&e.join("locked"))) {
+        let place = display_path(&folder);
+        return Err(format!("registered twice, and locked: {place}"));
     }
-    // git refuses a folder left without its `.git`, the only thing that led to
-    // this entry.
-    std::fs::remove_dir_all(entry).map_err(|e| format!("{}: {e}", display_path(entry)))
+    entries.iter().try_for_each(|e| drop_entry(e, &folder))
 }
 
 #[cfg(test)]
@@ -188,6 +197,64 @@ mod tests {
             assert_forgotten(&repo, name);
         }
         away.assert_survives();
+    }
+
+    /// git finds such a worktree by the text it registered only.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_registered_through_what_is_now_a_broken_link_is_forgotten() {
+        let repo = TempRepo::new();
+        let away = Away::new(&repo.path);
+        let d = repo.sandbox.join("d");
+        add(&repo, &d.join("wt"));
+        std::fs::rename(&d, repo.sandbox.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(repo.sandbox.join("nowhere"), &d).unwrap();
+        forget(&repo.path, &d.join("wt")).unwrap();
+        assert_forgotten(&repo, "wt");
+        assert!(repo.sandbox.join("elsewhere/wt/README.md").exists());
+        away.assert_survives();
+    }
+
+    /// `one` and `two` registered at one place, with nothing there.
+    fn twins(repo: &TempRepo) -> PathBuf {
+        for name in ["one", "two"] {
+            let wt = repo.sandbox.join(name);
+            add(repo, &wt);
+            std::fs::remove_dir_all(&wt).unwrap();
+        }
+        let place = repo.sandbox.join("one");
+        let entry = repo.path.join(".git/worktrees/two/gitdir");
+        std::fs::write(entry, format!("{}/.git\n", display_path(&place))).unwrap();
+        place
+    }
+
+    #[test]
+    fn two_registered_at_one_place_go_together_when_the_user_named_it() {
+        let repo = TempRepo::new();
+        let away = Away::new(&repo.path);
+        let place = twins(&repo);
+        // One of them is not known to be the one GitWand deals with.
+        assert!(forget(&repo.path, &place).is_err());
+        let locked = repo.path.join(".git/worktrees/two/locked");
+        std::fs::write(&locked, "").unwrap();
+        assert!(forget_named(&repo.path, &place).is_err());
+        assert_eq!(repo.git(&["worktree", "list"]).lines().count(), 4);
+        std::fs::remove_file(locked).unwrap();
+        forget_named(&repo.path, &place).unwrap();
+        assert_forgotten(&repo, "one");
+        assert_forgotten(&repo, "two");
+        away.assert_survives();
+    }
+
+    #[test]
+    fn a_folder_back_in_between_keeps_its_entry() {
+        let repo = TempRepo::new();
+        let wt = repo.sandbox.join("back");
+        add(&repo, &wt);
+        std::fs::write(wt.join("ignored.txt"), "mine").unwrap();
+        let entry = repo.path.join(".git/worktrees/back");
+        drop_entry(&entry, &settled(&wt).unwrap()).unwrap();
+        assert!(entry.join("HEAD").exists() && wt.join("ignored.txt").exists());
     }
 
     #[test]
