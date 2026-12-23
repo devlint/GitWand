@@ -336,6 +336,7 @@ fn admit_listed_in(
         ..Default::default()
     };
     let mut accepted = Vec::new();
+    let mut opened: Vec<&String> = Vec::new();
     let count = parts.len();
     for (i, part) in parts.into_iter().enumerate() {
         let listed = &names[part.clone()];
@@ -345,11 +346,7 @@ fn admit_listed_in(
             workspace_prompt(locale, listed, not_shown.len())
         };
         if ask(&prompt) {
-            accepted.extend(roots[part].iter().map(|(root, _)| Shown {
-                root: root.clone(),
-                dir: root.clone(),
-                broad: None,
-            }));
+            accepted.extend(&roots[part]);
         }
     }
     if migration || !accepted.is_empty() {
@@ -358,17 +355,40 @@ fn admit_listed_in(
         } else {
             Via::WorkspaceFile
         };
-        let (results, saved) = reg.register_all(&accepted, via, migration);
-        // One that changed meanwhile must not fail the others.
-        for why in results.into_iter().filter_map(Result::err) {
-            eprintln!("[gitwand] not opened: {why}");
+        let shown: Vec<Shown> = accepted
+            .iter()
+            .map(|(root, _)| Shown {
+                root: root.clone(),
+                dir: root.clone(),
+                broad: None,
+            })
+            .collect();
+        let (results, saved) = reg.register_all(&shown, via, migration);
+        for ((_, covered), result) in accepted.into_iter().zip(results) {
+            match result {
+                Ok(()) => opened.extend(covered),
+                // One that changed meanwhile must not fail the others.
+                Err(why) => eprintln!("[gitwand] not opened: {why}"),
+            }
         }
         answer.session_only = session_only(saved);
     }
     let waits = |path: &String| not_shown.iter().any(|(_, c)| c.contains(&path));
-    let looked = look_at_all(reg, &answered, look, limit);
-    for (path, looked) in answered.into_iter().zip(looked) {
-        match looked {
+    // Not at what was just opened: a disk that is slow now would come back as
+    // one that did not answer.
+    let is_opened = |path: &String| opened.contains(&path);
+    let others: Vec<String> = answered
+        .iter()
+        .filter(|path| !is_opened(path))
+        .cloned()
+        .collect();
+    let mut looked = look_at_all(reg, &others, look, limit).into_iter();
+    for path in answered {
+        if is_opened(&path) {
+            answer.admitted.push(path);
+            continue;
+        }
+        match looked.next().flatten() {
             Some(Looked::Admitted) => answer.admitted.push(path),
             None => answer.no_answer.push(path),
             Some(_) if !waits(&path) => answer.left_out.push(path),
@@ -1567,6 +1587,35 @@ mod tests {
         assert!(got.left_out.is_empty());
         assert_eq!(paths_of(&r), [near]);
         assert!(r.admit(Path::new(&away)).is_err());
+    }
+
+    #[test]
+    fn a_folder_just_opened_is_not_looked_at_again() {
+        let repo = TempRepo::new();
+        let near = init(&repo.sandbox.join("near"));
+        let away = init(&repo.sandbox.join("away"));
+        let r = reg();
+        r.register(Path::new(&near), Kind::Repo, Via::Dialog)
+            .unwrap();
+        // The disk of `away` answers once, then sleeps.
+        let looks = Mutex::new(0);
+        let slow = away.clone();
+        let look: Look = Arc::new(move |reg, path| {
+            if path == slow {
+                *looks.lock().unwrap() += 1;
+                if *looks.lock().unwrap() > 1 {
+                    std::thread::sleep(Duration::from_secs(3));
+                }
+            }
+            look_at(reg, path)
+        });
+        let sub = format!("{away}/.");
+        let listed = Listed::Migration(vec![near.clone(), away.clone(), sub.clone()]);
+        let limit = Duration::from_millis(300);
+        let got = admit_listed_in(&r, listed, None, &|_| true, &look, limit).unwrap();
+        assert_eq!(got.admitted, [near, away.clone(), sub]);
+        assert!(got.no_answer.is_empty() && got.left_out.is_empty());
+        assert!(r.admit(Path::new(&away)).is_ok());
     }
 
     #[test]
