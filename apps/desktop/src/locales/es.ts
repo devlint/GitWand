@@ -696,6 +696,7 @@ const es: Locale = {
       dirty: "Primero haz commit o stash de tus cambios.",
       occupied: "{0} está extraída en otro worktree ({1}). Reapilar la dejaría atrás.",
       occupied_rebasing: "{0} se está rebasando en otro worktree ({1}). Termina o aborta ese rebase primero.",
+      occupied_missing: "{0} sigue retenida por el worktree {1}, que no se encuentra. Vuelve a poner su carpeta en su sitio si se movió o si su disco no está conectado. Si la eliminaste, usa «Limpiar obsoletos» en la lista de worktrees (git worktree prune).",
       parent_behind: "{0} va {1} commit(s) por detrás de su remoto. Haz pull primero.",
       no_remote_trunk: "No hay rama origin para el tronco: haz primero un fetch de origin.",
       merged_work_missing: "El trabajo fusionado aún no está en {0}: actualiza {0} primero.",

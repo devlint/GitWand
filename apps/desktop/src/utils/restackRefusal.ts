@@ -20,6 +20,10 @@ export function restackRefusalText(
   if (r.code === "merged_work_missing" && plan?.moment === "parent_merged" && plan.new_parent === null) {
     return { key: "stacks.refusal.merged_work_missing_trunk", args: [plan.parent, r.branch ?? plan.onto_ref] };
   }
+  // The worktree's folder is gone: "finish it there" is no way out.
+  if ((r.code === "occupied" || r.code === "occupied_rebasing") && r.detail === "missing") {
+    return { key: "stacks.refusal.occupied_missing", args: restackRefusalArgs(r) };
+  }
   return { key: `stacks.refusal.${r.code}`, args: restackRefusalArgs(r) };
 }
 

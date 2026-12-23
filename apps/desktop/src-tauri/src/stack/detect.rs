@@ -115,7 +115,9 @@ pub(crate) fn status_inner(
     let rebase_in_progress = settled.waiting
         || holders
             .iter()
-            .any(|h| h.rebasing && all.contains_key(&h.branch));
+            // One left in a missing worktree cannot be finished from here: it
+            // holds its own branch (`occupied_rebasing`), not every stack.
+            .any(|h| h.rebasing && !h.missing && all.contains_key(&h.branch));
     let git_supports_restack = supports_update_refs(git_version());
     let pending_errors: Vec<PendingError> = settled
         .errors
@@ -243,7 +245,8 @@ fn unsettled(repo: &Path) -> Result<Settled, String> {
 
 /// The pending step (D4, D5), run before classification. Unparsable records
 /// are cleared. Then, per record, by top name:
-/// - its top is being rebased in any worktree → wait;
+/// - its top is being rebased in any worktree → wait (in a missing one →
+///   an error on this record, so the other stacks go on);
 /// - its restack has completed (`completed`) → finalize. At most ONE record
 ///   is finalized per call, so the report carries a single `finalized`; any
 ///   other completed record stays pending and is finalized by the next
@@ -271,8 +274,14 @@ fn settle_pending(repo: &Path, hints: &[MergedParentHint]) -> Result<Settled, St
         // An id that cannot be read here (it was read by the run) falls back
         // to the switch's own guards: HEAD on the top, or detached at `original`.
         let mine = !matches!(here.as_deref(), Some(h) if h != p.worktree);
-        if holders.iter().any(|h| h.rebasing && h.branch == top) {
-            s.waiting = true;
+        if let Some(h) = holders.iter().find(|h| h.rebasing && h.branch == top) {
+            if h.missing {
+                let at = h.worktree.display();
+                let e = format!("{top} is {} in a worktree ({at}).{}", h.how(), h.hint());
+                s.errors.insert(top.to_string(), e);
+            } else {
+                s.waiting = true;
+            }
             continue;
         }
         let step = completed(repo, top, p).and_then(|done| match done {
@@ -667,7 +676,9 @@ mod tests {
         r.git(&["branch", "side"]);
         let wt = r.sandbox.join("wt");
         r.git(&["worktree", "add", "-q", wt.to_str().unwrap(), "side"]);
-        std::fs::write(wt.join(".git"), "gitdir: /nonexistent/gitwand\n").unwrap();
+        let state = r.path.join(".git/worktrees/wt/rebase-merge");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("head-name"), "garbage\n").unwrap();
         let s = status(&r.path, Some("main"), &[]).unwrap();
         assert_eq!(
             s.trunk.as_deref(),
@@ -676,14 +687,20 @@ mod tests {
         );
         assert!(s.layers.is_empty() && s.pending_errors.is_empty());
         assert!(!s.rebase_in_progress && s.finalized.is_none());
-        // With a layer, the same broken worktree fails closed.
+        // With a layer, the same worktree, whose rebase cannot be read, fails
+        // closed, its link broken or not.
         r.git(&["checkout", "-q", "-b", "step-1"]);
         r.commit("a.txt", "1\n", "s1");
         r.git(&["checkout", "-q", "-b", "step-2"]);
         r.commit("b.txt", "2\n", "s2");
         set_parent(&r.path, Some("main"), "step-2", "step-1").unwrap();
-        let e = status(&r.path, Some("main"), &[]).unwrap_err();
-        assert!(e.contains("cannot inspect worktree"), "{e}");
+        for link in [None, Some("gitdir: /nonexistent/gitwand\n")] {
+            if let Some(link) = link {
+                std::fs::write(wt.join(".git"), link).unwrap();
+            }
+            let e = status(&r.path, Some("main"), &[]).unwrap_err();
+            assert!(e.contains("unexpected content in"), "{e}");
+        }
     }
 
     #[test]

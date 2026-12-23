@@ -14,9 +14,9 @@
 // before the next starts — the dev-server's stand-in for `repo_lock::write`.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveBin } from "./dev-bin.mjs";
 
 /** The git dev-server.mjs spawns (`resolveBin`), not whatever is first on PATH. */
@@ -381,37 +381,106 @@ function gitOut(dir, args) {
   fail(trimmed(out.stderr));
 }
 
+/** `RestackRefusal::detail` when the holder is `missing`. */
+const MISSING = "missing";
+
+const how = (h) => (h.rebasing ? "being rebased" : "checked out");
+
+/** What frees the branch of a missing worktree, to end a message with. */
+const hint = (h) =>
+  h.missing
+    ? " That worktree cannot be found: put its folder back if it moved or if its disk is not connected, or run `git worktree prune` if you deleted it."
+    : "";
+
 /** Branches held by a worktree: checked out there, or being rebased there.
- *  `{ branch, worktree, rebasing, current }`. Fails closed. */
+ *  `{ branch, worktree, rebasing, current, missing }`. Fails closed. Read from
+ *  this repository alone (git's list, each worktree's record): a folder may be
+ *  gone, or hold another repository (`missing`: it no longer leads here). */
 function branchHolders(repo) {
   const top = canonical(gitOut(repo, ["rev-parse", "--show-toplevel"]));
+  const own = canonical(gitOut(repo, ["rev-parse", "--absolute-git-dir"]));
+  const common = gitOut(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const records = worktreeRecords(common);
   const holders = [];
-  for (const wt of listWorktrees(repo)) {
-    if (wt.is_bare || wt.is_prunable) continue;
+  for (const [index, wt] of listWorktrees(repo).entries()) {
+    if (wt.is_bare) continue;
     const worktree = wt.path;
-    const current = canonical(worktree) === top;
+    const isMain = index === 0;
+    // Several records can name one place; all of them count.
+    const key = pathKey(worktree);
+    const gitDirs = isMain ? [common] : records.filter((r) => r.place === key).map((r) => r.dir);
+    if (gitDirs.length === 0) fail(`cannot inspect worktree ${worktree}: its record was not found`);
+    // By its record too: moved by hand and opened where it is now, it is still
+    // listed at its old place.
+    const current = canonical(worktree) === top || gitDirs.some((dir) => canonical(dir) === own);
+    const missing = !current && !isMain && !gitDirs.some((dir) => leadsTo(worktree, dir));
     // (a) The branch the worktree has checked out.
-    if (wt.branch !== "" && wt.branch !== "(detached HEAD)") {
-      holders.push({ branch: wt.branch, worktree, rebasing: false, current });
+    if (wt.branch === "") fail(`cannot inspect worktree ${worktree}: its HEAD cannot be read`);
+    if (wt.branch !== "(detached HEAD)") {
+      holders.push({ branch: wt.branch, worktree, rebasing: false, current, missing });
     }
     // (b) The branch it is rebasing: HEAD is detached, the branch survives
     // only in the rebase state's `head-name`.
-    let gitDir;
-    try {
-      gitDir = gitOut(worktree, ["rev-parse", "--absolute-git-dir"]);
-    } catch (e) {
-      fail(`cannot inspect worktree ${worktree}: ${e.message}`);
-    }
-    for (const state of ["rebase-merge", "rebase-apply"]) {
-      const headName = join(gitDir, state, "head-name");
-      const branch = interpretHeadName(headName);
-      if (branch !== null) {
-        holders.push({ branch, worktree, rebasing: true, current });
-        break;
+    for (const gitDir of gitDirs) {
+      for (const state of ["rebase-merge", "rebase-apply"]) {
+        const branch = interpretHeadName(join(gitDir, state, "head-name"));
+        if (branch !== null) {
+          holders.push({ branch, worktree, rebasing: true, current, missing });
+          break;
+        }
       }
     }
   }
   return holders;
+}
+
+/** `records` (guard.rs): each `<common>/worktrees/<id>` and the key of the
+ *  folder its `gitdir` names. One that cannot be read is an error. */
+function worktreeRecords(common) {
+  const read = (path, f) => {
+    try {
+      return f(path);
+    } catch (e) {
+      if (e.code === "ENOENT") return null;
+      fail(`cannot read ${path}: ${e.message}`);
+    }
+  };
+  const all = join(common, "worktrees");
+  const out = [];
+  for (const name of read(all, (p) => readdirSync(p)) ?? []) {
+    const dir = join(all, name);
+    if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) continue;
+    const raw = read(join(dir, "gitdir"), (p) => readFileSync(p, "utf-8"));
+    if (raw === null) continue;
+    // Relative (git 2.48 `--relative-paths`): to the record's own folder.
+    const link = resolve(dir, raw.trim());
+    out.push({ dir, place: pathKey(basename(link) === ".git" ? dirname(link) : link) });
+  }
+  return out;
+}
+
+/** Whether the `.git` file in `worktree` leads to the record `gitDir`. */
+function leadsTo(worktree, gitDir) {
+  try {
+    const raw = readFileSync(join(worktree, ".git"), "utf-8");
+    return raw.startsWith("gitdir:") && canonical(resolve(worktree, raw.slice("gitdir:".length).trim())) === canonical(gitDir);
+  } catch {
+    return false;
+  }
+}
+
+/** `path_key` (guard.rs): the same whether the folder is there or not. */
+function pathKey(path) {
+  const folded = resolve(path);
+  const missing = [];
+  for (let existing = folded; ; existing = dirname(existing)) {
+    try {
+      return join(realpathSync.native(existing), ...missing);
+    } catch {
+      if (dirname(existing) === existing) return folded;
+      missing.unshift(basename(existing));
+    }
+  }
 }
 
 /** What a rebase state's `head-name` says. Only a missing file means "no
@@ -476,7 +545,11 @@ function statusInner(repo, configuredTrunk, hints, settle) {
   const all = readAll(repo);
   // Fail closed: a worktree we cannot inspect may hide a running rebase.
   const holders = branchHolders(repo);
-  const rebaseInProgress = settled.waiting || holders.some((h) => h.rebasing && all.has(h.branch));
+  const rebaseInProgress =
+    settled.waiting ||
+    // One left in a missing worktree cannot be finished from here: it holds its
+    // own branch (`occupied_rebasing`), not every stack.
+    holders.some((h) => h.rebasing && !h.missing && all.has(h.branch));
   const gitSupportsRestack = supportsUpdateRefs(gitVersion());
   const errors = sortedMap(settled.errors);
   // One entry per stuck record, by top (sorted, as Rust's BTreeMap).
@@ -593,8 +666,11 @@ function settlePending(repo, hints) {
     // ran in switches branches (review pass 4).
     // An id that cannot be read here falls back to the switch's own guards.
     const mine = here === null || here === p.worktree;
-    if (holders.some((h) => h.rebasing && h.branch === top)) {
-      s.waiting = true;
+    const h = holders.find((h) => h.rebasing && h.branch === top);
+    if (h) {
+      // In a missing worktree: an error on this record, the other stacks go on.
+      if (h.missing) s.errors.set(top, `${top} is ${how(h)} in a worktree (${h.worktree}).${hint(h)}`);
+      else s.waiting = true;
       continue;
     }
     try {
@@ -1020,13 +1096,12 @@ function firstRefusal(c) {
   for (const m of c.moving) {
     const h = c.holders.find((h) => h.branch === m.branch && !h.current);
     if (h) {
-      const [code, how] = h.rebasing ? ["occupied_rebasing", "being rebased"] : ["occupied", "checked out"];
       return {
-        code,
-        message: `${m.branch} is ${how} in another worktree (${h.worktree}).`,
+        code: h.rebasing ? "occupied_rebasing" : "occupied",
+        message: `${m.branch} is ${how(h)} in another worktree (${h.worktree}).${hint(h)}`,
         branch: m.branch,
         path: h.worktree,
-        detail: null,
+        detail: h.missing ? MISSING : null,
       };
     }
   }
@@ -1350,9 +1425,8 @@ function finalize(repo, top, p, hints, mine) {
     for (const b of empty) {
       const h = holders.find((h) => h.branch === b);
       if (h) {
-        const how = h.rebasing ? "being rebased" : "checked out";
         fail(
-          `${b} is ${how} in a worktree (${h.worktree}), so it cannot be moved onto the restacked stack. Free it, then refresh.`,
+          `${b} is ${how(h)} in a worktree (${h.worktree}), so it cannot be moved onto the restacked stack. Free it, then refresh.${hint(h)}`,
         );
       }
     }
@@ -1464,8 +1538,7 @@ function deleteMergedParent(repo, branch, tip) {
   if (!isSha(tip)) fail(`invalid ref: ${tip}`);
   const h = branchHolders(repo).find((x) => x.branch === branch);
   if (h) {
-    const how = h.rebasing ? "being rebased" : "checked out";
-    fail(`${branch} is ${how} in a worktree (${h.worktree}): not deleted.`);
+    fail(`${branch} is ${how(h)} in a worktree (${h.worktree}): not deleted.${hint(h)}`);
   }
   const out = run(repo, ["update-ref", "--no-deref", "-d", `refs/heads/${branch}`, tip]);
   if (!ok(out)) fail(`${branch} changed since the restack: not deleted (${trimmed(out.stderr)})`);

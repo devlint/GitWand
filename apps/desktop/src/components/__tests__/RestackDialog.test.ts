@@ -119,6 +119,14 @@ describe("RestackDialog", () => {
       { code: "occupied_rebasing", branch: "step-3", path: "/wt", detail: null },
       "step-3 is being rebased in another worktree (/wt). Finish or abort that rebase first.",
     ],
+    [
+      { code: "occupied", branch: "step-3", path: "/wt", detail: "missing" },
+      "step-3 is still held by the worktree /wt, which cannot be found. Put its folder back if it moved or if its disk is not connected. If you deleted it, use “Prune stale” in the worktree list (git worktree prune).",
+    ],
+    [
+      { code: "occupied_rebasing", branch: "step-3", path: "/wt", detail: "missing" },
+      "step-3 is still held by the worktree /wt, which cannot be found. Put its folder back if it moved or if its disk is not connected. If you deleted it, use “Prune stale” in the worktree list (git worktree prune).",
+    ],
     [{ code: "parent_behind", branch: "step-1", path: null, detail: "2" }, "step-1 is 2 commit(s) behind its remote. Pull it first."],
     [{ code: "git_too_old", branch: null, path: null, detail: "2.37" }, "Restacking needs git 2.38 or later (found 2.37)."],
     [

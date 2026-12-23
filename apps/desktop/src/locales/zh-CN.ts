@@ -696,6 +696,7 @@ const zhCN: Locale = {
       dirty: "请先提交或贮藏你的更改。",
       occupied: "{0} 已在另一个 worktree（{1}）中检出。重新堆叠会将其遗留在原处。",
       occupied_rebasing: "{0} 正在另一个工作树（{1}）中变基。请先完成或中止该变基。",
+      occupied_missing: "{0} 仍被工作树 {1} 占用，但找不到该工作树。如果其文件夹已移动或所在磁盘未连接，请将其恢复到原处。如果您已删除它，请在工作树列表中使用“清理过期”（git worktree prune）。",
       parent_behind: "{0} 落后其远程 {1} 个提交。请先拉取。",
       no_remote_trunk: "主干没有 origin 分支：请先从 origin 获取。",
       merged_work_missing: "已合并的工作尚未进入 {0}：请先更新 {0}。",

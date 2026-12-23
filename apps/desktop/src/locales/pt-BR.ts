@@ -697,6 +697,7 @@ const ptBR: Locale = {
       dirty: "Faça commit ou stash das suas alterações primeiro.",
       occupied: "{0} está em checkout em outro worktree ({1}). Reempilhar o deixaria para trás.",
       occupied_rebasing: "{0} está em rebase em outra worktree ({1}). Conclua ou aborte esse rebase primeiro.",
+      occupied_missing: "{0} ainda está retida pela worktree {1}, que não foi encontrada. Coloque a pasta de volta no lugar se ela foi movida ou se o disco não está conectado. Se você a excluiu, use “Limpar obsoletos” na lista de worktrees (git worktree prune).",
       parent_behind: "{0} está {1} commit(s) atrás do remoto. Faça pull primeiro.",
       no_remote_trunk: "Não há branch origin para o tronco: faça fetch de origin primeiro.",
       merged_work_missing: "O trabalho mesclado ainda não está em {0}: atualize {0} primeiro.",

@@ -708,6 +708,7 @@ const en = {
       dirty: "Commit or stash your changes first.",
       occupied: "{0} is checked out in another worktree ({1}). Restacking would leave it behind.",
       occupied_rebasing: "{0} is being rebased in another worktree ({1}). Finish or abort that rebase first.",
+      occupied_missing: "{0} is still held by the worktree {1}, which cannot be found. Put its folder back if it moved or if its disk is not connected. If you deleted it, use “Prune stale” in the worktree list (git worktree prune).",
       parent_behind: "{0} is {1} commit(s) behind its remote. Pull it first.",
       no_remote_trunk: "No origin branch for the trunk: fetch from origin first.",
       merged_work_missing: "The merged work is not in {0} yet: update {0} first.",

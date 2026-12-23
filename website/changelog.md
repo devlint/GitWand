@@ -31,6 +31,10 @@ After a merge, GitWand offers to delete the branch, and its copy on the remote t
 
 Git reads some characters in a file name as a pattern: `*` stands for every file, and `[id].tsx` also means `i.tsx`. GitWand passed the names as they were, so discarding such a file could also throw away the changes of its neighbours, and staging it could stage them too. A name now always means that one file, or that one folder.
 
+### Stacks remember absent worktrees
+
+A worktree can go out of sight: its folder was moved, or it sits on a disk that is not plugged in. GitWand used to forget the branch checked out there, and restacking could move that branch behind your back, or offer to delete it. It is now left where it is until the folder comes back. If you deleted the folder yourself, the message tells you how to clean up. Your other stacks are not affected.
+
 ### Your project settings stay yours
 
 Saving the AI settings of a project rewrites its `.gitwandrc`. If GitWand could not understand that file, or if you switched projects while it was loading, your other settings could be lost. GitWand now tells you when it cannot read the file, and leaves it alone.

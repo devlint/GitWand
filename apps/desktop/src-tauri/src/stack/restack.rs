@@ -6,7 +6,7 @@ use super::detect::{
     behind_upstream, is_ancestor, is_sha, merged_probe, merged_signal, propagate, resolve_commit,
     status_inner,
 };
-use super::guard::{branch_holders, supports_update_refs, Holder};
+use super::guard::{branch_holders, supports_update_refs, Holder, MISSING};
 use super::meta::{
     clear_pending, read_all, set_base, set_pending, unset, validate_branch_name, write_parent,
 };
@@ -422,17 +422,22 @@ fn first_refusal(c: Checks) -> Result<Option<RestackRefusal>, String> {
             .find(|h| h.branch == m.branch && !h.current)
         {
             let path = h.worktree.to_string_lossy().to_string();
-            let (code, how) = if h.rebasing {
-                ("occupied_rebasing", "being rebased")
+            let code = if h.rebasing {
+                "occupied_rebasing"
             } else {
-                ("occupied", "checked out")
+                "occupied"
             };
             return Ok(Some(RestackRefusal {
                 code: code.into(),
-                message: format!("{} is {how} in another worktree ({path}).", m.branch),
+                message: format!(
+                    "{} is {} in another worktree ({path}).{}",
+                    m.branch,
+                    h.how(),
+                    h.hint()
+                ),
                 branch: Some(m.branch.clone()),
                 path: Some(path),
-                detail: None,
+                detail: h.missing.then(|| MISSING.into()),
             }));
         }
     }
@@ -931,14 +936,11 @@ pub(crate) fn finalize(
         let holders = branch_holders(repo)?;
         for b in &empty {
             if let Some(h) = holders.iter().find(|h| h.branch == *b) {
-                let how = if h.rebasing {
-                    "being rebased"
-                } else {
-                    "checked out"
-                };
                 return Err(format!(
-                    "{b} is {how} in a worktree ({}), so it cannot be moved onto the restacked stack. Free it, then refresh.",
-                    h.worktree.display()
+                    "{b} is {} in a worktree ({}), so it cannot be moved onto the restacked stack. Free it, then refresh.{}",
+                    h.how(),
+                    h.worktree.display(),
+                    h.hint()
                 ));
             }
         }
@@ -1081,14 +1083,11 @@ pub(crate) fn delete_merged_parent(repo: &Path, branch: &str, tip: &str) -> Resu
         return Err(format!("invalid ref: {tip}"));
     }
     if let Some(h) = branch_holders(repo)?.iter().find(|h| h.branch == branch) {
-        let how = if h.rebasing {
-            "being rebased"
-        } else {
-            "checked out"
-        };
         return Err(format!(
-            "{branch} is {how} in a worktree ({}): not deleted.",
-            h.worktree.display()
+            "{branch} is {} in a worktree ({}): not deleted.{}",
+            h.how(),
+            h.worktree.display(),
+            h.hint()
         ));
     }
     let r = format!("refs/heads/{branch}");
