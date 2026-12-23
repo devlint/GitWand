@@ -101,5 +101,5 @@ describe("parity: git-status", () => {
       }
       git("config", "--unset", key);
     }
-  });
+  }, 60_000); // 19 states, two probes each
 });
