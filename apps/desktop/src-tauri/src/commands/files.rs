@@ -118,6 +118,7 @@ pub(crate) async fn read_file_at_revision(
         if cwd.trim().is_empty() {
             return Err("cwd must not be empty".to_string());
         }
+        check_revision(&rev)?;
         let spec = format!("{}:{}", rev, path);
         let output = git_cmd()
             .args(["show", &spec])
@@ -163,6 +164,9 @@ pub(crate) async fn folder_diff(
     }
 
     let refs = folder_diff_args(&ref_a, &ref_b);
+    for rev in &refs {
+        check_revision(rev)?;
+    }
 
     // --- name-status (to recover the status letter + rename old path) ---
     let mut ns_args: Vec<String> = vec![

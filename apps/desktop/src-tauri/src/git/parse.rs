@@ -472,6 +472,23 @@ pub(crate) fn parse_numstat_z(s: &str) -> HashMap<String, (u32, u32, bool)> {
     result
 }
 
+/// Refuses a revision git would read as an option (`--output=<file>`): a clone
+/// or a remote can name a branch that way.
+pub(crate) fn check_revision(rev: &str) -> Result<(), String> {
+    if rev.starts_with('-') {
+        return Err(format!("not a revision: {rev}"));
+    }
+    Ok(())
+}
+
+/// Refuses a remote git would read as an option (`--receive-pack=<program>`).
+pub(crate) fn check_remote(remote: &str) -> Result<(), String> {
+    if remote.is_empty() || remote.starts_with('-') {
+        return Err("invalid remote".to_string());
+    }
+    Ok(())
+}
+
 pub(crate) fn folder_diff_args(ref_a: &str, ref_b: &str) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     let a = ref_a.trim();

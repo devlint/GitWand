@@ -10,8 +10,9 @@
 //! frontend's, as for any new worktree.
 
 use crate::git::snapshot::{apply_snapshot_state, list_snapshots_inner};
-use crate::worktree::create::{create_worktree, CreateRequest, CreatedWorktree};
+use crate::worktree::create::{create_worktree_in, CreateRequest, CreatedWorktree};
 use crate::worktree::record::{self, Kind};
+use crate::worktree::settings::DirConsent;
 use crate::worktree::slug;
 use std::path::Path;
 use std::time::Duration;
@@ -35,6 +36,7 @@ pub(crate) fn restore_as_worktree(
     repo: &Path,
     id: &str,
     name: Option<&str>,
+    consent: &DirConsent,
     fetch_timeout: Duration,
 ) -> Result<CreatedWorktree, String> {
     let main = crate::commands::worktree_trust::main_worktree_root(&repo.to_string_lossy())?;
@@ -76,7 +78,7 @@ pub(crate) fn restore_as_worktree(
         branch = format!("restore/{slug}-{n}");
     }
 
-    let mut created = create_worktree(
+    let mut created = create_worktree_in(
         &main,
         CreateRequest {
             name: format!("{slug}-restored"),
@@ -85,6 +87,7 @@ pub(crate) fn restore_as_worktree(
             path: None,
             kind: Kind::Task,
         },
+        consent,
         fetch_timeout,
     )?;
     let path = Path::new(&created.path).to_path_buf();
@@ -149,6 +152,7 @@ mod tests {
     use super::*;
     use crate::git::snapshot::create_snapshot_inner;
     use crate::process_tree::ProcInfo;
+    use crate::worktree::create::create_worktree;
     use crate::worktree::remove::{prepare_removal, remove_worktree, RemoveOptions};
     use crate::worktree::test_support::{git_at, TempRepo};
     use std::path::PathBuf;
@@ -210,7 +214,7 @@ mod tests {
         let id = remove(&repo, &wt);
         assert!(!wt.exists());
 
-        let c = restore_as_worktree(&repo.path, &id, None, T).unwrap();
+        let c = restore_as_worktree(&repo.path, &id, None, &DirConsent::default(), T).unwrap();
         let path = PathBuf::from(&c.path);
         assert!(c.path.ends_with("fix-restored"), "{}", c.path);
         assert_eq!(c.branch, "restore/fix");
@@ -248,7 +252,7 @@ mod tests {
         git_at(&wt, &["add", "-A"]);
         git_at(&wt, &["commit", "-q", "-m", "agent work"]);
         let id = remove(&repo, &wt);
-        let c = restore_as_worktree(&repo.path, &id, None, T).unwrap();
+        let c = restore_as_worktree(&repo.path, &id, None, &DirConsent::default(), T).unwrap();
         let common = record::common_dir(&repo.path).unwrap();
         let rec = record::find(&common, Path::new(&c.path)).unwrap();
         assert_eq!(
@@ -287,7 +291,7 @@ mod tests {
         let common = record::common_dir(&repo.path).unwrap();
         record::remove(&common, &wt).unwrap();
         let id = remove(&repo, &wt);
-        let c = restore_as_worktree(&repo.path, &id, None, T).unwrap();
+        let c = restore_as_worktree(&repo.path, &id, None, &DirConsent::default(), T).unwrap();
         let rec = record::find(&common, Path::new(&c.path)).unwrap();
         assert_eq!(
             (rec.base_ref.as_str(), rec.base_commit.as_str()),
@@ -301,11 +305,18 @@ mod tests {
         let wt = task(&repo, "fix");
         std::fs::write(wt.join("a.txt"), "a").unwrap();
         let id = remove(&repo, &wt);
-        let a = restore_as_worktree(&repo.path, &id, None, T).unwrap();
-        let b = restore_as_worktree(&repo.path, &id, None, T).unwrap();
+        let a = restore_as_worktree(&repo.path, &id, None, &DirConsent::default(), T).unwrap();
+        let b = restore_as_worktree(&repo.path, &id, None, &DirConsent::default(), T).unwrap();
         assert_eq!(b.branch, "restore/fix-2");
         assert_ne!(a.path, b.path);
-        let c = restore_as_worktree(&repo.path, &id, Some("Other Name"), T).unwrap();
+        let c = restore_as_worktree(
+            &repo.path,
+            &id,
+            Some("Other Name"),
+            &DirConsent::default(),
+            T,
+        )
+        .unwrap();
         assert_eq!(c.branch, "restore/other-name");
     }
 
@@ -315,8 +326,33 @@ mod tests {
         let snap = create_snapshot_inner(&repo.path.to_string_lossy(), "manual", "m")
             .unwrap()
             .unwrap();
-        assert!(restore_as_worktree(&repo.path, &snap.id, None, T).is_err());
-        assert!(restore_as_worktree(&repo.path, "123-nope", None, T).is_err());
+        assert!(
+            restore_as_worktree(&repo.path, &snap.id, None, &DirConsent::default(), T).is_err()
+        );
+        assert!(
+            restore_as_worktree(&repo.path, "123-nope", None, &DirConsent::default(), T).is_err()
+        );
         assert_eq!(repo.git(&["worktree", "list"]).lines().count(), 1);
+    }
+
+    #[test]
+    fn restore_asks_about_a_folder_set_elsewhere() {
+        let repo = TempRepo::new();
+        let wt = task(&repo, "fix");
+        let id = remove(&repo, &wt);
+        repo.write(".gitwandrc", r#"{"worktree":{"dir":"../a/b"}}"#);
+        let err =
+            restore_as_worktree(&repo.path, &id, None, &DirConsent::default(), T).unwrap_err();
+        let folder = err.strip_prefix("worktree-dir-unconfirmed: ").unwrap();
+        assert!(!repo.sandbox.join("a").exists());
+        let yes = DirConsent {
+            confirmed: Some(folder.to_string()),
+            ..Default::default()
+        };
+        let c = restore_as_worktree(&repo.path, &id, None, &yes, T).unwrap();
+        assert_eq!(
+            PathBuf::from(&c.path),
+            repo.sandbox.join("a/b/fix-restored")
+        );
     }
 }

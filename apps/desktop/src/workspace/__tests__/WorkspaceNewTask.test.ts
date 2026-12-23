@@ -565,4 +565,31 @@ describe("WorkspaceShell — new task", () => {
     expect(dialog()).toBeNull();
     expect(worktreeHooksTrust).not.toHaveBeenCalled();
   });
+
+  it("asks before using a folder the repository's settings chose; Cancel leaves the dialog open", async () => {
+    const dir = "/srv/elsewhere";
+    vi.mocked(worktreeCreate).mockImplementation(async (_cwd, req) => {
+      if (req.confirmedDir !== dir) throw new Error(`worktree-dir-unconfirmed: ${dir}`);
+      listings["/r1"] = [...listings["/r1"], entry(NEW, "task/x", false)];
+      return created();
+    });
+    const question = () => document.querySelector<HTMLElement>(`[role=alertdialog][aria-label="${t("worktree.dirTitle")}"]`);
+    await mountShell();
+    await openDialog();
+    await typeName("x");
+    createButton().click();
+    await vi.waitFor(() => expect(question()).not.toBeNull(), { timeout: 5000 });
+    expect(question()!.textContent).toContain(dir);
+    question()!.querySelector<HTMLButtonElement>(".bm-btn--ghost")!.click();
+    await settle();
+    expect(question()).toBeNull();
+    expect(dialog()).not.toBeNull();
+    expect(worktreeCreate).toHaveBeenCalledTimes(1);
+
+    createButton().click();
+    await vi.waitFor(() => expect(question()).not.toBeNull(), { timeout: 5000 });
+    question()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!.click();
+    await vi.waitFor(() => expect(selectedPath()).toBe(NEW), { timeout: 5000 });
+    expect(worktreeCreate).toHaveBeenLastCalledWith("/r1", { name: "x", kind: "task", confirmedDir: dir });
+  });
 });

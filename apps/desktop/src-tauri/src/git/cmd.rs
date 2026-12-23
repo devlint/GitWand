@@ -611,7 +611,7 @@ pub(crate) fn resolve_default_branch(cwd: &str, configured: Option<&str>) -> Str
     {
         if output.status.success() {
             let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !name.is_empty() && name != "HEAD" {
+            if !name.is_empty() && name != "HEAD" && !name.starts_with('-') {
                 return name;
             }
         }
@@ -626,12 +626,13 @@ pub(crate) fn resolve_default_branch(cwd: &str, configured: Option<&str>) -> Str
 /// identifiable trunk" (the stacked-branches feature needs that distinction).
 pub(crate) fn resolve_default_branch_strict(cwd: &str, configured: Option<&str>) -> Option<String> {
     let verify = |name: &str| -> bool {
-        git_cmd()
-            .args(["rev-parse", "--verify", name])
-            .current_dir(cwd)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+        !name.starts_with('-')
+            && git_cmd()
+                .args(["rev-parse", "--verify", name])
+                .current_dir(cwd)
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
     };
 
     if let Some(name) = configured {

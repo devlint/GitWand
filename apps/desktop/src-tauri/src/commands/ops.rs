@@ -850,11 +850,8 @@ pub(crate) async fn git_fetch(
 ) -> Result<GitPushPullResult, String> {
     // `remote`: fetch that one (a force push's push remote) instead of the
     // default. A name starting with `-` would read as an option.
-    if remote
-        .as_deref()
-        .is_some_and(|r| r.is_empty() || r.starts_with('-'))
-    {
-        return Err("invalid remote".to_string());
+    if let Some(remote) = &remote {
+        check_remote(remote)?;
     }
     let _repo = repo_lock::write(&cwd);
     let _t0 = Instant::now();
@@ -920,6 +917,7 @@ pub(crate) async fn git_merge(
     branch: String,
     no_ff: Option<bool>,
 ) -> Result<GitPushPullResult, String> {
+    check_revision(&branch)?;
     let _repo = repo_lock::write(&cwd);
     let _t0 = Instant::now();
     let mut args: Vec<&str> = vec!["merge", &branch];
@@ -1294,6 +1292,7 @@ pub(crate) async fn git_interactive_rebase(
     base: String,
     todo_lines: Vec<String>,
 ) -> Result<InteractiveRebaseResult, String> {
+    check_revision(&base)?;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let _repo = repo_lock::write(&cwd);
@@ -1722,6 +1721,10 @@ pub(crate) async fn git_create_branch(
     checkout: bool,
     start_point: Option<String>,
 ) -> Result<(), String> {
+    check_revision(&name)?;
+    if let Some(start) = &start_point {
+        check_revision(start)?;
+    }
     let _repo = repo_lock::write(&cwd);
     if checkout {
         let mut args = vec!["checkout", "-b", &name];
@@ -1775,6 +1778,8 @@ pub(crate) async fn git_switch_branch(
     name: String,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
+    // `origin/-f` is listed as `-f`, which drops uncommitted changes.
+    check_revision(&name)?;
     let _repo = repo_lock::write(&cwd);
     let snapshot = snapshot_before(
         &cwd,
@@ -1807,6 +1812,7 @@ pub(crate) async fn git_delete_branch(
     name: String,
     force: bool,
 ) -> Result<(), String> {
+    check_revision(&name)?;
     let _repo = repo_lock::write(&cwd);
     let flag = if force { "-D" } else { "-d" };
     let _t0 = Instant::now();
@@ -1834,12 +1840,15 @@ pub(crate) async fn git_delete_remote_branch(
     remote: String,
     name: String,
 ) -> Result<(), String> {
+    // The remote chose this name.
+    check_remote(&remote)?;
+    crate::stack::meta::validate_branch_name(&name)?;
     // Outbound push (deletes a remote ref): serialize against other pushes to
     // this repo, stay concurrent with reads. See `repo_lock::push`.
     let _repo = repo_lock::push(&cwd);
     let _t0 = Instant::now();
     let output = git_cmd()
-        .args(["push", &remote, "--delete", &name])
+        .args(["push", &remote, "--delete", &format!("refs/heads/{name}")])
         .current_dir(&cwd)
         .output()
         .map_err(|e| format!("Failed to delete remote branch: {}", e))?;
@@ -1862,6 +1871,8 @@ pub(crate) async fn git_rename_branch(
     old_name: String,
     new_name: String,
 ) -> Result<(), String> {
+    check_revision(&old_name)?;
+    check_revision(&new_name)?;
     let output = git_cmd()
         .args(["branch", "-m", &old_name, &new_name])
         .current_dir(&cwd)
@@ -2131,6 +2142,7 @@ pub(crate) async fn git_checkout_commit(
     sha: String,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
+    check_revision(&sha)?;
     let _repo = repo_lock::write(&cwd);
     let snapshot = snapshot_before(
         &cwd,
@@ -2437,6 +2449,7 @@ pub(crate) async fn git_push_tags(
     mode: String,
     tag_name: Option<String>,
 ) -> Result<(), String> {
+    check_remote(&remote)?;
     // Outbound push (tags): serialize against other pushes to this repo, stay
     // concurrent with reads. See `repo_lock::push`.
     let _repo = repo_lock::push(&cwd);
@@ -2444,7 +2457,8 @@ pub(crate) async fn git_push_tags(
     match mode.as_str() {
         "single" => {
             if let Some(name) = tag_name {
-                args.push(name);
+                check_revision(&name)?;
+                args.push(format!("refs/tags/{name}"));
             } else {
                 return Err("tag_name required for mode=single".into());
             }
@@ -2468,6 +2482,7 @@ pub(crate) async fn git_push_tags(
 
 #[tauri::command]
 pub(crate) async fn git_unpushed_tags(cwd: String, remote: String) -> Result<Vec<String>, String> {
+    check_remote(&remote)?;
     // Local tags
     let local_out = git_cmd()
         .args(["tag", "-l"])
@@ -2510,6 +2525,7 @@ pub(crate) async fn git_delete_remote_tag(
     remote: String,
     name: String,
 ) -> Result<(), String> {
+    check_remote(&remote)?;
     let output = git_cmd()
         .args(["push", &remote, "--delete", &format!("refs/tags/{}", name)])
         .current_dir(&cwd)
@@ -2531,6 +2547,7 @@ pub(crate) async fn git_conflict_check(
     cwd: String,
     target_branch: String,
 ) -> Result<ConflictRisk, String> {
+    check_revision(&target_branch)?;
     let git = git_binary();
 
     let base_out = hidden_cmd(&git)
@@ -2675,8 +2692,9 @@ pub(crate) async fn git_submodule_list(cwd: String) -> Result<Vec<SubmoduleEntry
 /// Fetch each initialized submodule's remote and report those whose tracked
 /// branch tip is ahead of the currently checked-out commit ("New update").
 ///
-/// This performs network I/O (one `git fetch` per submodule) and is intended
-/// to be called on demand (when the Submodules hub opens), never on a poll.
+/// This performs network I/O (one `git fetch` per submodule). `App.vue` calls
+/// it each time a repository is opened, and on an explicit refresh, never on a
+/// poll: what `.gitmodules` says reaches git without the user asking.
 /// Submodules that are offline / unreachable are skipped silently.
 #[tauri::command]
 pub(crate) async fn git_submodule_check_updates(
@@ -2772,7 +2790,10 @@ pub(crate) async fn git_submodule_check_updates(
 /// Fetch a submodule's remote and return how many commits `HEAD` is behind the
 /// tracked branch tip. Returns `None` when the comparison can't be made
 /// (offline, no remote, detached with no tracking branch, etc.).
-fn submodule_behind(sub_dir: &std::path::Path, configured_branch: Option<&str>) -> Option<u32> {
+pub(super) fn submodule_behind(
+    sub_dir: &std::path::Path,
+    configured_branch: Option<&str>,
+) -> Option<u32> {
     // Per-submodule write guard: a submodule is a separate working tree with its
     // own `.git/index.lock`. Two concurrent `git_submodule_updates` polls would
     // otherwise race the same submodule's fetch. Keyed on the submodule path, so
@@ -2781,9 +2802,11 @@ fn submodule_behind(sub_dir: &std::path::Path, configured_branch: Option<&str>) 
     // Resolve the upstream ref to compare against.
     let upstream: String = match configured_branch {
         Some(b) => {
+            // `.gitmodules` comes with the clone.
+            crate::stack::meta::validate_branch_name(b).ok()?;
             // Fetch just the configured branch, then compare to origin/<branch>.
             let _ = git_cmd()
-                .args(["fetch", "--quiet", "origin", b])
+                .args(["fetch", "--quiet", "origin", &format!("refs/heads/{b}")])
                 .current_dir(sub_dir)
                 .output()
                 .ok()?;
@@ -3181,6 +3204,7 @@ pub(crate) async fn git_worktree_add(
     new_branch: Option<String>,
 ) -> Result<WorktreeEntry, String> {
     check_new_folder_name(&path)?;
+    check_revision(&branch)?;
     // Note, create folders if they dont exist.
     let target_path = std::path::Path::new(&path);
     if let Some(parent) = target_path.parent() {
@@ -4053,7 +4077,7 @@ mod clone_fetch_channel_tests {
 /// True for a folder name git could take for its own `.git`: any case, the
 /// Windows spellings of the same folder (trailing dots and spaces, `git~1`,
 /// an alternate stream), and the invisible characters HFS+ ignores.
-fn is_git_folder_name(name: &str) -> bool {
+pub(crate) fn is_git_folder_name(name: &str) -> bool {
     let visible: String = name
         .chars()
         .filter(|c| {
@@ -4611,6 +4635,7 @@ pub(crate) async fn git_branch_top_authors(
         let results: Vec<BranchTopAuthor> = branches
             .into_par_iter()
             .filter_map(|branch| {
+                check_revision(&branch).ok()?;
                 // Commits unique to this branch first; fall back to the branch's
                 // full history when that range is empty (the base branch itself,
                 // or a branch with nothing ahead of base).

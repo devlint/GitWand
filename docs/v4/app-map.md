@@ -1,6 +1,6 @@
 # GitWand — app map, by domain
 
-_Generated from commit `0e521690` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
+_Generated from commit `b56acb56` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
 
 ## Summary
 
@@ -22,7 +22,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 
 _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
-_Weights were measured at `84919083`; the map was generated from `0e521690` — a file re-filed since then still counts under its old domain._
+_Weights were measured at `84919083`; the map was generated from `b56acb56` — a file re-filed since then still counts under its old domain._
 
 ## Repository & status (`repository`)
 
@@ -202,7 +202,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 
 ## History & Git Tree (`history`)
 
-10 views, 18 composables, 5 other modules, 25 commands (0 without route), 13763 lines.
+10 views, 18 composables, 5 other modules, 25 commands (0 without route), 13766 lines.
 
 **Tests**
 
@@ -243,12 +243,12 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 | `composables/useFileCompare.ts` | 103 | 1 | yes |
 | `composables/useFileHistoryCombine.ts` | 79 | 1 | yes |
 | `composables/useFileHistoryLists.ts` | 114 | 1 | yes |
-| `composables/useInteractiveRebase.ts` | 404 | 3 | yes |
-| `composables/useReleaseNotes.ts` | 238 | 2 | — |
+| `composables/useInteractiveRebase.ts` | 405 | 3 | yes |
+| `composables/useReleaseNotes.ts` | 239 | 2 | — |
 | `composables/useSplitCommit.ts` | 241 | 3 | — |
 | `composables/useSquashSuggestion.ts` | 261 | 1 | — |
 | `composables/useStickyWidth.ts` | 48 | 1 | yes |
-| `composables/useTagSuggestion.ts` | 134 | 1 | — |
+| `composables/useTagSuggestion.ts` | 135 | 1 | — |
 
 ### Other modules
 
@@ -292,7 +292,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 
 ## Diff (`diff`)
 
-9 views, 12 composables, 17 other modules, 12 commands (0 without route), 9672 lines.
+9 views, 12 composables, 18 other modules, 12 commands (0 without route), 9681 lines.
 
 **Tests**
 
@@ -352,6 +352,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 | `utils/latestOnly.ts` | 29 | 2 | yes |
 | `utils/patchBuilder.ts` | 138 | 3 | — |
 | `utils/revealLabel.ts` | 17 | 1 | yes |
+| `utils/revision.ts` | 9 | 4 | — |
 | `utils/unifiedDiff.ts` | 126 | 3 | yes |
 | `utils/wordDiff.ts` | 170 | 3 | — |
 
@@ -455,7 +456,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 
 ## Forges & PRs (`forges`)
 
-15 views, 39 composables, 14 other modules, 160 commands (97 without route), 29430 lines.
+15 views, 39 composables, 14 other modules, 160 commands (97 without route), 29432 lines.
 
 **Tests**
 
@@ -520,7 +521,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 | `composables/usePrActivityNotifications.ts` | 87 | 2 | yes |
 | `composables/usePrAttachments.ts` | 328 | 2 | yes |
 | `composables/usePrCache.ts` | 371 | 2 | yes |
-| `composables/usePrDescription.ts` | 457 | 2 | yes |
+| `composables/usePrDescription.ts` | 459 | 2 | yes |
 | `composables/usePrHunkCritique.ts` | 154 | 1 | — |
 | `composables/usePrPanel.ts` | 2155 | 7 | yes |
 | `composables/usePrReviewKeymap.ts` | 69 | 2 | yes |
@@ -715,7 +716,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 
 ## AI (`ai`)
 
-6 views, 17 composables, 3 other modules, 24 commands (4 without route), 6833 lines.
+6 views, 17 composables, 3 other modules, 24 commands (4 without route), 6834 lines.
 
 **Tests**
 
@@ -756,7 +757,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 | `composables/usePrFindingFilter.ts` | 42 | 2 | yes |
 | `composables/usePrPreReview.ts` | 296 | 13 | yes |
 | `composables/usePrReviewQueue.ts` | 80 | 2 | yes |
-| `composables/usePrSummary.ts` | 131 | 2 | yes |
+| `composables/usePrSummary.ts` | 132 | 2 | yes |
 
 ### Other modules
 
@@ -797,7 +798,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 
 ## Worktrees & agents (`worktrees`)
 
-7 views, 6 composables, 3 other modules, 27 commands (2 without route), 3623 lines.
+7 views, 6 composables, 4 other modules, 27 commands (2 without route), 3741 lines.
 
 **Tests**
 
@@ -816,7 +817,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 | `components/AiTaskNameModal.vue` | 130 | 1 | — | replace → task creation (from a branch, a PR or an issue) (proposed) | Guess: naming an AI task becomes the first step of creating a task. |
 | `components/MergeBackDialog.vue` | 262 | 1 | — | replace → the merge surface (v4.1) (proposed) |  |
 | `components/WorktreeHookTrustModal.vue` | 112 | 2 | — | rehome → instrument (proposed) | Trusting a repository's worktree commands is a guardrail; asked and revisited from the guardrails instrument. |
-| `components/WorktreeManager.vue` | 919 | 1 | — | replace → the worktrees view (proposed) |  |
+| `components/WorktreeManager.vue` | 929 | 1 | — | replace → the worktrees view (proposed) |  |
 | `components/WorktreeRemoveDialog.vue` | 245 | 2 | yes | keep (proposed) |  |
 
 ### Composables
@@ -825,7 +826,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 | --- | --- | --- | --- |
 | `composables/useAiTasks.ts` | 117 | 1 | yes |
 | `composables/useScratchWorktree.ts` | 96 | 1 | yes |
-| `composables/useWorktreeCreation.ts` | 171 | 4 | yes |
+| `composables/useWorktreeCreation.ts` | 197 | 4 | yes |
 | `composables/useWorktreeHookTrust.ts` | 121 | 5 | yes |
 | `composables/useWorktreeMergeBack.ts` | 315 | 2 | yes |
 | `composables/useWorktreeRemoval.ts` | 292 | 2 | yes |
@@ -836,6 +837,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 | --- | --- | --- | --- |
 | `utils/worktreeBase.ts` | 52 | 3 | yes |
 | `utils/worktreeBaseLine.ts` | 16 | 2 | — |
+| `utils/worktreeDirConsent.ts` | 82 | 1 | — |
 | `utils/worktreeParser.ts` | 161 | 0 | — |
 
 ### Commands
@@ -969,7 +971,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 
 ## Shell (`shell`)
 
-18 views, 11 composables, 19 other modules, 1 command (0 without route), 16795 lines.
+18 views, 11 composables, 19 other modules, 1 command (0 without route), 16799 lines.
 
 **Tests**
 
@@ -983,7 +985,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 
 | View | Lines | Importers | Test | v4 fate | Note |
 | --- | --- | --- | --- | --- | --- |
-| `App.vue` | 6528 | 1 | — | replace → the workspace shell (proposed) |  |
+| `App.vue` | 6530 | 1 | — | replace → the workspace shell (proposed) |  |
 | `components/AppDock.vue` | 885 | 1 | — | replace → the task sidebar (proposed) |  |
 | `components/AppHeader.vue` | 1343 | 1 | — | replace → the task sidebar (proposed) |  |
 | `components/EmptyState.vue` | 425 | 1 | — | replace → the workspace's no-repository screen (proposed) | The no-repository welcome survives in v4: open folder / path and clone move to the task sidebar (with FolderPicker and CloneModal), recent folders with them, fork to the palette (ForkModal). |
@@ -999,7 +1001,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 | `workspace/TaskLauncher.vue` | 84 | 1 | — | keep (proposed) |  |
 | `workspace/TaskRow.vue` | 129 | 1 | — | keep (proposed) |  |
 | `workspace/TaskSidebar.vue` | 163 | 1 | — | keep (proposed) | The task sidebar's first slice. |
-| `workspace/WorkspaceBody.vue` | 647 | 1 | — | keep (proposed) |  |
+| `workspace/WorkspaceBody.vue` | 649 | 1 | — | keep (proposed) |  |
 | `workspace/WorkspaceShell.vue` | 78 | 1 | yes | keep (proposed) | The workspace shell's first slice; App.vue's replacement. |
 
 ### Composables
@@ -1035,7 +1037,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 | `workspace/paths.ts` | 21 | 3 | yes |
 | `workspace/taskLabel.ts` | 9 | 2 | — |
 | `workspace/taskSummary.ts` | 26 | 4 | yes |
-| `workspace/useConfirmDialog.ts` | 52 | 1 | — |
+| `workspace/useConfirmDialog.ts` | 52 | 3 | — |
 | `workspace/useNewTask.ts` | 129 | 1 | — |
 | `workspace/useSidebarWidth.ts` | 76 | 1 | yes |
 | `workspace/useTasks.ts` | 342 | 7 | yes |
@@ -1050,7 +1052,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 
 ## Shared (`shared`)
 
-4 views, 9 composables, 25 other modules, 1 command (0 without route), 27324 lines.
+4 views, 9 composables, 25 other modules, 1 command (0 without route), 27357 lines.
 
 **Tests**
 
@@ -1075,7 +1077,7 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 | --- | --- | --- | --- |
 | `composables/useAvatar.ts` | 106 | 6 | — |
 | `composables/useDraggableResizable.ts` | 309 | 2 | — |
-| `composables/useI18n.ts` | 150 | 141 | yes |
+| `composables/useI18n.ts` | 150 | 142 | yes |
 | `composables/useLogs.ts` | 125 | 8 | — |
 | `composables/useRemoteImages.ts` | 99 | 3 | yes |
 | `composables/useResizeObserver.ts` | 34 | 2 | — |
@@ -1088,14 +1090,14 @@ _Weights were measured at `84919083`; the map was generated from `0e521690` — 
 | Module | Lines | Importers | Test |
 | --- | --- | --- | --- |
 | `directives/tooltip.ts` | 249 | 1 | yes |
-| `locales/en.ts` | 3385 | 8 | — |
-| `locales/es.ts` | 3319 | 1 | — |
-| `locales/fr.ts` | 3329 | 1 | — |
+| `locales/en.ts` | 3388 | 8 | — |
+| `locales/es.ts` | 3322 | 1 | — |
+| `locales/fr.ts` | 3332 | 1 | — |
 | `locales/index.ts` | 102 | 16 | — |
-| `locales/pt-BR.ts` | 3319 | 1 | — |
-| `locales/zh-CN.ts` | 3328 | 1 | — |
+| `locales/pt-BR.ts` | 3322 | 1 | — |
+| `locales/zh-CN.ts` | 3331 | 1 | — |
 | `utils/backend-core.ts` | 327 | 8 | — |
-| `utils/backend.ts` | 5343 | 185 | yes |
+| `utils/backend.ts` | 5361 | 185 | yes |
 | `utils/commandRegistry.ts` | 873 | 0 | yes |
 | `utils/commandRegistryParse.ts` | 261 | 0 | — |
 | `utils/concurrentMap.ts` | 63 | 2 | yes |
@@ -1126,12 +1128,12 @@ _Per domain, how many of its files import at least one file of another domain, b
 | Domain | Imports from |
 | --- | --- |
 | repository | history 2, merge 5, forges 5, ai 11, worktrees 1, settings 14, shell 2, shared 55 |
-| history | repository 4, diff 5, forges 3, ai 12, settings 7, shell 1, shared 27 |
+| history | repository 4, diff 8, forges 3, ai 12, settings 7, shell 1, shared 27 |
 | diff | repository 3, history 2, forges 1, ai 2, settings 1, shell 1, shared 30 |
 | merge | repository 2, diff 1, forges 2, ai 6, settings 3, shell 1, shared 23 |
-| forges | repository 2, diff 4, merge 2, ai 9, settings 5, shell 3, shared 55 |
+| forges | repository 2, diff 5, merge 2, ai 9, settings 5, shell 3, shared 55 |
 | ai | diff 1, terminal 1, settings 4, shell 1, shared 16 |
-| worktrees | merge 2, settings 2, shared 15 |
+| worktrees | merge 2, settings 2, shell 2, shared 16 |
 | terminal | ai 1, settings 3, shared 5 |
 | settings | repository 2, diff 2, merge 2, forges 1, ai 2, shell 1, shared 4 |
 | shell | repository 4, history 2, diff 1, merge 2, forges 3, ai 4, worktrees 3, terminal 9, settings 6, shared 27 |

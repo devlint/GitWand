@@ -22,7 +22,7 @@ import {
   type TerminalTabType,
 } from "../composables/useTerminalSessions";
 import { openSession, runHookTab } from "../composables/terminalOutput";
-import { registerSetupRunner } from "../composables/useWorktreeCreation";
+import { registerCreationConfirm, registerSetupRunner } from "../composables/useWorktreeCreation";
 import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
 import { isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
 import { switchInterface } from "../utils/interfaceSwitchAction";
@@ -347,6 +347,7 @@ const hookTrust = useWorktreeHookTrust();
 
 // A new task's setup runs in a read-only tab of its own surface. Only one
 // shell is mounted at a time: this replaces the classic interface's runner.
+registerCreationConfirm(confirm);
 registerSetupRunner(async (scope, cwd, path, name, hash) => {
   try {
     return await runHookTab("setup", scope, cwd, path, name, hash);
@@ -639,6 +640,7 @@ async function backToClassic() {
   min-height: 0;
 }
 .ws-confirm__message {
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--font-size-md);

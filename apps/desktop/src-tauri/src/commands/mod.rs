@@ -23,8 +23,12 @@ pub(crate) mod read;
 pub(crate) mod render_fallback;
 pub(crate) mod scratch;
 pub(crate) mod secrets;
+#[cfg(test)]
+mod server_ref_tests;
 pub(crate) mod snapshots;
 pub(crate) mod stack;
+#[cfg(test)]
+mod submodule_branch_tests;
 pub(crate) mod telemetry;
 pub(crate) mod terminal;
 pub(crate) mod tracked_ignored;

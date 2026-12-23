@@ -105,6 +105,7 @@ export interface GenerateSummaryContext {
 async function commitTitlesForRange(cwd: string, base: string, head: string): Promise<string[]> {
   if (!base || !head) return [];
   for (const range of [`${base}..${head}`, `origin/${base}..origin/${head}`]) {
+    if (range.startsWith("-")) continue; // git would read an option
     const res = await gitExec(cwd, ["log", "--format=%s", range]).catch(() => null);
     if (res && res.exitCode === 0) {
       const titles = (res.stdout ?? "").split("\n").map((l) => l.trim()).filter(Boolean);

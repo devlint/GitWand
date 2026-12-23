@@ -2,6 +2,7 @@
 //! remote default branch, falling back to the local tracking ref, then to
 //! the local `HEAD`, with the reason shown to the user.
 
+use crate::stack::meta::validate_branch_name;
 use serde::Serialize;
 use std::io::Read;
 use std::path::Path;
@@ -67,7 +68,11 @@ fn default_branch(root: &Path, remote: &str) -> Option<String> {
     let head = format!("refs/remotes/{remote}/HEAD");
     if let Some(target) = git_ok(root, &["symbolic-ref", "-q", &head]) {
         let prefix = format!("refs/remotes/{remote}/");
-        if let Some(b) = target.strip_prefix(&prefix) {
+        // The remote chose this name.
+        if let Some(b) = target
+            .strip_prefix(&prefix)
+            .filter(|b| validate_branch_name(b).is_ok())
+        {
             return Some(b.to_string());
         }
     }
@@ -88,7 +93,7 @@ fn default_branch(root: &Path, remote: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `git fetch --quiet --no-tags <remote> <branch>`, never prompting and
+/// `git fetch --quiet --no-tags <remote> refs/heads/<branch>`, never prompting and
 /// killed after `timeout`. Err carries git's message.
 ///
 /// A transport can leave a process holding stderr after git is gone (ssh
@@ -97,7 +102,8 @@ fn default_branch(root: &Path, remote: &str) -> Option<String> {
 /// on its own, never joined (same rule as `git::output_with_timeout`).
 fn fetch(root: &Path, remote: &str, branch: &str, timeout: Duration) -> Result<(), String> {
     let mut cmd = crate::git::git_cmd();
-    cmd.args(["fetch", "--quiet", "--no-tags", remote, branch])
+    let branch_ref = format!("refs/heads/{branch}");
+    cmd.args(["fetch", "--quiet", "--no-tags", remote, &branch_ref])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
         .current_dir(root)
@@ -165,7 +171,8 @@ fn fetch(root: &Path, remote: &str, branch: &str, timeout: Duration) -> Result<(
 fn local_head(root: &Path, reason: &str, detail: Option<String>) -> Result<BaseResolution, String> {
     let commit = commit_of(root, "HEAD").ok_or("This repository has no commit yet.")?;
     let base_ref = git_ok(root, &["symbolic-ref", "--short", "-q", "HEAD"])
-        .filter(|b| !b.is_empty())
+        // A clone's branch has the name of the remote's HEAD.
+        .filter(|b| validate_branch_name(b).is_ok())
         .unwrap_or_else(|| "HEAD".to_string());
     Ok(BaseResolution {
         base_ref,
