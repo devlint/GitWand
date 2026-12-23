@@ -374,9 +374,9 @@ function repoRelativePath(cwd, root, path, guarded) {
   return parts.join("/");
 }
 
-// `GITWAND_GH_BIN` is a test hook: a fixed Homebrew path would shadow a stand-in `gh` on PATH.
+// `GITWAND_GH_BIN` and `GITWAND_GLAB_BIN` are test hooks: a fixed Homebrew path would shadow a stand-in on PATH.
 const GH = process.env.GITWAND_GH_BIN || resolveBin("gh");
-const GLAB = resolveBin("glab");
+const GLAB = process.env.GITWAND_GLAB_BIN || resolveBin("glab");
 const GIT = resolveBin("git");
 // On the server's PATH, like `claude` for runs: a fixed Homebrew path would shadow a stand-in `codex` in tests.
 const CODEX_BIN = "codex";

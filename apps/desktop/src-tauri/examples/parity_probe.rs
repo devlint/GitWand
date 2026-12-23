@@ -75,6 +75,12 @@ fn main() -> ExitCode {
         }
     }
 
+    // An empty store instead of the user's keychain, for a suite of commands
+    // that would read an account's token there.
+    if std::env::var_os("GITWAND_PROBE_NO_KEYCHAIN").is_some() {
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+    }
+
     // Corps JSON depuis stdin — vide autorisé si la commande n'attend rien
     // (mais toutes les commandes actuelles attendent au minimum un `cwd`).
     let mut raw = String::new();

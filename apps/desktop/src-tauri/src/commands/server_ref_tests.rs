@@ -2,7 +2,7 @@
 //! types: git must read them as names, never as an option nor as a refspec.
 //! The dev-server's side is `tests/parity/server-ref-names.test.mjs`.
 
-use super::{azure, bitbucket, files, ops, read};
+use super::{azure, bitbucket, files, gh, ops, read};
 use crate::git::resolve_default_branch;
 use crate::repo_registry::RepoDir;
 use crate::worktree::base::resolve_default_base;
@@ -386,4 +386,106 @@ fn a_listed_branch_is_never_an_option_of_the_branch_commands() {
         repo.git(&["branch", "--format=%(refname:short)"]),
         "main\nwork"
     );
+}
+
+/// Set for the child half of the test below.
+#[cfg(unix)]
+const CHECKOUT_CHILD: &str = "GITWAND_FORGE_CHECKOUT_CHILD";
+
+/// The checkouts of a pull request still work in an opened repository. They run
+/// in a child process, whose `PATH` and keychain can be replaced: nothing here
+/// reaches a forge, a real tool of one, or an account.
+#[cfg(unix)]
+#[test]
+fn a_pull_request_is_checked_out_in_an_opened_repository() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = TempRepo::new();
+    let bin = repo.sandbox.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let checkout = r#"[ "$2" = checkout ] && exec git checkout -q work; exit 1"#;
+    let answer = r#"{"source":{"branch":{"name":"work"}},"sourceRefName":"refs/heads/work"}"#;
+    let curl = format!("cat >/dev/null; printf '%s\\n__GW_HTTP_STATUS__200' '{answer}'");
+    for (tool, script) in [
+        ("gh", checkout),
+        ("glab", checkout),
+        ("az", "exit 1"),
+        ("curl", &curl),
+    ] {
+        let path = bin.join(tool);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::var("PATH").unwrap_or_default();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    for token in [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GITLAB_TOKEN",
+        "GITLAB_ACCESS_TOKEN",
+    ] {
+        child.env_remove(token);
+    }
+    let name = "commands::server_ref_tests::checkouts_of_the_child";
+    let out = child
+        .args(["--exact", name, "--nocapture"])
+        .env(CHECKOUT_CHILD, "1")
+        .env("PATH", format!("{}:{path}", bin.display()))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && said.contains("1 passed"),
+        "{said}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// An account for Azure and Bitbucket, none for GitHub (its `gh` path).
+#[cfg(unix)]
+struct TestKeychain;
+
+#[cfg(unix)]
+impl keyring::credential::CredentialBuilderApi for TestKeychain {
+    fn build(
+        &self,
+        _target: Option<&str>,
+        service: &str,
+        _user: &str,
+    ) -> keyring::Result<Box<keyring::Credential>> {
+        let entry = keyring::mock::MockCredential::default();
+        if service != crate::commands::github_api::GH_SERVICE {
+            keyring::credential::CredentialApi::set_password(&entry, "user:secret")?;
+        }
+        Ok(Box::new(entry))
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// Does nothing unless the test above started it.
+#[cfg(unix)]
+#[test]
+fn checkouts_of_the_child() {
+    if std::env::var_os(CHECKOUT_CHILD).is_none() {
+        return;
+    }
+    keyring::set_default_credential_builder(Box::new(TestKeychain));
+    let repo = TempRepo::new();
+    let bare = repo.add_bare_origin();
+    repo.git(&["push", "-q", "origin", "main:work"]);
+    git_at(&bare, &["update-ref", "refs/pull/1/head", "main"]);
+    let checked_out = |what: &str, branch: &str, done: Result<(), String>| {
+        done.unwrap_or_else(|e| panic!("{what}: {e}"));
+        let head = repo.git(&["symbolic-ref", "--short", "HEAD"]);
+        assert_eq!(head, branch, "{what}");
+        repo.git(&["checkout", "-q", "main"]);
+        repo.git(&["branch", "-q", "-D", branch]);
+    };
+    let dir = || opened(&repo);
+
+    // `gh` and `glab` do the checkout themselves.
+    repo.git(&["fetch", "-q", "origin"]);
+    checked_out("GitHub", "work", block_on(gh::gh_checkout_pr(dir(), 1)));
 }

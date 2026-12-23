@@ -10,6 +10,7 @@ use super::github_api::{
     api_error_has_status, rest_api_json, rest_api_json_cached, rest_api_json_cached_within,
     settings_github_token, with_rest_other_repo_using, with_rest_using,
 };
+use crate::repo_registry::RepoDir;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -377,10 +378,10 @@ fn create_issue_inner(cwd: &str, input: &CreateIssueInput) -> Result<CreatedIssu
 /// File an issue on one of `cwd`'s issue targets (#301).
 #[tauri::command]
 pub(crate) async fn gh_create_issue(
-    cwd: String,
+    cwd: RepoDir,
     input: CreateIssueInput,
 ) -> Result<CreatedIssue, String> {
-    tauri::async_runtime::spawn_blocking(move || create_issue_inner(&cwd, &input))
+    tauri::async_runtime::spawn_blocking(move || create_issue_inner(cwd.as_str(), &input))
         .await
         .map_err(|e| e.to_string())?
 }

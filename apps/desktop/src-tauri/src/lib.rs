@@ -580,6 +580,11 @@ pub fn command_parity(
 
     // A command's folder, refused as Tauri refuses its argument.
     let dir = |key: &str| RepoDir::parse(&s(key)?);
+    let number = || {
+        args["number"]
+            .as_i64()
+            .ok_or_else(|| format!("missing required arg 'number' for {command}"))
+    };
 
     // Signatures verified against commands/ops.rs. `snapshots_enabled` is
     // forced to Some(false) everywhere it exists: a snapshot writes into the
@@ -659,6 +664,27 @@ pub fn command_parity(
             s("name")?,
             args["checkout"].as_bool().unwrap_or(false),
             parity_opt(&args, "startPoint"),
+        ))
+        .map(parity_ok_marker),
+        "gh_checkout_pr" => {
+            tauri::async_runtime::block_on(commands::gh::gh_checkout_pr(dir("cwd")?, number()?))
+                .map(parity_ok_marker)
+        }
+        "gl_checkout_mr" => {
+            tauri::async_runtime::block_on(commands::gitlab::gl_checkout_mr(s("cwd")?, number()?))
+                .map(parity_ok_marker)
+        }
+        "gitea_checkout_pr" => {
+            tauri::async_runtime::block_on(commands::gitea::gitea_checkout_pr(s("cwd")?, number()?))
+                .map(parity_ok_marker)
+        }
+        "az_checkout_pr" => {
+            tauri::async_runtime::block_on(commands::azure::az_checkout_pr(s("cwd")?, number()?))
+                .map(parity_ok_marker)
+        }
+        "bb_checkout_pr" => tauri::async_runtime::block_on(commands::bitbucket::bb_checkout_pr(
+            s("cwd")?,
+            number()?,
         ))
         .map(parity_ok_marker),
         "git_delete_branch" => tauri::async_runtime::block_on(commands::ops::git_delete_branch(
@@ -1452,12 +1478,19 @@ pub fn get_conflicted_files_parity(cwd: String) -> Result<Vec<String>, String> {
 /// remote is checkable here (see the refusal test in `tests/parity/`): no
 /// test arms an auto-merge on a live PR.
 pub fn gh_enable_auto_merge_parity(cwd: String, number: i64, method: String) -> Result<(), String> {
-    tauri::async_runtime::block_on(commands::gh::gh_enable_auto_merge(cwd, number, method))
+    tauri::async_runtime::block_on(commands::gh::gh_enable_auto_merge(
+        RepoDir::parse(&cwd)?,
+        number,
+        method,
+    ))
 }
 
 /// Parity entry point for `gh_disable_auto_merge`.
 pub fn gh_disable_auto_merge_parity(cwd: String, number: i64) -> Result<(), String> {
-    tauri::async_runtime::block_on(commands::gh::gh_disable_auto_merge(cwd, number))
+    tauri::async_runtime::block_on(commands::gh::gh_disable_auto_merge(
+        RepoDir::parse(&cwd)?,
+        number,
+    ))
 }
 
 /// Parity entry point for `gl_enable_auto_merge`. Only a repo with no forge

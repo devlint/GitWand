@@ -15,18 +15,6 @@
  */
 export const PENDING_ROUTES = new Set([
   // Forge writes and checkouts
-  "/api/gh-create-pr",
-  "/api/gh-create-issue",
-  "/api/gh-merge-pr",
-  "/api/gh-enable-auto-merge",
-  "/api/gh-disable-auto-merge",
-  "/api/gh-issue-comment",
-  "/api/gh-issue-state",
-  "/api/gh-pr-ready",
-  "/api/gh-pr-set-base",
-  "/api/gh-dismiss-review",
-  "/api/gh-pr-comment",
-  "/api/gh-request-reviewers",
   "/api/gl-enable-auto-merge",
   "/api/gl-disable-auto-merge",
   // Reads of a repository's contents
@@ -170,6 +158,7 @@ export const EXEMPT_FOLDERS = new Map([
   ["/api/snapshot-prune maxTurnsPerWorktree", "a number of turns, not a folder"],
   ["/api/snapshot-capture-turn worktree", "only a label in the snapshot's metadata; the capture runs in cwd"],
   ["/api/git-worktree-repair paths", "isWorktreeOf, in the route: the .git file of each leads into this repository's worktrees/"],
+  ["/api/gh-create-issue input.repo", "an owner/repo on the forge, one of those devIssueTargets finds for cwd"],
   ["/api/gh-pr-file-history paths", FILES],
   ["/api/gh-pr-hotspots paths", FILES],
 ]);

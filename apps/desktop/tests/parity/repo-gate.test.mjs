@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { isolatedEnv, runProbe } from "./probe.mjs";
@@ -22,6 +22,13 @@ const source = readFileSync(join(here, "../../dev-server.mjs"), "utf-8");
 const GATED = findDevServerRoutes(source).filter((r) => !PENDING_ROUTES.has(r) && r !== "/api/image-proxy");
 
 let box, opened, closed, dev, env;
+
+/**
+ * What acts with the user's accounts. The tests find these first, never the
+ * real ones: each only writes its name in `<box>/tools-ran`, and fails.
+ */
+const TOOLS = ["gh", "glab", "az", "curl"];
+const toolsRan = () => (existsSync(join(box, "tools-ran")) ? readFileSync(join(box, "tools-ran"), "utf-8").trim().split("\n") : []);
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf-8" }).trim();
 
@@ -43,7 +50,21 @@ beforeAll(async () => {
   mkdirSync(join(box, "home"));
   // A home of its own, no token, git kept to local remotes: were the gate gone,
   // a route would still reach nothing of the user's.
-  env = isolatedEnv({ HOME: join(box, "home"), CLAUDE_CONFIG_DIR: join(box, "home"), GITWAND_DEV_OPEN_REPOS: opened, GIT_ALLOW_PROTOCOL: "file" });
+  mkdirSync(join(box, "bin"));
+  for (const tool of TOOLS) {
+    writeFileSync(join(box, "bin", tool), `#!/bin/sh\necho ${tool} >> "${join(box, "tools-ran")}"\nexit 1\n`, { mode: 0o755 });
+  }
+  env = isolatedEnv({
+    HOME: join(box, "home"),
+    CLAUDE_CONFIG_DIR: join(box, "home"),
+    GITWAND_DEV_OPEN_REPOS: opened,
+    GIT_ALLOW_PROTOCOL: "file",
+    PATH: `${join(box, "bin")}${delimiter}${process.env.PATH}`,
+    // The dev-server would take a Homebrew one before the PATH's.
+    GITWAND_GH_BIN: join(box, "bin/gh"),
+    GITWAND_GLAB_BIN: join(box, "bin/glab"),
+    GITWAND_PROBE_NO_KEYCHAIN: "1",
+  });
   dev = await startDevServer({ inherit: false, env });
   // Asked first, where no route answers: were the query or the body let
   // through, the others must not run at all (some start an agent).
@@ -125,7 +146,15 @@ it("a body that is not JSON is an answer, not a request left open", async () => 
 });
 
 /** The commands the probe answers under their own name; the others go through `command-parity`. */
-const OWN_ARM = new Set(["git_operation_action", "git_rebase_onto", "git_commit_submodule_changes"]);
+const OWN_ARM = new Set([
+  "git_operation_action",
+  "git_rebase_onto",
+  "git_commit_submodule_changes",
+  "gh_enable_auto_merge",
+  "gh_disable_auto_merge",
+  "gl_enable_auto_merge",
+  "gl_disable_auto_merge",
+]);
 /** What a command answers in Rust: `{ value }` or `{ error }`. */
 function rust(command, args) {
   const [arm, input] = OWN_ARM.has(command) ? [command.replaceAll("_", "-"), args] : ["command-parity", { command, args }];
@@ -289,6 +318,69 @@ describe("a push, a pull, a fetch or a submodule in a repository nobody opened",
   });
 });
 
+/**
+ * The commands that write on a forge or check out a pull request: the smallest
+ * arguments that make them do so, beside `number` and `iid`. `method` is the
+ * route's when it is not a POST. A command with neither a route nor a probe arm
+ * is left to its type and to `ipc_guard_tests.rs`.
+ */
+const FORGE = {
+  gh_create_pr: { args: { title: "t", body: "b", base: "main" } },
+  gh_create_issue: { args: { input: { title: "t", body: "b" } } },
+  gh_checkout_pr: {},
+  gh_merge_pr: { args: { method: "merge" } },
+  gh_enable_auto_merge: { args: { method: "merge" } },
+  gh_disable_auto_merge: {},
+  gh_pr_ready: {},
+  gh_pr_set_base: { args: { base: "main" } },
+  gh_request_reviewers: { args: { logins: ["someone"] } },
+  gh_dismiss_review: { args: { reviewId: 1, message: "m" } },
+  gh_pr_create_comment: { args: { body: "b" } },
+  gh_pr_update_comment: { args: { body: "b" }, method: "PATCH" },
+  gh_pr_delete_comment: { method: "DELETE" },
+  gh_issue_add_comment: { args: { body: "b" } },
+  gh_issue_set_state: { args: { state: "closed" } },
+};
+
+describe("a forge write or checkout in a repository nobody opened", () => {
+  let repo, before;
+  const hook = () => join(box, "ran-forge-checkout");
+  const state = () => ({
+    head: readFileSync(join(repo, ".git/HEAD"), "utf-8"),
+    refs: git(repo, "for-each-ref"),
+    fetched: existsSync(join(repo, ".git/FETCH_HEAD")),
+    hook: existsSync(hook()),
+    tools: toolsRan(),
+  });
+
+  // Fresh each time, with a pull request git can fetch by itself.
+  beforeEach(() => {
+    const root = mkdtempSync(join(box, "forge-"));
+    repo = initRepo(join(root, "repo"));
+    git(repo, "clone", "-q", "--bare", repo, join(root, "remote.git"));
+    git(join(root, "remote.git"), "update-ref", "refs/pull/1/head", "main");
+    git(repo, "remote", "add", "origin", join(root, "remote.git"));
+    writeFileSync(join(repo, ".git/hooks/post-checkout"), `#!/bin/sh\ntouch "${hook()}"\n`, { mode: 0o755 });
+    for (const trace of [hook(), join(box, "tools-ran")]) rmSync(trace, { force: true });
+    before = state();
+  });
+
+  it.each(Object.keys(FORGE))("%s is refused: no tool of an account runs, nothing is checked out", async (command) => {
+    const { args: more, method = "POST" } = FORGE[command];
+    const { route } = COMMAND_REGISTRY[command];
+    const args = { cwd: repo, number: 1, iid: 1, ...more };
+    const refused = { error: `repo-not-opened: ${repo}` };
+    expect(Boolean(route) || PROBED.has(command)).toBe(true);
+    if (route) {
+      const query = new URLSearchParams(method === "DELETE" ? { cwd: repo, id: 1, number: 1 } : { id: 1 });
+      const body = method === "DELETE" ? undefined : JSON.stringify(args);
+      const res = await dev.fetch(`${route}?${query}`, { method, headers: { "Content-Type": "application/json" }, body });
+      expect({ status: res.status, ...(await res.json()), state: state() }, "dev-server").toEqual({ status: 400, ...refused, state: before });
+    }
+    if (PROBED.has(command)) expect({ ...rust(command, args), state: state() }, "rust").toEqual({ ...refused, state: before });
+  });
+});
+
 describe("a write in a repository nobody opened", () => {
   const HOOKS = ["pre-commit", "commit-msg", "post-checkout", "post-merge"];
   let repo, sha, before;
@@ -326,12 +418,12 @@ describe("a write in a repository nobody opened", () => {
   });
 
   it("is asked of every checked command the probe knows", () => {
-    expect([...PROBED].filter((command) => CHECKED.has(command)).length).toBeGreaterThanOrEqual(65);
+    expect([...PROBED].filter((command) => CHECKED.has(command)).length).toBeGreaterThanOrEqual(68);
     // Those converted earlier are refused in the suite of the registry, but a
     // name used there for something else does not count.
     const suite = readFileSync(join(here, "repo-registry.test.mjs"), "utf-8");
     const refused = [...suite.matchAll(/expectRefused\(dev, probe,[\s\S]*?`repo-not-opened|refusal\(probe, "[a-z_]+"/g)].join("\n");
-    const missing = [...PROBED].filter((command) => CHECKED.has(command) && !(command in WRITES) && !(command in NETWORK) && !refused.includes(`"${command}"`));
+    const missing = [...PROBED].filter((command) => CHECKED.has(command) && !(command in WRITES) && !(command in NETWORK) && !(command in FORGE) && !refused.includes(`"${command}"`));
     expect(missing).toEqual([]);
   });
 

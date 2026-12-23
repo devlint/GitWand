@@ -13,24 +13,6 @@ use std::path::Path;
 /// takes a `RepoDir`.
 const PENDING: &[&str] = &[
     // Forge writes and checkouts
-    "gh_create_pr",
-    "gh_create_issue",
-    "gh_checkout_pr",
-    "gh_merge_pr",
-    "gh_enable_auto_merge",
-    "gh_disable_auto_merge",
-    "gh_issue_add_comment",
-    "gh_issue_set_state",
-    "gh_add_reaction",
-    "gh_delete_reaction",
-    "gh_pr_ready",
-    "gh_pr_edit",
-    "gh_pr_set_base",
-    "gh_dismiss_review",
-    "gh_pr_create_comment",
-    "gh_pr_update_comment",
-    "gh_pr_delete_comment",
-    "gh_request_reviewers",
     "az_create_pr",
     "az_merge_pr",
     "az_enable_auto_merge",
@@ -256,6 +238,10 @@ const EXEMPT: &[(&str, &str)] = &[
     ("git_unstage.paths", PATHSPECS),
     ("git_discard.paths", PATHSPECS),
     ("git_untrack_paths.paths", PATHSPECS),
+    (
+        "gh_create_pr.base_repo",
+        "an owner/repo on the forge, for the API or `gh --repo`, not a folder",
+    ),
     (
         "list_repo_dir.dir",
         "relative: build_repo_dir_listing keeps it in cwd",

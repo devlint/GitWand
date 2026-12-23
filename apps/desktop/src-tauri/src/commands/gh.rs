@@ -22,6 +22,7 @@
 
 use crate::commands::github_api;
 use crate::git::*;
+use crate::repo_registry::RepoDir;
 use crate::types::*;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -768,7 +769,7 @@ pub(crate) async fn gh_pr_freshness_signal(
 }
 
 fn gh_create_pr_inner(
-    cwd: String,
+    cwd: &str,
     title: String,
     body: String,
     base: String,
@@ -778,7 +779,7 @@ fn gh_create_pr_inner(
 ) -> Result<PullRequest, String> {
     let create = |tok: &str| {
         github_api::rest_create_pr(
-            &cwd,
+            cwd,
             title.clone(),
             body.clone(),
             base.clone(),
@@ -792,12 +793,12 @@ fn gh_create_pr_inner(
     // repo's organization's, remembered for it, not for the fork's own calls.
     let rest = match base_repo.as_deref().filter(|r| !r.is_empty()) {
         Some(parent) => github_api::with_rest_other_repo_using(
-            &cwd,
+            cwd,
             parent,
             github_api::settings_github_token().as_deref(),
             create,
         ),
-        None => github_api::with_rest(&cwd, create),
+        None => github_api::with_rest(cwd, create),
     };
     if let Some(r) = rest {
         return r;
@@ -818,7 +819,7 @@ fn gh_create_pr_inner(
     // would pick an `upstream` remote over `origin`, even an unrelated one
     // (#298). The head is left to `gh`, which reads it from the branch's push
     // tracking and qualifies it with the owner when that differs.
-    let origin = gh_origin_repo(&cwd);
+    let origin = gh_origin_repo(cwd);
     let requested = base_repo
         .as_deref()
         .map(str::trim)
@@ -871,7 +872,7 @@ fn gh_create_pr_inner(
 
     // Note: gh pr create doesn't support --json, but returns the URL.
     let mut cmd = gh_cmd(target.as_ref());
-    cmd.args(&args).current_dir(&cwd);
+    cmd.args(&args).current_dir(cwd);
     let output = crate::git::output_with_timeout_input(cmd, GH_CREATE_TIMEOUT, Some(body))
         .map_err(|e| match e.kind() {
             // gh may have created the PR before the deadline.
@@ -898,7 +899,7 @@ fn gh_create_pr_inner(
             &url,
             "--json", "number,title,state,author,headRefName,baseRefName,isDraft,createdAt,updatedAt,url,additions,deletions,labels,assignees,reviewRequests,reviewDecision,mergeStateStatus,statusCheckRollup,autoMergeRequest",
         ])
-        .current_dir(&cwd);
+        .current_dir(cwd);
     let view_output = output_with_timeout(view_cmd, GH_TIMEOUT);
 
     if let Ok(view) = view_output {
@@ -951,7 +952,7 @@ fn gh_create_pr_inner(
 /// Create a pull request using `gh` CLI.
 #[tauri::command]
 pub(crate) async fn gh_create_pr(
-    cwd: String,
+    cwd: RepoDir,
     title: String,
     body: String,
     base: String,
@@ -960,7 +961,7 @@ pub(crate) async fn gh_create_pr(
     reviewers: Option<Vec<String>>,
 ) -> Result<PullRequest, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        gh_create_pr_inner(cwd, title, body, base, base_repo, draft, reviewers)
+        gh_create_pr_inner(cwd.as_str(), title, body, base, base_repo, draft, reviewers)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1185,22 +1186,22 @@ pub(crate) async fn gh_branches(cwd: String) -> Result<Vec<String>, String> {
         .map_err(|e| e.to_string())?
 }
 
-fn gh_checkout_pr_inner(cwd: String, number: i64) -> Result<(), String> {
+fn gh_checkout_pr_inner(cwd: &str, number: i64) -> Result<(), String> {
     // Write guard: both paths below fetch a PR ref and check it out — index +
     // refs + worktree mutations that would collide on `.git/index.lock` with a
     // single-repo view of the same repo. Held for the whole op; the inner
     // `github_api::rest_checkout_pr` must NOT re-lock (the RwLock is
     // non-reentrant), so the guard lives only here.
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd);
     if let Some(r) =
-        github_api::with_rest_pr(&cwd, |tok| github_api::rest_checkout_pr(&cwd, number, tok))
+        github_api::with_rest_pr(cwd, |tok| github_api::rest_checkout_pr(cwd, number, tok))
     {
         return r;
     }
-    let mut cmd = gh_base_cmd(&cwd)?;
+    let mut cmd = gh_base_cmd(cwd)?;
     cmd.args(["pr", "checkout", &number.to_string()]);
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to checkout PR: {}", e))?;
     if !output.status.success() {
@@ -1214,8 +1215,8 @@ fn gh_checkout_pr_inner(cwd: String, number: i64) -> Result<(), String> {
 
 /// Checkout a PR branch locally using `gh` CLI.
 #[tauri::command]
-pub(crate) async fn gh_checkout_pr(cwd: String, number: i64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || gh_checkout_pr_inner(cwd, number))
+pub(crate) async fn gh_checkout_pr(cwd: RepoDir, number: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || gh_checkout_pr_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1316,7 +1317,7 @@ fn gh_merge_args(number: i64, method: &str, pin: Option<&str>, keep: bool) -> Ve
 }
 
 fn gh_merge_pr_inner(
-    cwd: String,
+    cwd: &str,
     number: i64,
     method: String,
     match_head_sha: Option<String>,
@@ -1328,16 +1329,16 @@ fn gh_merge_pr_inner(
         }
     }
     let keep = keep_branch == Some(true);
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
-        github_api::rest_merge_pr(&cwd, number, &method, match_head_sha.as_deref(), keep, tok)
+    if let Some(r) = github_api::with_rest_pr(cwd, |tok| {
+        github_api::rest_merge_pr(cwd, number, &method, match_head_sha.as_deref(), keep, tok)
     }) {
         return r;
     }
     let args = gh_merge_args(number, &method, match_head_sha.as_deref(), keep);
     let arg_refs: Vec<&str> = args.iter().map(|a| a.as_str()).collect();
-    let mut cmd = gh_merge_cmd(&cwd, &arg_refs)?;
+    let mut cmd = gh_merge_cmd(cwd, &arg_refs)?;
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to merge PR: {}", e))?;
     if !output.status.success() {
@@ -1354,22 +1355,22 @@ fn gh_merge_pr_inner(
 /// alone. Both absent: the classic merge.
 #[tauri::command]
 pub(crate) async fn gh_merge_pr(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     method: String,
     match_head_sha: Option<String>,
     keep_branch: Option<bool>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        gh_merge_pr_inner(cwd, number, method, match_head_sha, keep_branch)
+        gh_merge_pr_inner(cwd.as_str(), number, method, match_head_sha, keep_branch)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-fn gh_enable_auto_merge_inner(cwd: String, number: i64, method: String) -> Result<(), String> {
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
-        github_api::rest_enable_auto_merge(&cwd, number, &method, tok)
+fn gh_enable_auto_merge_inner(cwd: &str, number: i64, method: String) -> Result<(), String> {
+    if let Some(r) = github_api::with_rest_pr(cwd, |tok| {
+        github_api::rest_enable_auto_merge(cwd, number, &method, tok)
     }) {
         return r;
     }
@@ -1382,11 +1383,11 @@ fn gh_enable_auto_merge_inner(cwd: String, number: i64, method: String) -> Resul
     // once, and then gets the same `--delete-branch` local cleanup.
     let num = number.to_string();
     let mut cmd = gh_merge_cmd(
-        &cwd,
+        cwd,
         &["pr", "merge", &num, "--auto", merge_flag, "--delete-branch"],
     )?;
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to enable auto-merge: {}", e))?;
     if !output.status.success() {
@@ -1406,25 +1407,27 @@ fn gh_enable_auto_merge_inner(cwd: String, number: i64, method: String) -> Resul
 /// three modes share every argument; these do not.
 #[tauri::command]
 pub(crate) async fn gh_enable_auto_merge(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     method: String,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || gh_enable_auto_merge_inner(cwd, number, method))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        gh_enable_auto_merge_inner(cwd.as_str(), number, method)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-fn gh_disable_auto_merge_inner(cwd: String, number: i64) -> Result<(), String> {
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
-        github_api::rest_disable_auto_merge(&cwd, number, tok)
+fn gh_disable_auto_merge_inner(cwd: &str, number: i64) -> Result<(), String> {
+    if let Some(r) = github_api::with_rest_pr(cwd, |tok| {
+        github_api::rest_disable_auto_merge(cwd, number, tok)
     }) {
         return r;
     }
-    let mut cmd = gh_base_cmd(&cwd)?;
+    let mut cmd = gh_base_cmd(cwd)?;
     cmd.args(["pr", "merge", &number.to_string(), "--disable-auto"]);
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to disable auto-merge: {}", e))?;
     if !output.status.success() {
@@ -1438,24 +1441,24 @@ fn gh_disable_auto_merge_inner(cwd: String, number: i64) -> Result<(), String> {
 
 /// Cancel a queued auto-merge. Takes no method: there is nothing to choose.
 #[tauri::command]
-pub(crate) async fn gh_disable_auto_merge(cwd: String, number: i64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || gh_disable_auto_merge_inner(cwd, number))
+pub(crate) async fn gh_disable_auto_merge(cwd: RepoDir, number: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || gh_disable_auto_merge_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn gh_pr_ready_inner(cwd: String, number: i64) -> Result<(), String> {
+fn gh_pr_ready_inner(cwd: &str, number: i64) -> Result<(), String> {
     if let Some(r) =
-        github_api::with_rest_pr(&cwd, |tok| github_api::rest_pr_ready(&cwd, number, tok))
+        github_api::with_rest_pr(cwd, |tok| github_api::rest_pr_ready(cwd, number, tok))
     {
         return r;
     }
     // The PR number comes from the base repo's list, so name that repo
     // explicitly rather than rely on gh's remote-name default (#298).
-    let mut cmd = gh_base_cmd(&cwd)?;
+    let mut cmd = gh_base_cmd(cwd)?;
     cmd.args(["pr", "ready", &number.to_string()]);
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to run gh pr ready: {}", e))?;
     if !output.status.success() {
@@ -1472,42 +1475,44 @@ fn gh_pr_ready_inner(cwd: String, number: i64) -> Result<(), String> {
 /// Idempotent — `gh pr ready` on a non-draft PR exits 0 with a message like
 /// "Pull request #N is already marked as ready for review."
 #[tauri::command]
-pub(crate) async fn gh_pr_ready(cwd: String, number: i64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || gh_pr_ready_inner(cwd, number))
+pub(crate) async fn gh_pr_ready(cwd: RepoDir, number: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || gh_pr_ready_inner(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 fn gh_pr_edit_inner(
-    cwd: String,
+    cwd: &str,
     number: i64,
     title: Option<String>,
     body: Option<String>,
 ) -> Result<(), String> {
     let fields = super::pr_edit::edit_fields(&title, &body, "body")?;
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
-        github_api::rest_pr_edit(&cwd, number, &title, &body, tok)
+    if let Some(r) = github_api::with_rest_pr(cwd, |tok| {
+        github_api::rest_pr_edit(cwd, number, &title, &body, tok)
     }) {
         return r;
     }
     // The fields go as a JSON body on stdin (`gh_api_write`).
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let path = format!("repos/{}/pulls/{}", nwo, number);
-    gh_api_write(&cwd, "PATCH", &path, &fields)?;
+    gh_api_write(cwd, "PATCH", &path, &fields)?;
     Ok(())
 }
 
 /// Edit a PR's title and/or body (a `None` field is left unchanged).
 #[tauri::command]
 pub(crate) async fn gh_pr_edit(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     title: Option<String>,
     body: Option<String>,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || gh_pr_edit_inner(cwd, number, title, body))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        gh_pr_edit_inner(cwd.as_str(), number, title, body)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ─── Branch PR lookup and retarget (stacked branches) ───────────────────────
@@ -1678,25 +1683,25 @@ pub(crate) async fn gh_branch_pr(
         .map_err(|e| e.to_string())?
 }
 
-fn gh_pr_set_base_inner(cwd: String, number: i64, base: String) -> Result<(), String> {
+fn gh_pr_set_base_inner(cwd: &str, number: i64, base: String) -> Result<(), String> {
     check_pr_number(number)?;
     check_pr_base(&base)?;
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
-        github_api::rest_pr_set_base(&cwd, number, &base, tok)
+    if let Some(r) = github_api::with_rest_pr(cwd, |tok| {
+        github_api::rest_pr_set_base(cwd, number, &base, tok)
     }) {
         return r;
     }
     // `gh api PATCH`, as `gh_pr_edit_inner` does, not `gh pr edit --base`.
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let path = format!("repos/{}/pulls/{}", nwo, number);
-    gh_api_write(&cwd, "PATCH", &path, &[("base", base.as_str())])?;
+    gh_api_write(cwd, "PATCH", &path, &[("base", base.as_str())])?;
     Ok(())
 }
 
 /// Retarget PR `number` onto `base` (after its parent branch merged).
 #[tauri::command]
-pub(crate) async fn gh_pr_set_base(cwd: String, number: i64, base: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || gh_pr_set_base_inner(cwd, number, base))
+pub(crate) async fn gh_pr_set_base(cwd: RepoDir, number: i64, base: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || gh_pr_set_base_inner(cwd.as_str(), number, base))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1772,7 +1777,7 @@ mod branch_pr_tests {
     #[test]
     fn set_base_rejects_non_positive_number() {
         for (n, msg) in [(0, "invalid PR number: 0"), (-1, "invalid PR number: -1")] {
-            let err = gh_pr_set_base_inner("/nonexistent".into(), n, "main".into()).unwrap_err();
+            let err = gh_pr_set_base_inner("/nonexistent", n, "main".into()).unwrap_err();
             assert_eq!(err, msg);
         }
         assert!(check_pr_number(7).is_ok());
@@ -1854,23 +1859,23 @@ mod branch_pr_tests {
 }
 
 fn gh_dismiss_review_inner(
-    cwd: String,
+    cwd: &str,
     number: i64,
     review_id: i64,
     message: String,
 ) -> Result<(), String> {
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
-        github_api::rest_dismiss_review(&cwd, number, review_id, &message, tok)
+    if let Some(r) = github_api::with_rest_pr(cwd, |tok| {
+        github_api::rest_dismiss_review(cwd, number, review_id, &message, tok)
     }) {
         return r;
     }
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let path = format!(
         "repos/{}/pulls/{}/reviews/{}/dismissals",
         nwo, number, review_id
     );
     gh_api_write(
-        &cwd,
+        cwd,
         "PUT",
         &path,
         &[("message", message.as_str()), ("event", "DISMISS")],
@@ -1881,13 +1886,13 @@ fn gh_dismiss_review_inner(
 /// Dismiss a submitted review (B4, v3.6.0).
 #[tauri::command]
 pub(crate) async fn gh_dismiss_review(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     review_id: i64,
     message: String,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        gh_dismiss_review_inner(cwd, number, review_id, message)
+        gh_dismiss_review_inner(cwd.as_str(), number, review_id, message)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1932,13 +1937,13 @@ fn with_review_token<T>(
 /// Create an inline review comment or a reply (`CreatePrCommentParams`).
 #[tauri::command]
 pub(crate) async fn gh_pr_create_comment(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_review_token(Some(&cwd), |tok| {
-            github_api::rest_pr_create_comment(&cwd, number, &params, tok)
+        with_review_token(Some(cwd.as_str()), |tok| {
+            github_api::rest_pr_create_comment(cwd.as_str(), number, &params, tok)
         })
     })
     .await
@@ -1948,14 +1953,14 @@ pub(crate) async fn gh_pr_create_comment(
 /// Edit the body of an inline review comment.
 #[tauri::command]
 pub(crate) async fn gh_pr_update_comment(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     comment_id: i64,
     body: String,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_review_token(Some(&cwd), |tok| {
-            github_api::rest_pr_update_comment(&cwd, number, comment_id, &body, tok)
+        with_review_token(Some(cwd.as_str()), |tok| {
+            github_api::rest_pr_update_comment(cwd.as_str(), number, comment_id, &body, tok)
         })
     })
     .await
@@ -1965,13 +1970,13 @@ pub(crate) async fn gh_pr_update_comment(
 /// Delete an inline review comment.
 #[tauri::command]
 pub(crate) async fn gh_pr_delete_comment(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     comment_id: i64,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_review_token(Some(&cwd), |tok| {
-            github_api::rest_pr_delete_comment(&cwd, number, comment_id, tok)
+        with_review_token(Some(cwd.as_str()), |tok| {
+            github_api::rest_pr_delete_comment(cwd.as_str(), number, comment_id, tok)
         })
     })
     .await
@@ -2008,21 +2013,21 @@ pub(crate) async fn gh_set_review_thread_resolved(
     .map_err(|e| e.to_string())?
 }
 
-fn gh_request_reviewers_inner(cwd: String, number: i64, logins: Vec<String>) -> Result<(), String> {
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
-        github_api::rest_request_reviewers(&cwd, number, &logins, tok)
+fn gh_request_reviewers_inner(cwd: &str, number: i64, logins: Vec<String>) -> Result<(), String> {
+    if let Some(r) = github_api::with_rest_pr(cwd, |tok| {
+        github_api::rest_request_reviewers(cwd, number, &logins, tok)
     }) {
         return r;
     }
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let path = format!("repos/{}/pulls/{}/requested_reviewers", nwo, number);
-    let mut cmd = gh_api_cmd(&cwd);
+    let mut cmd = gh_api_cmd(cwd);
     cmd.args(["api", "-X", "POST", &path]);
     for login in &logins {
         cmd.args(["-f", &format!("reviewers[]={}", login)]);
     }
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("gh api request reviewers: {}", e))?;
     if !output.status.success() {
@@ -2037,13 +2042,15 @@ fn gh_request_reviewers_inner(cwd: String, number: i64, logins: Vec<String>) -> 
 /// Request reviewers on an existing PR (B4, v3.6.0).
 #[tauri::command]
 pub(crate) async fn gh_request_reviewers(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     logins: Vec<String>,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || gh_request_reviewers_inner(cwd, number, logins))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        gh_request_reviewers_inner(cwd.as_str(), number, logins)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn gh_pr_detail_inner(cwd: String, number: i64) -> Result<PullRequestDetail, String> {
@@ -2184,7 +2191,7 @@ pub(crate) async fn gh_issue_comments(
 }
 
 fn gh_issue_add_comment_inner(
-    cwd: String,
+    cwd: &str,
     number: i64,
     body: String,
     pr: bool,
@@ -2193,51 +2200,51 @@ fn gh_issue_add_comment_inner(
     // its conversation lives in the base repo (`get_pr_json`, #262), not in
     // origin's same-numbered issue or PR.
     let rest = if pr {
-        github_api::with_rest_pr(&cwd, |tok| {
-            github_api::rest_pr_add_conversation_comment(&cwd, number, &body, tok)
+        github_api::with_rest_pr(cwd, |tok| {
+            github_api::rest_pr_add_conversation_comment(cwd, number, &body, tok)
         })
     } else {
-        github_api::with_rest(&cwd, |tok| {
-            github_api::rest_issue_add_comment(&cwd, number, &body, tok)
+        github_api::with_rest(cwd, |tok| {
+            github_api::rest_issue_add_comment(cwd, number, &body, tok)
         })
     };
     if let Some(r) = rest {
         return r;
     }
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let path = format!("repos/{}/issues/{}/comments", nwo, number);
-    let v = gh_api_write(&cwd, "POST", &path, &[("body", &body)])?;
+    let v = gh_api_write(cwd, "POST", &path, &[("body", &body)])?;
     Ok(github_api::map_comment(&v, true))
 }
 
 /// Add a comment to an issue. Returns the created comment (mapped shape).
 #[tauri::command]
 pub(crate) async fn gh_issue_add_comment(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     body: String,
     pr: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        gh_issue_add_comment_inner(cwd, number, body, pr.unwrap_or(false))
+        gh_issue_add_comment_inner(cwd.as_str(), number, body, pr.unwrap_or(false))
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-fn gh_issue_set_state_inner(cwd: String, number: i64, state: String) -> Result<(), String> {
-    if let Some(r) = github_api::with_rest(&cwd, |tok| {
-        github_api::rest_issue_set_state(&cwd, number, &state, tok)
+fn gh_issue_set_state_inner(cwd: &str, number: i64, state: String) -> Result<(), String> {
+    if let Some(r) = github_api::with_rest(cwd, |tok| {
+        github_api::rest_issue_set_state(cwd, number, &state, tok)
     }) {
         return r;
     }
     let num = number.to_string();
     // "closed" → `gh issue close`, anything else → `gh issue reopen`.
     let sub = if state == "closed" { "close" } else { "reopen" };
-    let mut cmd = gh_base_cmd(&cwd)?;
+    let mut cmd = gh_base_cmd(cwd)?;
     cmd.args(["issue", sub, &num]);
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("gh issue {}: {}", sub, e))?;
     if !output.status.success() {
@@ -2253,13 +2260,15 @@ fn gh_issue_set_state_inner(cwd: String, number: i64, state: String) -> Result<(
 /// Close (`state="closed"`) or reopen (`state="open"`) an issue.
 #[tauri::command]
 pub(crate) async fn gh_issue_set_state(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     state: String,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || gh_issue_set_state_inner(cwd, number, state))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        gh_issue_set_state_inner(cwd.as_str(), number, state)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn gh_pr_attachment_urls_inner(
@@ -3328,71 +3337,71 @@ pub(crate) async fn gh_list_reactions(
 }
 
 fn gh_add_reaction_inner(
-    cwd: String,
+    cwd: &str,
     number: i64,
     target_type: String,
     target_id: i64,
     content: String,
 ) -> Result<serde_json::Value, String> {
-    if let Some(r) = with_reaction_token(&cwd, &target_type, |tok| {
-        github_api::rest_add_reaction(&cwd, number, &target_type, target_id, &content, tok)
+    if let Some(r) = with_reaction_token(cwd, &target_type, |tok| {
+        github_api::rest_add_reaction(cwd, number, &target_type, target_id, &content, tok)
     }) {
         return r;
     }
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let path = reactions_api_path(&nwo, &target_type, target_id);
-    gh_api_write(&cwd, "POST", &path, &[("content", &content)])
+    gh_api_write(cwd, "POST", &path, &[("content", &content)])
 }
 
 /// Add a reaction to a PR or comment.
 #[tauri::command]
 pub(crate) async fn gh_add_reaction(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     target_type: String,
     target_id: i64,
     content: String,
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        gh_add_reaction_inner(cwd, number, target_type, target_id, content)
+        gh_add_reaction_inner(cwd.as_str(), number, target_type, target_id, content)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 fn gh_delete_reaction_inner(
-    cwd: String,
+    cwd: &str,
     number: i64,
     target_type: String,
     target_id: i64,
     reaction_id: i64,
 ) -> Result<(), String> {
-    if let Some(r) = with_reaction_token(&cwd, &target_type, |tok| {
-        github_api::rest_delete_reaction(&cwd, number, &target_type, target_id, reaction_id, tok)
+    if let Some(r) = with_reaction_token(cwd, &target_type, |tok| {
+        github_api::rest_delete_reaction(cwd, number, &target_type, target_id, reaction_id, tok)
     }) {
         return r;
     }
-    let nwo = gh_base_nwo(&cwd)?;
+    let nwo = gh_base_nwo(cwd)?;
     let path = format!(
         "{}/{}",
         reactions_api_path(&nwo, &target_type, target_id),
         reaction_id
     );
-    gh_api_write(&cwd, "DELETE", &path, &[])?;
+    gh_api_write(cwd, "DELETE", &path, &[])?;
     Ok(())
 }
 
 /// Delete a reaction from a PR or comment.
 #[tauri::command]
 pub(crate) async fn gh_delete_reaction(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     target_type: String,
     target_id: i64,
     reaction_id: i64,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        gh_delete_reaction_inner(cwd, number, target_type, target_id, reaction_id)
+        gh_delete_reaction_inner(cwd.as_str(), number, target_type, target_id, reaction_id)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -4629,7 +4638,7 @@ mod merge_args_tests {
     #[test]
     fn merge_refuses_bad_sha() {
         let r = gh_merge_pr_inner(
-            "/nonexistent".into(),
+            "/nonexistent",
             7,
             "merge".into(),
             Some("abc".into()),
