@@ -244,7 +244,10 @@ const BUDGETS = {
   // 2026-12-23: 1049, one refused folder no longer stops or repeats the others
   // (useForge, usePrPanel, useRepoAdmission, all in main already); measured at
   // 1,073,918 bytes, same authorisation.
-  main_max_kb: 1049,
+  // 2026-12-23: 1050, a refused repository is not taken for GitHub, a late list
+  // read is dropped (usePrPanel, in main already); measured at 1,075,151 bytes,
+  // same authorisation.
+  main_max_kb: 1050,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -436,7 +439,8 @@ const BUDGETS = {
   // strings in 5 languages; measured, same authorisation.
   // 2026-12-23: 5862, the same in main and the workspace's pollers; no string;
   // measured, same authorisation.
-  total_max_kb: 5_862,
+  // 2026-12-23: 5863, the 1 KB of main above; measured, same authorisation.
+  total_max_kb: 5_863,
 };
 
 if (!safeStatDir(DIST)) {
