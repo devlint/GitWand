@@ -16,7 +16,6 @@ interface Origin {
 }
 
 const STORAGE_KEY = "gitwand-submodule-tabs";
-const MAX_ORIGINS = 50;
 
 function load(): Map<string, Origin> {
   try {
@@ -35,7 +34,7 @@ function load(): Map<string, Origin> {
 
 function save(origins: Map<string, Origin>) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([...origins].slice(-MAX_ORIGINS)));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([...origins]));
   } catch {
     /* not fatal: persistence is best-effort */
   }
@@ -45,6 +44,8 @@ const withoutTrailingSlash = (path: string) => path.replace(/\/+$/, "") || path;
 
 export function useSubmoduleTabs(options: {
   openTab: (path: string) => unknown;
+  /** The open tabs and the recent folders: what can be opened again. */
+  knownPaths: () => string[];
   /** Tells the user why nothing was opened. */
   report: (message: string) => void;
 }) {
@@ -72,8 +73,10 @@ export function useSubmoduleTabs(options: {
     const tab = `${repo.replace(/\/+$/, "")}/${origin.path}`;
     origins.delete(tab);
     origins.set(tab, origin);
-    save(origins);
     options.openTab(tab);
+    const known = new Set(options.knownPaths().map(withoutTrailingSlash));
+    for (const path of [...origins.keys()]) if (!known.has(path)) origins.delete(path);
+    save(origins);
   }
 
   /** Whether git may run at `path`, a tab or a recent folder. */

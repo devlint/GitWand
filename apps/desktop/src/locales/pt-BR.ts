@@ -2719,7 +2719,7 @@ const ptBR: Locale = {
     errorList: "Falha ao listar submódulos: {0}",
     errorUpdate: "Falha ao atualizar submódulos: {0}",
     openNotInitialized: "{0} não está inicializado: não há um repositório próprio para abrir. Use primeiro “Init & Update” em Submódulos.",
-    openRefused: "{0} não foi aberto: o Git encontraria ali um repositório que não faz parte deste e poderia executar um programa indicado por ele. Se você confia nesta pasta, abra-a com “Abrir repositório”.",
+    openRefused: "{0} não foi aberto: o Git encontraria ali um repositório que não faz parte deste e poderia executar um programa indicado por ele. Se você confia nesta pasta, abra-a com “Abrir uma pasta”.",
     openUnchecked: "{0} não foi aberto porque não pôde ser verificado: {1}",
     errorAdd: "Falha ao adicionar submódulo: {0}",
   },

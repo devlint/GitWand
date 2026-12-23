@@ -2760,7 +2760,7 @@ const en = {
     errorList: "Failed to list submodules: {0}",
     errorUpdate: "Failed to update submodules: {0}",
     openNotInitialized: "{0} is not initialized: there is no repository of its own to open. Use “Init & Update” in Submodules first.",
-    openRefused: "{0} was not opened: Git would find a repository there that is not part of this one, and could run a program it names. If you trust this folder, open it with “Open repository”.",
+    openRefused: "{0} was not opened: Git would find a repository there that is not part of this one, and could run a program it names. If you trust this folder, open it with “Open a folder”.",
     openUnchecked: "{0} was not opened, because it could not be checked: {1}",
     errorAdd: "Failed to add submodule: {0}",
   },

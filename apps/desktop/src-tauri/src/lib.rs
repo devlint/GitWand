@@ -447,7 +447,9 @@ pub fn command_parity(
         "git_discard" => tauri::async_runtime::block_on(commands::ops::git_discard(
             s("cwd")?,
             vec![s("path")?],
-            false,
+            args.get("untracked")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             Some(false),
         ))
         .map(parity_ok_marker),
@@ -636,7 +638,7 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::ops::git_commit_submodule_changes(s("cwd")?))
                 .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
         }
-        "git_status_cli" => commands::read::git_status_cli(s("cwd")?, None)
+        "git_status" => tauri::async_runtime::block_on(commands::read::git_status(s("cwd")?, None))
             .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         "snapshot_create" => tauri::async_runtime::block_on(commands::snapshots::snapshot_create(
             s("cwd")?,

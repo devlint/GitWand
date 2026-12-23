@@ -9,11 +9,18 @@ import { useSubmoduleTabs } from "../useSubmoduleTabs";
 let stored: Record<string, string>;
 let opened: string[];
 let told: string[];
-const tabs = () => useSubmoduleTabs({ openTab: (p) => opened.push(p), report: (m) => told.push(m) });
+let recent: string[];
+const tabs = () =>
+  useSubmoduleTabs({
+    openTab: (p) => opened.push(p),
+    knownPaths: () => [...opened, ...recent],
+    report: (m) => told.push(m),
+  });
 
 beforeEach(() => {
   stored = {};
   opened = [];
+  recent = [];
   told = [];
   check.mockReset().mockResolvedValue("ok");
   vi.stubGlobal("localStorage", {
@@ -55,6 +62,29 @@ describe("useSubmoduleTabs", () => {
     expect(await tabs().mayOpen("/r/x")).toBe(true);
   });
 
+  it("forgets where a tab came from only when it is neither open nor recent", async () => {
+    const first = tabs();
+    await first.openInside("/r", "open");
+    await first.openInside("/r", "recent");
+    await first.openInside("/r", "gone");
+    recent = ["/r/recent/"];
+    opened = ["/r/open"];
+    for (let i = 0; i < 60; i++) {
+      await first.openInside("/r", `other ${i}`);
+      opened = ["/r/open"];
+    }
+    expect(JSON.parse(stored["gitwand-submodule-tabs"]).map(([tab]: [string]) => tab)).toEqual([
+      "/r/open", "/r/recent", "/r/other 59",
+    ]);
+    // After a restart, too.
+    for (const now of [first, tabs()]) {
+      check.mockClear().mockResolvedValue("refused");
+      expect(await now.mayOpen("/r/open")).toBe(false);
+      expect(await now.mayOpen("/r/recent")).toBe(false);
+      expect(check.mock.calls).toEqual([["/r", "open"], ["/r", "recent"]]);
+    }
+  });
+
   it("reads nothing from a damaged store", async () => {
     for (const text of ["{", "{}", '[["/r/x"],["/r/x",{"repo":1}],null]']) {
       stored["gitwand-submodule-tabs"] = text;
@@ -73,6 +103,19 @@ describe("wiring", () => {
       expect(app).toContain(`@${event}="handleOpenSubmodule`);
     }
     expect(read("components/SubmodulePanel.vue")).not.toContain("open-tab");
+  });
+
+  it("a refusal names the button that opens a folder, as the user reads it", () => {
+    for (const code of ["en", "fr", "es", "pt-BR", "zh-CN"]) {
+      const locale = read(`locales/${code}.ts`);
+      const label = locale.match(/\n {4}openFolder: "(.+)"/)?.[1];
+      expect(label, code).toBeTruthy();
+      expect(locale.match(/\n {4}openRefused: "(.+)"/)?.[1], code).toContain(label);
+    }
+  });
+
+  it("the open tabs and the recent folders keep their origin", () => {
+    expect(app).toMatch(/knownPaths: \(\) => \[\.\.\.repoTabs\.value, \.\.\.folderHistory\.value\]\.map\(\(\{ path \}\) => path\)/);
   });
 
   it("a restored tab or a recent folder is checked before git runs", () => {

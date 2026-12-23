@@ -642,8 +642,10 @@ const {
   reorderTabs,
 } = useRepoTabs();
 
+const { history: folderHistory, clearHistory: clearFolderHistory } = useFolderHistory();
 const submoduleTabs = useSubmoduleTabs({
   openTab,
+  knownPaths: () => [...repoTabs.value, ...folderHistory.value].map(({ path }) => path),
   report: (message) => showDetailToast(message, null, 8000),
 });
 
@@ -4588,7 +4590,6 @@ const { pendingUpdate, updateModalRef, runUpdateCheck, onInstallUpdate } = useUp
 // ─── Native macOS menu bar ─────────────────────────────────────────────────
 // Builds the File / Edit / Repository / View / Window / Help menus. macOS
 // only — no-op on Linux/Windows where the AppHeader carries the chrome.
-const { clearHistory: clearFolderHistory } = useFolderHistory();
 useAppMenu(
   {
     openFolder: handleOpenFolder,

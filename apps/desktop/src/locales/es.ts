@@ -2719,7 +2719,7 @@ const es: Locale = {
     errorList: "Error al listar submódulos: {0}",
     errorUpdate: "Error al actualizar submódulos: {0}",
     openNotInitialized: "{0} no está inicializado: no hay un repositorio propio que abrir. Use primero «Init & Update» en Submódulos.",
-    openRefused: "{0} no se abrió: Git encontraría allí un repositorio ajeno a este y podría ejecutar un programa que indique. Si confía en esta carpeta, ábrala con «Abrir repositorio».",
+    openRefused: "{0} no se abrió: Git encontraría allí un repositorio ajeno a este y podría ejecutar un programa que indique. Si confía en esta carpeta, ábrala con «Abrir una carpeta».",
     openUnchecked: "{0} no se abrió porque no se pudo comprobar: {1}",
     errorAdd: "Error al agregar submódulo: {0}",
   },

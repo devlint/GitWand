@@ -93,29 +93,90 @@ fn dot_git(dir: &Path) -> DotGit {
     }
 }
 
-/// Looks at `rel` below the opened `cwd`, before git runs there. The opened
-/// folder itself is the user's choice and is not judged. Below it, no folder
-/// may pass for a git folder, and a `.git` file must lead into the git folder
-/// of the repository around it, where git puts those of submodules and
-/// worktrees.
-pub(crate) fn check_embedded_repo(cwd: &str, rel: &str) -> Result<EmbeddedRepo, String> {
-    let mut dir = safe_repo_path(cwd, ".")?;
-    let target = safe_repo_path(cwd, rel)?;
-    let below = target.strip_prefix(&dir).map_err(|e| e.to_string())?;
+/// Whether git accepts the `.git` of `dir`. It looks there before it takes
+/// `dir` itself for a git folder, but passes over a `.git` folder that is
+/// damaged. With `--git-dir`, git looks nowhere else.
+fn git_takes_dot_git(dir: &Path) -> bool {
+    git_cmd()
+        .args(["--git-dir=.git", "rev-parse", "--git-dir"])
+        .current_dir(dir)
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
 
-    // The opened folder may be below the top of its checkout.
-    let mut around = dir.ancestors().find_map(|d| match dot_git(d) {
-        DotGit::Absent => None,
-        DotGit::Folder(git_dir) | DotGit::File(git_dir) => Some(common_dir(git_dir)),
-        DotGit::Unusable => Some(None),
-    });
+/// The top of the checkout that holds `opened`, and the common git folder of
+/// its repository. The user may have opened a folder below the top.
+fn checkout_around(opened: &Path) -> (PathBuf, Option<PathBuf>) {
+    opened
+        .ancestors()
+        .find_map(|dir| match dot_git(dir) {
+            DotGit::Absent => None,
+            DotGit::Folder(git_dir) | DotGit::File(git_dir) => {
+                Some((dir.to_path_buf(), common_dir(git_dir)))
+            }
+            DotGit::Unusable => Some((dir.to_path_buf(), None)),
+        })
+        .unwrap_or_else(|| (opened.to_path_buf(), None))
+}
+
+/// Where a path that git listed from the opened folder is.
+struct Place {
+    /// What is below it is judged, down to `target`.
+    from: PathBuf,
+    target: PathBuf,
+    /// The common git folder of the repository `from` is in.
+    around: Option<PathBuf>,
+}
+
+/// From a folder below the top of the checkout, git lists what is beside it
+/// too (`../lib`): such a path is held inside the checkout.
+fn locate(cwd: &str, rel: &str) -> Result<Place, String> {
+    let opened = safe_repo_path(cwd, ".")?;
+    let (top, around) = checkout_around(&opened);
+    let (from, target) = match safe_repo_path(cwd, rel) {
+        Ok(target) => (opened, target),
+        Err(e) => {
+            let below = opened.strip_prefix(&top).map_err(|e| e.to_string())?;
+            let from_top = below.join(rel);
+            match (top.to_str(), from_top.to_str()) {
+                (Some(root), Some(path)) if top != opened => {
+                    let target = safe_repo_path(root, path)?;
+                    (top, target)
+                }
+                _ => return Err(e),
+            }
+        }
+    };
+    Ok(Place {
+        from,
+        target,
+        around,
+    })
+}
+
+/// No folder on the way may pass for a git folder, and a `.git` file must lead
+/// into the git folder of the repository around it, where git puts those of
+/// submodules and worktrees. The target may hold files named like those of a
+/// git folder, as long as git uses its `.git`.
+fn judge(place: &Place) -> Result<EmbeddedRepo, String> {
+    let mut dir = place.from.clone();
+    let below = place
+        .target
+        .strip_prefix(&place.from)
+        .map_err(|e| e.to_string())?;
+    let mut around = place.around.clone();
     let mut found = EmbeddedRepo::Refused;
     for name in below.components() {
         dir.push(name);
-        if git_may_take(&dir) {
+        let looks_like_one = git_may_take(&dir);
+        if looks_like_one && dir != place.target {
             return Ok(EmbeddedRepo::Refused);
         }
-        let git_dir = match dot_git(&dir) {
+        let own = dot_git(&dir);
+        if looks_like_one && (matches!(own, DotGit::Absent) || !git_takes_dot_git(&dir)) {
+            return Ok(EmbeddedRepo::Refused);
+        }
+        let git_dir = match own {
             DotGit::Absent => {
                 found = EmbeddedRepo::NotInitialized;
                 continue;
@@ -125,7 +186,6 @@ pub(crate) fn check_embedded_repo(cwd: &str, rel: &str) -> Result<EmbeddedRepo, 
             DotGit::File(git_dir) => {
                 let is_inside = around
                     .as_ref()
-                    .and_then(|own| own.as_ref())
                     .is_some_and(|own| git_dir != *own && git_dir.starts_with(own));
                 if !is_inside {
                     return Ok(EmbeddedRepo::Refused);
@@ -133,17 +193,24 @@ pub(crate) fn check_embedded_repo(cwd: &str, rel: &str) -> Result<EmbeddedRepo, 
                 git_dir
             }
         };
-        around = Some(common_dir(git_dir));
+        around = common_dir(git_dir);
         found = EmbeddedRepo::Ok;
     }
     Ok(found)
 }
 
+/// Looks at `rel`, listed from the opened `cwd`, before git runs there. The
+/// opened folder itself is the user's choice and is not judged.
+pub(crate) fn check_embedded_repo(cwd: &str, rel: &str) -> Result<EmbeddedRepo, String> {
+    judge(&locate(cwd, rel)?)
+}
+
 /// The folder of a submodule, for a command that runs git there: `None` when it
 /// is not initialised, an error when it is refused.
 pub(crate) fn submodule_dir(cwd: &str, rel: &str) -> Result<Option<PathBuf>, String> {
-    match check_embedded_repo(cwd, rel)? {
-        EmbeddedRepo::Ok => safe_repo_path(cwd, rel).map(Some),
+    let place = locate(cwd, rel)?;
+    match judge(&place)? {
+        EmbeddedRepo::Ok => Ok(Some(place.target)),
         EmbeddedRepo::NotInitialized => Ok(None),
         EmbeddedRepo::Refused => Err(format!(
             "submodule not opened: git would find another repository at {rel}"
@@ -198,7 +265,8 @@ pub(crate) struct SubmoduleState {
 
 /// `git submodule status` prints `<mark><sha> <path> (<describe>)`, where
 /// nothing tells the end of the path. The index has the same submodules in the
-/// same order, with their exact paths.
+/// same order, with their exact paths. Both are told from `cwd`, for the whole
+/// checkout: `ls-files` alone would stop at the opened folder.
 pub(crate) fn submodule_states(cwd: &str) -> Result<Vec<SubmoduleState>, String> {
     let run = |args: &[&str]| {
         git_cmd()
@@ -207,7 +275,7 @@ pub(crate) fn submodule_states(cwd: &str) -> Result<Vec<SubmoduleState>, String>
             .output()
             .map_err(|e| format!("Failed to get submodule status: {}", e))
     };
-    let index = run(&["ls-files", "--stage", "-z"])?;
+    let index = run(&["ls-files", "--stage", "-z", "--", ":/"])?;
     let status = run(&["submodule", "status"])?;
     Ok(parse_states(&index.stdout, &status.stdout))
 }
@@ -311,6 +379,26 @@ mod tests {
         for rel in ["out", "nested/m", "self", "broken"] {
             assert_eq!(check(&repo, rel), EmbeddedRepo::Refused, "{rel}");
         }
+    }
+
+    /// libgit2 has its own search: it must prefer `.git` too.
+    #[test]
+    fn a_target_that_looks_like_a_git_folder_is_opened_through_its_dot_git() {
+        let repo = TempRepo::new();
+        git_at(&repo.path, &["init", "-q", "m"]);
+        repo.write("m/HEAD", "ref: refs/heads/main\n");
+        repo.write("m/objects/keep", "");
+        repo.write("m/refs/keep", "");
+        git_at(&repo.path, &["init", "-q", "m/below"]);
+        assert_eq!(check(&repo, "m"), EmbeddedRepo::Ok);
+        assert_eq!(check(&repo, "m/below"), EmbeddedRepo::Refused);
+        let dir = repo.path.join("m");
+        let opened = git2::Repository::open(&dir).unwrap();
+        assert_eq!(opened.workdir().unwrap(), dir);
+        assert!(opened.path().ends_with("m/.git"));
+        // git passes over a damaged `.git` folder, and would take `m` itself.
+        repo.write("m/.git/HEAD", "damaged\n");
+        assert_eq!(check(&repo, "m"), EmbeddedRepo::Refused);
     }
 
     #[test]

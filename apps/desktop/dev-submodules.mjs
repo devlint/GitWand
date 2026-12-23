@@ -56,25 +56,41 @@ function dotGit(dir) {
   return gitDir !== null && gitMayTake(gitDir) ? { kind: "file", gitDir } : { kind: "unusable" };
 }
 
-/** Mirrors `check_embedded_repo`: `"ok"`, `"not-initialized"` or `"refused"`. */
-export function checkEmbeddedRepo(cwd, rel, { safeRepoPath }) {
-  let dir = safeRepoPath(cwd, ".");
-  const target = safeRepoPath(cwd, rel);
+/** Mirrors `git_takes_dot_git`. */
+const gitTakesDotGit = (dir, GIT) =>
+  spawnSync(GIT, ["--git-dir=.git", "rev-parse", "--git-dir"], { cwd: dir }).status === 0;
 
-  let around = null;
-  for (let d = dir; ; d = dirname(d)) {
+/** Mirrors `checkout_around`: `{ top, around }`. */
+function checkoutAround(opened) {
+  for (let d = opened; ; d = dirname(d)) {
     const own = dotGit(d);
-    if (own.kind !== "absent") {
-      around = own.gitDir ? commonDir(own.gitDir) : null;
-      break;
-    }
-    if (dirname(d) === d) break;
+    if (own.kind !== "absent") return { top: d, around: own.gitDir ? commonDir(own.gitDir) : null };
+    if (dirname(d) === d) return { top: opened, around: null };
   }
+}
+
+/** Mirrors `locate`: `{ from, target, around }`. */
+function locate(cwd, rel, { safeRepoPath }) {
+  const opened = safeRepoPath(cwd, ".");
+  const { top, around } = checkoutAround(opened);
+  try {
+    return { from: opened, target: safeRepoPath(cwd, rel), around };
+  } catch (err) {
+    if (top === opened) throw err;
+    return { from: top, target: safeRepoPath(top, relative(top, opened) + sep + rel), around };
+  }
+}
+
+/** Mirrors `judge`. */
+function judge({ from, target, around }, GIT) {
+  let dir = from;
   let found = "refused";
-  for (const name of relative(dir, target).split(sep).filter(Boolean)) {
+  for (const name of relative(from, target).split(sep).filter(Boolean)) {
     dir = join(dir, name);
-    if (gitMayTake(dir)) return "refused";
+    const looksLikeOne = gitMayTake(dir);
+    if (looksLikeOne && dir !== target) return "refused";
     const own = dotGit(dir);
+    if (looksLikeOne && (own.kind === "absent" || !gitTakesDotGit(dir, GIT))) return "refused";
     if (own.kind === "unusable") return "refused";
     if (own.kind === "absent") {
       found = "not-initialized";
@@ -87,13 +103,17 @@ export function checkEmbeddedRepo(cwd, rel, { safeRepoPath }) {
   return found;
 }
 
+/** Mirrors `check_embedded_repo`: `"ok"`, `"not-initialized"` or `"refused"`. */
+export const checkEmbeddedRepo = (cwd, rel, { safeRepoPath, GIT }) => judge(locate(cwd, rel, { safeRepoPath }), GIT);
+
 /** Mirrors `submodule_dir`: `null` when it is not initialised, throws when it is refused. */
-export function submoduleDir(cwd, rel, { safeRepoPath }) {
-  const answer = checkEmbeddedRepo(cwd, rel, { safeRepoPath });
+export function submoduleDir(cwd, rel, { safeRepoPath, GIT }) {
+  const place = locate(cwd, rel, { safeRepoPath });
+  const answer = judge(place, GIT);
   if (answer === "refused") {
     throw new Error(`submodule not opened: git would find another repository at ${rel}`);
   }
-  return answer === "ok" ? safeRepoPath(cwd, rel) : null;
+  return answer === "ok" ? place.target : null;
 }
 
 /** Mirrors `gitmodules_entries`: `[name, key, value]` of each `submodule.<name>.<key>`. */
@@ -126,7 +146,7 @@ export function submoduleStates(cwd, GIT) {
   const run = (...args) =>
     spawnSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: 256 * 1024 * 1024 }).stdout ?? "";
   const paths = new Set(
-    run("ls-files", "--stage", "-z")
+    run("ls-files", "--stage", "-z", "--", ":/")
       .split("\0")
       .filter((entry) => entry.startsWith("160000 "))
       .map((entry) => entry.slice(entry.indexOf("\t") + 1)),

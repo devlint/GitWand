@@ -4680,7 +4680,6 @@ async function handleRequest(req, res) {
           "status",
           "--porcelain=v2",
           "--branch",
-          "-z",
           "--untracked-files=all",
         ];
         if (pathspec) statusArgs.push("--", pathspec);
@@ -4698,14 +4697,8 @@ async function handleRequest(req, res) {
         const untracked = [];
         const conflicted = [];
 
-        // The path is the end of the record, spaces included (`splitn` in Rust).
-        const fieldsOf = (record, n) => {
-          const parts = record.split(" ");
-          return [...parts.slice(0, n - 1), parts.slice(n - 1).join(" ")];
-        };
-        const records = stdout.split("\0");
-        for (let i = 0; i < records.length; i++) {
-          const line = records[i];
+        const lines = stdout.split("\n");
+        for (const line of lines) {
           if (line.startsWith("# branch.head ")) {
             branch = line.substring("# branch.head ".length).trim();
           } else if (line.startsWith("# branch.ab ")) {
@@ -4720,16 +4713,18 @@ async function handleRequest(req, res) {
             // conflicted — porcelain v2 unmerged format:
             // u <xy> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
             // All fields separated by spaces (no tabs)
-            const path = fieldsOf(line, 11)[10];
-            if (path) conflicted.push(path);
+            const parts = line.split(/\s+/);
+            if (parts.length >= 11) {
+              conflicted.push(parts.slice(10).join(" "));
+            }
           } else if (line.startsWith("1 ")) {
             // ordinary changed entry — porcelain v2 format:
             // 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
             // All fields separated by spaces (9 fields total)
-            const fields = fieldsOf(line, 9);
+            const fields = line.split(/\s+/);
+            if (fields.length < 9) continue;
             const xy = fields[1];
-            const path = fields[8];
-            if (!path) continue;
+            const path = fields.slice(8).join(" ");
 
             if (xy.length < 2) continue;
             const stagedChar = xy[0];
@@ -4747,13 +4742,15 @@ async function handleRequest(req, res) {
             }
           } else if (line.startsWith("2 ")) {
             // renamed/copied entry — porcelain v2 format:
-            // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <Xscore> <path>, and the
-            // original path as the next record (`-z`).
-            const origPath = records[++i] ?? null;
-            const fields = fieldsOf(line, 10);
+            // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <Xscore> <path>\t<origPath>
+            // Metadata separated by spaces, path and origPath by tab
+            const tabIdx = line.indexOf("\t");
+            const metaPart = tabIdx >= 0 ? line.substring(0, tabIdx) : line;
+            const fields = metaPart.split(/\s+/);
+            if (fields.length < 10) continue;
             const xy = fields[1];
-            const path = fields[9];
-            if (!path) continue;
+            const path = fields.slice(9).join(" ");
+            const origPath = tabIdx >= 0 ? line.substring(tabIdx + 1) : null;
 
             if (xy.length < 2) continue;
             const stagedChar = xy[0];
@@ -10718,7 +10715,7 @@ async function handleRequest(req, res) {
     // GET /api/git-check-embedded-repo?cwd=<path>&path=<relative path>
     if (url.pathname === "/api/git-check-embedded-repo" && req.method === "GET") {
       try {
-        const answer = checkEmbeddedRepo(url.searchParams.get("cwd"), url.searchParams.get("path"), { safeRepoPath });
+        const answer = checkEmbeddedRepo(url.searchParams.get("cwd"), url.searchParams.get("path"), { safeRepoPath, GIT });
         return jsonResponse(req, res, answer);
       } catch (err) {
         return jsonResponse(req, res, { error: err.message }, 400);
@@ -10763,7 +10760,7 @@ async function handleRequest(req, res) {
         for (const { path: p, mark } of submoduleStates(cwd, GIT)) {
           if (mark === "-") continue;
           let subDir;
-          try { subDir = submoduleDir(cwd, p, { safeRepoPath }); } catch { continue; }
+          try { safeRepoPath(cwd, p); subDir = submoduleDir(cwd, p, { safeRepoPath, GIT }); } catch { continue; }
           if (subDir === null) continue;
           const branch = pathToBranch.get(p) || null;
           try {
@@ -10821,7 +10818,8 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-submodule-update-one" && req.method === "POST") {
       try {
         const { cwd, path: smPath } = await readBody(req);
-        submoduleDir(resolve(cwd), smPath, { safeRepoPath });
+        safeRepoPath(resolve(cwd), smPath);
+        submoduleDir(resolve(cwd), smPath, { safeRepoPath, GIT });
         // The exit code was discarded here: the route answered {} whatever git
         // did, so a failed submodule update reported success under dev:web
         // while the Rust command propagated the error. Found by parity.
@@ -10859,7 +10857,7 @@ async function handleRequest(req, res) {
       try {
         const cwd = resolve(url.searchParams.get("cwd") || "");
         const subPath = url.searchParams.get("path") || "";
-        const subDir = submoduleDir(cwd, subPath, { safeRepoPath });
+        const subDir = submoduleDir(cwd, subPath, { safeRepoPath, GIT });
         if (subDir === null) return jsonResponse(req, res, []);
         // spawnSync (no shell) — the `%(HEAD)` format token contains parens
         // that break /bin/sh if passed through execSync's string form.

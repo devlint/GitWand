@@ -2634,6 +2634,7 @@ pub(crate) async fn git_submodule_check_updates(
     let updates: Vec<SubmoduleUpdate> = paths
         .into_par_iter()
         .filter_map(|path| {
+            safe_repo_path(&cwd, &path).ok()?;
             let sub_dir = submodules::submodule_dir(&cwd, &path).ok()??;
             let configured = path_branch.get(&path).cloned();
             submodule_behind(&sub_dir, configured.as_deref())
@@ -2764,6 +2765,8 @@ pub(crate) async fn git_submodule_update(
 /// than a detached checkout), for just that submodule.
 #[tauri::command]
 pub(crate) async fn git_submodule_update_one(cwd: String, path: String) -> Result<(), String> {
+    // Validate the submodule path stays inside the repo before passing it on.
+    safe_repo_path(&cwd, &path)?;
     let _repo = repo_lock::write(&cwd);
     submodules::submodule_dir(&cwd, &path)?;
 
