@@ -3264,6 +3264,7 @@ async function onRebaseBannerAutoResolve() {
         await repoRefresh();
         return allConflicts();
       },
+      scope: () => activeScope.value,
       advance: () => gitOperationAction(cwd, "rebase", "continue"),
     });
     await refreshRepoState();

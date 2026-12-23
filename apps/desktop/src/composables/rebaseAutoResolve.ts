@@ -4,6 +4,7 @@
  * so that a step that never makes progress cannot spin forever.
  */
 import type { ConflictFile } from "./useGitWand";
+import { t } from "./useI18n";
 import { isSettled, needsChoiceText } from "../utils/conflictSettled";
 import { saveFailedText, stageSaved, type SaveFailure } from "../utils/stageSaved";
 
@@ -17,7 +18,16 @@ export interface RebaseAutoResolveDeps {
   stage(paths: string[]): Promise<void>;
   /** What git still has in conflict, read again. */
   conflicted(): Promise<string[]>;
+  /** The folder the lists are limited to; null: the whole repository. */
+  scope(): string | null;
   advance(): Promise<unknown>;
+}
+
+/** Names the files that no list shows, being outside the displayed folder; null when there is none. */
+function outsideScopeText(paths: string[], scope: string | null): string | null {
+  if (!scope) return null;
+  const out = paths.filter((p) => p !== scope && !p.startsWith(`${scope.replace(/\/+$/, "")}/`));
+  return out.length > 0 ? t("merge.outsideScope", out.join(", "), t("scope.wholeRepo")) : null;
 }
 
 /** Why it stopped, when there is something to say; else null. */
@@ -34,7 +44,10 @@ export async function rebaseAutoResolve(d: RebaseAutoResolveDeps): Promise<strin
       const left = await d.conflicted();
       if (failed.length > 0) return saveFailedText(failed);
       // Not fully resolved: the user takes over.
-      if (left.length > 0) return needsChoiceText(d.files().filter((f) => left.includes(f.path)));
+      if (left.length > 0) {
+        const choice = needsChoiceText(d.files().filter((f) => left.includes(f.path)));
+        return [choice, outsideScopeText(left, d.scope())].filter(Boolean).join("\n") || null;
+      }
     }
     await d.advance();
   }

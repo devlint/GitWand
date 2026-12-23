@@ -197,22 +197,27 @@ export async function readFile(cwd: string, path: string): Promise<string> {
 /**
  * Write a file's content back to disk.
  */
+/** `noFollow`: refuse a path that is, or goes through, a symlink, instead of writing its target. */
 export async function writeFile(
   cwd: string,
   path: string,
   content: string,
+  { noFollow = false }: { noFollow?: boolean } = {},
 ): Promise<void> {
   if (isTauri()) {
     // Rust backend validates that `path`, resolved under `cwd`, stays inside cwd.
-    await tauriInvoke("write_file", { cwd, path, content });
+    await tauriInvoke("write_file", { cwd, path, content, noFollow });
     return;
   }
   const res = await devFetch(`${DEV_SERVER}/api/write-file`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, path, content }),
+    body: JSON.stringify({ cwd, path, content, noFollow }),
   });
-  if (!res.ok) throw new Error(`Failed to write ${path}`);
+  if (!res.ok) {
+    const reason = await res.json().then((d) => d?.error).catch(() => null);
+    throw new Error(reason || `Failed to write ${path}`);
+  }
 }
 
 /**

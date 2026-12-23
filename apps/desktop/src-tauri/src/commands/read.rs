@@ -376,7 +376,11 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
     // refreshes the repo, which reads status again: GitWand feeding its own
     // watcher. Must stay in sync with the dev-server's `/api/git-status`
     // route, which the parity harness compares this against.
+    // `core.quotePath=false`: "café.ts" as libgit2 names it, not
+    // `"caf\303\251.ts"`. No `-z`: it would name the paths from the root.
     let mut args: Vec<String> = vec![
+        "-c".to_string(),
+        "core.quotePath=false".to_string(),
         "--no-optional-locks".to_string(),
         "status".to_string(),
         "--porcelain=v2".to_string(),

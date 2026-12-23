@@ -93,6 +93,30 @@ async function isDeclaredBinary(cwd: string, path: string): Promise<boolean> {
   }
 }
 
+/**
+ * The conflicted paths, from the root of the repository, that are a link or a
+ * submodule on one side at least, with what the editor says about them.
+ */
+async function specialConflicts(cwd: string): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  try {
+    // `:/`: the whole repository, from a sub-folder too.
+    const { stdout } = await gitExec(cwd, ["ls-files", "-u", "-z", "--full-name", "--", ":/"]);
+    for (const entry of stdout.split("\0")) {
+      // <mode> <sha> <stage>\t<path>
+      const tab = entry.indexOf("\t");
+      const [mode, , stage] = entry.slice(0, tab).split(" ");
+      if (tab < 0 || stage === "1") continue;
+      const path = entry.slice(tab + 1);
+      if (mode === "160000") found.set(path, t("merge.submoduleExplanation"));
+      else if (mode === "120000" && !found.has(path)) found.set(path, t("merge.symlinkExplanation"));
+    }
+  } catch {
+    // Unknown: they load as files, and saving still refuses to write through a link.
+  }
+  return found;
+}
+
 export interface ConflictFile {
   path: string;
   content: string;
@@ -120,6 +144,8 @@ export interface ConflictFile {
    * decoding at all.
    */
   loadError?: string;
+  /** A link or a submodule: only a side to choose. `loadError` then holds the explanation. */
+  sideOnly?: boolean;
 }
 
 export interface GlobalStats {
@@ -679,6 +705,9 @@ export function useGitWand() {
     // resolution of the app's lifetime.
     const core = await engine();
 
+    // Neither is text to merge: reading a link reads the file it points to.
+    const special = await specialConflicts(cwd);
+
     // Per-file isolation is load-bearing, not defensive politeness. Every path
     // below can reject — `readFile` on a non-UTF-8 file, a worker RPC, a
     // reconstruct — and a single rejection inside `Promise.all` used to reject
@@ -718,6 +747,16 @@ export function useGitWand() {
             // (possibly large) working-tree content. `content` above is kept for the preview.
             result: await core.resolveAsync("", filePath, resolveOptionsWithLlm, aiEndpointProxy, gitRunnerProxy),
             tree: { code: tc.code, hasOurs: tc.hasOurs, hasTheirs: tc.hasTheirs, hasBase: tc.hasBase },
+          };
+        }
+        const reason = special.get(filePath);
+        if (reason) {
+          return {
+            path: filePath,
+            content: "",
+            result: await core.resolveAsync("", filePath, resolveOptionsWithLlm, aiEndpointProxy, gitRunnerProxy),
+            loadError: reason,
+            sideOnly: true,
           };
         }
         const content = await readFile(cwd, filePath);
@@ -1229,7 +1268,7 @@ export async function fetchUsers() {
     if (needsChoice(file)) return [{ path, message: "needs a choice" }];
 
     try {
-      await writeFile(folderPath.value, path, file.content);
+      await writeFile(folderPath.value, path, file.content, { noFollow: true });
       return [];
     } catch (err: any) {
       const message = err?.message ?? String(err);
@@ -1282,7 +1321,7 @@ export async function fetchUsers() {
     await Promise.all(
       writable().map(async (file, index) => {
         try {
-          await writeFile(folderPath.value!, file.path, file.content);
+          await writeFile(folderPath.value!, file.path, file.content, { noFollow: true });
         } catch (err) {
           failures.push({ index, path: file.path, err });
         }

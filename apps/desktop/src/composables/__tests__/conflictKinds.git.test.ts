@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -50,7 +50,12 @@ vi.mock("@/utils/backend", async (importOriginal) => ({
   gitRepoState: async () => ({ state: "clean" }),
   readGitwandrc: async () => "",
   readFile: async (cwd: string, p: string) => strict(readFileSync(join(cwd, p))),
-  writeFile: async (cwd: string, p: string, content: string) => writeFileSync(join(cwd, p), content),
+  // Follows a link, as the backend does, unless told not to.
+  writeFile: async (cwd: string, p: string, content: string, opts?: { noFollow?: boolean }) => {
+    if (opts?.noFollow && lstatSync(join(cwd, p), { throwIfNoEntry: false })?.isSymbolicLink())
+      throw new Error(`refusing to write through a symlink: ${p}`);
+    writeFileSync(join(cwd, p), content);
+  },
   gitExec: async (cwd: string, args: string[]) => {
     const r = run(cwd, ...args);
     return { stdout: r.stdout.toString(), stderr: r.stderr.toString(), exitCode: r.status ?? -1 };
@@ -128,6 +133,22 @@ const KINDS: Record<string, Kind> = {
   "not readable (000)": { file: "a.txt", sides: TEXT, after: (p) => chmodSync(p, 0o000) },
   "writable only (200)": { file: "a.txt", sides: TEXT, after: (p) => chmodSync(p, 0o200) },
   "a submodule": { file: "sub", extra: submodule },
+  "a link, its target changed on both sides": { file: "link", extra: linkTo({ base: "t1", ours: "t2", theirs: "t3" }) },
+  "a link to nothing": { file: "link", extra: linkTo({ base: "no1", ours: "no2", theirs: "no3" }) },
+  "a link out of the repository": { file: "link", extra: linkTo({ base: "t1", ours: tmpdir(), theirs: "t3" }) },
+  "a link here, a file there": { file: "link", extra: linkTo({ base: null, ours: "t2", theirs: null }) },
+  "a file and a link at the same path in the index": {
+    file: "a.txt",
+    sides: TEXT,
+    extra: targets,
+    after: (p) => {
+      const repo = join(p, "..");
+      const sha = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: repo, env: ENV, input: "t3", encoding: "utf-8" }).trim();
+      execFileSync("git", ["update-index", "--index-info"], { cwd: repo, env: ENV, input: `120000 ${sha} 3\ta.txt\n` });
+      rmSync(p);
+      symlinkSync("t2", p);
+    },
+  },
 };
 
 const dirs: string[] = [];
@@ -139,6 +160,26 @@ const temp = () => {
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
+
+const TARGETS = ["t1", "t2", "t3"];
+function targets(repo: string) {
+  for (const t of TARGETS) writeFileSync(join(repo, t), `text of ${t}\n`);
+}
+/** `link`, to the target of each side; null: a file. */
+function linkTo(to: Record<Side, string | null>) {
+  return (repo: string, side: Side) => {
+    targets(repo);
+    if (lstatSync(join(repo, "link"), { throwIfNoEntry: false })) unlinkSync(join(repo, "link"));
+    if (to[side] === null) writeFileSync(join(repo, "link"), `${side}\n`);
+    else symlinkSync(to[side], join(repo, "link"));
+  };
+}
+/** The files a link of these tests leads to, when there are some: never written. */
+function expectTargetsUntouched(repo: string) {
+  for (const t of TARGETS)
+    if (existsSync(join(repo, t))) expect(readFileSync(join(repo, t), "utf-8")).toBe(`text of ${t}\n`);
+  for (const t of ["no1", "no2", "no3"]) expect(existsSync(join(repo, t))).toBe(false);
+}
 
 const subShas = {} as Record<Side, string>;
 function submodule(repo: string, side: Side) {
@@ -190,9 +231,11 @@ function repoOf(kind: Kind | null): string {
 /** What is on disk at `p`, its rights put back. */
 function onDisk(repo: string, p: string): string | null {
   const full = join(repo, p);
-  if (!existsSync(full)) return null;
-  const { mode } = statSync(full);
-  if (statSync(full).isDirectory()) return git(full, "rev-parse", "HEAD");
+  const st = lstatSync(full, { throwIfNoEntry: false });
+  if (!st) return null;
+  if (st.isSymbolicLink()) return `-> ${readlinkSync(full)}`;
+  const { mode } = st;
+  if (st.isDirectory()) return git(full, "rev-parse", "HEAD");
   chmodSync(full, 0o600);
   const bytes = readFileSync(full).toString("hex");
   chmodSync(full, mode);
@@ -237,11 +280,12 @@ function harness(repo: string) {
       finalize: async () => void git(repo, "merge", "--continue"),
       applyPredicateFor: () => predicate,
     }).apply("merge", "topic", 1);
-  const rebase = () =>
+  const rebase = (scope: string | null = null) =>
     rebaseAutoResolve({
       paused: async () => (rebasing(repo) ? { hasConflict: unmerged(repo).length > 0 } : null),
       open: () => gw.openPath(repo),
-      resolveAll: () => gw.resolveAll(),
+      resolveAll: () => gw.resolveAll({ shouldApply: () => (scope ? () => false : undefined) }),
+      scope: () => scope,
       files: () => gw.files.value,
       saveAll: gw.saveAllFiles,
       stage,
@@ -270,6 +314,7 @@ describe.each(Object.entries(KINDS))("%s", (_name, kind) => {
     expect(out).toMatchObject({ stoppedReason: "residual", finalized: false, appliedHunks: 1, filesResolved: ["ok.ts"] });
     expect(out.residualFiles).toContain(kind.file);
     expect(out.operationError).toContain(kind.file);
+    expectTargetsUntouched(repo);
     expect(unmerged(repo)).not.toContain("ok.ts");
   });
 
@@ -284,6 +329,7 @@ describe.each(Object.entries(KINDS))("%s", (_name, kind) => {
     expect(onDisk(repo, kind.file)).toBe(before);
     expect(rebasing(repo)).toBe(true);
     expect(said).toContain(kind.file);
+    expectTargetsUntouched(repo);
   });
 
   it("⌘S, and an engine or bulk choice: untouched, not staged", async () => {
@@ -308,6 +354,7 @@ describe.each(Object.entries(KINDS))("%s", (_name, kind) => {
     expect(readFileSync(join(repo, "ok.ts"), "utf-8")).toBe("const   a = 1;\n");
     expect(h.next).toHaveBeenCalledOnce();
     expect(onDisk(repo, kind.file)).toBe(before);
+    expectTargetsUntouched(repo);
   });
 });
 
@@ -364,6 +411,62 @@ describe("settled by its own buttons", () => {
   });
 });
 
+describe("links are never written through", () => {
+  const LINKS = ["a link, its target changed on both sides", "a link to nothing", "a file and a link at the same path in the index"];
+  const open = async (name: string) => {
+    const kind = KINDS[name];
+    const repo = repoOf(kind);
+    run(repo, "merge", "topic");
+    kind.after?.(join(repo, kind.file));
+    const h = harness(repo);
+    await h.gw.openPath(repo);
+    return { repo, h, file: kind.file };
+  };
+
+  it.each(LINKS)("%s: a side to choose, nothing to rebuild; theirs is their link", async (name) => {
+    const { repo, h, file } = await open(name);
+    const before = onDisk(repo, file);
+    expect(h.gw.files.value.find((f) => f.path === file)).toMatchObject({ sideOnly: true, content: "" });
+    await h.gw.reconstructAndResolve(file);
+    await h.gw.resolveFileBulk(file, "theirs");
+    await h.save.saveIfSettled(file);
+    await h.save.saveAll();
+    expect(onDisk(repo, file)).toBe(before);
+    expect(unmerged(repo)).toContain(file);
+    expectTargetsUntouched(repo);
+
+    await h.gw.resolveTreeConflictFile(file, "theirs");
+    expect(unmerged(repo)).not.toContain(file);
+    expect(onDisk(repo, file)).toMatch(/^-> (t3|no3)$/);
+    expectTargetsUntouched(repo);
+  });
+
+  it("a submodule: a side to choose, with its own words", async () => {
+    const { h, file } = await open("a submodule");
+    const f = h.gw.files.value.find((f) => f.path === file);
+    expect(f).toMatchObject({ sideOnly: true });
+    expect(f?.loadError).toMatch(/submodule/i);
+  });
+
+  it("a file that became a link since it was opened is neither written nor staged", async () => {
+    const repo = repoOf(null);
+    run(repo, "merge", "topic");
+    const h = harness(repo);
+    await h.gw.openPath(repo);
+    writeFileSync(join(repo, "work"), "not committed\n");
+    rmSync(join(repo, "ok.ts"));
+    symlinkSync("work", join(repo, "ok.ts"));
+    await h.save.saveAll();
+    await h.gw.resolveHunkManual("ok.ts", 0, "theirs");
+    await h.save.saveIfSettled("ok.ts");
+    await h.save.saveAll();
+    expect(readFileSync(join(repo, "work"), "utf-8")).toBe("not committed\n");
+    expect(unmerged(repo)).toEqual(["ok.ts"]);
+    expect(h.said.join()).toMatch(/ok\.ts.*symlink/);
+    expect(h.next).not.toHaveBeenCalled();
+  });
+});
+
 describe("ordinary files", () => {
   it("Apply finishes the merge", async () => {
     const repo = repoOf(null);
@@ -381,6 +484,20 @@ describe("ordinary files", () => {
     expect(git(repo, "log", "--format=%s", "-3")).toBe("theirs\nours\nbase");
     expect(rebasing(repo)).toBe(false);
     expect(unmerged(repo)).toEqual([]);
+  });
+
+  it("a hunk left outside the displayed folder stops the auto-resolve, which names it and the way out", async () => {
+    const repo = repoOf(null);
+    startRebase(repo);
+    const said = await harness(repo).rebase("packages/core");
+    expect(said).toContain("ok.ts");
+    expect(said).toContain("Whole repo");
+    expect(unmerged(repo)).toEqual(["ok.ts"]);
+    expect(rebasing(repo)).toBe(true);
+    // Displayed: the editor shows its hunk, there is nothing to say.
+    expect(await harness(repo).rebase("ok.ts")).toBeNull();
+    // `ok` is not the folder of `ok.ts`.
+    expect(await harness(repo).rebase("ok")).toContain("ok.ts");
   });
 
   it("a hunk the user left out keeps its file in conflict", async () => {

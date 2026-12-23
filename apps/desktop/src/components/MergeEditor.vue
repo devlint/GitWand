@@ -1219,8 +1219,8 @@ useResizeObserver(contentEl, drawMinimap);
       which works on bytes and never needs to decode anything.
     -->
     <div v-if="file.loadError" class="me-tree-panel">
-      <h3 class="me-tree-title">{{ t('merge.unreadableTitle') }} — <span class="mono">{{ file.path }}</span></h3>
-      <p class="me-tree-explanation">{{ t('merge.unreadableExplanation') }}</p>
+      <h3 class="me-tree-title">{{ t(file.sideOnly ? 'merge.sideOnlyTitle' : 'merge.unreadableTitle') }} — <span class="mono">{{ file.path }}</span></h3>
+      <p class="me-tree-explanation">{{ file.sideOnly ? file.loadError : t('merge.unreadableExplanation') }}</p>
       <div class="me-tree-actions">
         <button class="me-bulk-btn" @click="emit('resolveTreeConflict', file.path, 'ours')">
           {{ t('merge.unreadableKeepOurs') }}
@@ -1228,12 +1228,14 @@ useResizeObserver(contentEl, drawMinimap);
         <button class="me-bulk-btn" @click="emit('resolveTreeConflict', file.path, 'theirs')">
           {{ t('merge.unreadableKeepTheirs') }}
         </button>
-        <button class="me-bulk-btn" @click="emit('openExternally', file.path)">
+        <button v-if="!file.sideOnly" class="me-bulk-btn" @click="emit('openExternally', file.path)">
           {{ t('merge.unreadableOpenExternally') }}
         </button>
       </div>
-      <div class="me-tree-preview-label muted">{{ t('merge.unreadableReasonLabel') }}</div>
-      <pre class="me-tree-preview">{{ file.loadError }}</pre>
+      <template v-if="!file.sideOnly">
+        <div class="me-tree-preview-label muted">{{ t('merge.unreadableReasonLabel') }}</div>
+        <pre class="me-tree-preview">{{ file.loadError }}</pre>
+      </template>
     </div>
 
     <!-- Editor body: code + minimap -->

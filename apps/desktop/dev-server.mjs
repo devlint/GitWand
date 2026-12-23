@@ -155,6 +155,26 @@ function safeRepoPath(cwd, relPath) {
 }
 
 /**
+ * For a path that git handles by its name: its last component may be a symlink,
+ * whatever it leads to. Mirrors Rust's `safe_repo_entry`.
+ */
+function safeRepoEntry(cwd, relPath) {
+  const parts = relPath.split(sep === "\\" ? /[\\/]/ : "/").filter((s) => s && s !== ".");
+  if (!parts.length || parts.at(-1) === "..") throw new Error(`not a file of the repository: ${relPath}`);
+  safeRepoPath(cwd, dirname(relPath));
+}
+
+/** Whether `relPath`, or a folder on the way to it, is a symlink. Mirrors Rust's `crosses_symlink`. */
+function crossesSymlink(cwd, relPath) {
+  let at = cwd;
+  return relPath.split(sep === "\\" ? /[\\/]/ : "/").filter(Boolean).some((part) => {
+    // Not `join`: it would fold `..` without looking at the disk.
+    at += sep + part;
+    try { return lstatSync(at).isSymbolicLink(); } catch { return false; }
+  });
+}
+
+/**
  * `true` when `p` failed to resolve only because nothing exists there: not a
  * dangling or looping symlink, not an unreadable directory. Mirrors Rust's
  * `is_absent` in `src-tauri/src/git/cmd.rs`.
@@ -2818,10 +2838,10 @@ function devRevParseVerify(cwd, rev) {
   return sha;
 }
 
-/** `git diff --name-only <base> <rev>`, dropping blank lines. */
+/** `git diff --name-only -z <base> <rev>`. Mirrors Rust's `git_changed_files`. */
 function devChangedFiles(cwd, base, rev) {
-  const r = spawnSync(GIT, ["diff", "--name-only", base, rev], { cwd, encoding: "utf-8" });
-  return (r.stdout || "").split("\n").map((l) => l).filter((l) => l.trim() !== "");
+  const r = spawnSync(GIT, ["diff", "--name-only", "-z", base, rev], { cwd, encoding: "utf-8" });
+  return (r.stdout || "").split("\0").filter(Boolean);
 }
 
 /** Contents of `path` at `rev`, or null when the file does not exist there. */
@@ -4057,25 +4077,18 @@ async function handleRequest(req, res) {
 
       const resolvedCwd = resolve(cwd);
       try {
-        const stdout = execSync("git diff --name-only --diff-filter=U", {
-          cwd: resolvedCwd,
-          encoding: "utf-8",
-        });
-        const files = stdout.trim().split("\n").filter(Boolean);
-        return jsonResponse(req, res, { cwd: resolvedCwd, files });
-      } catch {
-        // Not a git repo or no conflicts
-        // Fallback: scan for conflict markers
-        const stdout = execSync(
-          'grep -rl "^<<<<<<<" . --include="*" 2>/dev/null || true',
+        // `-z` + core.quotePath=false: verbatim paths, named as git status
+        // names them ("café.txt", not "caf\303\251.txt"). Same as Rust.
+        const stdout = execFileSync(
+          GIT,
+          ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--diff-filter=U"],
           { cwd: resolvedCwd, encoding: "utf-8" },
         );
-        const files = stdout
-          .trim()
-          .split("\n")
-          .filter(Boolean)
-          .map((f) => f.replace(/^\.\//, ""));
+        const files = stdout.split("\0").filter(Boolean);
         return jsonResponse(req, res, { cwd: resolvedCwd, files });
+      } catch {
+        // No working tree to compare: no conflict, as in Rust.
+        return jsonResponse(req, res, { cwd: resolvedCwd, files: [] });
       }
     }
 
@@ -4116,7 +4129,7 @@ async function handleRequest(req, res) {
       if (!cwd || !path) return jsonResponse(req, res, { error: "Missing cwd or path" }, 400);
       const resolvedCwd = resolve(cwd);
       // Traversal guard (mirrors Rust apply_tree_resolution); git still gets the relative path.
-      try { safeRepoPath(resolvedCwd, path); }
+      try { safeRepoEntry(resolvedCwd, path); }
       catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
       const run = (args) => {
         const r = spawnSync(GIT, args, { cwd: resolvedCwd, encoding: "utf-8" });
@@ -4297,10 +4310,13 @@ async function handleRequest(req, res) {
 
     // POST /api/write-file  { cwd, path, content }
     if (url.pathname === "/api/write-file" && req.method === "POST") {
-      const { cwd, path, content } = await readBody(req);
+      const { cwd, path, content, noFollow } = await readBody(req);
       let fullPath;
       try { fullPath = safeRepoPath(cwd, path); requireGitWorktree(cwd); }
       catch (e) { return jsonResponse(req, res, { error: e.message }, 400); }
+      if (noFollow && crossesSymlink(cwd, path)) {
+        return jsonResponse(req, res, { error: `refusing to write through a symlink: ${path}` }, 400);
+      }
       // The guard resolves a symlink that leads somewhere real, so `fullPath`
       // is only still a symlink when it dangles (or loops). Writing through it
       // would create its target, wherever that is. Mirrors Rust's write_file.
@@ -4687,7 +4703,9 @@ async function handleRequest(req, res) {
         // fast path (issue #181): git's default collapses a never-staged
         // directory into a single `newfolder/` entry the sidebar cannot
         // expand. Keep both flags, and their order, in sync with read.rs.
+        // `core.quotePath=false` without `-z`: see read.rs too.
         const statusArgs = [
+          "-c", "core.quotePath=false",
           "--no-optional-locks",
           "status",
           "--porcelain=v2",
