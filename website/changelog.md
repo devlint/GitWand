@@ -33,7 +33,7 @@ Git reads some characters in a file name as a pattern: `*` stands for every file
 
 ### A branch is not a file
 
-If a branch had just been deleted elsewhere and a file had the same name, say `docs`, switching to it restored the file instead: your unsaved changes in it were lost, and GitWand announced a successful switch. It now tells you that the branch is gone, and leaves the file alone.
+If a branch had just been deleted elsewhere and a file had the same name, say `docs`, switching to it restored the file instead: your unsaved changes in it were lost, and GitWand announced a successful switch. It now refuses the switch, and leaves the file alone.
 
 ### Stacks remember absent worktrees
 
