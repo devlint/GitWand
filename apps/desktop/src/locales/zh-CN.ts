@@ -2727,6 +2727,9 @@ const zhCN: Locale = {
     warningUninitialized: "{0} 个子模块未初始化 — 点击以初始化",
     errorList: "列出子模块失败：{0}",
     errorUpdate: "更新子模块失败：{0}",
+    openNotInitialized: "{0} 尚未初始化：没有可打开的独立仓库。请先在“子模块”中执行“初始化 & 更新”。",
+    openRefused: "未打开 {0}：Git 会在那里找到不属于当前仓库的另一个仓库，并可能运行其指定的程序。如果您信任此文件夹，请使用“打开仓库”打开它。",
+    openUnchecked: "未打开 {0}，因为无法检查它：{1}",
     errorAdd: "添加子模块失败：{0}",
   },
 

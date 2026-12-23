@@ -381,6 +381,8 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
         "status".to_string(),
         "--porcelain=v2".to_string(),
         "--branch".to_string(),
+        // Exact paths: neither quoted nor cut at a space.
+        "-z".to_string(),
         // Recurse into untracked directories (issue #181). git's default
         // (`normal`) collapses a never-staged directory into a single
         // `newfolder/` entry, which the sidebar tree cannot expand. Passing
@@ -416,7 +418,8 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
     let mut untracked: Vec<String> = Vec::new();
     let mut conflicted: Vec<String> = Vec::new();
 
-    for line in stdout.lines() {
+    let mut records = stdout.split('\0');
+    while let Some(line) = records.next() {
         if line.starts_with("# branch.head ") {
             branch = line
                 .strip_prefix("# branch.head ")
@@ -503,21 +506,15 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
             }
         } else if line.starts_with("2 ") {
             // renamed/copied entry — porcelain v2 format:
-            // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <Xscore> <path>\t<origPath>
-            // Fields separated by spaces, but path and origPath separated by tab
-            let tab_idx = line.find('\t');
-            let meta_part = if let Some(idx) = tab_idx {
-                &line[..idx]
-            } else {
-                line
-            };
-            let fields: Vec<&str> = meta_part.split_whitespace().collect();
+            // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <Xscore> <path>, and the
+            // original path as the next record (`-z`).
+            let old_path = records.next().map(str::to_string);
+            let fields: Vec<&str> = line.splitn(10, ' ').collect();
             if fields.len() < 10 {
                 continue;
             }
             let xy = fields[1];
             let path = fields[9].to_string();
-            let old_path = tab_idx.map(|idx| line[idx + 1..].to_string());
 
             if xy.len() < 2 {
                 continue;

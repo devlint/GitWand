@@ -616,6 +616,28 @@ pub fn command_parity(
             commands::ops::git_submodule_update_one(s("cwd")?, s("path")?),
         )
         .map(parity_ok_marker),
+        "git_check_embedded_repo" => tauri::async_runtime::block_on(
+            commands::ops::git_check_embedded_repo(s("cwd")?, s("path")?),
+        )
+        .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        "git_submodule_list" => {
+            tauri::async_runtime::block_on(commands::ops::git_submodule_list(s("cwd")?))
+                .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+        }
+        "git_submodule_check_updates" => {
+            tauri::async_runtime::block_on(commands::ops::git_submodule_check_updates(s("cwd")?))
+                .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+        }
+        "git_submodule_branches" => tauri::async_runtime::block_on(
+            commands::ops::git_submodule_branches(s("cwd")?, s("path")?),
+        )
+        .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        "git_commit_submodule_changes" => {
+            tauri::async_runtime::block_on(commands::ops::git_commit_submodule_changes(s("cwd")?))
+                .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+        }
+        "git_status_cli" => commands::read::git_status_cli(s("cwd")?, None)
+            .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         "snapshot_create" => tauri::async_runtime::block_on(commands::snapshots::snapshot_create(
             s("cwd")?,
             s("kind")?,
@@ -1188,6 +1210,7 @@ pub fn run() {
             commands::ops::git_worktree_repair,
             commands::ops::agent_session_list,
             commands::ops::agent_session_launch,
+            commands::ops::git_check_embedded_repo,
             commands::ops::git_submodule_list,
             commands::ops::git_submodule_check_updates,
             commands::ops::git_submodule_init,

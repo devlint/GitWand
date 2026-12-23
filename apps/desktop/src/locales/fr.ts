@@ -2727,6 +2727,9 @@ const fr: Locale = {
     warningUninitialized: "{0} submodule(s) non initialis\u00e9(s) \u2014 cliquer pour initialiser",
     errorList: "\u00c9chec du listage des submodules\u00a0: {0}",
     errorUpdate: "\u00c9chec de la mise \u00e0 jour des submodules\u00a0: {0}",
+    openNotInitialized: "{0} n’est pas initialisé\u00a0: il n’y a pas de dépôt propre à ouvrir. Utilisez d’abord «\u00a0Init & Update\u00a0» dans Submodules.",
+    openRefused: "{0} n’a pas été ouvert\u00a0: Git y trouverait un dépôt étranger à celui-ci et pourrait exécuter un programme qu’il désigne. Si vous faites confiance à ce dossier, ouvrez-le avec «\u00a0Ouvrir le dépôt\u00a0».",
+    openUnchecked: "{0} n’a pas été ouvert, car il n’a pas pu être vérifié\u00a0: {1}",
     errorAdd: "\u00c9chec de l\u2019ajout du submodule\u00a0: {0}",
   },
 

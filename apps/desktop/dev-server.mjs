@@ -26,6 +26,7 @@ import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
 import { devPrNumber } from "./dev-pr-repo.mjs";
 import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devIsBranchName, devValidateBranchName } from "./dev-stack-service.mjs";
 import { checkRemote, checkRevision } from "./dev-git-exec.mjs";
+import { byPath, checkEmbeddedRepo, declaredPaths, gitmodulesEntries, submoduleDir, submoduleStates } from "./dev-submodules.mjs";
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreeGuardWithIgnored, devWorktreeUrl, devRestoreAsWorktree, devShownDir, isGitFolderName } from "./dev-worktree-service.mjs";
 const _require = createRequire(import.meta.url);
@@ -4679,6 +4680,7 @@ async function handleRequest(req, res) {
           "status",
           "--porcelain=v2",
           "--branch",
+          "-z",
           "--untracked-files=all",
         ];
         if (pathspec) statusArgs.push("--", pathspec);
@@ -4696,8 +4698,14 @@ async function handleRequest(req, res) {
         const untracked = [];
         const conflicted = [];
 
-        const lines = stdout.split("\n");
-        for (const line of lines) {
+        // The path is the end of the record, spaces included (`splitn` in Rust).
+        const fieldsOf = (record, n) => {
+          const parts = record.split(" ");
+          return [...parts.slice(0, n - 1), parts.slice(n - 1).join(" ")];
+        };
+        const records = stdout.split("\0");
+        for (let i = 0; i < records.length; i++) {
+          const line = records[i];
           if (line.startsWith("# branch.head ")) {
             branch = line.substring("# branch.head ".length).trim();
           } else if (line.startsWith("# branch.ab ")) {
@@ -4712,18 +4720,16 @@ async function handleRequest(req, res) {
             // conflicted — porcelain v2 unmerged format:
             // u <xy> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
             // All fields separated by spaces (no tabs)
-            const parts = line.split(/\s+/);
-            if (parts.length >= 11) {
-              conflicted.push(parts.slice(10).join(" "));
-            }
+            const path = fieldsOf(line, 11)[10];
+            if (path) conflicted.push(path);
           } else if (line.startsWith("1 ")) {
             // ordinary changed entry — porcelain v2 format:
             // 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
             // All fields separated by spaces (9 fields total)
-            const fields = line.split(/\s+/);
-            if (fields.length < 9) continue;
+            const fields = fieldsOf(line, 9);
             const xy = fields[1];
-            const path = fields.slice(8).join(" ");
+            const path = fields[8];
+            if (!path) continue;
 
             if (xy.length < 2) continue;
             const stagedChar = xy[0];
@@ -4741,15 +4747,13 @@ async function handleRequest(req, res) {
             }
           } else if (line.startsWith("2 ")) {
             // renamed/copied entry — porcelain v2 format:
-            // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <Xscore> <path>\t<origPath>
-            // Metadata separated by spaces, path and origPath by tab
-            const tabIdx = line.indexOf("\t");
-            const metaPart = tabIdx >= 0 ? line.substring(0, tabIdx) : line;
-            const fields = metaPart.split(/\s+/);
-            if (fields.length < 10) continue;
+            // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <Xscore> <path>, and the
+            // original path as the next record (`-z`).
+            const origPath = records[++i] ?? null;
+            const fields = fieldsOf(line, 10);
             const xy = fields[1];
-            const path = fields.slice(9).join(" ");
-            const origPath = tabIdx >= 0 ? line.substring(tabIdx + 1) : null;
+            const path = fields[9];
+            if (!path) continue;
 
             if (xy.length < 2) continue;
             const stagedChar = xy[0];
@@ -6508,21 +6512,9 @@ async function handleRequest(req, res) {
           execFileSync(GIT, ["restore", "--", ...paths], { cwd: resolvedCwd, encoding: "utf-8" });
           // A submodule pointer change is not reset by `git restore`; reset the
           // submodule's working HEAD to the index SHA for any declared submodule.
-          let subPaths = new Set();
-          if (existsSync(join(resolvedCwd, ".gitmodules"))) {
-            try {
-              const r = spawnSync(GIT, ["config", "--file", ".gitmodules", "--get-regexp", "\\.path$"], {
-                cwd: resolvedCwd,
-                encoding: "utf-8",
-              });
-              if (r.status === 0) {
-                for (const line of r.stdout.split("\n")) {
-                  const sp = line.indexOf(" ");
-                  if (sp !== -1) subPaths.add(line.slice(sp + 1).trim());
-                }
-              }
-            } catch { /* no submodules */ }
-          }
+          const subPaths = new Set(
+            existsSync(join(resolvedCwd, ".gitmodules")) ? declaredPaths(gitmodulesEntries(resolvedCwd, GIT)) : [],
+          );
           const toReset = paths.filter((p) => subPaths.has(p));
           if (toReset.length) {
             const r = spawnSync(GIT, ["submodule", "update", "--force", "--", ...toReset], {
@@ -10723,6 +10715,16 @@ async function handleRequest(req, res) {
 
     // ─── Submodules ─────────────────────────────────────────────
 
+    // GET /api/git-check-embedded-repo?cwd=<path>&path=<relative path>
+    if (url.pathname === "/api/git-check-embedded-repo" && req.method === "GET") {
+      try {
+        const answer = checkEmbeddedRepo(url.searchParams.get("cwd"), url.searchParams.get("path"), { safeRepoPath });
+        return jsonResponse(req, res, answer);
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.message }, 400);
+      }
+    }
+
     // GET /api/git-submodule-list?cwd=<path>
     if (url.pathname === "/api/git-submodule-list" && req.method === "GET") {
       try {
@@ -10730,40 +10732,16 @@ async function handleRequest(req, res) {
         const gitmodulesPath = join(cwd, ".gitmodules");
         if (!existsSync(gitmodulesPath)) return jsonResponse(req, res, []);
 
-        // Parse .gitmodules via git config
-        const cfgRaw = execSync("git config --file .gitmodules --list", { cwd, encoding: "utf-8" });
-        const urlMap = {};
-        const branchMap = {};
-        const pathToName = {};
-        for (const line of cfgRaw.split("\n")) {
-          const eq = line.indexOf("=");
-          if (eq === -1) continue;
-          const key = line.slice(0, eq);
-          const val = line.slice(eq + 1);
-          const nameMatch = key.match(/^submodule\.(.+)\.(\w+)$/);
-          if (!nameMatch) continue;
-          const [, name, prop] = nameMatch;
-          if (prop === "url") urlMap[name] = val;
-          else if (prop === "branch") branchMap[name] = val;
-          else if (prop === "path") pathToName[val] = name;
-        }
-
-        // Parse git submodule status
-        let statusRaw = "";
-        try { statusRaw = execSync("git submodule status", { cwd, encoding: "utf-8" }); } catch { /* no submodules inited */ }
-        const entries = [];
-        for (const line of statusRaw.split("\n")) {
-          if (line.length < 42) continue;
-          const prefix = line[0];
-          const rest = line.slice(1);
-          const spaceIdx = rest.indexOf(" ");
-          const sha = rest.slice(0, spaceIdx);
-          const pathAndRest = rest.slice(spaceIdx + 1);
-          const subPath = pathAndRest.split(" ")[0];
-          const status = prefix === "-" ? "uninitialized" : prefix === "+" ? "modified" : "clean";
-          const name = pathToName[subPath] || subPath;
-          entries.push({ path: subPath, url: urlMap[name] || "", sha, branch: branchMap[name] || null, status });
-        }
+        const declared = gitmodulesEntries(cwd, GIT);
+        const urls = byPath(declared, "url");
+        const branches = byPath(declared, "branch");
+        const entries = submoduleStates(cwd, GIT).map(({ path, sha, mark }) => ({
+          path,
+          url: urls.get(path) ?? "",
+          sha,
+          branch: branches.get(path) ?? null,
+          status: mark === "-" ? "uninitialized" : mark === "+" ? "modified" : "clean",
+        }));
         return jsonResponse(req, res, entries);
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -10780,36 +10758,14 @@ async function handleRequest(req, res) {
         const gitmodulesPath = join(cwd, ".gitmodules");
         if (!existsSync(gitmodulesPath)) return jsonResponse(req, res, []);
 
-        const cfgRaw = execSync("git config --file .gitmodules --list", { cwd, encoding: "utf-8" });
-        const pathToBranch = {};
-        const nameBranch = {};
-        const namePath = {};
-        for (const line of cfgRaw.split("\n")) {
-          const eq = line.indexOf("=");
-          if (eq === -1) continue;
-          const key = line.slice(0, eq);
-          const val = line.slice(eq + 1);
-          const m = key.match(/^submodule\.(.+)\.(\w+)$/);
-          if (!m) continue;
-          const [, name, prop] = m;
-          if (prop === "branch") nameBranch[name] = val;
-          else if (prop === "path") namePath[name] = val;
-        }
-        for (const [name, p] of Object.entries(namePath)) {
-          if (nameBranch[name]) pathToBranch[p] = nameBranch[name];
-        }
-
-        let statusRaw = "";
-        try { statusRaw = execSync("git submodule status", { cwd, encoding: "utf-8" }); } catch { /* none inited */ }
+        const pathToBranch = byPath(gitmodulesEntries(cwd, GIT), "branch");
         const updates = [];
-        for (const line of statusRaw.split("\n")) {
-          if (line.length < 42 || line[0] === "-") continue;
-          const rest = line.slice(1);
-          const p = rest.slice(rest.indexOf(" ") + 1).split(" ")[0];
-          if (!p) continue;
-          const subDir = join(cwd, p);
-          if (!existsSync(join(subDir, ".git"))) continue;
-          const branch = pathToBranch[p] || null;
+        for (const { path: p, mark } of submoduleStates(cwd, GIT)) {
+          if (mark === "-") continue;
+          let subDir;
+          try { subDir = submoduleDir(cwd, p, { safeRepoPath }); } catch { continue; }
+          if (subDir === null) continue;
+          const branch = pathToBranch.get(p) || null;
           try {
             let upstream;
             if (branch) {
@@ -10865,6 +10821,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-submodule-update-one" && req.method === "POST") {
       try {
         const { cwd, path: smPath } = await readBody(req);
+        submoduleDir(resolve(cwd), smPath, { safeRepoPath });
         // The exit code was discarded here: the route answered {} whatever git
         // did, so a failed submodule update reported success under dev:web
         // while the Rust command propagated the error. Found by parity.
@@ -10902,8 +10859,8 @@ async function handleRequest(req, res) {
       try {
         const cwd = resolve(url.searchParams.get("cwd") || "");
         const subPath = url.searchParams.get("path") || "";
-        const subDir = join(cwd, subPath);
-        if (!existsSync(subDir)) return jsonResponse(req, res, []);
+        const subDir = submoduleDir(cwd, subPath, { safeRepoPath });
+        if (subDir === null) return jsonResponse(req, res, []);
         // spawnSync (no shell) — the `%(HEAD)` format token contains parens
         // that break /bin/sh if passed through execSync's string form.
         const r = spawnSync(GIT, ["branch", "--format=%(HEAD)%(refname:short)"], { cwd: subDir, encoding: "utf-8" });
@@ -10934,34 +10891,28 @@ async function handleRequest(req, res) {
         const gitmodulesPath = join(cwd, ".gitmodules");
         if (!existsSync(gitmodulesPath)) return jsonResponse(req, res, {});
 
-        let cfgRaw = "";
-        try { cfgRaw = execSync("git config --file .gitmodules --get-regexp path", { cwd, encoding: "utf-8" }); } catch { /* none */ }
-        const subPaths = [];
-        for (const line of cfgRaw.split("\n")) {
-          const sp = line.indexOf(" ");
-          if (sp === -1) continue;
-          const p = line.slice(sp + 1).trim();
-          if (p) subPaths.push(p);
-        }
+        const subPaths = declaredPaths(gitmodulesEntries(cwd, GIT));
         if (subPaths.length === 0) return jsonResponse(req, res, {});
 
         const raw = execFileSync(
           GIT,
-          ["log", "--format=GWCOMMIT:%H", "--raw", "--no-abbrev", "--no-renames", "--", ...subPaths],
+          ["--literal-pathspecs", "log", "--format=GWCOMMIT:%H", "--raw", "-z", "--no-abbrev", "--no-renames", "--", ...subPaths],
           { cwd, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 },
         );
         const map = {};
         let current = null;
-        for (const line of raw.split("\n")) {
-          if (line.startsWith("GWCOMMIT:")) {
-            current = line.slice("GWCOMMIT:".length);
+        // With `-z`, a change is two tokens: its modes and hashes, then its path.
+        const tokens = raw.split("\0");
+        for (let i = 0; i < tokens.length; i++) {
+          const token = tokens[i].replace(/^\n+/, "");
+          if (token.startsWith("GWCOMMIT:")) {
+            current = token.slice("GWCOMMIT:".length);
             continue;
           }
-          if (!line.startsWith(":")) continue;
-          const tab = line.indexOf("\t");
-          if (tab === -1) continue;
-          const meta = line.slice(1, tab);
-          const path = line.slice(tab + 1);
+          if (!token.startsWith(":")) continue;
+          const meta = token.slice(1);
+          const path = tokens[++i];
+          if (path === undefined) break;
           const fields = meta.split(/\s+/);
           if (fields.length < 4) continue;
           const [srcMode, dstMode, , newSha] = fields;

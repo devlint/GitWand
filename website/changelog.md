@@ -15,6 +15,10 @@ A repository, or the server it comes from, chooses the names of its branches and
 
 Depending on the case, a crafted name could overwrite a file or a submodule's local branch, or drop uncommitted changes. It could also name a program to run, but on your machine only when the remote is a local folder or a mounted share. Over ssh the command goes to the server, and over https Git ignores it. All these names are now checked first.
 
+### Submodules are checked before they open
+
+Opening a submodule in a tab runs Git in its folder. A repository could hold an ordinary folder built to pass for a submodule, and opening it ran a program chosen by its author. Cloning or opening the repository was not enough: it took a click on that entry in the submodule list, or on the submodule badge of an older commit. GitWand now checks the folder first, and tells you when it does not open it. Submodules with a space in their path, which used to be cut short, are now shown and opened correctly.
+
 ### Worktrees go where you expect them
 
 A project can choose the folder of its worktrees in `.gitwandrc`. A repository could use it to have its files written anywhere you can write. Folders inside the repository or directly beside it work as before. For any other folder, GitWand now shows it and asks, once per repository and folder. Files copied into a new worktree can no longer follow a link out of it either.
