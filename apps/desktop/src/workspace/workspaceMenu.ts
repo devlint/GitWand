@@ -40,7 +40,7 @@ export interface SubmenuSpec {
   items: MenuEntry[];
   /** macOS adds its window list to this one. */
   windowsMenu?: true;
-  /** Rust ends this one with Quit: an ordinary item, which can ask first and works when the page does not. */
+  /** Rust ends this one with Quit: an ordinary item, which can ask first and whose choice does not go through the page. */
   quit?: true;
 }
 

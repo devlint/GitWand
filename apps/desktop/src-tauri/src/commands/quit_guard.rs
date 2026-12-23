@@ -12,15 +12,17 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 
-use super::native_prompt::{ask_native_then, prompt, Prompt};
+use super::native_prompt::{prompt, reply, Prompt, Reply};
 use super::terminal::{self, Active};
 
-/// A second request is a double press before this, and "just quit" after.
+/// Asking again this long after the question means "just quit".
 const INSISTS_AFTER: Duration = Duration::from_secs(2);
 
-/// Nobody reads a question and declines it this fast: Windows answers
-/// "Cancel" at once when it could not show the dialog.
-const UNSEEN: Duration = Duration::from_millis(100);
+/// Requests closer than this are one: a double press, a key held down.
+const SEPARATE: Duration = Duration::from_millis(500);
+
+/// Nobody reads a question and closes it this fast.
+const UNSEEN: Duration = Duration::from_millis(500);
 
 /// The longest a way out waits for the cleanup.
 const CLEANUP_LIMIT: Duration = Duration::from_secs(2);
@@ -47,6 +49,10 @@ pub(crate) enum Cause {
 struct State {
     /// When the question on screen was asked.
     asked: Option<Instant>,
+    /// The last request, also when it was ignored.
+    requested: Option<Instant>,
+    /// The last question may never have been on screen: do not ask again.
+    maybe_unseen: bool,
     unsaved: UnsavedText,
     locale: Option<String>,
 }
@@ -55,6 +61,8 @@ impl State {
     const fn new() -> Self {
         State {
             asked: None,
+            requested: None,
+            maybe_unseen: false,
             unsaved: UnsavedText {
                 files: 0,
                 merge: false,
@@ -111,30 +119,37 @@ fn quit_prompt(
     unsaved: &UnsavedText,
 ) -> Option<Prompt> {
     struct Words {
-        quit: [&'static str; 3],
-        update: [&'static str; 3],
-        /// Each `{}` is the list.
-        running: &'static str,
-        not_saved: &'static str,
+        /// Title, accept, decline; then what stops and what is lost, `{}`
+        /// being a list of one or several things of any gender.
+        quit: [&'static str; 5],
+        update: [&'static str; 5],
         agents: [&'static str; 2],
         runs: [&'static str; 2],
         shells: [&'static str; 2],
         files: [&'static str; 2],
         merge: &'static str,
         pr_text: &'static str,
+        /// After other things, and alone.
         drafts: [&'static str; 2],
+        texts: [&'static str; 2],
         comma: &'static str,
     }
     let w = match locale.unwrap_or("en") {
         "fr" => Words {
-            quit: ["Quitter GitWand\u{a0}?", "Quitter", "Annuler"],
+            quit: [
+                "Quitter GitWand\u{a0}?",
+                "Quitter",
+                "Annuler",
+                "Quitter arrêtera ce qui est encore en cours\u{a0}: {}.",
+                "Quitter fera perdre ce qui n'est pas enregistré\u{a0}: {}.",
+            ],
             update: [
                 "Installer la mise à jour et redémarrer\u{a0}?",
                 "Installer",
                 "Plus tard",
+                "Le redémarrage arrêtera ce qui est encore en cours\u{a0}: {}.",
+                "Le redémarrage fera perdre ce qui n'est pas enregistré\u{a0}: {}.",
             ],
-            running: "Encore en cours, et arrêtés si vous quittez\u{a0}: {}.",
-            not_saved: "Pas enregistrés, et perdus si vous quittez\u{a0}: {}.",
             agents: ["{} agent", "{} agents"],
             runs: [
                 "{} exécution en arrière-plan",
@@ -145,17 +160,24 @@ fn quit_prompt(
             merge: "une fusion en cours",
             pr_text: "une pull request en cours de rédaction",
             drafts: ["{} autre texte", "{} autres textes"],
+            texts: ["{} texte", "{} textes"],
             comma: ", ",
         },
         "es" => Words {
-            quit: ["¿Salir de GitWand?", "Salir", "Cancelar"],
+            quit: [
+                "¿Salir de GitWand?",
+                "Salir",
+                "Cancelar",
+                "Al salir se detendrá lo que aún está en curso: {}.",
+                "Al salir se perderá lo que no está guardado: {}.",
+            ],
             update: [
                 "¿Instalar la actualización y reiniciar?",
                 "Instalar",
                 "Más tarde",
+                "Al reiniciar se detendrá lo que aún está en curso: {}.",
+                "Al reiniciar se perderá lo que no está guardado: {}.",
             ],
-            running: "Aún en curso, y se detendrán si sales: {}.",
-            not_saved: "Sin guardar, y se perderán si sales: {}.",
             agents: ["{} agente", "{} agentes"],
             runs: [
                 "{} ejecución en segundo plano",
@@ -166,17 +188,24 @@ fn quit_prompt(
             merge: "una fusión en curso",
             pr_text: "una pull request que estás escribiendo",
             drafts: ["{} texto más", "{} textos más"],
+            texts: ["{} texto", "{} textos"],
             comma: ", ",
         },
         "pt-BR" => Words {
-            quit: ["Sair do GitWand?", "Sair", "Cancelar"],
+            quit: [
+                "Sair do GitWand?",
+                "Sair",
+                "Cancelar",
+                "Sair vai interromper o que ainda está em andamento: {}.",
+                "Sair vai descartar o que não foi salvo: {}.",
+            ],
             update: [
                 "Instalar a atualização e reiniciar?",
                 "Instalar",
                 "Mais tarde",
+                "Reiniciar vai interromper o que ainda está em andamento: {}.",
+                "Reiniciar vai descartar o que não foi salvo: {}.",
             ],
-            running: "Ainda em andamento, e interrompidos se você sair: {}.",
-            not_saved: "Não salvos, e perdidos se você sair: {}.",
             agents: ["{} agente", "{} agentes"],
             runs: [
                 "{} execução em segundo plano",
@@ -187,13 +216,24 @@ fn quit_prompt(
             merge: "um merge em andamento",
             pr_text: "uma pull request sendo escrita",
             drafts: ["{} outro texto", "{} outros textos"],
+            texts: ["{} texto", "{} textos"],
             comma: ", ",
         },
         "zh-CN" => Words {
-            quit: ["退出 GitWand？", "退出", "取消"],
-            update: ["安装更新并重新启动？", "安装", "稍后"],
-            running: "仍在运行，退出后将停止：{}。",
-            not_saved: "尚未保存，退出后将丢失：{}。",
+            quit: [
+                "退出 GitWand？",
+                "退出",
+                "取消",
+                "仍在运行，退出后将停止：{}。",
+                "尚未保存，退出后将丢失：{}。",
+            ],
+            update: [
+                "安装更新并重新启动？",
+                "安装",
+                "稍后",
+                "仍在运行，重新启动后将停止：{}。",
+                "尚未保存，重新启动后将丢失：{}。",
+            ],
             agents: ["{} 个智能体", "{} 个智能体"],
             runs: ["{} 个后台运行", "{} 个后台运行"],
             shells: ["{} 个终端", "{} 个终端"],
@@ -201,13 +241,24 @@ fn quit_prompt(
             merge: "正在进行的合并",
             pr_text: "正在撰写的拉取请求",
             drafts: ["另外 {} 段文本", "另外 {} 段文本"],
+            texts: ["{} 段文本", "{} 段文本"],
             comma: "、",
         },
         _ => Words {
-            quit: ["Quit GitWand?", "Quit", "Cancel"],
-            update: ["Install the update and restart?", "Install", "Later"],
-            running: "Still running, and stopped if you quit: {}.",
-            not_saved: "Not saved, and lost if you quit: {}.",
+            quit: [
+                "Quit GitWand?",
+                "Quit",
+                "Cancel",
+                "Still running, and stopped if you quit: {}.",
+                "Not saved, and lost if you quit: {}.",
+            ],
+            update: [
+                "Install the update and restart?",
+                "Install",
+                "Later",
+                "Still running, and stopped by the restart: {}.",
+                "Not saved, and lost in the restart: {}.",
+            ],
             agents: ["{} agent", "{} agents"],
             runs: ["{} background run", "{} background runs"],
             shells: ["{} terminal", "{} terminals"],
@@ -215,16 +266,22 @@ fn quit_prompt(
             merge: "a merge in progress",
             pr_text: "a pull request being written",
             drafts: ["{} other text", "{} other texts"],
+            texts: ["{} text", "{} texts"],
             comma: ", ",
         },
     };
+    let [title, accept, decline, running, not_saved] = match cause {
+        Cause::Quit => w.quit,
+        Cause::Update => w.update,
+    };
+    let alone = unsaved.files == 0 && !unsaved.merge && !unsaved.pr_text;
     let line = |sentence: &str, items: Vec<Option<String>>| {
         let items: Vec<String> = items.into_iter().flatten().collect();
         (!items.is_empty()).then(|| sentence.replace("{}", &items.join(w.comma)))
     };
     let lines = [
         line(
-            w.running,
+            running,
             vec![
                 counted(active.agents, w.agents),
                 counted(active.runs, w.runs),
@@ -232,46 +289,53 @@ fn quit_prompt(
             ],
         ),
         line(
-            w.not_saved,
+            not_saved,
             vec![
                 counted(unsaved.files as usize, w.files),
                 unsaved.merge.then(|| w.merge.to_string()),
                 unsaved.pr_text.then(|| w.pr_text.to_string()),
-                counted(unsaved.drafts as usize, w.drafts),
+                counted(
+                    unsaved.drafts as usize,
+                    if alone { w.texts } else { w.drafts },
+                ),
             ],
         ),
     ];
     let body = lines.into_iter().flatten().collect::<Vec<_>>().join("\n");
-    let [title, accept, decline] = match cause {
-        Cause::Quit => w.quit,
-        Cause::Update => w.update,
-    };
     (!body.is_empty()).then(|| prompt(title, body, accept, decline))
 }
 
 type Exit = Arc<dyn Fn() + Send + Sync>;
 
-/// The answer still to come. Dropped without one (no window, a dialog that
-/// failed, a panic), it quits.
+/// The answer still to come. Dropped without one (no window, no thread, a
+/// panic), it quits.
 struct Answer {
     state: &'static Mutex<State>,
     exit: Exit,
-    asked: Instant,
+    /// When the dialog was launched.
+    launched: Instant,
     given: bool,
 }
 
 impl Answer {
-    fn give(self, yes: bool) {
-        self.give_at(yes, Instant::now());
+    fn give(self, reply: Reply) {
+        self.give_at(reply, Instant::now());
     }
 
-    fn give_at(mut self, yes: bool, now: Instant) {
+    /// Only a yes and a certain failure quit. A "no" never does; one that may
+    /// be a failure is remembered, for the next request.
+    fn give_at(mut self, reply: Reply, now: Instant) {
         self.given = true;
-        if yes || now.saturating_duration_since(self.asked) < UNSEEN {
-            return (self.exit)();
-        }
+        let maybe_unseen = match reply {
+            Reply::Accepted | Reply::NotShown => return (self.exit)(),
+            Reply::Declined => false,
+            Reply::Unclear => now.saturating_duration_since(self.launched) < UNSEEN,
+        };
         match self.state.lock() {
-            Ok(mut s) => s.asked = None,
+            Ok(mut s) => {
+                s.asked = None;
+                s.maybe_unseen = maybe_unseen;
+            }
             Err(_) => (self.exit)(),
         }
     }
@@ -288,7 +352,7 @@ impl Drop for Answer {
 enum Step {
     Quit,
     Ask(Prompt),
-    /// The question is already on screen.
+    /// The question is on screen, or this is still the request before.
     Wait,
 }
 
@@ -296,12 +360,17 @@ fn next_step(state: &Mutex<State>, now: Instant, active: &Active) -> Step {
     let Ok(mut s) = state.lock() else {
         return Step::Quit;
     };
+    let since = |at: Instant| now.saturating_duration_since(at);
+    let separate = s.requested.is_none_or(|at| since(at) >= SEPARATE);
+    s.requested = Some(now);
     let Some(question) = quit_prompt(s.locale.as_deref(), Cause::Quit, active, &s.unsaved) else {
         return Step::Quit;
     };
     match s.asked {
-        Some(at) if now.saturating_duration_since(at) < INSISTS_AFTER => Step::Wait,
-        Some(_) => Step::Quit,
+        Some(at) if separate && since(at) >= INSISTS_AFTER => Step::Quit,
+        Some(_) => Step::Wait,
+        None if s.maybe_unseen && separate => Step::Quit,
+        None if s.maybe_unseen => Step::Wait,
         None => {
             s.asked = Some(now);
             Step::Ask(question)
@@ -326,7 +395,7 @@ fn may_quit(
             let answer = Answer {
                 state,
                 exit,
-                asked: now,
+                launched: now,
                 given: false,
             };
             // A panic drops `answer`, which quits.
@@ -336,19 +405,24 @@ fn may_quit(
     }
 }
 
-/// On a thread of its own: the menu and the close button call from inside an
-/// event of the main thread, which must end before the window is touched.
-/// Whatever fails drops `answer`, which quits.
-fn show(app: AppHandle, question: Prompt, answer: Answer) {
+/// On a thread of its own, which waits for the answer: the main one is inside
+/// an event, which must end before the window is touched, and stays free while
+/// the question is open. Whatever fails drops `answer`, which quits.
+fn show(app: AppHandle, question: Prompt, mut answer: Answer) {
     let _ = std::thread::Builder::new().spawn(move || {
         let Some(window) = app.get_webview_window("main") else {
             return;
         };
-        // The question hangs from the window, which may be hidden.
+        // The question hangs from the window: neither may be hidden, the app
+        // by Cmd+H or the window by the tray.
+        #[cfg(target_os = "macos")]
+        let _ = app.show();
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
-        ask_native_then(&window, &question, move |yes| answer.give(yes));
+        answer.launched = Instant::now();
+        let reply = reply(&window, &question);
+        answer.give(reply);
     });
 }
 
@@ -398,8 +472,55 @@ fn quit_item(locale: Option<&str>) -> (&'static str, &'static str, &'static str)
     (MENU_QUIT, label, "CmdOrCtrl+Q")
 }
 
+/// Cmd+Q and nothing else: `characters` are those of the layout in use, with
+/// Command held (a Russian layout gives a Latin `q`), as menus compare them.
+/// Caps Lock is not a key held down.
+#[cfg(target_os = "macos")]
+fn is_quit_key(characters: &str, modifiers: objc2_app_kit::NSEventModifierFlags) -> bool {
+    use objc2_app_kit::NSEventModifierFlags as Flag;
+    let held = modifiers & (Flag::Command | Flag::Shift | Flag::Control | Flag::Option);
+    held == Flag::Command
+        && !modifiers.contains(Flag::Function)
+        && characters.eq_ignore_ascii_case("q")
+}
+
+/// Sees Cmd+Q before the page. The menu sees it only after: with the focus in
+/// a page that no longer answers, it would do nothing.
+///
+/// A local monitor gets the keys sent to GitWand only, whichever of its windows
+/// has them, or none: there too the menu would quit. It swallows the key, so
+/// that the menu does not ask a second time. A key held down is one request.
+/// Call on the main thread, once.
+#[cfg(target_os = "macos")]
+pub(crate) fn watch_quit_key(app: &AppHandle) {
+    use objc2_app_kit::{NSEvent, NSEventMask};
+    use std::ptr::NonNull;
+
+    let app = app.clone();
+    let seen = block2::RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: AppKit gives a valid event for the time of the call.
+        let key = unsafe { event.as_ref() };
+        let characters = key.characters().map(|c| c.to_string()).unwrap_or_default();
+        if !is_quit_key(&characters, key.modifierFlags()) {
+            return event.as_ptr();
+        }
+        if !key.isARepeat() {
+            request_quit(&app);
+        }
+        std::ptr::null_mut()
+    });
+    // SAFETY: the block returns the event it was given, or null.
+    let monitor = unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &seen)
+    };
+    // Never removed: it lives as long as GitWand.
+    std::mem::forget(monitor);
+}
+
 /// Ends `submenu`, one of the menu the page is building, with the Quit item.
-/// Made here, and handled here, so that it works when the page does not.
+/// Made and handled here: choosing it does not need the page. Its shortcut
+/// does, as the page that has the focus sees the keys first; on macOS
+/// `watch_quit_key` comes before both.
 ///
 /// Off the main thread: another menu command may hold the resources while it
 /// waits for that thread.
@@ -420,9 +541,23 @@ pub(crate) fn app_menu_add_quit(
         .map_err(|e| e.to_string())
 }
 
+/// Cleans up at `RunEvent::Exit`, the one event that every way out goes
+/// through, also those that cannot be asked about: Dock › Quit, a log out, a
+/// relaunch. Register it first: plugins get that event in their order, before
+/// `run`, and telemetry takes seconds to send what it holds.
+pub(crate) fn cleanup_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("quit-cleanup")
+        .on_event(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                cleanup();
+            }
+        })
+        .build()
+}
+
 /// Stops every process GitWand started, once per process whatever calls it.
 /// Another caller waits until it is done.
-pub(crate) fn cleanup() {
+fn cleanup() {
     static DONE: Once = Once::new();
     once_within(&DONE, CLEANUP_LIMIT, || {
         terminal::terminal_close_all();
@@ -553,7 +688,17 @@ mod tests {
             (text(1, false, false, 0), "1 file."),
             (text(0, true, false, 0), "a merge in progress."),
             (text(0, false, true, 0), "a pull request being written."),
-            (text(0, false, false, 1), "1 other text."),
+            (text(0, false, false, 1), "1 text."),
+            (text(0, false, false, 2), "2 texts."),
+            (text(1, false, false, 1), "1 file, 1 other text."),
+            (
+                text(0, true, false, 2),
+                "a merge in progress, 2 other texts.",
+            ),
+            (
+                text(0, false, true, 1),
+                "a pull request being written, 1 other text.",
+            ),
         ] {
             assert_eq!(
                 body("en", &active(0, 0, 0), &u),
@@ -675,6 +820,73 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_text_alone_is_not_another_one() {
+        for (locale, one, two) in [
+            ("fr", ": 1 texte.", ": 2 textes."),
+            ("es", ": 1 texto.", ": 2 textos."),
+            ("pt-BR", ": 1 texto.", ": 2 textos."),
+            ("zh-CN", "：1 段文本。", "：2 段文本。"),
+        ] {
+            for (n, end) in [(1, one), (2, two)] {
+                let b = body(locale, &active(1, 0, 0), &text(0, false, false, n));
+                let b = b.replace('\u{a0}', "");
+                assert!(b.ends_with(end), "{b}");
+            }
+        }
+    }
+
+    /// A sentence that agrees with its list would be wrong for one thing.
+    #[test]
+    fn the_sentences_fit_one_thing_as_well_as_several() {
+        for (locale, running, not_saved) in [
+            (
+                "fr",
+                "Quitter arrêtera ce qui est encore en cours\u{a0}: 1 exécution en arrière-plan.",
+                "Quitter fera perdre ce qui n'est pas enregistré\u{a0}: une fusion en cours.",
+            ),
+            (
+                "es",
+                "Al salir se detendrá lo que aún está en curso: 1 ejecución en segundo plano.",
+                "Al salir se perderá lo que no está guardado: una fusión en curso.",
+            ),
+            (
+                "pt-BR",
+                "Sair vai interromper o que ainda está em andamento: 1 execução em segundo plano.",
+                "Sair vai descartar o que não foi salvo: um merge em andamento.",
+            ),
+        ] {
+            assert_eq!(
+                body(locale, &active(0, 1, 0), &text(0, true, false, 0)),
+                format!("{running}\n{not_saved}")
+            );
+        }
+    }
+
+    #[test]
+    fn an_update_does_not_speak_of_quitting() {
+        for (locale, quits) in [
+            ("en", "quit"),
+            ("fr", "quitt"),
+            ("es", "salir"),
+            ("pt-BR", "sair"),
+            ("zh-CN", "退出"),
+        ] {
+            let all = |cause| {
+                let p = quit_prompt(
+                    Some(locale),
+                    cause,
+                    &active(1, 1, 1),
+                    &text(1, true, true, 1),
+                );
+                let p = p.unwrap();
+                format!("{} {} {} {}", p.title, p.body, p.accept, p.decline).to_lowercase()
+            };
+            assert_eq!(all(Cause::Quit).matches(quits).count(), 4, "{locale}");
+            assert!(!all(Cause::Update).contains(quits), "{locale}");
+        }
+    }
+
     /// A state of its own, and what a request did with it.
     struct Case {
         state: &'static Mutex<State>,
@@ -747,7 +959,7 @@ mod tests {
         let mut shown = None;
         assert!(!case.request(0, 0, |p, a| {
             shown = Some(p.clone());
-            a.give_at(false, case.at(500));
+            a.give_at(Reply::Declined, case.at(500));
         }));
         assert_eq!(shown.unwrap().title, "Quitter GitWand\u{a0}?");
         forget_text(case.state);
@@ -756,7 +968,7 @@ mod tests {
         let mut shown = None;
         assert!(!case.request(2000, 1, |p, a| {
             shown = Some(p.clone());
-            a.give_at(true, case.at(2500));
+            a.give_at(Reply::Accepted, case.at(2500));
         }));
         assert_eq!(shown.unwrap().title, "Quitter GitWand\u{a0}?");
     }
@@ -765,29 +977,88 @@ mod tests {
     fn a_double_press_is_ignored_and_insisting_quits() {
         let case = Case::new();
         let answer = case.asked(0);
-        assert!(!case.request(1, 1, |_, _| unreachable!()));
-        assert!(!case.request(1999, 1, |_, _| unreachable!()));
+        assert!(!case.request(1, 1, never));
+        assert!(!case.request(1400, 1, never));
+        // 2 s after the question, but too close to the one before.
+        assert!(!case.request(1899, 1, never));
+        assert!(!case.request(2398, 1, never));
         assert_eq!(case.exits(), 0);
         // Insisting quits at once, without a second question.
-        assert!(case.request(2000, 1, |_, _| unreachable!()));
-        answer.give_at(false, case.at(3000));
+        assert!(case.request(2898, 1, never));
+        answer.give_at(Reply::Declined, case.at(3000));
+    }
+
+    #[test]
+    fn a_key_held_down_never_insists() {
+        let case = Case::new();
+        let _answer = std::mem::ManuallyDrop::new(case.asked(0));
+        for ms in (400..20_000).step_by(90) {
+            assert!(!case.request(ms, 1, never), "{ms}");
+        }
+        // Released, then pressed again.
+        assert!(case.request(21_000, 1, never));
     }
 
     #[test]
     fn yes_quits_and_no_allows_a_new_question() {
         let case = Case::new();
-        case.asked(0).give_at(false, case.at(900));
+        case.asked(0).give_at(Reply::Declined, case.at(900));
         assert_eq!(case.exits(), 0);
         // At once, not after the 2 seconds of a question on screen.
         let answer = case.asked(1000);
-        answer.give_at(true, case.at(1800));
+        answer.give_at(Reply::Accepted, case.at(1800));
         assert_eq!(case.exits(), 1);
     }
 
     #[test]
-    fn a_no_that_nobody_could_give_quits() {
+    fn a_no_never_quits_however_fast() {
+        for reply in [Reply::Declined, Reply::Unclear] {
+            for ms in [0, 20, 499, 500, 5000] {
+                let case = Case::new();
+                case.asked(0).give_at(reply, case.at(ms));
+                assert_eq!(case.exits(), 0, "{reply:?} {ms}");
+            }
+        }
+    }
+
+    #[test]
+    fn after_a_no_that_may_be_a_failure_the_next_request_quits() {
         let case = Case::new();
-        case.asked(0).give_at(false, case.at(20));
+        case.asked(0).give_at(Reply::Unclear, case.at(20));
+        // The same key, still held: nothing, and no second question.
+        assert!(!case.request(90, 1, never));
+        assert!(!case.request(400, 1, never));
+        assert!(!case.request(899, 1, never));
+        assert_eq!(case.exits(), 0);
+        assert!(case.request(1399, 1, never));
+    }
+
+    #[test]
+    fn a_no_that_was_read_or_clicked_asks_again() {
+        // Closed after a time to read it; a button, which was there to press.
+        for (reply, ms) in [(Reply::Unclear, 500), (Reply::Declined, 20)] {
+            let case = Case::new();
+            case.asked(0).give_at(reply, case.at(ms));
+            std::mem::forget(case.asked(1000));
+            assert_eq!(case.exits(), 0);
+        }
+    }
+
+    #[test]
+    fn the_clock_of_an_unseen_question_starts_when_it_is_launched() {
+        let case = Case::new();
+        // A slow start: the window had to be shown first.
+        let mut answer = case.asked(0);
+        answer.launched = case.at(3000);
+        answer.give_at(Reply::Unclear, case.at(3010));
+        assert_eq!(case.exits(), 0);
+        assert!(case.request(4000, 1, never));
+    }
+
+    #[test]
+    fn a_certain_failure_quits_at_once() {
+        let case = Case::new();
+        case.asked(0).give_at(Reply::NotShown, case.at(5000));
         assert_eq!(case.exits(), 1);
     }
 
@@ -823,7 +1094,7 @@ mod tests {
         let case = Case::new();
         let answer = case.asked(0);
         case.poison();
-        answer.give_at(false, case.at(900));
+        answer.give_at(Reply::Declined, case.at(900));
         assert_eq!(case.exits(), 1);
     }
 
@@ -874,20 +1145,59 @@ mod tests {
         assert_eq!(u, text(2, true, true, 1));
     }
 
-    /// Every way out that GitWand sees ends in `RunEvent::Exit`.
     #[test]
-    fn lib_rs_cleans_up_on_exit_and_forgets_the_text_of_a_replaced_page() {
+    fn the_cleanup_comes_before_every_other_plugin_on_exit() {
         let lib = include_str!("../lib.rs");
-        let (_, exit) = lib.split_once("tauri::RunEvent::Exit").expect("Exit");
-        assert!(
-            exit[..80].contains("quit_guard::cleanup()"),
-            "{}",
-            &exit[..80]
-        );
+        let plugins: Vec<_> = lib.split(".plugin(").skip(1).collect();
+        assert!(plugins[0].starts_with("commands::quit_guard::cleanup_plugin())"));
+        // The one it must not wait for is there, and after it.
+        let telemetry = plugins
+            .iter()
+            .position(|p| p.starts_with("tauri_plugin_aptabase::"));
+        assert!(telemetry.is_some_and(|at| at > 0));
+        let here = include_str!("quit_guard.rs");
+        let (_, plugin) = here.split_once("fn cleanup_plugin()").unwrap();
+        let (plugin, _) = plugin.split_once("\n}\n").unwrap();
+        let plugin: String = plugin.split_whitespace().collect();
+        assert!(plugin.contains("iflettauri::RunEvent::Exit=event{cleanup();}"));
+    }
+
+    #[test]
+    fn lib_rs_forgets_the_text_of_a_replaced_page() {
+        let lib = include_str!("../lib.rs");
         let (_, load) = lib.split_once("PageLoadEvent::Started {").unwrap();
         let (load, _) = load.split_once("PageLoadEvent::Finished").unwrap();
         let (_, main) = load.split_once("webview.label() == \"main\" {").unwrap();
         assert!(main.contains("quit_guard::page_replaced()"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_command_and_q_is_the_quit_key() {
+        use objc2_app_kit::NSEventModifierFlags as Flag;
+        // The low bits say which of the two Command keys.
+        for flags in [
+            Flag::Command,
+            Flag::Command | Flag::CapsLock,
+            Flag(Flag::Command.0 | 0x108),
+        ] {
+            assert!(is_quit_key("q", flags));
+            assert!(is_quit_key("Q", flags));
+            for other in ["", "a", "й", "qq", "w"] {
+                assert!(!is_quit_key(other, flags), "{other}");
+            }
+        }
+        for flags in [
+            Flag::empty(),
+            Flag::Shift,
+            Flag::Control,
+            Flag::Command | Flag::Shift,
+            Flag::Command | Flag::Option,
+            Flag::Command | Flag::Control,
+            Flag::Command | Flag::Function,
+        ] {
+            assert!(!is_quit_key("q", flags), "{flags:?}");
+        }
     }
 
     #[test]
@@ -904,9 +1214,9 @@ mod tests {
         }
     }
 
-    /// The menu, the tray and the close button all ask, and nothing else does.
+    /// The menu, its key, the tray and the close button ask, and nothing else.
     #[test]
-    fn three_ways_out_ask_and_no_other_event_does() {
+    fn the_ways_out_that_ask_and_no_other_event_does() {
         let lib = include_str!("../lib.rs");
         let tray = include_str!("agent_tray.rs");
         let here = include_str!("quit_guard.rs");
@@ -926,6 +1236,8 @@ mod tests {
         assert!(tray.contains("TrayAction::Quit=>crate::commands::quit_guard::request_quit(app)"));
         assert_eq!(tray.matches("request_quit").count(), 1);
         assert!(here.contains("ifid==MENU_QUIT{request_quit(app);}"));
-        assert_eq!(here.matches("request_quit(").count(), 2);
+        assert!(here.contains("if!key.isARepeat(){request_quit(&app);}"));
+        assert_eq!(here.matches("request_quit(").count(), 3);
+        assert_eq!(lib.matches("quit_guard::watch_quit_key(").count(), 1);
     }
 }

@@ -1805,6 +1805,8 @@ pub fn run() {
     commands::agent_hooks::clear_inherited_hook_env();
 
     let builder = tauri::Builder::default()
+        // First: see there.
+        .plugin(commands::quit_guard::cleanup_plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -1833,6 +1835,9 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            commands::quit_guard::watch_quit_key(app.handle());
+
             // The repositories the user opened. First, so that no command
             // can ask before the file is read.
             if let Some(path) = repo_registry::store_path() {
@@ -2378,13 +2383,7 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while running GitWand")
-        .run(|_app, event| {
-            // The one event that every way out goes through, also those that
-            // cannot be asked about: Dock › Quit, a log out, a relaunch.
-            if let tauri::RunEvent::Exit = event {
-                commands::quit_guard::cleanup();
-            }
-        });
+        .run(|_app, _event| {});
 }
 
 // `parse_wip_status` lives in `src/git/parse.rs`. Tests below import it via

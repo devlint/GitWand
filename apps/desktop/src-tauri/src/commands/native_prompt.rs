@@ -283,29 +283,6 @@ fn pressed(label: Option<&str>, p: &Prompt) -> Reply {
     }
 }
 
-/// For a question no page can start: Enter accepts. Returns at once, so it can
-/// be called on the main thread. `answer` is called from another one, or
-/// dropped if the question could not be asked. Attached to the window: on
-/// Windows a dialog without a parent can open behind the app.
-pub(crate) fn ask_native_then(
-    window: &tauri::WebviewWindow,
-    p: &Prompt,
-    answer: impl FnOnce(bool) + Send + 'static,
-) {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    window
-        .dialog()
-        .message(&p.body)
-        .parent(window)
-        .title(&p.title)
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            p.accept.clone(),
-            p.decline.clone(),
-        ))
-        .show(answer);
-}
-
 /// Held while a picker or a question is on screen, until its answer is
 /// recorded: a script calling in a loop, or a page reloaded meanwhile, does
 /// not stack windows, nor put one over another.
