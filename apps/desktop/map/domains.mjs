@@ -363,7 +363,6 @@ export const DOMAINS = {
       // commands/files.rs
       "folder_diff",
       "list_repo_dir",
-      "list_repo_tree",
       "read_file",
       "read_file_at_revision",
       "write_file",

@@ -214,66 +214,6 @@ pub(crate) async fn folder_diff(
     Ok(root)
 }
 
-// ─── Full repo file tree (File Explorer panel) ─────────────
-
-/// Cap on total tree entries returned by `list_repo_tree` — see the
-/// apps/desktop/CLAUDE.md P6.4 "IPC payloads > 1MB need truncation" rule.
-/// 20k entries covers all but pathological monorepos while keeping the
-/// payload small.
-const MAX_REPO_TREE_ENTRIES: usize = 20_000;
-
-/// Pure, synchronously-testable core of `list_repo_tree` (kept separate
-/// from the `async fn` Tauri command so it can be unit-tested directly
-/// without an async runtime).
-fn build_repo_tree(cwd: &str) -> Result<RepoTreeResult, String> {
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
-
-    let output = git_cmd()
-        .args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ])
-        .current_dir(cwd)
-        .output()
-        .map_err(|e| format!("Failed to run git ls-files: {}", e))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("git ls-files failed: {}", stderr.trim()));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut paths: Vec<&str> = stdout.split('\0').filter(|p| !p.is_empty()).collect();
-    paths.sort_unstable();
-
-    let truncated = paths.len() > MAX_REPO_TREE_ENTRIES;
-    if truncated {
-        paths.truncate(MAX_REPO_TREE_ENTRIES);
-    }
-
-    let mut root = RepoTreeNode {
-        path: String::new(),
-        name: String::new(),
-        kind: "folder".to_string(),
-        children: Vec::new(),
-    };
-    for path in &paths {
-        insert_repo_path(&mut root, path);
-    }
-    sort_repo_tree(&mut root);
-
-    Ok(RepoTreeResult { root, truncated })
-}
-
-#[tauri::command]
-pub(crate) async fn list_repo_tree(cwd: String) -> Result<RepoTreeResult, String> {
-    build_repo_tree(&cwd)
-}
-
 // ─── One working-tree directory (Files view, v3.11.2) ──────
 
 /// Per-directory cap for `list_repo_dir`, keeping the IPC payload well under
@@ -415,8 +355,7 @@ pub(crate) async fn list_repo_dir(
 }
 
 #[cfg(test)]
-mod list_repo_tree_tests {
-    use super::*;
+mod test_repo {
     use std::path::PathBuf;
     use std::process::Command as StdCommand;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -474,53 +413,11 @@ mod list_repo_tree_tests {
             assert!(status.success(), "git {:?} failed", args);
         }
     }
-
-    #[test]
-    fn respects_gitignore_and_includes_untracked() {
-        let repo = TempRepo::new("basic");
-        repo.write(".gitignore", "ignored_dir/\n");
-        repo.write("src/main.rs", "fn main() {}");
-        repo.write("ignored_dir/secret.txt", "nope");
-        repo.write("untracked.md", "# hi");
-        repo.git(&["add", "src/main.rs", ".gitignore"]);
-        repo.git(&["commit", "-q", "-m", "init"]);
-
-        let result = build_repo_tree(&repo.cwd()).unwrap();
-
-        assert!(!result.truncated);
-        let names: Vec<&str> = result
-            .root
-            .children
-            .iter()
-            .map(|c| c.name.as_str())
-            .collect();
-        assert!(names.contains(&"src"));
-        assert!(names.contains(&"untracked.md"));
-        assert!(names.contains(&".gitignore"));
-        assert!(!names.contains(&"ignored_dir"));
-
-        let src_folder = result
-            .root
-            .children
-            .iter()
-            .find(|c| c.name == "src")
-            .unwrap();
-        assert_eq!(src_folder.kind, "folder");
-        assert_eq!(src_folder.children.len(), 1);
-        assert_eq!(src_folder.children[0].name, "main.rs");
-        assert_eq!(src_folder.children[0].path, "src/main.rs");
-    }
-
-    #[test]
-    fn rejects_empty_cwd() {
-        let err = build_repo_tree("").unwrap_err();
-        assert!(err.contains("cwd must not be empty"));
-    }
 }
 
 #[cfg(all(test, unix))]
 mod write_file_tests {
-    use super::list_repo_tree_tests::TempRepo;
+    use super::test_repo::TempRepo;
     use super::*;
     use std::path::PathBuf;
 
@@ -616,7 +513,7 @@ mod write_file_tests {
 
 #[cfg(test)]
 mod list_repo_dir_tests {
-    use super::list_repo_tree_tests::TempRepo;
+    use super::test_repo::TempRepo;
     use super::*;
     use crate::types::{RepoDirEntry, RepoDirListing};
 

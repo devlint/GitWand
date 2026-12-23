@@ -18,7 +18,6 @@ export const PENDING_ROUTES = new Set([
   "/api/conflicted-files",
   "/api/tree-conflicts",
   "/api/reconstruct-conflict",
-  "/api/list-repo-tree",
   "/api/scan-secrets",
   "/api/git-status",
   "/api/git-tracked-ignored",

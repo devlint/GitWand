@@ -296,7 +296,6 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   gl_disable_auto_merge: { route: "/api/gl-disable-auto-merge" },
   gl_enable_auto_merge: { route: "/api/gl-enable-auto-merge" },
   gl_list_issues: { route: "/api/gl-list-issues" },
-  list_repo_tree: { route: "/api/list-repo-tree" },
   list_repo_dir: { route: "/api/list-repo-dir" },
   path_exists: { route: "/api/path-exists" },
   pr_files: {

@@ -1828,7 +1828,6 @@ pub fn run() {
             commands::files::write_gitwandrc,
             commands::files::read_file_at_revision,
             commands::files::folder_diff,
-            commands::files::list_repo_tree,
             commands::files::list_repo_dir,
             commands::secrets::scan_secrets,
             commands::read::git_status,

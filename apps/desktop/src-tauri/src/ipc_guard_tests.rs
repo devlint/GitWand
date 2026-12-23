@@ -16,7 +16,6 @@ const PENDING: &[&str] = &[
     "get_conflicted_files",
     "get_tree_conflicts",
     "reconstruct_conflict",
-    "list_repo_tree",
     "scan_secrets",
     "git_status",
     "git_tracked_ignored",
