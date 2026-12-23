@@ -48,6 +48,10 @@ const EXEMPT: &[(&str, &str)] = &[
     ("git_discard.paths", PATHSPECS),
     ("git_untrack_paths.paths", UNTRACK_PATHS),
     (
+        "leftover_conflict_markers.paths",
+        "safe_repo_entry, then RepoDir::file for the one read",
+    ),
+    (
         "git_combined_diff.paths",
         "validate_paths: safe_repo_path keeps each in the repository",
     ),

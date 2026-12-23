@@ -2319,6 +2319,7 @@ const en = {
     // Custom automation
     automationRun: "Run automation",
     automationRunning: "Running\u2026",
+    automationStopped: "The automation stopped and nothing was committed. Settle these files in the merge editor: {0}. They are in conflict, or a line in them looks like a conflict marker.",
     // Resolution memory
     memoryApply: "Memory",
     memoryBannerHint: "Saved rule: {0}",

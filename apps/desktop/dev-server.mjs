@@ -19,6 +19,7 @@ import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devListRunActions, devListRunBots, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
+import { leftoverConflictMarkers } from "./dev-conflict-markers.mjs";
 import { devTrustStatus, devTrustSet, gitwandrcText, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
@@ -5316,6 +5317,24 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, { error: String(e.message || e) }, 500);
       }
       return jsonResponse(req, res, { ok: true });
+    }
+
+    // POST /api/leftover-conflict-markers {cwd, paths}  — mirrors Rust leftover_conflict_markers
+    if (url.pathname === "/api/leftover-conflict-markers" && req.method === "POST") {
+      const { cwd, paths } = await readBody(req);
+      if (!cwd || !Array.isArray(paths)) return jsonResponse(req, res, { error: "Missing cwd or paths" }, 400);
+      const folder = openedDir(req, res, cwd);
+      if (folder === null) return;
+      try {
+        const resolvedCwd = resolve(cwd);
+        return jsonResponse(req, res, leftoverConflictMarkers(resolvedCwd, paths, {
+          git: GIT,
+          check: (path) => safeRepoEntry(resolvedCwd, path),
+          fileOf: (path) => openedFile(folder, path, { safeRepoPath, git: GIT }),
+        }));
+      } catch (e) {
+        return jsonResponse(req, res, { error: e.message }, 400);
+      }
     }
 
     // POST /api/reconstruct-conflict {cwd, path}  — mirrors Rust reconstruct_conflict

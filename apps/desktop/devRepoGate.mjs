@@ -53,6 +53,7 @@ export const EXEMPT_FOLDERS = new Map([
   ["/api/git-stage paths", PATHSPECS],
   ["/api/git-unstage paths", PATHSPECS],
   ["/api/git-discard paths", PATHSPECS],
+  ["/api/leftover-conflict-markers paths", "safeRepoEntry, then openedFile for the one read"],
   ["/api/git-untrack-paths paths", UNTRACK_PATHS],
   ["/api/git-combined-diff paths", "combinedValidatePaths: safeRepoPath keeps each in the repository"],
   ["/api/git-file-diff fromPath", HISTORICAL],

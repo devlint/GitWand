@@ -56,6 +56,9 @@ vi.mock("@/utils/backend", async (importOriginal) => ({
       throw new Error(`refusing to write through a symlink: ${p}`);
     writeFileSync(join(cwd, p), content);
   },
+  // The dev-server's own: the parity tests hold it to the command.
+  leftoverConflictMarkers: async (cwd: string, paths: string[]) =>
+    leftoverConflictMarkers(cwd, paths, { git: "git", check: () => {}, fileOf: (p: string) => join(cwd, p) }),
   shellExec: async (cwd: string, command: string) => execFileSync("sh", ["-c", command], { cwd, env: ENV, encoding: "utf-8" }),
   gitCommit: async (cwd: string, message: string) => (git(cwd, "commit", "-q", "-m", message), git(cwd, "rev-parse", "HEAD")),
   gitStage: async (cwd: string, paths: string[]) => void git(cwd, "--literal-pathspecs", "add", "--", ...paths),
@@ -90,11 +93,14 @@ vi.mock("@/utils/backend", async (importOriginal) => ({
   },
 }));
 
+// @ts-expect-error — plain .mjs module without declarations
+import { leftoverConflictMarkers } from "../../../dev-conflict-markers.mjs";
 import { rebaseAutoResolve } from "../rebaseAutoResolve";
 import { useApplyFromPreview } from "../useApplyFromPreview";
 import { useConflictSave } from "../useConflictSave";
 import { useCustomAutomations } from "../useCustomAutomations";
 import { useGitWand } from "../useGitWand";
+import { t } from "../useI18n";
 import { createResidual } from "../../workspace/useResidual";
 import { createTaskUpdate } from "../../workspace/useTaskUpdate";
 
@@ -720,33 +726,98 @@ describe("Integration mode, settled there", () => {
 });
 
 describe("a custom automation, run from the merge editor", () => {
-  const rule = (command: string) => ({ id: "r", name: "build", enabled: true, trigger: "ok.ts", command, commitMessage: "build {file}" });
+  const rule = (command: string, trigger = "ok.ts") => ({ id: "r", name: "build", enabled: true, trigger, command, commitMessage: "build {file}" });
   const start = (kind: Kind | null) => {
     const repo = repoOf(kind);
     run(repo, "merge", "topic");
+    kind?.after?.(join(repo, kind.file));
     return { repo, head: git(repo, "rev-parse", "HEAD"), before: git(repo, "ls-files", "-s") };
   };
   const { executeRule } = useCustomAutomations();
-
-  it.each(Object.entries(KINDS))("does nothing while another file is in conflict: %s", async (_name, kind) => {
-    const { repo, head, before } = start(kind);
-    await expect(executeRule(repo, rule("echo built >ok.ts"), "ok.ts")).rejects.toThrow(kind.file);
+  /** Refused, naming `files` and no other; nothing staged nor committed. */
+  async function stops({ repo, head, before }: ReturnType<typeof start>, r: ReturnType<typeof rule>, matched: string, files: string[]) {
+    await expect(executeRule(repo, r, matched)).rejects.toThrow(t("mergeEditor.automationStopped", files.join(", ")));
     expect(git(repo, "rev-parse", "HEAD")).toBe(head);
     expect(git(repo, "ls-files", "-s")).toBe(before);
-    expect(readFileSync(join(repo, "ok.ts"), "utf-8")).toContain("<<<<<<<");
+  }
+
+  it.each(Object.entries(KINDS))("does nothing while a file of no concern to it is in conflict: %s", async (_name, kind) => {
+    const s = start(kind);
+    await stops(s, rule("echo built >ok.ts"), "ok.ts", unmerged(s.repo).filter((p) => p !== "ok.ts"));
+    expect(readFileSync(join(s.repo, "ok.ts"), "utf-8")).toContain("<<<<<<<");
   });
 
-  it("commits nothing when the command left the conflict in the file", async () => {
-    const { repo, head, before } = start(null);
-    await expect(executeRule(repo, rule("true"), "ok.ts")).rejects.toThrow("ok.ts");
-    expect(git(repo, "rev-parse", "HEAD")).toBe(head);
-    expect(git(repo, "ls-files", "-s")).toBe(before);
+  const attributes = (text: string) => (repo: string) => writeFileSync(join(repo, ".gitattributes"), text);
+  const utf16 = (s: string) => Buffer.from(`\ufeff${s}`, "utf16le");
+  const MARKED: Record<string, Kind> = {
+    "UTF-8 text": { file: "a.snap", sides: TEXT },
+    "latin1 text": { file: "a.snap", sides: KINDS["latin1 text"].sides },
+    "UTF-16 text": {
+      file: "a.snap",
+      sides: { base: utf16("é1\n"), ours: utf16("é2\n"), theirs: utf16("é3\n") },
+      extra: attributes("*.snap working-tree-encoding=UTF-16LE-BOM\n"),
+    },
+    "longer markers": { file: "a.snap", sides: TEXT, extra: attributes("*.snap conflict-marker-size=10\n") },
+    "a file declared -diff": { file: "a.snap", sides: TEXT, extra: attributes("*.snap -diff\n") },
+  };
+  it.each(Object.entries(MARKED))("commits nothing when the command left the conflict in its file: %s", async (_name, kind) => {
+    const s = start(kind);
+    // ok.ts settled by hand: the rule's own file is the only one in conflict.
+    writeFileSync(join(s.repo, "ok.ts"), "by hand\n");
+    git(s.repo, "add", "ok.ts");
+    await stops({ ...s, before: git(s.repo, "ls-files", "-s") }, rule("true", "*.snap"), "a.snap", ["a.snap"]);
   });
 
-  it("commits what the command rebuilt", async () => {
-    const { repo } = start(null);
-    await executeRule(repo, rule("echo built >ok.ts"), "ok.ts");
+  it("a file that cannot be read stops it too", async () => {
+    const s = start({ file: "a.snap", sides: TEXT, after: (p) => chmodSync(p, 0o200) });
+    writeFileSync(join(s.repo, "ok.ts"), "by hand\n");
+    git(s.repo, "add", "ok.ts");
+    const before = git(s.repo, "ls-files", "-s");
+    await expect(executeRule(s.repo, rule("true", "*.snap"), "a.snap")).rejects.toThrow();
+    expect(git(s.repo, "ls-files", "-s")).toBe(before);
+    expect(git(s.repo, "rev-parse", "HEAD")).toBe(s.head);
+  });
+
+  const snaps: Kind = {
+    file: "a.snap",
+    sides: TEXT,
+    extra: (repo, side) => {
+      writeFileSync(join(repo, "b.snap"), `${side}\n`);
+      writeFileSync(join(repo, "ok.ts"), "same\n");
+    },
+  };
+  it("commits every file its trigger names once the command rebuilt them all", async () => {
+    const { repo } = start(snaps);
+    expect(unmerged(repo)).toEqual(["a.snap", "b.snap"]);
+    await executeRule(repo, rule("for f in *.snap; do echo built >$f; done", "*.snap"), "a.snap");
     expect(merging(repo)).toBe(false);
-    expect(git(repo, "show", "HEAD:ok.ts")).toBe("built");
+    for (const f of ["a.snap", "b.snap"]) expect(git(repo, "show", `HEAD:${f}`)).toBe("built");
+  });
+
+  it("commits none of them when one still holds its conflict", async () => {
+    const s = start(snaps);
+    await stops(s, rule("echo built >a.snap", "*.snap"), "a.snap", ["b.snap"]);
+  });
+
+  it("commits what the command rebuilt: text, a binary, a deletion", async () => {
+    const lock: Kind = {
+      file: "bun.lockb",
+      sides: { base: Buffer.from([0, 1]), ours: Buffer.from([0, 2]), theirs: Buffer.from([0, 3]) },
+      extra: (repo) => writeFileSync(join(repo, "ok.ts"), "same\n"),
+    };
+    const text = start(null);
+    await executeRule(text.repo, rule("echo built >ok.ts"), "ok.ts");
+    expect(merging(text.repo)).toBe(false);
+    expect(git(text.repo, "show", "HEAD:ok.ts")).toBe("built");
+
+    const binary = start(lock);
+    await executeRule(binary.repo, rule("printf '\\000\\004' >bun.lockb", "bun.lockb"), "bun.lockb");
+    expect(merging(binary.repo)).toBe(false);
+    expect(run(binary.repo, "show", "HEAD:bun.lockb").stdout).toEqual(Buffer.from([0, 4]));
+
+    const gone = start(null);
+    await executeRule(gone.repo, rule("rm ok.ts"), "ok.ts");
+    expect(merging(gone.repo)).toBe(false);
+    expect(run(gone.repo, "show", "HEAD:ok.ts").status).not.toBe(0);
   });
 });

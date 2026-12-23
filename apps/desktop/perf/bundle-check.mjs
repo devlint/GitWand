@@ -278,7 +278,9 @@ const BUDGETS = {
   // 2026-12-23: 1061, the conflicts nobody settled (3.15.5): conflictSettled,
   // stageSaved, useConflictSave and their strings of en.ts; measured at 1,086,395
   // bytes, same authorisation.
-  main_max_kb: 1061,
+  // 2026-12-23: 1062, what stops a custom automation (1 string of en.ts, 1 command);
+  // measured at 1,087,118 bytes, same authorisation.
+  main_max_kb: 1062,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -498,7 +500,9 @@ const BUDGETS = {
   // measured, same authorisation.
   // 2026-12-23: 5896, the 2 KB of main above, its strings in 5 languages and
   // rebaseAutoResolve; measured, same authorisation.
-  total_max_kb: 5_896,
+  // 2026-12-23: 5898, the 1 KB of main above and its string in 5 languages;
+  // measured, same authorisation.
+  total_max_kb: 5_898,
 };
 
 if (!safeStatDir(DIST)) {

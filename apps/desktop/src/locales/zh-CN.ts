@@ -2295,6 +2295,7 @@ const zhCN: Locale = {
     // Custom automation
     automationRun: "运行自动化",
     automationRunning: "运行中…",
+    automationStopped: "自动化已停止，未提交任何内容。请在合并编辑器中处理这些文件：{0}。它们仍有冲突，或其中某行看起来像冲突标记。",
     // Resolution memory
     memoryApply: "记忆",
     memoryBannerHint: "已保存规则：{0}",

@@ -11,7 +11,7 @@
  */
 
 import { ref } from "vue";
-import { getConflictedFiles, gitCommit, gitStage, readFile, shellExec } from "../utils/backend";
+import { getConflictedFiles, gitCommit, gitStage, leftoverConflictMarkers, shellExec } from "../utils/backend";
 import { commitIdentityFor } from "./useIdentity";
 import { t } from "./useI18n";
 
@@ -97,6 +97,10 @@ function matchesTrigger(trigger: string, filePath: string): boolean {
   return re.test(f);
 }
 
+function stopFor(files: string[]): void {
+  if (files.length > 0) throw new Error(t("mergeEditor.automationStopped", files.join(", ")));
+}
+
 // ─── Composable ───────────────────────────────────────────────
 
 export function useCustomAutomations() {
@@ -143,9 +147,15 @@ export function useCustomAutomations() {
    * Execute a rule: run its shell command, stage all changes, commit.
    * Returns the command output and the new commit hash.
    *
-   * "All changes" would settle every conflicted file as it is, markers
-   * included: a rule that commits refuses to start while another file is in
-   * conflict, and to commit while the matched one still holds its markers.
+   * "All changes" would settle every conflicted file as it is, so a rule that
+   * commits:
+   * - refuses to start while a file its trigger does not name is in conflict;
+   * - commits nothing while one that it names still holds conflict markers.
+   *
+   * One that it names and that has no markers (deleted on one side, binary, a
+   * link, a submodule) is committed as the command left it, unchanged included:
+   * the rule says that its command settles it. A correct text with a line that
+   * looks like a marker is refused too.
    */
   async function executeRule(
     cwd: string,
@@ -154,24 +164,18 @@ export function useCustomAutomations() {
   ): Promise<AutomationRunResult> {
     const commits = rule.commitMessage.trim() !== "";
     const conflicted = commits ? await getConflictedFiles(cwd) : [];
-    const others = conflicted.filter((p) => p !== matchedFilePath);
-    if (others.length > 0) throw new Error(t("merge.needsChoice", others.join(", ")));
+    const own = (p: string) => p === matchedFilePath || matchesTrigger(rule.trigger, p);
+    stopFor(conflicted.filter((p) => !own(p)));
 
     const output = await shellExec(cwd, rule.command);
+    if (!commits) return { output };
 
+    if (conflicted.length > 0) stopFor(await leftoverConflictMarkers(cwd, conflicted));
     const message = rule.commitMessage
       .replace("{trigger}", matchedFilePath)
       .replace("{file}", matchedFilePath);
-
-    if (commits) {
-      // Unreadable as text (removed, binary): no markers to look for.
-      const text = conflicted.length > 0 ? await readFile(cwd, matchedFilePath).catch(() => "") : "";
-      if (/^(<{7}|>{7}) /m.test(text)) throw new Error(t("merge.needsChoice", matchedFilePath));
-      await gitStage(cwd, ["."]);
-      const commitHash = await gitCommit(cwd, message, commitIdentityFor(cwd));
-      return { output, commitHash };
-    }
-    return { output };
+    await gitStage(cwd, ["."]);
+    return { output, commitHash: await gitCommit(cwd, message, commitIdentityFor(cwd)) };
   }
 
   return {

@@ -945,6 +945,10 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::ops::get_tree_conflicts(dir("cwd")?))
                 .and_then(parity_json)
         }
+        "leftover_conflict_markers" => tauri::async_runtime::block_on(
+            commands::ops::leftover_conflict_markers(dir("cwd")?, paths()?),
+        )
+        .and_then(parity_json),
         "reconstruct_conflict" => tauri::async_runtime::block_on(
             commands::ops::reconstruct_conflict(dir("cwd")?, s("path")?),
         )
@@ -1969,6 +1973,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::ops::get_conflicted_files,
             commands::ops::get_tree_conflicts,
+            commands::ops::leftover_conflict_markers,
             commands::ops::resolve_tree_conflict,
             commands::ops::reconstruct_conflict,
             commands::files::read_file,

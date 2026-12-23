@@ -518,6 +518,7 @@ const FILE = { path: "src/a.txt" };
 const READS = {
   get_conflicted_files: {},
   get_tree_conflicts: {},
+  leftover_conflict_markers: { post: true, args: () => ({ paths: ["both.txt"] }) },
   reconstruct_conflict: { post: true, args: () => ({ path: "both.txt" }) },
   scan_secrets: { post: true, args: () => ({ config: { enabled: true, extraPatterns: [], ignore: [], entropyThreshold: 0 } }) },
   git_status: {},
@@ -610,7 +611,7 @@ describe("a read in a repository nobody opened", () => {
     rmSync(join(box, "tools-ran"), { force: true });
   });
 
-  it("is every command of the plan's list", () => expect(Object.keys(READS)).toHaveLength(52));
+  it("is every command of the plan's list", () => expect(Object.keys(READS)).toHaveLength(53));
 
   it.each(Object.keys(READS))("%s is refused, and nothing changes or runs", async (command) => {
     const { args: argsOf = () => ({}), post: isPost, route = COMMAND_REGISTRY[command].route } = READS[command];
