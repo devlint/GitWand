@@ -791,6 +791,56 @@ describe("parity: raw file commands", () => {
   });
 });
 
+describe("parity: the .gitwandrc of a repository", () => {
+  /** What both sides answer: `{ text }`, or `{ error }` up to the system's own words. */
+  async function readRc(dev, probe, cwd) {
+    const res = await dev.fetch("/api/read-gitwandrc", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd }),
+    });
+    const cut = (error) => ({ error: error.replace(/^(Failed to read \S+:).*/s, "$1") });
+    const node = res.ok ? { text: await res.text() } : cut((await res.json()).error);
+    let rust;
+    try { rust = { text: probe("read_gitwandrc", { cwd }) }; } catch (e) { rust = cut(e.message); }
+    expect(node).toEqual(rust);
+    return rust;
+  }
+
+  it("is empty when there is none, and read where it is", async () => {
+    const repo = initRepo(at("rc-places"));
+    await withOpened([repo], async (dev, probe) => {
+      expect(await readRc(dev, probe, repo)).toEqual({ text: "" });
+      writeFileSync(join(repo, "package.json"), '{"name":"x"}');
+      expect(await readRc(dev, probe, repo)).toEqual({ text: "" });
+      writeFileSync(join(repo, "package.json"), '{"gitwand":{"a":1}}');
+      expect(await readRc(dev, probe, repo)).toEqual({ text: '{"a":1}' });
+      writeFileSync(join(repo, ".gitwandrc.json"), '{"b":1}');
+      expect(await readRc(dev, probe, repo)).toEqual({ text: '{"b":1}' });
+      writeFileSync(join(repo, ".gitwandrc"), '{"c":1}');
+      expect(await readRc(dev, probe, repo)).toEqual({ text: '{"c":1}' });
+    });
+  });
+
+  it.each([".gitwandrc", ".gitwandrc.json", "package.json"])("a %s that is there but cannot be read is an error", async (name) => {
+    const repo = initRepo(at(`rc-unread-${name}`));
+    // Read after it, so a failure taken for an absence shows.
+    if (name === ".gitwandrc") writeFileSync(join(repo, ".gitwandrc.json"), '{"b":1}');
+    const failed = { error: `Failed to read ${name}:` };
+    await withOpened([repo], async (dev, probe) => {
+      writeFileSync(join(repo, name), Buffer.from([0x7b, 0xff, 0x7d]));
+      expect(await readRc(dev, probe, repo), "not UTF-8").toEqual(failed);
+      rmSync(join(repo, name));
+      mkdirSync(join(repo, name));
+      expect(await readRc(dev, probe, repo), "a folder").toEqual(failed);
+      if (process.platform === "win32") return;
+      rmSync(join(repo, name), { recursive: true });
+      symlinkSync("nowhere", join(repo, name));
+      expect(await readRc(dev, probe, repo), "a link that leads nowhere").toEqual(failed);
+    });
+  });
+});
+
 describe("parity: the pre-commit hook", () => {
   const command = "git_hook_read_pre_commit";
   const route = "/api/git-hook-read-pre-commit";

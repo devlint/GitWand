@@ -5528,44 +5528,41 @@ pub(crate) async fn detect_monorepo(cwd: String) -> Result<MonorepoInfo, String>
 
 // ─── Read .gitwandrc ─────────────────────────────────────────
 
+/// Raw text of the repository's GitWand config (`gitwandrc_text`).
 #[tauri::command]
-pub(crate) async fn read_gitwandrc(cwd: String) -> String {
-    read_gitwandrc_text(std::path::Path::new(&cwd))
+pub(crate) async fn read_gitwandrc(cwd: String) -> Result<String, String> {
+    gitwandrc_text(std::path::Path::new(&cwd))
+}
+
+/// `gitwandrc_text` where a config that cannot be read counts as none.
+pub(crate) fn read_gitwandrc_text(root: &std::path::Path) -> String {
+    gitwandrc_text(root).unwrap_or_default()
 }
 
 /// Raw text of a directory's GitWand config: `.gitwandrc`, then
 /// `.gitwandrc.json`, then the `gitwand` object of `package.json`. Empty when
-/// none exists.
-pub(crate) fn read_gitwandrc_text(cwd_path: &std::path::Path) -> String {
-    // 1. .gitwandrc
-    let rc_path = cwd_path.join(".gitwandrc");
-    if rc_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&rc_path) {
-            return content;
+/// none exists; one that is there but cannot be read is an error, or a caller
+/// that writes the config back would lose what it holds.
+fn gitwandrc_text(root: &std::path::Path) -> Result<String, String> {
+    use std::io::ErrorKind;
+    for name in [".gitwandrc", ".gitwandrc.json", "package.json"] {
+        let path = root.join(name);
+        // The link itself: one that leads nowhere is there.
+        let found = path.symlink_metadata();
+        if found.is_err_and(|e| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
+        {
+            continue;
+        }
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("Failed to read {name}: {e}"))?;
+        if name != "package.json" {
+            return Ok(text);
+        }
+        if let Some(config) = find_json_key_value_start(&text, "gitwand") {
+            return Ok(config);
         }
     }
-
-    // 2. .gitwandrc.json
-    let rc_json_path = cwd_path.join(".gitwandrc.json");
-    if rc_json_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&rc_json_path) {
-            return content;
-        }
-    }
-
-    // 3. "gitwand" dans package.json
-    let pkg_path = cwd_path.join("package.json");
-    if pkg_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&pkg_path) {
-            // Parser manuellement pour éviter une dépendance serde_json supplémentaire
-            // On cherche "gitwand": { ... } et on retourne l'objet brut
-            if let Some(start) = find_json_key_value_start(&content, "gitwand") {
-                return start;
-            }
-        }
-    }
-
-    String::new()
+    Ok(String::new())
 }
 
 // ─── Shell exec ──────────────────────────────────────────────

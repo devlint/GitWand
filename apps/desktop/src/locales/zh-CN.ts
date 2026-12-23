@@ -1606,6 +1606,7 @@ const zhCN: Locale = {
         noRepo: {
           message: "请打开一个仓库以配置其 LLM 回退。设置按仓库保存在 .gitwandrc 中。",
         },
+        unread: "无法读取该仓库的 .gitwandrc，因此无法覆盖保存：{0}",
         policyConflict: {
           warning: "当前策略（prefer-safety / strict）即使启用也会跳过 LLM 回退。请在 .gitwandrc 中放宽策略才能使用。",
         },

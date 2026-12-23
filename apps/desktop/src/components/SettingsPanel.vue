@@ -1340,6 +1340,8 @@ const llmFallbackLoading = ref(false);
 const llmFallbackSaving = ref(false);
 const llmFallbackSaveError = ref<string | null>(null);
 const llmFallbackSaveSuccess = ref(false);
+// The .gitwandrc could not be read: saving would drop whatever else it holds.
+const llmFallbackUnread = ref(false);
 // The full parsed .gitwandrc — needed so that Save round-trips the rest
 // of the user's config (policy, structural, refmerge, …) unchanged.
 const llmFallbackRcCache = ref<Record<string, unknown>>({});
@@ -1356,6 +1358,7 @@ const llmFallbackPolicyConflict = computed(() => {
 });
 
 async function loadLlmFallback() {
+  llmFallbackUnread.value = false;
   if (!llmFallbackHasRepo.value) {
     llmFallback.value = { ...DEFAULT_LLM_FALLBACK };
     llmFallbackRcCache.value = {};
@@ -1374,16 +1377,14 @@ async function loadLlmFallback() {
       } catch {
         // .gitwandrc may be JSONC with comments — best-effort strip
         // single-line comments, then retry once. If that still fails,
-        // we surface an error rather than silently overwrite.
-        try {
-          const stripped = raw
-            .replace(/\/\*[\s\S]*?\*\//g, "")
-            .replace(/(^|[^:])\/\/.*$/gm, "$1");
-          parsed = JSON.parse(stripped) as Record<string, unknown>;
-        } catch {
-          llmFallbackSaveError.value = t("settings.ai.fallback.warning");
-          parsed = {};
-        }
+        // it counts as unread, below.
+        const stripped = raw
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .replace(/(^|[^:])\/\/.*$/gm, "$1");
+        parsed = JSON.parse(stripped) as Record<string, unknown>;
+      }
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw new Error("not a JSON object");
       }
     }
     llmFallbackRcCache.value = parsed;
@@ -1409,7 +1410,9 @@ async function loadLlmFallback() {
     const policy = parsed.policy;
     llmFallbackPolicy.value = typeof policy === "string" ? policy : null;
   } catch (e) {
-    // No .gitwandrc yet (most common case) → keep defaults silently.
+    // No .gitwandrc yet (most common case) reads as "": this one is there.
+    llmFallbackUnread.value = true;
+    llmFallbackSaveError.value = t("settings.ai.fallback.unread", (e as Error).message || String(e));
     llmFallback.value = { ...DEFAULT_LLM_FALLBACK };
     llmFallbackRcCache.value = {};
     llmFallbackPolicy.value = null;
@@ -1419,7 +1422,7 @@ async function loadLlmFallback() {
 }
 
 async function saveLlmFallback() {
-  if (!llmFallbackHasRepo.value) return;
+  if (!llmFallbackHasRepo.value || llmFallbackUnread.value) return;
   llmFallbackSaving.value = true;
   llmFallbackSaveError.value = null;
   llmFallbackSaveSuccess.value = false;
@@ -3732,7 +3735,7 @@ function openAiTemplateKind(kind: AiTemplateKind) {
 
             <!-- Save button (always visible when a repo is open) -->
             <div class="sp-row">
-              <button class="bm-btn bm-btn--primary sp-llm-save-btn" :disabled="llmFallbackSaving || llmFallbackLoading"
+              <button class="bm-btn bm-btn--primary sp-llm-save-btn" :disabled="llmFallbackSaving || llmFallbackLoading || llmFallbackUnread"
                 @click="saveLlmFallback">
                 {{ llmFallbackSaving ? t('common.loading') : t('settings.ai.fallback.save.button') }}
               </button>

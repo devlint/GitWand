@@ -855,6 +855,10 @@ pub fn command_parity(
             s("content")?,
         ))
         .map(parity_ok_marker),
+        "read_gitwandrc" => {
+            tauri::async_runtime::block_on(commands::ops::read_gitwandrc(s("cwd")?))
+                .and_then(parity_json)
+        }
         "git_hook_read_pre_commit" => {
             tauri::async_runtime::block_on(commands::ops::git_hook_read_pre_commit(dir("cwd")?))
                 .and_then(parity_json)

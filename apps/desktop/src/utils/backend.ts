@@ -2411,7 +2411,7 @@ export async function readGitwandrc(cwd: string): Promise<string> {
     body: JSON.stringify({ cwd }),
   });
   // The route answers 200 and "" when there is none: anything else is a failed read.
-  if (!res.ok) throw new Error(`Failed to read .gitwandrc: ${res.status}`);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Failed to read .gitwandrc: ${res.status}`);
   return res.text();
 }
 

@@ -19,7 +19,7 @@ import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devListRunActions, devListRunBots, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
-import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
+import { devTrustStatus, devTrustSet, gitwandrcText, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
 import { devApplyPushBlock } from "./dev-push-block.mjs";
@@ -11523,33 +11523,8 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/read-gitwandrc" && req.method === "POST") {
       try {
         const { cwd } = await readBody(req);
-        const base = resolve(cwd);
-
-        // 1. .gitwandrc
-        const rcPath = join(base, ".gitwandrc");
-        if (existsSync(rcPath)) {
-          return res.writeHead(200, { ...corsHeaders(req), "Content-Type": "text/plain" }).end(readFileSync(rcPath, "utf-8"));
-        }
-
-        // 2. .gitwandrc.json
-        const rcJsonPath = join(base, ".gitwandrc.json");
-        if (existsSync(rcJsonPath)) {
-          return res.writeHead(200, { ...corsHeaders(req), "Content-Type": "text/plain" }).end(readFileSync(rcJsonPath, "utf-8"));
-        }
-
-        // 3. "gitwand" key in package.json
-        const pkgPath = join(base, "package.json");
-        if (existsSync(pkgPath)) {
-          try {
-            const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
-            if (pkg.gitwand) {
-              return res.writeHead(200, { ...corsHeaders(req), "Content-Type": "text/plain" }).end(JSON.stringify(pkg.gitwand));
-            }
-          } catch { /* ignore parse errors */ }
-        }
-
-        // Not found — return empty string (same as Rust backend)
-        return res.writeHead(200, { ...corsHeaders(req), "Content-Type": "text/plain" }).end("");
+        const text = gitwandrcText(resolve(cwd));
+        return res.writeHead(200, { ...corsHeaders(req), "Content-Type": "text/plain" }).end(text);
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }

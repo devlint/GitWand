@@ -1537,6 +1537,7 @@ const fr: Locale = {
         noRepo: {
           message: "Ouvrez un d\u00e9p\u00f4t pour configurer son repli LLM. Les r\u00e9glages sont enregistr\u00e9s par repo dans .gitwandrc.",
         },
+        unread: "Le .gitwandrc du dépôt n’a pas pu être lu ; rien ne peut être enregistré par-dessus : {0}",
         policyConflict: {
           warning: "La politique active (prefer-safety / strict) ignorera le repli LLM m\u00eame s\u2019il est activ\u00e9. Assouplissez la politique dans .gitwandrc pour l\u2019utiliser.",
         },

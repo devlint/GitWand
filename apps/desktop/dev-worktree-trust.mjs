@@ -7,7 +7,7 @@
 
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -72,23 +72,39 @@ export function mainWorktreeRoot(cwd) {
   return realpathSync(line.slice("worktree ".length));
 }
 
-/** `.gitwandrc` → `.gitwandrc.json` → package.json#gitwand, as `/api/read-gitwandrc`. */
+/** `gitwandrcText` where a config that cannot be read counts as none. */
 export function readRcText(dir) {
-  for (const name of [".gitwandrc", ".gitwandrc.json"]) {
-    const p = join(dir, name);
-    if (existsSync(p)) {
-      try {
-        return readFileSync(p, "utf-8");
-      } catch {
-        /* fall through */
-      }
-    }
-  }
   try {
-    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf-8"));
-    if (pkg.gitwand) return JSON.stringify(pkg.gitwand);
+    return gitwandrcText(dir);
   } catch {
-    /* none */
+    return "";
+  }
+}
+
+/**
+ * `.gitwandrc` → `.gitwandrc.json` → package.json#gitwand, "" when there is
+ * none; throws when one is there but cannot be read. Mirror of Rust's
+ * `gitwandrc_text` (commands/ops.rs).
+ */
+export function gitwandrcText(dir) {
+  for (const name of [".gitwandrc", ".gitwandrc.json", "package.json"]) {
+    const path = join(dir, name);
+    let text;
+    try {
+      // The link itself: one that leads nowhere is there.
+      if (!lstatSync(path, { throwIfNoEntry: false })) continue;
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
+    } catch (e) {
+      throw new Error(`Failed to read ${name}: ${e.message}`);
+    }
+    if (name !== "package.json") return text;
+    let config;
+    try {
+      config = JSON.parse(text).gitwand;
+    } catch {
+      /* not JSON: it configures nothing */
+    }
+    if (config) return JSON.stringify(config);
   }
   return "";
 }
