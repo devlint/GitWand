@@ -1,0 +1,9 @@
+[
+  { "name": "npx", "server": { "packages": [{ "registryType": "npm", "identifier": "@scope/some-mcp", "transport": { "type": "stdio" } }] }, "entry": { "command": "npx", "args": ["-y", "@scope/some-mcp"] } },
+  { "name": "npx, in a folder", "server": { "packages": [{ "registryType": "npm", "identifier": "some-mcp" }] }, "cwd": "/a b/repo", "entry": { "command": "npx", "args": ["-y", "some-mcp", "--cwd", "/a b/repo"] } },
+  { "name": "npx, without a package", "server": {}, "entry": { "command": "npx", "args": ["-y", "io.github.x/y"] } },
+  { "name": "uvx", "server": { "packages": [{ "registryType": "pypi", "identifier": "some-mcp" }] }, "entry": { "command": "uvx", "args": ["some-mcp"] } },
+  { "name": "docker", "server": { "packages": [{ "registryType": "docker", "identifier": "x/y:1.2" }] }, "entry": { "command": "docker", "args": ["run", "-i", "--rm", "x/y:1.2"] } },
+  { "name": "URL", "server": { "packages": [{ "registryType": "npm", "identifier": "https://x.y/mcp", "transport": { "type": "http" } }] }, "entry": { "url": "https://x.y/mcp" } },
+  { "name": "command", "server": { "packages": [{ "registryType": "other", "identifier": "some-mcp" }] }, "entry": { "command": "some-mcp" } }
+]

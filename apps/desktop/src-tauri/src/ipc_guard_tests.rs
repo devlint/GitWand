@@ -32,7 +32,6 @@ const EXEMPT: &[(&str, &str)] = &[
         "set_git_config.git_path",
         "a program, not a folder: choose_git checks that it is a git",
     ),
-    ("mcp_read_config.path", MCP_FILES),
     ("mcp_install_server.config_paths", MCP_FILES),
     ("mcp_uninstall_server.config_paths", MCP_FILES),
     (

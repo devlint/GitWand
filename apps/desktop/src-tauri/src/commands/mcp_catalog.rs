@@ -5,11 +5,12 @@
 //! Its texts are here in the app's 5 languages, like those of
 //! `repo_registry.rs`.
 //!
-//! Four commands:
+//! Nothing gives the page more of these files than the names of their servers:
+//! an `env` or a header there may hold a secret.
+//!
+//! Three commands:
 //!   - `mcp_detect_configs`   — discover MCP config files on disk (Claude Desktop,
 //!     Claude Code, Cursor, Windsurf) with full server_keys list.
-//!   - `mcp_read_config`      — parse a config file and return its current `mcpServers`
-//!     map as a JSON string.
 //!   - `mcp_install_server`   — merge a server fragment into one or more config files.
 //!   - `mcp_uninstall_server` — remove a server key from one or more config files.
 
@@ -665,20 +666,6 @@ pub(crate) async fn mcp_detect_configs() -> Result<Vec<McpConfigFile>, String> {
     Ok(result)
 }
 
-/// Read the `mcpServers` map from a config file as a JSON string.
-/// Returns `"{}"` when the file doesn't exist or has no mcpServers key.
-#[tauri::command]
-pub(crate) async fn mcp_read_config(path: String) -> Result<String, String> {
-    let home = home_dir().ok_or("Cannot determine home directory")?;
-    let file = known_files(&home, &[PathBuf::from(path)])?.remove(0);
-    let value = read_json(&file)?;
-    let servers = value
-        .get("mcpServers")
-        .cloned()
-        .unwrap_or(Value::Object(Map::new()));
-    serde_json::to_string(&servers).map_err(|e| format!("Failed to serialize mcpServers: {}", e))
-}
-
 /// Asks the user, then adds a server to each of the given config files.
 ///
 /// `server_key`   — the key under `mcpServers`, e.g. `"gitwand"`.
@@ -896,6 +883,38 @@ mod tests {
         };
         let p = install_prompt(None, "g", &url, &files[1..], 1);
         assert_eq!(p.body, "g will be added to:\n\n/h/two\n\nIt replaces a server of the same name.\n\nThese programs will connect to this address:\n\nhttps://x.y\n\nAdd it only if you know where it comes from.");
+    }
+
+    /// `buildInstallFragment` gives these entries: `useMcpRegistry.test.ts`
+    /// reads the same file.
+    #[test]
+    fn every_entry_settings_makes_is_accepted() {
+        let rows: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../src/composables/__tests__/fixtures/mcpEntries.json"
+        ))
+        .unwrap();
+        assert!(rows.len() >= 7);
+        for row in rows {
+            let entry = parsed(row["entry"].clone()).unwrap_or_else(|e| panic!("{row}: {e}"));
+            assert_eq!(entry.to_json(), row["entry"]);
+        }
+    }
+
+    #[test]
+    fn no_command_gives_the_page_what_a_server_holds() {
+        let read = ["mcp", "read", "config"].join("_");
+        for (name, source) in [
+            ("lib.rs", include_str!("../lib.rs")),
+            ("mcp_catalog.rs", include_str!("mcp_catalog.rs")),
+            ("ipc_guard_tests.rs", include_str!("../ipc_guard_tests.rs")),
+            ("backend.ts", include_str!("../../../src/utils/backend.ts")),
+            (
+                "commandRegistry.ts",
+                include_str!("../../../src/utils/commandRegistry.ts"),
+            ),
+        ] {
+            assert!(!source.contains(&read), "{name}");
+        }
     }
 
     // ── What is refused ──

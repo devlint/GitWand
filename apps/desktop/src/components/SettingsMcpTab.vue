@@ -33,7 +33,7 @@ import {
 
 const props = defineProps<{ cwd?: string }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const { loading, error: registryError, loaded, load, refresh, filteredServers, findById } =
   useMcpRegistry();
@@ -199,7 +199,8 @@ async function confirmInstall() {
   installing.value = true;
   installError.value = null;
   try {
-    await mcpInstallServer(installKey.value, installFragmentPreview.value, selectedPaths.value);
+    // Declined in the native question: nothing was written, and nothing went wrong.
+    if (!(await mcpInstallServer(installKey.value, installFragmentPreview.value, selectedPaths.value, locale.value))) return;
     installSuccess.value = true;
     await detectConfigs();
     setTimeout(() => { closeInstall(); installSuccess.value = false; }, 1200);
@@ -387,6 +388,7 @@ function shortId(id: string): string {
     v-if="installTarget"
     :title="t('settings.mcp.modalTitle', installTitle)"
     size="md"
+    :closable="!installing"
     @close="closeInstall"
   >
     <template #title-icon>

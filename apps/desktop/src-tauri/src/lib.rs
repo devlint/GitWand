@@ -1401,10 +1401,6 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::mcp_catalog::mcp_detect_configs())
                 .and_then(parity_json)
         }
-        "mcp_read_config" => {
-            tauri::async_runtime::block_on(commands::mcp_catalog::mcp_read_config(s("path")?))
-                .and_then(parity_json)
-        }
         "mcp_uninstall_server" => {
             tauri::async_runtime::block_on(commands::mcp_catalog::mcp_uninstall_server(
                 s("serverKey")?,
@@ -2296,7 +2292,6 @@ pub fn run() {
             commands::gitea::gitea_pr_edit,
             // ── MCP catalog ──
             commands::mcp_catalog::mcp_detect_configs,
-            commands::mcp_catalog::mcp_read_config,
             commands::mcp_catalog::mcp_install_server,
             commands::mcp_catalog::mcp_uninstall_server,
             // ── Transparent command log ──

@@ -486,13 +486,9 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
     desktopOnly:
       "GAP: reads MCP client config files by absolute path. Possible from Node, simply not implemented.",
   },
-  mcp_read_config: {
-    desktopOnly:
-      "GAP: reads MCP client config files by absolute path. Possible from Node, simply not implemented.",
-  },
   mcp_install_server: {
     desktopOnly:
-      "GAP: writes MCP client config files by absolute path. Possible from Node, simply not implemented.",
+      "Asks in a native window before it writes the MCP clients' config files: a browser page has none to ask with.",
   },
   mcp_uninstall_server: {
     desktopOnly:

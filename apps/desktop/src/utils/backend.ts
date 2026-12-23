@@ -5320,28 +5320,25 @@ export async function mcpDetectConfigs(): Promise<McpConfigFile[]> {
 }
 
 /**
- * Read the `mcpServers` map from a config file.
- * Returns `{}` when the file doesn't exist or has no mcpServers key.
- */
-export async function mcpReadConfig(path: string): Promise<Record<string, unknown>> {
-  if (!isTauri()) return {};
-  const json = await tauriInvoke<string>("mcp_read_config", { path });
-  try { return JSON.parse(json) as Record<string, unknown>; } catch { return {}; }
-}
-
-/**
- * Merge a server entry into the specified config files.
+ * Ask the user in a native window, then add a server to the specified config
+ * files. False when they declined. No time limit: a question waits for them.
  * @param serverKey   - key under `mcpServers`, e.g. `"gitwand"`
  * @param serverJson  - JSON string of the server descriptor
  * @param configPaths - list of absolute paths to write to
+ * @param locale      - the language of the question
  */
 export async function mcpInstallServer(
   serverKey: string,
   serverJson: string,
   configPaths: string[],
-): Promise<void> {
+  locale?: string,
+): Promise<boolean> {
   if (!isTauri()) throw new Error("mcpInstallServer requires Tauri");
-  return tauriInvoke<void>("mcp_install_server", { serverKey, serverJson, configPaths });
+  return tauriInvoke<boolean>(
+    "mcp_install_server",
+    { serverKey, serverJson, configPaths, locale },
+    IPC_TIMEOUT.NONE,
+  );
 }
 
 /**
