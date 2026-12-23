@@ -148,8 +148,9 @@ pub(crate) fn restore_as_worktree(
         Ok(())
     });
     if let Err(e) = restored {
-        let _ = git(&main, &["worktree", "remove", "--force", &created.path]);
-        let _ = git(&main, &["worktree", "prune"]);
+        if git(&main, &["worktree", "remove", "--force", &created.path]).is_err() {
+            let _ = crate::worktree::forget::forget(&main, &path);
+        }
         let _ = git(&main, &["branch", "-D", &branch]);
         let _ = record::remove(&common, &path);
         // The entry `create_worktree` added goes; the archived ones that held
@@ -187,7 +188,7 @@ mod tests {
     use crate::process_tree::ProcInfo;
     use crate::worktree::create::create_worktree;
     use crate::worktree::remove::{prepare_removal, remove_worktree, RemoveOptions};
-    use crate::worktree::test_support::{git_at, TempRepo};
+    use crate::worktree::test_support::{git_at, Away, TempRepo};
     use std::path::PathBuf;
 
     const T: Duration = Duration::from_secs(20);
@@ -378,6 +379,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.branch, "restore/other-name");
+    }
+
+    #[test]
+    fn a_restore_undone_forgets_no_other_worktree() {
+        let repo = TempRepo::new();
+        let wt = task(&repo, "fix");
+        std::fs::write(wt.join("a.txt"), "only in the snapshot").unwrap();
+        let id = remove(&repo, &wt);
+        let snaps = list_snapshots_inner(&repo.path.to_string_lossy()).unwrap();
+        let commit = &snaps.iter().find(|s| s.id == id).unwrap().commit;
+        let blob = repo.git(&["rev-parse", &format!("{commit}:a.txt")]);
+        let object = repo.path.join(".git/objects").join(&blob[..2]);
+        std::fs::remove_file(object.join(&blob[2..])).unwrap();
+        let away = Away::new(&repo.path);
+        let err =
+            restore_as_worktree(&repo.path, &id, None, &DirConsent::default(), T).unwrap_err();
+        assert!(err.starts_with("The snapshot could not be"), "{err}");
+        assert!(!repo.git(&["worktree", "list"]).contains("fix"));
+        assert_eq!(repo.git(&["branch", "--list", "restore/*"]), "");
+        away.assert_survives();
     }
 
     #[test]

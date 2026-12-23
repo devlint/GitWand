@@ -1251,7 +1251,7 @@ pub fn command_parity(
         )
         .map(parity_ok_marker),
         "git_worktree_prune" => {
-            tauri::async_runtime::block_on(commands::ops::git_worktree_prune(dir("cwd")?))
+            tauri::async_runtime::block_on(commands::ops::git_worktree_prune(dir("cwd")?, paths()?))
                 .map(parity_ok_marker)
         }
         "git_worktree_repair" => tauri::async_runtime::block_on(

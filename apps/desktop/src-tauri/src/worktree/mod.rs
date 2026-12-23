@@ -10,6 +10,7 @@ pub(crate) mod agent_lock;
 pub(crate) mod base;
 pub(crate) mod changes;
 pub(crate) mod create;
+pub(crate) mod forget;
 pub(crate) mod guard;
 pub(crate) mod hooks;
 pub(crate) mod include;

@@ -11,7 +11,7 @@
  *             and Stop all;
  *           → teardown in a read-only terminal tab; a non-zero exit stops
  *             here, with Retry teardown, Open the log and Remove anyway;
- *           → `worktree_remove` (git worktree remove, prune, branch, record).
+ *           → `worktree_remove` (git worktree remove, branch, record).
  *
  * One instance per removal dialog. Opening a terminal tab and closing the
  * worktree's tabs needs the terminal panel, which App.vue owns: it

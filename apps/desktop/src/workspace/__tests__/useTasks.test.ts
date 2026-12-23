@@ -149,8 +149,8 @@ describe("createTasks", () => {
     expect(tasks.groups.value[0].tasks[1].repoPath).toBe("/b");
   });
 
-  it("leaves out bare and prunable worktrees", async () => {
-    const { tasks } = setup([{ path: "/a", name: "a" }], {
+  it("leaves out bare and prunable worktrees, whose tasks the registry keeps", async () => {
+    const { tasks, syncSpy } = setup([{ path: "/a", name: "a" }], {
       "/a": [
         entry("/a", { is_main: true }),
         entry("/a-bare", { is_bare: true }),
@@ -160,6 +160,28 @@ describe("createTasks", () => {
     });
     await tasks.refreshAll();
     expect(paths(tasks.groups.value[0])).toEqual(["/a", "/a-ok"]);
+    // The disk may not be connected: dropped from the registry, the task would lose its name.
+    expect(syncSpy).toHaveBeenCalledWith("/a", ["/a", "/a-gone", "/a-ok"]);
+  });
+
+  it("a task whose disk comes back has the name it had", async () => {
+    // As the backend does: an active task that is not in the listing is dropped.
+    let kept = [reg("/r"), reg("/r-wt", { name: "Fix login" })];
+    const { tasks, listing } = setup([{ path: "/r", name: "r" }], { "/r": [entry("/r", { is_main: true }), entry("/r-wt")] }, undefined, [], async (_r, listed) => {
+      kept = kept.filter((e) => listed.includes(e.path));
+      for (const p of listed) if (!kept.some((e) => e.path === p)) kept.push(reg(p));
+      return snap(kept);
+    });
+    await tasks.refreshAll();
+    const wt = () => tasks.groups.value[0].tasks.find((t) => t.path === "/r-wt");
+    const there = wt();
+    expect(there?.name).toBe("Fix login");
+    listing["/r"] = [entry("/r", { is_main: true }), entry("/r-wt", { is_prunable: true })];
+    await tasks.refreshAll();
+    expect(wt()).toBeUndefined();
+    listing["/r"] = [entry("/r", { is_main: true }), entry("/r-wt")];
+    await tasks.refreshAll();
+    expect(wt()).toEqual(there);
   });
 
   it("a listing that fails keeps the group with one task carrying the error", async () => {

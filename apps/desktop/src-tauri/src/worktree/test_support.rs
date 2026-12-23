@@ -99,3 +99,39 @@ impl TempRepo {
         bare
     }
 }
+
+/// A second worktree of `repo` whose folder is out of sight, as on a disk that
+/// is not connected: detached, with a commit no branch has and a staged file.
+pub(crate) struct Away {
+    path: PathBuf,
+    disk: PathBuf,
+    head: String,
+}
+
+impl Away {
+    pub(crate) fn new(repo: &Path) -> Self {
+        let path = repo.parent().unwrap().join("away");
+        git_at(
+            repo,
+            &["worktree", "add", "-q", "--detach", path.to_str().unwrap()],
+        );
+        let commit = ["commit", "-q", "--allow-empty", "-m", "only here"];
+        git_at(&path, &commit);
+        std::fs::write(path.join("staged.txt"), "staged\n").unwrap();
+        git_at(&path, &["add", "staged.txt"]);
+        let head = git_at(&path, &["rev-parse", "HEAD"]);
+        let disk = path.with_file_name("away-disk");
+        std::fs::rename(&path, &disk).unwrap();
+        Away { path, disk, head }
+    }
+
+    /// Puts the folder back: the worktree must work as if nothing had happened.
+    pub(crate) fn assert_survives(&self) {
+        std::fs::rename(&self.disk, &self.path).unwrap();
+        assert_eq!(git_at(&self.path, &["rev-parse", "HEAD"]), self.head);
+        let staged = git_at(&self.path, &["diff", "--cached", "--name-only"]);
+        assert_eq!(staged, "staged.txt");
+        let log = git_at(&self.path, &["reflog", "--format=%gs"]);
+        assert!(log.contains("only here"), "{log}");
+    }
+}

@@ -439,8 +439,8 @@ const hint = (h) =>
   h.missing === null
     ? ""
     : h.missing === MISSING
-      ? " That worktree cannot be found. If it moved, run `git worktree repair <new folder>`. If its disk is not connected, connect it: pruning would forget it. If you deleted it, run `git worktree prune`, after `git worktree unlock` if it is locked."
-      : " That folder no longer leads to the worktree, or cannot be read. If it moved, run `git worktree repair <new folder>`. If its link is broken, run `git worktree repair`. If you deleted it, move away what took its place and run `git worktree prune`, after `git worktree unlock` if it is locked.";
+      ? " That worktree cannot be found. If it moved, run `git worktree repair <new folder>`. If its disk is not connected, connect it: pruning would forget it. If you deleted it, run `git worktree remove <that folder>`, after `git worktree unlock` if it is locked."
+      : " That folder no longer leads to the worktree, or cannot be read. If it moved, run `git worktree repair <new folder>`. If its link is broken, run `git worktree repair`. If you deleted it, move away what is there and run `git worktree remove <that folder>`, after `git worktree unlock` if it is locked.";
 
 /** Branches held by a worktree: checked out there, or being rebased there.
  *  `{ branch, worktree, rebasing, current, missing }`. Fails closed. Read from

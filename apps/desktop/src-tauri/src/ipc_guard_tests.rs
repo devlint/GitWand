@@ -94,6 +94,10 @@ const EXEMPT: &[(&str, &str)] = &[
     ("scratch_worktree_merge_back.scratch_path", SCRATCH),
     ("scratch_worktree_discard.scratch_path", SCRATCH),
     (
+        "git_worktree_prune.paths",
+        "forget::entries_at: compared with the places registered in the worktrees/ of cwd, whose entry alone is deleted",
+    ),
+    (
         "git_worktree_repair.paths",
         "has_worktree: the .git file of each leads into this repository's worktrees/",
     ),

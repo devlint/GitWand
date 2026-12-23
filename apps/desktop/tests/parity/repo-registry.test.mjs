@@ -1160,7 +1160,7 @@ describe("parity: processes, worktrees and snapshots", () => {
         ["git_worktree_status_all", { cwd }, true],
         ["git_worktree_add", { cwd, path: added, branch: "main", newBranch: "b", new_branch: "b" }],
         ["git_worktree_remove", wt],
-        ["git_worktree_prune", { cwd }],
+        ["git_worktree_prune", { cwd, paths: [path] }],
         ["git_worktree_repair", { cwd, paths: [] }],
         ["worktree_resolve_base", { cwd }],
         ["worktree_create", { cwd, name: "x", kind: "task" }],

@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, afterEach, afterAll, beforeAll } from "vitest";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -140,6 +140,43 @@ describe("dev-server task registry", { timeout: 30_000 }, () => {
     const all = devTasksLoad(common);
     expect(all).toHaveLength(1);
     expect(all[0]).toMatchObject({ state: "archived", snapshotId: "1-abc" });
+  });
+
+  // Mirror of `a_task_on_a_disk_that_is_not_connected_keeps_its_entry` in worktree_tasks.rs.
+  it("a task on a disk that is not connected keeps its entry, whatever is done to another", () => {
+    const { path, common } = repo();
+    const away = task(path, "Fix login").path;
+    const entry = () => {
+      const text = execFileSync("git", ["-C", path, "worktree", "list", "--porcelain"], { encoding: "utf-8" });
+      const listed = [...text.matchAll(/^worktree (.*)$/gm)].map((m) => m[1]);
+      return devTasksSync(path, listed).tasks.find((t: { path: string }) => t.path === away);
+    };
+    const before = entry();
+    expect(before.name).toBe("Fix login");
+    renameSync(away, `${away}-disk`);
+
+    const records = join(common, "gitwand", "worktrees.json");
+    const kept = readFileSync(records);
+    rmSync(records);
+    mkdirSync(records);
+    expect(() => task(path, "undone")).toThrow();
+    rmSync(records, { recursive: true });
+    writeFileSync(records, kept);
+    expect(entry()).toEqual(before);
+
+    for (const deleted of [false, true]) {
+      const wt = task(path, "other").path;
+      if (deleted) rmSync(wt, { recursive: true });
+      devRemoveWorktree(path, wt, { snapshotId: "1-abc", deleteBranch: true });
+      expect(entry()).toEqual(before);
+    }
+
+    const failing = { listSnapshots: () => [snapshotFor(path, "1-abc")], applySnapshotState: () => { throw new Error("boom"); } };
+    expect(() => devRestoreAsWorktree(path, "1-abc", null, failing)).toThrow(/could not be restored/);
+    expect(entry()).toEqual(before);
+
+    renameSync(`${away}-disk`, away);
+    expect(entry()).toEqual(before);
   });
 
   it("rename, archive, restore, forget and dismiss work by id", () => {
