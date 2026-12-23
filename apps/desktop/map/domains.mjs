@@ -405,6 +405,7 @@ export const DOMAINS = {
       "composables/useHunkExplanation.ts",
       "composables/useMergePreview.ts",
       "composables/useMergeRisk.ts",
+      "composables/useMergeUnsaved.ts",
       "composables/useResolutionMemory.ts",
       "composables/useResolutionSelection.ts",
       "composables/useSupportPrompt.ts",

@@ -347,8 +347,16 @@ export function useGitWand(
 
   /** Each file's content as loaded or last saved. */
   const kept = shallowReactive(new Map<string, string>());
+  /** A conflict rebuilt from git's index, until its file is written: nothing is decided in it. */
+  const rebuilt = shallowReactive(new Map<string, string>());
+  function wrote(path: string, content: string) {
+    kept.set(path, content);
+    rebuilt.delete(path);
+  }
   /** The files decided on screen only, whatever there is to undo. */
-  const unsavedPaths = computed(() => files.value.filter((f) => kept.has(f.path) && kept.get(f.path) !== f.content).map((f) => f.path));
+  const unsavedPaths = computed(() =>
+    files.value.filter((f) => kept.has(f.path) && kept.get(f.path) !== f.content && rebuilt.get(f.path) !== f.content).map((f) => f.path),
+  );
 
   // Phase 7.4 — Options de résolution issues du .gitwandrc du repo courant
   const resolveOptions = ref<GitWandOptions>({});
@@ -764,6 +772,7 @@ export function useGitWand(
 
     files.value = loaded;
     kept.clear();
+    rebuilt.clear();
     for (const f of loaded) kept.set(f.path, f.content);
     if (loaded.length > 0) {
       selectedPath.value = loaded[0].path;
@@ -1031,6 +1040,7 @@ export function useGitWand(
       const file = files.value.find((f) => f.path === path);
       if (!file?.markerless) return;
       const newContent = file.markerless.reconstructed;
+      rebuilt.set(path, newContent);
       pushUndo();
       // Builds a fresh entry rather than spreading `file`: the reconstructed
       // file is no longer markerless, so `markerless` must not survive.
@@ -1097,7 +1107,7 @@ export function useGitWand(
     try {
       const { content } = file;
       await writeFile(folderPath.value, path, content);
-      kept.set(path, content);
+      wrote(path, content);
       return [];
     } catch (err: any) {
       const message = err?.message ?? String(err);
@@ -1151,7 +1161,7 @@ export function useGitWand(
         try {
           const { content } = file;
           await writeFile(folderPath.value!, file.path, content);
-          kept.set(file.path, content);
+          wrote(file.path, content);
         } catch (err) {
           failures.push({ index, path: file.path, err });
         }

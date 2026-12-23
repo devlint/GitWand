@@ -489,7 +489,7 @@ describe("WorkspaceShell — Integration mode", () => {
     scope.stop();
   });
 
-  it("a worktree removed outside GitWand takes its commit message with it; a list that fails or comes back empty does not", async () => {
+  it("the commit message of a worktree gone from the list no longer counts, and comes back with it; a list that fails or comes back empty tells nothing", async () => {
     await mountShell();
     setTaskDraftMessage(X, "", "");
     draftOf(X).summary.value = "half written";
@@ -508,6 +508,11 @@ describe("WorkspaceShell — Integration mode", () => {
     world.listings["/r1"] = [all[0]];
     await relist();
     expect(typedDrafts()).toBe(0);
+    // The disk is plugged back in.
+    world.listings["/r1"] = all;
+    await relist();
+    expect(typedDrafts()).toBe(1);
+    expect(draftOf(X).summary.value).toBe("half written");
   });
 
   it("changing interface, reloading and archiving ask about the conflicts and the pull request text too", async () => {

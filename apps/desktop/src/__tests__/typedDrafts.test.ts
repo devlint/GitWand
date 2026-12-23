@@ -494,10 +494,18 @@ describe("texts of a form, until it closes", () => {
   it("an address or a package to install as an MCP server, not a search", async () => {
     const { default: Mcp } = await import("../components/SettingsMcpTab.vue");
     await mount(Mcp, { cwd: "/r" });
-    await type($(".sm-search"), "two words");
-    expect(typedDrafts()).toBe(0);
-    await type($(".sm-search"), "https://example.org/mcp");
-    expect(typedDrafts()).toBe(1);
+    for (const [text, counts] of [
+      ["two words", 0],
+      ["github", 0],
+      ["@scope", 0],
+      ["@scope/", 0],
+      ["https://example.org/mcp", 1],
+      ["@scope/name", 1],
+      ["a/b", 1],
+    ] as const) {
+      await type($(".sm-search"), text);
+      expect(typedDrafts(), text).toBe(counts);
+    }
   });
 
   it("a hook's script, and an automation", async () => {

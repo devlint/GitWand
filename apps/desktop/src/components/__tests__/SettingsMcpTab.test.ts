@@ -68,6 +68,38 @@ describe("installing a server", () => {
     expect(button(t("settings.mcp.featureRemove"))).toBeDefined();
   });
 
+  it("typed in the field: cleared once installed, kept when declined; a search is kept", async () => {
+    const field = () => document.querySelector<HTMLInputElement>(".sm-search")!;
+    const type = async (text: string) => {
+      field().value = text;
+      field().dispatchEvent(new Event("input"));
+      await flush();
+    };
+    backend.mcpInstallServer.mockResolvedValue(false);
+    await confirm();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await type("@scope/name");
+    const install = async () => {
+      document.querySelector<HTMLElement>(".sm-input-action-btn")!.click();
+      await flush();
+      button(t("settings.mcp.modalConfirm"))!.click();
+      await flush();
+    };
+    await install();
+    expect(field().value).toBe("@scope/name");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush();
+    backend.mcpInstallServer.mockResolvedValue(true);
+    await install();
+    expect(field().value).toBe("");
+    await type("two words");
+    button(t("settings.mcp.featureInstall"))!.click();
+    await flush();
+    button(t("settings.mcp.modalConfirm"))!.click();
+    await flush();
+    expect(field().value).toBe("two words");
+  });
+
   it("Cancel: not installed, and neither a success nor an error", async () => {
     backend.mcpInstallServer.mockResolvedValue(false);
     await confirm();

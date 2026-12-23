@@ -128,6 +128,7 @@ import { computeCheckoutPrompt, isUpdatePromptSkipped, isUpstreamRewriteOnly, sk
 import { useGitRepo, type ViewMode, type RepoFileEntry } from "./composables/useGitRepo";
 import { useHeaderAlign } from "./composables/useHeaderAlign";
 import { useWorkspaceScope } from "./composables/useWorkspaceScope";
+import { useMergeUnsaved } from "./composables/useMergeUnsaved";
 import { useTheme } from "./composables/useTheme";
 import { useI18n } from "./composables/useI18n";
 import { useSettings, normalizeDockOrder, isDockEntryHidden } from "./composables/useSettings";
@@ -436,7 +437,7 @@ const commitReviewShortcutActive = computed(
 );
 
 // Monorepo scope (v2.21.0) — restore persisted scope on repo open.
-const { loadScope } = useWorkspaceScope();
+const { loadScope, activeScope } = useWorkspaceScope();
 
 // Applying / popping a stash selects the WIP on the Git Tree: the right rail
 // shows the Changes pane, but no file is auto-opened over the graph.
@@ -708,12 +709,8 @@ async function loadProjectWorktrees(projectPath: string) {
 const { isUsable, enter, confirmClone, pickRepo } = useRepoAdmission();
 const mergeEditorRef = ref<{ editing: boolean; typed: boolean } | null>(null);
 /** Of the merge, what is on screen only: a file git still has in conflict, or text typed in the editor. */
-const mergeLost = computed(
-  () =>
-    !!mergeEditorRef.value?.typed ||
-    (mergeFolderPath.value === repoFolderPath.value &&
-      mergeUnsavedPaths.value.some((p) => repoStatus.value?.conflicted.includes(p))),
-);
+const mergeUnsaved = useMergeUnsaved({ cwd: repoFolderPath, mergeCwd: mergeFolderPath, scope: activeScope, status: repoStatus, unsaved: mergeUnsavedPaths });
+const mergeLost = computed(() => !!mergeEditorRef.value?.typed || mergeUnsaved.value);
 const mainEl = ref<HTMLElement | null>(null);
 const { opening: repoOpening, blocked, notice: repoNotice, openRepo, liveFolder, blockedText, openBlocked, retryBlocked } = useRepoScreen({
   active: activeRepoPath,

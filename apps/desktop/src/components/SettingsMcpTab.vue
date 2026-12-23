@@ -106,8 +106,11 @@ async function uninstallGitwand() {
 
 const rawInput = ref("");
 const inputMode = computed<InputMode>(() => classifyInput(rawInput.value));
-// An address or a package, about to be installed; not words looked for.
-useTypedDraft(() => inputMode.value !== "search");
+// An address, `@scope/name` or `a/b`, about to be installed; not words looked
+// for, one word like `github` included, although it can be installed too.
+useTypedDraft(() => inputMode.value === "url" || (inputMode.value === "package" && /[^/]\/[^/]/.test(rawInput.value)));
+/** What the field held when the install window was opened from it. */
+let installedFrom: string | null = null;
 
 // When mode is "search" use the composable filter; no category filter (field doesn't exist)
 const searchResults = computed(() =>
@@ -148,7 +151,8 @@ const installing = ref(false);
 const installError = ref<string | null>(null);
 const installSuccess = ref(false);
 
-function openInstall(target: InstallTarget) {
+function openInstall(target: InstallTarget, from: string | null = null) {
+  installedFrom = from;
   installTarget.value = target;
   selectedPaths.value = configs.value.filter((c) => c.exists).map((c) => c.path);
   if (!selectedPaths.value.length && configs.value.length) {
@@ -205,6 +209,7 @@ async function confirmInstall() {
     // Declined in the native question: nothing was written, and nothing went wrong.
     if (!(await mcpInstallServer(installKey.value, installFragmentPreview.value, selectedPaths.value, locale.value))) return;
     installSuccess.value = true;
+    if (installedFrom === rawInput.value.trim()) rawInput.value = "";
     await detectConfigs();
     setTimeout(() => { closeInstall(); installSuccess.value = false; }, 1200);
   } catch (err: unknown) {
@@ -220,12 +225,12 @@ function handleDirectInstall() {
   const v = rawInput.value.trim();
   if (inputMode.value === "url") {
     if (urlResolvedServer.value) {
-      openInstall({ type: "registry", server: urlResolvedServer.value });
+      openInstall({ type: "registry", server: urlResolvedServer.value }, v);
     } else {
-      openInstall({ type: "http", url: v });
+      openInstall({ type: "http", url: v }, v);
     }
   } else if (inputMode.value === "package") {
-    openInstall({ type: "package", identifier: v });
+    openInstall({ type: "package", identifier: v }, v);
   }
 }
 

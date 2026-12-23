@@ -71,6 +71,8 @@ function diff(): GitDiff {
   } as unknown as GitDiff;
 }
 
+vi.setConfig({ testTimeout: 30_000 });
+
 let app: App | null = null;
 let container: HTMLElement;
 const emitted: unknown[][] = [];
@@ -131,6 +133,8 @@ async function editorText(): Promise<string | null> {
 
 async function openHunk(n = 0) {
   pencils()[n].click();
+  // The first load of CodeMirror takes as long as the machine lets it.
+  await vi.waitFor(() => expect(container.querySelector(".diff-edit-row .cm-editor")).not.toBeNull(), { timeout: 20_000 });
   await settle();
 }
 

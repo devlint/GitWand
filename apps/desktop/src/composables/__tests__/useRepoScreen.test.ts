@@ -407,7 +407,8 @@ describe("App.vue", () => {
   it("gives the unsaved work, its error line, its queueing dialog and <main>", () => {
     expect(call).toMatch(/canUndo: canUndo\.value, conflicted: repoStats\.value\.conflicted, editors: \[diffViewerRef\.value, mergeEditorRef\.value\]/);
     expect(call).toMatch(/lost: mergeLost\.value/);
-    expect(app).toMatch(/const mergeLost = computed\([\s\S]{0,200}mergeEditorRef\.value\?\.typed[\s\S]{0,200}repoStatus\.value\?\.conflicted/);
+    expect(app).toMatch(/const mergeUnsaved = useMergeUnsaved\(\{[^}]*scope: activeScope, status: repoStatus, unsaved: mergeUnsavedPaths/);
+    expect(app).toMatch(/const mergeLost = computed\(\(\) => !!mergeEditorRef\.value\?\.typed \|\| mergeUnsaved\.value\)/);
     expect(call).toMatch(/ask: askConfirmLater,/);
     expect(call).toMatch(/error: repoError,/);
     expect(call).toMatch(/main: mainEl,/);

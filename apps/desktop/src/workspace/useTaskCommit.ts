@@ -64,13 +64,15 @@ interface Draft {
   committing: Ref<boolean>;
   /** The message as the AI wrote it. */
   generated: Ref<{ subject: string; body: string }>;
+  /** Its worktree is no longer listed: not counted, and kept for when it comes back. */
+  away: Ref<boolean>;
   /** Quitting no longer asks about it. */
   uncount: () => void;
 }
 
 const drafts = new Map<string, Draft>();
 
-/** The worktree is gone: there is nothing left to commit there. */
+/** The worktree was removed through GitWand: there is nothing left to commit there. */
 export function forgetTaskDraft(path: string): void {
   drafts.get(path)?.uncount();
   drafts.delete(path);
@@ -80,20 +82,23 @@ export function forgetTaskDraft(path: string): void {
 const listedBy = new Map<string, string>();
 
 /**
- * Forgets the drafts whose worktree is gone, removed outside GitWand included:
- * its repository is open and its list is good, without it. A closed or refused
- * repository, a list that failed or came back empty, a task only archived tell
- * nothing: a draft kept for nothing asks once too often, the reverse loses it.
+ * Stops counting the drafts whose worktree left the list: its repository is open
+ * and its list is good, without it. It may be on a disk that is unplugged, so
+ * the text stays, and counts again once the worktree is listed. A closed or
+ * refused repository, a list that failed or came back empty, a task only
+ * archived tell nothing: the draft stays as it was.
  */
-export function forgetGoneTaskDrafts(groups: readonly TaskGroup[]): void {
+export function followListedTaskDrafts(groups: readonly TaskGroup[]): void {
   for (const g of groups) for (const t of g.tasks) listedBy.set(t.path, g.repoPath);
-  for (const path of [...drafts.keys()]) {
-    if (groups.some((g) => g.tasks.some((t) => samePath(t.path, path)))) continue;
+  for (const [path, draft] of drafts) {
+    if (groups.some((g) => g.tasks.some((t) => samePath(t.path, path)))) {
+      draft.away.value = false;
+      continue;
+    }
     const group = groups.find((g) => g.repoPath === listedBy.get(path));
     if (!group || group.blocked || !group.tasks.length || group.tasks.some((t) => t.error !== null)) continue;
     if (group.archived.some((a) => samePath(a.path, path) && !a.removed && !a.gone)) continue;
-    forgetTaskDraft(path);
-    listedBy.delete(path);
+    draft.away.value = true;
   }
 }
 
@@ -114,11 +119,12 @@ function draftFor(path: string): Draft {
     const summary = ref("");
     const description = ref(descriptionDefault());
     const generated = ref({ subject: "", body: "" });
+    const away = ref(false);
     // For as long as the draft itself, whatever shows it.
     const uncount = countDrafts(() =>
-      isTypedMessage(summary.value, description.value, [...(settings.value.commitTemplates ?? []), generated.value]) ? 1 : 0,
+      !away.value && isTypedMessage(summary.value, description.value, [...(settings.value.commitTemplates ?? []), generated.value]) ? 1 : 0,
     );
-    d = { summary, description, committing: ref(false), generated, uncount };
+    d = { summary, description, committing: ref(false), generated, away, uncount };
     drafts.set(path, d);
   }
   return d;
