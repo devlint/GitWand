@@ -59,6 +59,7 @@ import {
   fetchPushRemote,
   leftThroughRewrite,
 } from "../useBranchUpdatePrompt";
+import { gitFetch } from "../../utils/backend";
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, { cwd, env: gitEnv(), encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] });
@@ -394,6 +395,22 @@ describe("fetchPushRemote", () => {
     expect(after).not.toBe(before);
     expect(after).toBe(git(mate, ["rev-parse", "HEAD"]).trim());
     expect((await forcePushTarget(me))?.sha).toBe(after);
+  }, GIT_TEST_TIMEOUT_MS);
+
+  // `gh pr checkout` of a fork writes the fork's address there. The backend
+  // takes a remote by its name only: what the push replaces is not checked.
+  it.each([["an address", true], ["a remote's name", false]])("says whether it could check: the push remote is %s", async (_, address) => {
+    const { me } = setup();
+    git(me, ["config", "branch.feat.pushRemote", address ? join(root, "remote.git") : "origin"]);
+    vi.mocked(gitFetch).mockClear();
+    expect(await fetchPushRemote(me)).toBe(!address);
+    expect(gitFetch).not.toHaveBeenCalled();
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it("an address that is the upstream's remote too is not checked either", async () => {
+    const { me } = setup();
+    for (const key of ["remote", "pushRemote"]) git(me, ["config", `branch.feat.${key}`, join(root, "remote.git")]);
+    expect(await fetchPushRemote(me)).toBe(false);
   }, GIT_TEST_TIMEOUT_MS);
 });
 

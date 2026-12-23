@@ -853,6 +853,8 @@ describe("IntegrationMode — push, PR and merge wired", () => {
     const ahead = { ...GIT_STATUS, ahead: 1 };
     vi.mocked(getGitStatus).mockReset().mockResolvedValueOnce(ahead as never).mockResolvedValue(GIT_STATUS as never);
     vi.mocked(gitFetch).mockReset().mockResolvedValue({ success: true, message: "" } as never);
+    vi.mocked(gitExec).mockImplementation(async (_c, args) =>
+      ({ stdout: args.join(" ") === "remote" ? "origin\n" : "", stderr: "", exitCode: 0 }) as never);
     vi.mocked(gitPush).mockReset();
     await mount();
     await setState(snapshot({ status: ahead as never }));

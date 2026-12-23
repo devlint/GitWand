@@ -5,6 +5,7 @@
  * a program, for a list of forbidden ones to hold.
  */
 
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
@@ -20,10 +21,19 @@ export function checkRevision(rev) {
   return rev;
 }
 
-/** Mirrors `check_remote` in `git/parse.rs`: git would read an option. */
-export function checkRemote(remote) {
-  if (remote === "" || remote.startsWith("-")) throw new Error("invalid remote");
-  return remote;
+/** The names of the repository's remotes. Mirrors `remote_names`. */
+export function remoteNames(cwd, git = "git") {
+  return execFileSync(git, ["remote"], { cwd, encoding: "utf-8" }).split("\n").filter(Boolean);
+}
+
+/**
+ * Mirrors `listed_remote` in `commands/ops.rs`: a remote by its name. git would
+ * also take an address, a folder or a program to run (`ext::…`), and read a
+ * listed name that starts with `-` as an option.
+ */
+export function checkListedRemote(cwd, remote, git) {
+  if (remote !== "" && !remote.startsWith("-") && remoteNames(cwd, git).includes(remote)) return;
+  throw new Error(`not a remote of this repository: ${remote}`);
 }
 
 /**

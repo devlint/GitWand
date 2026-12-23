@@ -45,6 +45,8 @@ export interface ForcePushDeps {
   refresh: () => Promise<unknown>;
   /** Online check before the decision's fetch (false: give up, it reported why). */
   requireOnline: () => Promise<boolean>;
+  /** The destination is no remote of the repository: nothing was pushed, say why. */
+  couldNotCheck: () => void;
   /** Push with force and this lease (null: the backend's fallback). */
   push: (leaseSha: string | null) => Promise<unknown>;
 }
@@ -75,11 +77,12 @@ export function useForcePush(deps: ForcePushDeps) {
       // whether or not the push goes ahead.
       void deps.refresh().catch(() => null);
       const publishing = deps.publishing();
-      if (!publishing) await fetchPushRemote(cwd);
-      const target = await forcePushTarget(cwd, publishing ? { publishBranch: branch } : {});
+      const checked = publishing || (await fetchPushRemote(cwd));
+      const target = checked ? await forcePushTarget(cwd, publishing ? { publishBranch: branch } : {}) : null;
       // The lease is for this repo and this branch only: a switch meanwhile
       // is the user's own action, and drops the request.
       if (deps.folderPath.value !== cwd || deps.currentBranch() !== branch) return;
+      if (!checked) return deps.couldNotCheck();
       // A push started meanwhile (Push clicked during the fetch): this one
       // would overlap it, on a tip it is about to move.
       if (deps.isPushing.value) return;

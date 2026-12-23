@@ -1291,7 +1291,7 @@ describe("parity: rebase, tags, log and the refs of other commands", () => {
         ["git_unpushed_tags", { cwd, remote: x }, true],
         ["git_delete_remote_tag", { cwd, remote: x, name: "v1" }],
         ["git_delete_remote_branch", { cwd, remote: x, name: "main" }],
-      ], /^invalid remote$/);
+      ], /^not a remote of this repository: --output=/);
       await expectFails(dev, probe, [
         ["git_push_tags", { cwd, remote: "origin", mode: "single", tagName: x }],
         ["git_delete_remote_branch", { cwd, remote: "origin", name: x }],

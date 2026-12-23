@@ -205,7 +205,7 @@ fn the_branch_of_a_pull_request_is_never_a_refspec() {
 #[test]
 fn a_listed_branch_tag_or_remote_is_never_an_option_of_push() {
     let repo = TempRepo::new();
-    repo.add_bare_origin();
+    let bare = repo.add_bare_origin();
     let (program, marker) = program(&repo);
     // With an upstream, a push that names no ref has one to send.
     repo.git(&["branch", "-u", "origin/main"]);
@@ -226,7 +226,9 @@ fn a_listed_branch_tag_or_remote_is_never_an_option_of_push() {
     ))
     .is_err());
     assert!(!marker.exists(), "git ran the program a ref names");
-    for remote in [receive, upload, String::new()] {
+    // Nor what git takes without it being a remote's name.
+    let bare = bare.to_str().unwrap().to_string();
+    for remote in [receive, upload, String::new(), ".".into(), bare] {
         assert!(
             block_on(ops::git_delete_remote_branch(
                 opened(&repo),

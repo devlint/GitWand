@@ -12,6 +12,7 @@
  */
 
 import { gitExec, gitFetch } from "../utils/backend";
+import { isListedRemote } from "../utils/listedRemote";
 import { remoteBranchOf, trackingRefOf } from "../utils/refspec";
 import { loadSettings, normaliseCwd, saveSettings } from "./useSettings";
 
@@ -208,17 +209,22 @@ async function pushRefs(
  * the upstream's remote; a destination on another remote (`remote.pushDefault`,
  * `branch.<b>.pushRemote`) is fetched here. Best-effort: offline, the last
  * fetched state is what the user is shown, and the push itself will fail.
+ *
+ * False when the destination is no remote of the repository (an address in
+ * its configuration): it is not contacted, and nothing can be said of what a
+ * force push would replace there.
  */
-export async function fetchPushRemote(cwd: string): Promise<void> {
+export async function fetchPushRemote(cwd: string): Promise<boolean> {
   try {
     const refs = await pushRefs(cwd);
-    if (!refs || !refs.pushRemote || refs.pushRemote === refs.upstreamRemote) return;
-    if (refs.pushRemote.startsWith("-")) return;
+    if (!refs || !refs.pushRemote) return true;
+    if (!(await isListedRemote(cwd, refs.pushRemote))) return false;
     // The app's fetch command (repo lock, prune), on that remote.
-    await gitFetch(cwd, undefined, refs.pushRemote);
+    if (refs.pushRemote !== refs.upstreamRemote) await gitFetch(cwd, undefined, refs.pushRemote);
   } catch {
     /* best-effort */
   }
+  return true;
 }
 
 /**

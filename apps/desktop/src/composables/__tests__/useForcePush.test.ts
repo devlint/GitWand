@@ -4,8 +4,9 @@ import { nextTick, ref } from "vue";
 // The git reads are covered against real repos in upstreamRewrite.git.test.ts;
 // here they are controlled, to drive the decision's races.
 const target = vi.fn();
+const checked = vi.fn(async () => true);
 vi.mock("../useBranchUpdatePrompt", () => ({
-  fetchPushRemote: vi.fn(async () => {}),
+  fetchPushRemote: () => checked(),
   forcePushTarget: (...a: unknown[]) => target(...a),
 }));
 
@@ -21,6 +22,7 @@ function setup(branch = "feature") {
   const fetch = vi.fn(async () => {});
   const publishing = ref(false);
   const online = ref(true);
+  const couldNotCheck = vi.fn();
   const fp = useForcePush({
     folderPath,
     currentBranch: () => current.value,
@@ -29,15 +31,17 @@ function setup(branch = "feature") {
     fetch,
     refresh: async () => {},
     requireOnline: async () => online.value,
+    couldNotCheck,
     push: async (lease) => {
       pushes.push(lease);
     },
   });
-  return { fp, folderPath, current, isPushing, pushes, fetch, publishing, online };
+  return { fp, folderPath, current, isPushing, pushes, fetch, publishing, online, couldNotCheck };
 }
 
 beforeEach(() => {
   target.mockReset();
+  checked.mockReset().mockResolvedValue(true);
 });
 
 describe("useForcePush", () => {
@@ -75,6 +79,26 @@ describe("useForcePush", () => {
     const { fp, pushes } = setup();
     await fp.requestForcePush();
     expect(pushes).toEqual([SHA]);
+  });
+
+  it("pushes nothing where it could not check, and says so", async () => {
+    checked.mockResolvedValue(false);
+    const { fp, pushes, couldNotCheck } = setup();
+    await fp.requestForcePush();
+    expect(couldNotCheck).toHaveBeenCalledTimes(1);
+    expect([pushes, target.mock.calls.length, fp.forcePushConfirm.value]).toEqual([[], 0, null]);
+    expect(fp.deciding.value).toBe(false);
+  });
+
+  it("says nothing of a repository left meanwhile", async () => {
+    const { fp, pushes, folderPath, couldNotCheck } = setup();
+    checked.mockImplementation(async () => {
+      folderPath.value = "/other";
+      return false;
+    });
+    await fp.requestForcePush();
+    expect(couldNotCheck).not.toHaveBeenCalled();
+    expect(pushes).toEqual([]);
   });
 
   it("gives up before fetching when offline", async () => {

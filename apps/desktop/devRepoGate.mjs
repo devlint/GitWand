@@ -14,17 +14,6 @@
  * `src-tauri/src/ipc_guard_tests.rs`. Only ever shortened.
  */
 export const PENDING_ROUTES = new Set([
-  // Push, pull, fetch, submodules
-  "/api/git-push",
-  "/api/git-pull",
-  "/api/git-fast-forward-to-upstream",
-  "/api/git-fetch",
-  "/api/git-push-branch",
-  "/api/git-submodule-check-updates",
-  "/api/git-submodule-init",
-  "/api/git-submodule-update",
-  "/api/git-submodule-update-one",
-  "/api/git-submodule-add",
   // Forge writes and checkouts
   "/api/gh-create-pr",
   "/api/gh-create-issue",

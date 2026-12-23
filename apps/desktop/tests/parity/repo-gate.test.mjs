@@ -4,7 +4,7 @@
  * reaches it as its canonical path.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,9 +41,9 @@ beforeAll(async () => {
   opened = initRepo(join(box, "opened"));
   closed = initRepo(join(box, "closed"));
   mkdirSync(join(box, "home"));
-  // A home of its own, no token: were the gate gone, a route would still reach
-  // nothing of the user's.
-  env = isolatedEnv({ HOME: join(box, "home"), CLAUDE_CONFIG_DIR: join(box, "home"), GITWAND_DEV_OPEN_REPOS: opened });
+  // A home of its own, no token, git kept to local remotes: were the gate gone,
+  // a route would still reach nothing of the user's.
+  env = isolatedEnv({ HOME: join(box, "home"), CLAUDE_CONFIG_DIR: join(box, "home"), GITWAND_DEV_OPEN_REPOS: opened, GIT_ALLOW_PROTOCOL: "file" });
   dev = await startDevServer({ inherit: false, env });
   // Asked first, where no route answers: were the query or the body let
   // through, the others must not run at all (some start an agent).
@@ -203,6 +203,92 @@ const WRITES = {
   }),
 };
 
+/**
+ * The commands that reach a remote, or fetch a submodule: the smallest
+ * arguments that make them do so in the repository of `beforeEach` below, and
+ * what it needs first. A GET is marked; a stream answers its refusal in a 200.
+ */
+const NETWORK = {
+  git_push: { args: () => ({ setUpstream: true }), prepare: (repo) => git(repo, "checkout", "-q", "side") },
+  git_push_branch: { args: (lease) => ({ branch: "side", leaseSha: lease }) },
+  git_pull: { args: () => ({ strategy: "ff-only" }) },
+  git_fast_forward_to_upstream: { args: () => ({}) },
+  git_fetch: { args: () => ({}), route: "/api/git-fetch-stream", get: true, status: 200 },
+  git_submodule_check_updates: { args: () => ({}), get: true },
+  git_submodule_init: { args: () => ({}) },
+  git_submodule_update: { args: () => ({ init: true, recursive: false }) },
+  git_submodule_update_one: { args: () => ({ path: "libs/new" }) },
+  git_submodule_add: { args: () => ({ url: join(box, "lib"), path: "libs/added" }) },
+};
+
+describe("a push, a pull, a fetch or a submodule in a repository nobody opened", () => {
+  const HOOKS = ["pre-push", "post-merge", "post-checkout", "reference-transaction"];
+  let root, repo, bare, lease, count = 0;
+  const ran = () => HOOKS.filter((hook) => existsSync(join(root, `ran-${hook}`)));
+  const state = () => ({
+    remote: git(bare, "for-each-ref"),
+    refs: git(repo, "for-each-ref"),
+    index: git(repo, "ls-files", "-s"),
+    config: readFileSync(join(repo, ".git/config"), "utf-8"),
+    modules: readdirSync(join(repo, ".git/modules/libs")),
+    submodule: git(join(repo, "libs/known"), "for-each-ref"),
+    folders: [existsSync(join(repo, "libs/new/src")), existsSync(join(repo, "libs/added"))],
+    hooks: ran(),
+  });
+  const commit = (dir, file) => {
+    writeFileSync(join(dir, file), file);
+    git(dir, "add", file);
+    git(dir, "-c", "commit.gpgsign=false", "commit", "-qm", file);
+  };
+
+  // Fresh each time: a command let through would change what the next one reads.
+  beforeEach(() => {
+    root = join(box, `net-${count++}`);
+    mkdirSync(root);
+    const lib = existsSync(join(box, "lib")) ? join(box, "lib") : initRepo(join(box, "lib"));
+    const first = initRepo(join(root, "first"));
+    for (const path of ["libs/known", "libs/new"]) git(first, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, path);
+    git(first, "-c", "commit.gpgsign=false", "commit", "-qm", "submodules");
+    bare = join(root, "remote.git");
+    execFileSync("git", ["clone", "-q", "--bare", first, bare]);
+    repo = join(root, "repo");
+    execFileSync("git", ["clone", "-q", bare, repo]);
+    git(repo, "config", "user.email", "t@example.com");
+    git(repo, "config", "user.name", "T");
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init", "libs/known");
+    // `side` is on the remote and has a commit of its own; `main` is one commit
+    // behind what was fetched, and two behind the remote. So is the submodule.
+    git(repo, "checkout", "-q", "-b", "side");
+    git(repo, "push", "-q", "-u", "origin", "side");
+    lease = git(repo, "rev-parse", "side");
+    commit(repo, "side.txt");
+    git(repo, "checkout", "-q", "main");
+    commit(first, "two.txt");
+    git(first, "push", "-q", bare, "main");
+    git(repo, "fetch", "-q");
+    commit(first, "three.txt");
+    git(first, "push", "-q", bare, "main");
+    commit(lib, `more-${count}.txt`);
+    for (const hook of HOOKS) {
+      writeFileSync(join(repo, ".git/hooks", hook), `#!/bin/sh\ntouch "${join(root, `ran-${hook}`)}"\n`, { mode: 0o755 });
+    }
+  });
+
+  it.each(Object.keys(NETWORK))("%s is refused: no hook, nothing sent, nothing received", async (command) => {
+    const { args: argsOf, prepare, route = COMMAND_REGISTRY[command].route, get, status = 400 } = NETWORK[command];
+    prepare?.(repo);
+    for (const hook of HOOKS) rmSync(join(root, `ran-${hook}`), { force: true });
+    const before = state();
+    const args = { cwd: repo, ...argsOf(lease) };
+    const res = await (get ? dev.fetch(`${route}?${new URLSearchParams(args)}`) : post(route, args));
+    const refused = { error: `repo-not-opened: ${repo}` };
+    expect(await refusalOf(route, res)).toEqual({ status, ...refused });
+    expect(state(), "dev-server").toEqual(before);
+    expect(rust(command, args)).toEqual(refused);
+    expect(state(), "rust").toEqual(before);
+  });
+});
+
 describe("a write in a repository nobody opened", () => {
   const HOOKS = ["pre-commit", "commit-msg", "post-checkout", "post-merge"];
   let repo, sha, before;
@@ -245,7 +331,7 @@ describe("a write in a repository nobody opened", () => {
     // name used there for something else does not count.
     const suite = readFileSync(join(here, "repo-registry.test.mjs"), "utf-8");
     const refused = [...suite.matchAll(/expectRefused\(dev, probe,[\s\S]*?`repo-not-opened|refusal\(probe, "[a-z_]+"/g)].join("\n");
-    const missing = [...PROBED].filter((command) => CHECKED.has(command) && !(command in WRITES) && !refused.includes(`"${command}"`));
+    const missing = [...PROBED].filter((command) => CHECKED.has(command) && !(command in WRITES) && !(command in NETWORK) && !refused.includes(`"${command}"`));
     expect(missing).toEqual([]);
   });
 

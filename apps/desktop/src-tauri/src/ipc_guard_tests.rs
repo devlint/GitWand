@@ -12,17 +12,6 @@ use std::path::Path;
 /// Commands that still take any folder. Only ever shortened: a new command
 /// takes a `RepoDir`.
 const PENDING: &[&str] = &[
-    // Push, pull, fetch, submodules
-    "git_push",
-    "git_pull",
-    "git_fast_forward_to_upstream",
-    "git_fetch",
-    "git_push_branch",
-    "git_submodule_check_updates",
-    "git_submodule_init",
-    "git_submodule_update",
-    "git_submodule_update_one",
-    "git_submodule_add",
     // Forge writes and checkouts
     "gh_create_pr",
     "gh_create_issue",

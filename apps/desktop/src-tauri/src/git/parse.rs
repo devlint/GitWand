@@ -489,14 +489,6 @@ pub(crate) fn check_revision(rev: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Refuses a remote git would read as an option (`--receive-pack=<program>`).
-pub(crate) fn check_remote(remote: &str) -> Result<(), String> {
-    if remote.is_empty() || remote.starts_with('-') {
-        return Err("invalid remote".to_string());
-    }
-    Ok(())
-}
-
 /// The revisions of a folder diff, placed where git reads nothing else.
 pub(crate) fn folder_diff_args(ref_a: &str, ref_b: &str) -> Result<Vec<String>, String> {
     let mut args: Vec<String> = vec!["--end-of-options".to_string()];

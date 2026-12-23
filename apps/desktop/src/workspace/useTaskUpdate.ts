@@ -16,7 +16,6 @@ import type { ApplyPredicate, ConflictFile } from "../composables/useGitWand";
 import { contentStamp, useResolutionSelection } from "../composables/useResolutionSelection";
 import {
   getGitStatus,
-  gitFetch,
   gitMerge,
   gitOperationAction,
   gitRepoState,
@@ -27,6 +26,7 @@ import {
   type RepoOperationState,
 } from "../utils/backend";
 import { gitAheadBehind, type RefStanding } from "../utils/backend-integration";
+import { fetchListedRemote } from "./fetchListedRemote";
 import { isDetached, isDirty, updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
 import type { MergePlan } from "./integrationTarget";
 
@@ -210,7 +210,7 @@ export function createTaskUpdate(path: () => string, deps: TaskUpdateDeps) {
 /** The backend wrappers, as App.vue wires the classic apply (`App.vue` "Apply from preview"). */
 export function backendTaskUpdateDeps(session: ConflictSession): TaskUpdateDeps {
   return {
-    fetch: (cwd, remote) => gitFetch(cwd, undefined, remote),
+    fetch: fetchListedRemote,
     standing: (cwd, r) => gitAheadBehind(cwd, r),
     repoState: (cwd) => gitRepoState(cwd),
     status: (cwd) => getGitStatus(cwd),

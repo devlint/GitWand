@@ -37,7 +37,7 @@ import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackChe
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
 import { RepoNotOpened, createRepoRegistry, inGitFolder, isCheckoutOfEntry, isInRepository, isWorktreeOf, newFolder, newFolderNameError, openedFile } from "./devRepoRegistry.mjs";
 import { createRepoGate } from "./devRepoGate.mjs";
-import { checkGitExec, checkRebaseStep, checkRemote, checkRevision } from "./dev-git-exec.mjs";
+import { checkGitExec, checkListedRemote, checkRebaseStep, checkRevision, remoteNames } from "./dev-git-exec.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
@@ -83,8 +83,9 @@ function orRefuse(req, res, find) {
 const refusedRef = (req, res, ...revs) =>
   orRefuse(req, res, () => revs.map((rev) => checkRevision(String(rev)))) === null;
 
-/** Whether `remote` was refused: see `checkRemote`. */
-const refusedRemote = (req, res, remote) => orRefuse(req, res, () => checkRemote(String(remote))) === null;
+/** Whether `remote` was refused in the repository at `cwd`: see `checkListedRemote`. */
+const refusedRemote = (req, res, cwd, remote) =>
+  orRefuse(req, res, () => checkListedRemote(cwd, String(remote), GIT) ?? true) === null;
 
 /**
  * Refuses a worktree at `path`, or in the default folder, that would not be
@@ -7071,10 +7072,16 @@ async function handleRequest(req, res) {
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
       // `git_fetch`'s `remote`: one remote instead of the default.
       const remote = url.searchParams.get("remote");
-      if (remote !== null && (remote === "" || remote.startsWith("-"))) {
-        return jsonResponse(req, res, { error: "invalid remote" }, 400);
-      }
       const resolvedCwd = resolve(cwd);
+      if (remote !== null) {
+        try {
+          checkListedRemote(resolvedCwd, remote, GIT);
+        } catch (e) {
+          // The first message of the stream, as the refusal of its folder.
+          res.writeHead(200, devSseHeaders(req));
+          return res.end(`data: ${JSON.stringify({ error: e.message })}\n\n`);
+        }
+      }
       const sseOrigin = req.headers.origin;
       const sseAllowOrigin = sseOrigin && ALLOWED_ORIGINS.has(sseOrigin) ? sseOrigin : "";
       res.writeHead(200, {
@@ -8214,9 +8221,9 @@ async function handleRequest(req, res) {
     // POST /api/git-delete-remote-branch  { cwd, remote, name }
     if (url.pathname === "/api/git-delete-remote-branch" && req.method === "POST") {
       const { cwd, remote, name } = await readBody(req);
-      if (!cwd || !remote || !name) return jsonResponse(req, res, { error: "Missing cwd, remote, or name" }, 400);
+      if (!cwd || remote == null || !name) return jsonResponse(req, res, { error: "Missing cwd, remote, or name" }, 400);
       const dir = openedDir(req, res, cwd);
-      if (!dir || refusedRemote(req, res, remote) || refusedRef(req, res, name)) return;
+      if (!dir || refusedRemote(req, res, dir.path, remote) || refusedRef(req, res, name)) return;
       try {
         const resolvedCwd = dir.path;
         // The remote chose this name.
@@ -11323,7 +11330,7 @@ async function handleRequest(req, res) {
         }
         const dir = openedDir(req, res, execCwd);
         if (!dir) return;
-        const remotes = () => execFileSync(GIT, ["remote"], { cwd: dir.path, encoding: "utf-8" }).split("\n").filter(Boolean);
+        const remotes = () => remoteNames(dir.path, GIT);
         if (orRefuse(req, res, () => checkGitExec(args, remotes) ?? true) === null) return;
         // Without a repository `git diff` compares any two files it is given.
         if (args.includes("diff") && !isInRepository(dir.path)) {
@@ -12926,10 +12933,10 @@ async function handleRequest(req, res) {
     // GET /api/git-unpushed-tags?cwd=<path>&remote=<remote>
     if (url.pathname === "/api/git-unpushed-tags" && req.method === "GET") {
       const cwd = url.searchParams.get("cwd");
-      const remote = url.searchParams.get("remote") || "origin";
+      const remote = url.searchParams.get("remote") ?? "origin";
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
       const dir = openedDir(req, res, cwd);
-      if (!dir || refusedRemote(req, res, remote)) return;
+      if (!dir || refusedRemote(req, res, dir.path, remote)) return;
       try {
         const repoCwd = dir.path;
         // local tags
@@ -12969,9 +12976,9 @@ async function handleRequest(req, res) {
     // POST /api/git-push-tags  { cwd, remote, mode, tagName? }
     if (url.pathname === "/api/git-push-tags" && req.method === "POST") {
       const { cwd, remote, mode, tagName } = await readBody(req);
-      if (!cwd || !remote) return jsonResponse(req, res, { error: "Missing cwd or remote" }, 400);
+      if (!cwd || remote == null) return jsonResponse(req, res, { error: "Missing cwd or remote" }, 400);
       const dir = openedDir(req, res, cwd);
-      if (!dir || refusedRemote(req, res, remote) || refusedRef(req, res, tagName ?? "")) return;
+      if (!dir || refusedRemote(req, res, dir.path, remote) || refusedRef(req, res, tagName ?? "")) return;
       try {
         const args = ["push", remote];
         if (mode === "single" && tagName) { args.push(`refs/tags/${tagName}`); }
@@ -12987,9 +12994,9 @@ async function handleRequest(req, res) {
     // POST /api/git-delete-remote-tag  { cwd, remote, name }
     if (url.pathname === "/api/git-delete-remote-tag" && req.method === "POST") {
       const { cwd, remote, name } = await readBody(req);
-      if (!cwd || !remote || !name) return jsonResponse(req, res, { error: "Missing cwd, remote, or name" }, 400);
+      if (!cwd || remote == null || !name) return jsonResponse(req, res, { error: "Missing cwd, remote, or name" }, 400);
       const dir = openedDir(req, res, cwd);
-      if (!dir || refusedRemote(req, res, remote)) return;
+      if (!dir || refusedRemote(req, res, dir.path, remote)) return;
       try {
         execFileSync(GIT, ["push", remote, "--delete", `refs/tags/${name}`], { cwd: dir.path });
         return jsonResponse(req, res, { ok: true });

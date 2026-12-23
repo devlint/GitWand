@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ref } from "vue";
 // @ts-expect-error — plain .mjs module without declarations
 import { devGitAheadBehind } from "../../../dev-task-changes.mjs";
 import {
@@ -32,6 +33,7 @@ vi.mock("../../utils/backend", async (original) => {
   const { execFileSync: run } = await import("node:child_process");
   return {
     ...(await original<typeof import("../../utils/backend")>()),
+    gitFetch: vi.fn(),
     gitExec: vi.fn(async (cwd: string, args: string[]) => {
       try {
         const stdout = run("git", args, {
@@ -46,7 +48,9 @@ vi.mock("../../utils/backend", async (original) => {
     }),
   };
 });
-import type { GitStatus } from "../../utils/backend";
+import { gitFetch, type GitStatus } from "../../utils/backend";
+import { tw } from "../../utils/workspaceStrings";
+import { backendTaskUpdateDeps, createTaskUpdate } from "../useTaskUpdate";
 
 const GIT_TEST_TIMEOUT_MS = 60_000;
 const ENV = {
@@ -184,6 +188,7 @@ function deps(forge: Partial<IntegrationActionDeps> = {}) {
       const r = runGit(cwd, "fetch", "-q", remote);
       return { success: r.ok, message: r.out };
     },
+    isListedRemote: async (cwd, remote) => git(cwd, "remote").split("\n").includes(remote),
     push: async (cwd, setUpstream) => {
       calls.push(["push", setUpstream]);
       const r = runGit(cwd, "push", ...(setUpstream ? ["--set-upstream", "origin", "HEAD"] : []));
@@ -665,6 +670,52 @@ describe("createIntegrationActions — merge (fake forge)", () => {
     });
     const out = await createIntegrationActions(() => TASK, () => REPO, d).merge({ number: 7, shownHead: SHOWN, method: "rebase" });
     expect(out).toEqual({ kind: "failed", message: "Rebase merges are not allowed on this repository" });
+  });
+});
+
+describe("a push remote written as an address", () => {
+  /** A published task with one commit to push, and what `key` holds instead of a remote's name. */
+  function toAddress(key: string) {
+    const f = fixture();
+    commit(f.task, "t.txt", "work\n", "work");
+    git(f.task, "push", "-q", "-u", "origin", "HEAD");
+    commit(f.task, "t.txt", "more\n", "more");
+    git(f.task, "config", key, f.origin);
+    return f;
+  }
+
+  it.each(["branch.task.pushRemote", "branch.task.remote", "remote.pushDefault"])("%s: stops before any fetch or push", { timeout: GIT_TEST_TIMEOUT_MS }, async (key) => {
+    const f = toAddress(key);
+    const { d, calls } = deps();
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).push();
+    expect(out).toEqual({ kind: "stopped", reason: "push-remote" });
+    expect(calls).toEqual([]);
+  });
+
+  it("the backend's fetch says it could not check, and asks nothing of the address", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    vi.mocked(gitFetch).mockClear().mockResolvedValue({ success: true, message: "" });
+    for (const backend of [backendIntegrationActionDeps(), backendTaskUpdateDeps({ files: ref([]) } as never)]) {
+      expect(await backend.fetch(f.task, f.origin)).toEqual({ success: false, message: tw("freshness.state.failed") });
+      expect(gitFetch).not.toHaveBeenCalled();
+      expect(await backend.fetch(f.task, "origin")).toMatchObject({ success: true });
+      expect(gitFetch).toHaveBeenCalledWith(f.task, undefined, "origin");
+      vi.mocked(gitFetch).mockClear();
+    }
+  });
+
+  it("an update from a target there ends as a failed fetch, not as up to date", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    vi.mocked(gitFetch).mockClear();
+    const backend = backendTaskUpdateDeps({ files: ref([]) } as never);
+    const update = createTaskUpdate(() => f.task, {
+      ...backend,
+      repoState: async () => ({ state: "clean", hasConflict: false, operationHead: null, targetBranch: null, step: 0, total: 0 }),
+      status: async (cwd) => readStatus(cwd),
+    });
+    const out = await update.update({ plan: { ref: "main", fetchRemote: f.origin }, agent: null, anyway: false, estimate: 0 });
+    expect(out).toEqual({ kind: "fetch-failed", remote: f.origin, message: tw("freshness.state.failed") });
+    expect(gitFetch).not.toHaveBeenCalled();
   });
 });
 

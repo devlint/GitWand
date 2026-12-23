@@ -676,15 +676,22 @@ pub fn command_parity(
             .map(|r| serde_json::json!({ "conflict": r.conflict }))
         }
         "git_pull" => tauri::async_runtime::block_on(commands::ops::git_pull(
-            s("cwd")?,
+            dir("cwd")?,
             s("strategy")?,
             Some(false),
         ))
         .map(|r| serde_json::json!({ "success": r.success, "message": r.message })),
+        // As the interface calls it for a background fetch: no progress shown.
+        "git_fetch" => tauri::async_runtime::block_on(commands::ops::git_fetch(
+            dir("cwd")?,
+            tauri::ipc::Channel::new(|_| Ok(())),
+            parity_opt(&args, "remote"),
+        ))
+        .and_then(parity_json),
         "git_push" => {
             let opt = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::to_string);
             tauri::async_runtime::block_on(commands::ops::git_push(
-                s("cwd")?,
+                dir("cwd")?,
                 args.get("setUpstream").and_then(|v| v.as_bool()),
                 args.get("force").and_then(|v| v.as_bool()),
                 opt("leaseBranch"),
@@ -698,7 +705,7 @@ pub fn command_parity(
         ))
         .map(|d| serde_json::json!({ "diff": d })),
         "git_fast_forward_to_upstream" => {
-            tauri::async_runtime::block_on(commands::ops::git_fast_forward_to_upstream(s("cwd")?))
+            tauri::async_runtime::block_on(commands::ops::git_fast_forward_to_upstream(dir("cwd")?))
                 .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
         }
         "git_stage" => {
@@ -771,21 +778,21 @@ pub fn command_parity(
         ))
         .map(parity_ok_marker),
         "git_submodule_add" => tauri::async_runtime::block_on(commands::ops::git_submodule_add(
-            s("cwd")?,
+            dir("cwd")?,
             s("url")?,
             s("path")?,
         ))
         .map(parity_ok_marker),
         "git_submodule_init" => {
-            tauri::async_runtime::block_on(commands::ops::git_submodule_init(s("cwd")?))
+            tauri::async_runtime::block_on(commands::ops::git_submodule_init(dir("cwd")?))
                 .map(parity_ok_marker)
         }
         "git_submodule_update" => tauri::async_runtime::block_on(
-            commands::ops::git_submodule_update(s("cwd")?, false, false),
+            commands::ops::git_submodule_update(dir("cwd")?, false, false),
         )
         .map(parity_ok_marker),
         "git_submodule_update_one" => tauri::async_runtime::block_on(
-            commands::ops::git_submodule_update_one(s("cwd")?, s("path")?),
+            commands::ops::git_submodule_update_one(dir("cwd")?, s("path")?),
         )
         .map(parity_ok_marker),
         // The commands that take an opened folder (`repo_registry`), here so
@@ -942,7 +949,7 @@ pub fn command_parity(
         ))
         .map(parity_ok_marker),
         "git_submodule_check_updates" => {
-            tauri::async_runtime::block_on(commands::ops::git_submodule_check_updates(s("cwd")?))
+            tauri::async_runtime::block_on(commands::ops::git_submodule_check_updates(dir("cwd")?))
                 .and_then(parity_json)
         }
         "preview_merge" => tauri::async_runtime::block_on(commands::read::preview_merge(
@@ -1331,7 +1338,7 @@ pub fn command_parity(
         // Pushes to the branch's own upstream: the tests point it at a local
         // bare origin, never a network remote.
         "git_push_branch" => tauri::async_runtime::block_on(commands::ops::git_push_branch(
-            s("cwd")?,
+            dir("cwd")?,
             s("branch")?,
             s("leaseSha")?,
         ))

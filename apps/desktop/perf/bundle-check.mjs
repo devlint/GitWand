@@ -247,7 +247,10 @@ const BUDGETS = {
   // 2026-12-23: 1050, a refused repository is not taken for GitHub, a late list
   // read is dropped (usePrPanel, in main already); measured at 1,075,151 bytes,
   // same authorisation.
-  main_max_kb: 1050,
+  // 2026-12-23: 1051, a remote is fetched by its name only (utils/listedRemote and
+  // the force push that could not be checked, in main already); measured at
+  // 1,075,920 bytes, same authorisation.
+  main_max_kb: 1051,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -440,7 +443,8 @@ const BUDGETS = {
   // 2026-12-23: 5862, the same in main and the workspace's pollers; no string;
   // measured, same authorisation.
   // 2026-12-23: 5863, the 1 KB of main above; measured, same authorisation.
-  total_max_kb: 5_863,
+  // 2026-12-23: 5864, the 1 KB of main above; measured, same authorisation.
+  total_max_kb: 5_864,
 };
 
 if (!safeStatDir(DIST)) {
