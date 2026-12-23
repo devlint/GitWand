@@ -6756,7 +6756,8 @@ async function handleRequest(req, res) {
         // `origin/-f` is listed as `-f`, which drops uncommitted changes.
         checkRevision(name);
         const snapshot = snapshotBefore(resolvedCwd, snapshotsEnabled, "checkout", `Switch to ${name}`);
-        execFileSync(GIT, ["checkout", name], { cwd: resolvedCwd, encoding: "utf-8" });
+        // `--`: without a branch of that name, git would restore a file of it.
+        execFileSync(GIT, ["checkout", name, "--"], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true, snapshot });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11041,7 +11042,7 @@ async function handleRequest(req, res) {
       try {
         checkRevision(sha);
         const snapshot = snapshotBefore(resolve(cwd), snapshotsEnabled, "checkout", `Checkout ${sha}`);
-        execFileSync(GIT, ["checkout", sha], { cwd: resolve(cwd) });
+        execFileSync(GIT, ["checkout", sha, "--"], { cwd: resolve(cwd) });
         return jsonResponse(req, res, { ok: true, snapshot });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11057,7 +11058,7 @@ async function handleRequest(req, res) {
       if (!flag) return jsonResponse(req, res, { error: `Unknown reset mode: ${mode}` }, 400);
       try {
         const snapshot = snapshotBefore(resolve(cwd), snapshotsEnabled, "reset", `Reset ${mode} to ${sha}`);
-        execFileSync(GIT, ["reset", flag, sha], {
+        execFileSync(GIT, ["reset", flag, sha, "--"], {
           cwd: resolve(cwd),
           stdio: ["ignore", "pipe", "pipe"],
           // resetKeepBlockedFiles matches git's English wording; pin the

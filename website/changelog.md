@@ -31,6 +31,10 @@ After a merge, GitWand offers to delete the branch, and its copy on the remote t
 
 Git reads some characters in a file name as a pattern: `*` stands for every file, and `[id].tsx` also means `i.tsx`. GitWand passed the names as they were, so discarding such a file could also throw away the changes of its neighbours, and staging it could stage them too. The diff mixed them up as well: it could show the lines of a neighbour as if they were in the file you had opened. A name now always means that one file, or that one folder, and an empty selection means nothing at all.
 
+### A branch is not a file
+
+If a branch had just been deleted elsewhere and a file had the same name, say `docs`, switching to it restored the file instead: your unsaved changes in it were lost, and GitWand announced a successful switch. It now tells you that the branch is gone, and leaves the file alone.
+
 ### Stacks remember absent worktrees
 
 A worktree can go out of sight: its folder was moved, or it sits on a disk that is not plugged in. GitWand used to forget the branch checked out there. Restacking could then leave it behind, rebase the next branch without it and still announce a success. It could also move a branch that had no commit yet, or delete a merged one. That stack now waits until the worktree is found again, and the message gives the command to run, whether you moved the folder or deleted it. Your other stacks are not affected.

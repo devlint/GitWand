@@ -1784,7 +1784,8 @@ pub(crate) async fn git_switch_branch(
     );
     let _t0 = Instant::now();
     let output = git_cmd()
-        .args(["checkout", &name])
+        // `--`: without a branch of that name, git would restore a file of it.
+        .args(["checkout", &name, "--"])
         .current_dir(&cwd)
         .output()
         .map_err(|e| format!("Failed to switch branch: {}", e))?;
@@ -2147,7 +2148,7 @@ pub(crate) async fn git_checkout_commit(
     );
     let _t0 = Instant::now();
     let output = git_cmd()
-        .args(["checkout", &sha])
+        .args(["checkout", &sha, "--"])
         .current_dir(&cwd)
         .output()
         .map_err(|e| format!("Failed to checkout commit: {}", e))?;
@@ -2234,7 +2235,7 @@ pub(crate) async fn git_reset_to_commit(
     );
     let _t0 = Instant::now();
     let mut cmd = git_cmd();
-    cmd.args(["reset", flag, &sha]).current_dir(&cwd);
+    cmd.args(["reset", flag, &sha, "--"]).current_dir(&cwd);
     if flag == "--keep" {
         // The --keep stderr parser matches git's English wording, so pin the
         // locale there only; other modes keep the user's translated messages.

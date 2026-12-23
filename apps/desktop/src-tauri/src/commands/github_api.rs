@@ -2415,7 +2415,7 @@ fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), St
         let unchanged =
             recorded.is_empty() || recorded == fetched || ancestor(&recorded, &fetched)?;
         if !ff && unchanged && ancestor(fetched.as_str(), &local_ref)? {
-            let checkout = git(&["checkout", &local])?;
+            let checkout = git(&["checkout", &local, "--"])?;
             return if checkout.status.success() {
                 record()
             } else {
@@ -2444,7 +2444,7 @@ fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), St
         if !mv.status.success() {
             return Err(fail(&format!("git branch -f {}", local), &mv));
         }
-        let checkout = git(&["checkout", &local])?;
+        let checkout = git(&["checkout", &local, "--"])?;
         return if checkout.status.success() {
             record()
         } else {
