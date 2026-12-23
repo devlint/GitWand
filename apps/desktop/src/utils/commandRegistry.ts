@@ -352,6 +352,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   // No rule maps a command name to a route name; each of these was resolved by
   // reading the wrapper's own web branch in backend.ts.
   get_conflicted_files: { route: "/api/conflicted-files" },
+  leftover_conflict_markers: { route: "/api/leftover-conflict-markers" },
   get_tree_conflicts: { route: "/api/tree-conflicts" },
   gh_issue_add_comment: {
     route: "/api/gh-issue-comment",

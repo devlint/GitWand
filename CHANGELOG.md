@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A custom automation no longer commits the conflicts of other files.** Its command run from the merge editor, it staged everything and committed: the other files in conflict went in as they were, markers included, and the conflict looked settled (3.11.1 to 3.15.5). It now does nothing while a file its trigger does not name is in conflict, and commits nothing while one that it names still holds conflict markers, whatever its encoding; a message names the files. A file its trigger names that has no markers (deleted on one side, binary, a link, a submodule) is committed as the command left it. A text with a line that looks like a conflict marker is refused too: settle it in the merge editor. A rule without a commit message runs as before.
+
 ## [3.15.5] - 2026-12-23
 
 ### Security

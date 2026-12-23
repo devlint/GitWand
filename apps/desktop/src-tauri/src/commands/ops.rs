@@ -4839,6 +4839,78 @@ pub(crate) async fn resolve_tree_conflict(
     apply_tree_resolution(&cwd, &path, &choice)
 }
 
+// ─── Conflict markers left on disk ───────────────────────────
+
+/// The length of the markers git writes in `path`: `conflict-marker-size` of
+/// .gitattributes, 7 when it is not a positive number.
+fn conflict_marker_size(cwd: &str, path: &str) -> Result<usize, String> {
+    let out = git_cmd()
+        .args(["check-attr", "-z", "conflict-marker-size", "--", path])
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("Failed to run git: {e}"))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("git check-attr: {}", why.trim()));
+    }
+    // <path> NUL <attribute> NUL <value> NUL
+    let value = out.stdout.split(|b| *b == 0).nth(2).unwrap_or_default();
+    let digits = value.iter().take_while(|b| b.is_ascii_digit()).count();
+    let size = std::str::from_utf8(&value[..digits])
+        .ok()
+        .and_then(|n| n.parse::<i32>().ok());
+    Ok(size.filter(|n| *n > 0).map_or(7, |n| n as usize))
+}
+
+/// Whether a line of `bytes` opens or closes a conflict in a file whose markers
+/// are `size` long now. Git may have written it with the default length, when
+/// the merge itself brought `size`, and writes one character more when both
+/// sides renamed the file.
+fn has_marker_line(bytes: &[u8], size: usize) -> bool {
+    // Without its NULs, UTF-16 reads like the rest.
+    let bytes: Vec<u8> = bytes.iter().copied().filter(|b| *b != 0).collect();
+    bytes.split(|b| *b == b'\n').any(|line| {
+        let Some(c) = line.first().filter(|c| matches!(c, b'<' | b'>')) else {
+            return false;
+        };
+        let n = line.iter().take_while(|b| *b == c).count();
+        [7, 8, size, size + 1].contains(&n)
+            && matches!(line.get(n), None | Some(b' ' | b'\t' | b'\r'))
+    })
+}
+
+/// Those of `paths`, named from the root of the checkout as
+/// `get_conflicted_files` does, whose file on disk still holds conflict markers.
+/// In their bytes: `git diff --check` skips a file declared `-diff`, as lockfiles and
+/// snapshots often are. A file that is there and cannot be read is an error,
+/// not a file without markers.
+#[tauri::command]
+pub(crate) async fn leftover_conflict_markers(
+    cwd: String,
+    paths: Vec<String>,
+) -> Result<Vec<String>, String> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let _repo = repo_lock::read(&cwd);
+    let top = crate::combined::replay::toplevel(&cwd)?;
+    let mut left = Vec::new();
+    for path in paths {
+        safe_repo_entry(&top, &path)?;
+        match std::path::Path::new(&top).join(&path).symlink_metadata() {
+            // Neither a link nor a submodule holds markers of its own.
+            Ok(m) if !m.is_file() => continue,
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => continue,
+            Err(e) => return Err(format!("{path}: {e}")),
+        }
+        let bytes =
+            std::fs::read(safe_repo_path(&top, &path)?).map_err(|e| format!("{path}: {e}"))?;
+        if has_marker_line(&bytes, conflict_marker_size(&top, &path)?) {
+            left.push(path);
+        }
+    }
+    Ok(left)
+}
+
 // ─── Reconstruct content conflict from index stages ──────────
 
 use crate::types::ReconstructedConflict;

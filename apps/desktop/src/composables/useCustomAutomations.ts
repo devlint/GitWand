@@ -11,8 +11,9 @@
  */
 
 import { ref } from "vue";
-import { shellExec, gitStage, gitCommit } from "../utils/backend";
+import { getConflictedFiles, gitCommit, gitStage, leftoverConflictMarkers, shellExec } from "../utils/backend";
 import { commitIdentityFor } from "./useIdentity";
+import { t } from "./useI18n";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -96,6 +97,10 @@ function matchesTrigger(trigger: string, filePath: string): boolean {
   return re.test(f);
 }
 
+function stopFor(files: string[]): void {
+  if (files.length > 0) throw new Error(t("mergeEditor.automationStopped", files.join(", ")));
+}
+
 // ─── Composable ───────────────────────────────────────────────
 
 export function useCustomAutomations() {
@@ -141,24 +146,36 @@ export function useCustomAutomations() {
   /**
    * Execute a rule: run its shell command, stage all changes, commit.
    * Returns the command output and the new commit hash.
+   *
+   * "All changes" would settle every conflicted file as it is, so a rule that
+   * commits:
+   * - refuses to start while a file its trigger does not name is in conflict;
+   * - commits nothing while one that it names still holds conflict markers.
+   *
+   * One that it names and that has no markers (deleted on one side, binary, a
+   * link, a submodule) is committed as the command left it, unchanged included:
+   * the rule says that its command settles it. A correct text with a line that
+   * looks like a marker is refused too.
    */
   async function executeRule(
     cwd: string,
     rule: CustomAutomationRule,
     matchedFilePath: string,
   ): Promise<AutomationRunResult> {
-    const output = await shellExec(cwd, rule.command);
+    const commits = rule.commitMessage.trim() !== "";
+    const conflicted = commits ? await getConflictedFiles(cwd) : [];
+    const own = (p: string) => p === matchedFilePath || matchesTrigger(rule.trigger, p);
+    stopFor(conflicted.filter((p) => !own(p)));
 
+    const output = await shellExec(cwd, rule.command);
+    if (!commits) return { output };
+
+    if (conflicted.length > 0) stopFor(await leftoverConflictMarkers(cwd, conflicted));
     const message = rule.commitMessage
       .replace("{trigger}", matchedFilePath)
       .replace("{file}", matchedFilePath);
-
-    if (message.trim()) {
-      await gitStage(cwd, ["."]);
-      const commitHash = await gitCommit(cwd, message, commitIdentityFor(cwd));
-      return { output, commitHash };
-    }
-    return { output };
+    await gitStage(cwd, ["."]);
+    return { output, commitHash: await gitCommit(cwd, message, commitIdentityFor(cwd)) };
   }
 
   return {
