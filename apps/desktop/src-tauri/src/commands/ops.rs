@@ -4943,21 +4943,18 @@ fn listed_remote(cwd: &str, name: &str) -> Result<(), String> {
     }
     Err(format!(
         "not a remote of this repository: {}",
-        without_user_info(name)
+        shown_remote(name)
     ))
 }
 
-/// An address without what comes before its host, which may be a password or a
-/// token: `https://user:token@host/x` gives `https://host/x`. Cut at the last
-/// `@`, since a secret may hold any character. A name, which has no `:`, is
-/// given back as it is.
-fn without_user_info(given: &str) -> String {
-    let start = given.find("://").map_or(0, |i| i + 3);
-    match given.rfind('@') {
-        Some(at) if at >= start && given.contains(':') => {
-            format!("{}{}", &given[..start], &given[at + 1..])
-        }
-        _ => given.to_string(),
+/// What a refusal may repeat of `given`: a plain name. Anything else may be an
+/// address, with a password or a token anywhere in it.
+fn shown_remote(given: &str) -> &str {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-/".contains(c);
+    if given.chars().all(plain) {
+        given
+    } else {
+        "it is an address, not a name"
     }
 }
 

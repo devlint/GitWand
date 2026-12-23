@@ -141,7 +141,7 @@ const EXEMPT: &[(&str, &str)] = &[
     ("git_stage.paths", PATHSPECS),
     ("git_unstage.paths", PATHSPECS),
     ("git_discard.paths", PATHSPECS),
-    ("git_untrack_paths.paths", PATHSPECS),
+    ("git_untrack_paths.paths", UNTRACK_PATHS),
     (
         "git_combined_diff.paths",
         "validate_paths: safe_repo_path keeps each in the repository",
@@ -185,6 +185,8 @@ const MCP_FILES: &str = "only the known configuration files of the MCP clients";
 
 const HISTORICAL: &str =
     "a name in a commit, looked up by git there (historical_path), never on disk";
+const UNTRACK_PATHS: &str =
+    "validate_pathspec: relative, without `..`; git rm --cached reads them on stdin and touches the index only";
 const PATHSPECS: &str = "files, after `--`: git refuses one outside the repository of cwd";
 const CONFIRMED: &str = "compared with the folder the worktree gets, never used as one";
 const SCRATCH: &str = "validate_scratch_path: a registered scratch worktree of the repository";

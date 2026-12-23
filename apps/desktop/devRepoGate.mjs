@@ -59,6 +59,7 @@ const WORKSPACE = "workspaceFileOf: an opened repository or workspace folder";
 
 const HISTORICAL = "a name in a commit, looked up by git there (historicalPath), never on disk";
 const OLD_PATH = "guardedRel, for the diff: safeRepoPath keeps it in cwd, and git alone reads it";
+const UNTRACK_PATHS = "validateUntrackPathspec: relative, without `..`; git rm --cached reads them on stdin and touches the index only";
 const PATHSPECS = "files, after `--`: git refuses one outside the repository of cwd";
 const CONFIRMED = "compared with the folder the worktree gets, never used as one";
 const FILES = "files of the repository, only compared or given to git log after --";
@@ -98,7 +99,7 @@ export const EXEMPT_FOLDERS = new Map([
   ["/api/git-stage paths", PATHSPECS],
   ["/api/git-unstage paths", PATHSPECS],
   ["/api/git-discard paths", PATHSPECS],
-  ["/api/git-untrack-paths paths", PATHSPECS],
+  ["/api/git-untrack-paths paths", UNTRACK_PATHS],
   ["/api/git-combined-diff paths", "combinedValidatePaths: safeRepoPath keeps each in the repository"],
   ["/api/git-file-diff fromPath", HISTORICAL],
   ["/api/git-file-diff toPath", HISTORICAL],

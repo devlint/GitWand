@@ -82,6 +82,10 @@ async function gitRuns(call) {
 }
 const state = () => [repo, origin, fork].map((dir) => git(dir, "for-each-ref"));
 
+/** The refusal: a value that is not a plain name may hold a secret. */
+const refusal = (remote) =>
+  `not a remote of this repository: ${/^[A-Za-z0-9._/-]*$/.test(remote) ? remote : "it is an address, not a name"}`;
+
 describe.each(Object.entries(COMMANDS))("%s", (command, call) => {
   it("refuses what `git remote` does not list, before git is given it", async () => {
     const before = state();
@@ -101,7 +105,7 @@ describe.each(Object.entries(COMMANDS))("%s", (command, call) => {
       "origin/main",
     ];
     for (const remote of remotes) {
-      const refused = `not a remote of this repository: ${remote}`;
+      const refused = refusal(remote);
       for (const [side, ask] of [["dev-server", () => nodeError(call, remote)], ["rust", () => rustError(command, call, remote)]]) {
         const { answer, runs } = await gitRuns(ask);
         expect(answer, `${side} ${remote}`).toBe(refused);
@@ -114,16 +118,15 @@ describe.each(Object.entries(COMMANDS))("%s", (command, call) => {
 
   it("refuses an address without repeating the credentials in it", async () => {
     const addresses = [
-      ["https://user:token@127.0.0.1:9/x.git", "https://127.0.0.1:9/x.git"],
-      ["https://token@127.0.0.1:9/x.git", "https://127.0.0.1:9/x.git"],
-      ["https://user:to@k/en@127.0.0.1:9/x.git", "https://127.0.0.1:9/x.git"],
-      ["user:token@127.0.0.1/x.git", "127.0.0.1/x.git"],
-      ["token@127.0.0.1:x.git", "127.0.0.1:x.git"],
-      ["--upload-pack=https://user:token@127.0.0.1:9/", "--upload-pack=https://127.0.0.1:9/"],
-      ["team@work/fork", "team@work/fork"],
+      "https://user:token@127.0.0.1:9/x.git",
+      "https://127.0.0.1:9/x.git?private_token=token",
+      "user:to://ken@127.0.0.1/x",
+      "token@127.0.0.1/x",
+      "--upload-pack=https://user:token@127.0.0.1:9/",
+      "origin\n",
     ];
-    for (const [remote, shown] of addresses) {
-      const refused = `not a remote of this repository: ${shown}`;
+    const refused = "not a remote of this repository: it is an address, not a name";
+    for (const remote of addresses) {
       expect({ node: await nodeError(call, remote), rust: rustError(command, call, remote) }, remote).toEqual({ node: refused, rust: refused });
     }
   });

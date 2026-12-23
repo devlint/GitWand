@@ -33,16 +33,11 @@ export function remoteNames(cwd, git = "git") {
  */
 export function checkListedRemote(cwd, remote, git) {
   if (remote !== "" && !remote.startsWith("-") && remoteNames(cwd, git).includes(remote)) return;
-  throw new Error(`not a remote of this repository: ${withoutUserInfo(remote)}`);
+  throw new Error(`not a remote of this repository: ${shownRemote(remote)}`);
 }
 
-/** Mirrors `without_user_info`: an address without the password or token before its host. */
-function withoutUserInfo(given) {
-  const scheme = given.indexOf("://");
-  const start = scheme < 0 ? 0 : scheme + 3;
-  const at = given.lastIndexOf("@");
-  return at >= start && given.includes(":") ? given.slice(0, start) + given.slice(at + 1) : given;
-}
+/** Mirrors `shown_remote`: an address, which may hold a password or a token, is not repeated. */
+const shownRemote = (given) => (/^[A-Za-z0-9._/-]*$/.test(given) ? given : "it is an address, not a name");
 
 /**
  * Mirrors `check_rebase_step` in `commands/ops.rs`: a line of the interactive
