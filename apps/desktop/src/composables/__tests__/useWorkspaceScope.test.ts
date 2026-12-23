@@ -103,6 +103,22 @@ describe("useWorkspaceScope", () => {
     expect(mockWrite).not.toHaveBeenCalled();
   });
 
+  it.each(["repo-not-opened: /repos/monorepo", "cwd does not resolve: /repos/monorepo", new Error("IPC timeout")])(
+    "a check that failed (%s) says nothing of the scope: it stays saved, and is back the next time",
+    async (err) => {
+      localStorage.setItem(SCOPE_STORAGE_PREFIX + REPO, "packages/core");
+      mockPathExists.mockRejectedValueOnce(err);
+      const { loadScope, activeScope } = useWorkspaceScope();
+      await loadScope(REPO);
+      expect(activeScope.value).toBeNull();
+      expect(stored()).toBe("packages/core");
+      expect(pushLog).not.toHaveBeenCalled();
+      mockPathExists.mockResolvedValue(true);
+      await loadScope(REPO);
+      expect(activeScope.value).toBe("packages/core");
+    },
+  );
+
   it("loadScope yields whole repo when nothing is persisted anywhere", async () => {
     mockRead.mockRejectedValue(new Error("No workspace file found"));
 

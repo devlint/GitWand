@@ -241,7 +241,10 @@ const BUDGETS = {
   // closed to make room; measured, same authorisation.
   // 2026-12-22: 1048, the classic interface asks before typed text is lost, a
   // refused Git path is said, a clone left without a tab; measured, same authorisation.
-  main_max_kb: 1048,
+  // 2026-12-23: 1049, one refused folder no longer stops or repeats the others
+  // (useForge, usePrPanel, useRepoAdmission, all in main already); measured at
+  // 1,073,918 bytes, same authorisation.
+  main_max_kb: 1049,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -431,7 +434,9 @@ const BUDGETS = {
   // available, 2 strings in 5 languages; measured, same authorisation.
   // 2026-12-22: 5860, the 2 KB of main above, the unsaved-work sentences and 7
   // strings in 5 languages; measured, same authorisation.
-  total_max_kb: 5_860,
+  // 2026-12-23: 5862, the same in main and the workspace's pollers; no string;
+  // measured, same authorisation.
+  total_max_kb: 5_862,
 };
 
 if (!safeStatDir(DIST)) {

@@ -46,6 +46,7 @@ import {
   isCheckRunning, isCheckBlocking, checkIcon, checksIcon, rollupFromDetailStatus, checksCommitMismatch,
 } from "../utils/ciChecks";
 import { t } from "./useI18n";
+import { useRepoAdmission } from "./useRepoAdmission";
 import { useReviewIntelligence } from "./useReviewIntelligence";
 import { indexDiffFiles, parseFileDiff, parseUnifiedDiff } from "../utils/unifiedDiff";
 
@@ -160,6 +161,12 @@ export interface PrPanelOptions {
    * `document.hidden` forever: nothing else ever calls its `resume()`.
    */
   onVisibilityResume?: () => void;
+  /**
+   * Whether the repository may not be used for now: the background reads then
+   * stop, and catch up when it may. Reactive. By default, as the backend says
+   * of `cwd`; a caller whose `cwd` is a worktree says it of its repository.
+   */
+  blocked?: () => boolean;
 }
 
 // ─── Parse unified diff (lazy per-file, A1) ────────────────────────────────
@@ -176,6 +183,8 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
   // Disk-persisted SWR cache — paints the list/detail instantly on repo-switch
   // or cold app start, then revalidates in the background. See usePrCache.ts.
   const cache = usePrCache();
+  const { blockOf } = useRepoAdmission();
+  const blocked = opts.blocked ?? (() => blockOf(cwd.value) !== null);
 
   // ─── Remote / list ─────────────────────────────────────
   const remote = ref<RemoteInfo | null>(null);
@@ -1248,7 +1257,7 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
     stopChecksLive();
     if (_disposed || _checksFailures >= CHECKS_LIVE_MAX_FAILURES) return;
     const hidden = typeof document !== "undefined" && document.hidden;
-    const visible = detailVisible.value && !hidden && !!selectedPr.value;
+    const visible = detailVisible.value && !hidden && !blocked() && !!selectedPr.value;
     if (!visible || detailTab.value !== "checks" || !checksLiveWanted()) {
       _checksLiveSince = 0;
       return;
@@ -1951,10 +1960,12 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
   let _pollTimer: ReturnType<typeof setInterval> | null = null;
   let _lastPoll = 0;
   let _visibilityHandler: (() => void) | null = null;
+  /** The window came back while the repository was blocked: caught up with when it no longer is. */
+  let _returnMissed = false;
 
   function pollTick() {
     if (typeof document !== "undefined" && document.hidden) return;
-    if (!cwd.value) return;
+    if (!cwd.value || blocked()) return;
     _lastPoll = Date.now();
     // Revalidate whichever view is active — the open detail, else the list.
     if (selectedPr.value) void revalidateOpenDetail();
@@ -1977,7 +1988,10 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
     if (document.hidden) {
       stopPoll();
       stopChecksLive();
+    } else if (blocked()) {
+      _returnMissed = true;
     } else {
+      _returnMissed = false;
       startPoll();
       // Live CI: catch up on return if the last fetch is a full interval old,
       // then resume the 15 s cadence. A brief alt-tab costs no extra call.
@@ -2000,6 +2014,15 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
       void refreshDockPrCountThrottled();
     }
   }
+
+  watch(blocked, (now) => {
+    if (now) return stopChecksLive();
+    if (typeof document !== "undefined" && document.hidden) return;
+    if (_returnMissed) return handleVisibilityChange();
+    if (detailVisible.value && liveResumeWanted()) resumeChecksLive();
+    // Only a panel that was polling: one never opened reads nothing.
+    if (_pollTimer && Date.now() - _lastPoll >= REVALIDATE_INTERVAL_MS) pollTick();
+  });
 
   if (typeof document !== "undefined") {
     _visibilityHandler = handleVisibilityChange;

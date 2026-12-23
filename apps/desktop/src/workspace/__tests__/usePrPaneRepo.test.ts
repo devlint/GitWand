@@ -6,7 +6,7 @@
  * are mocked at the boundary; no git layer is involved.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick } from "vue";
+import { nextTick, ref } from "vue";
 
 // usePrPanel's import chain evaluates these first: hoisted factories (see
 // composables/__tests__/usePrPanel-cli-missing.test.ts).
@@ -250,6 +250,24 @@ describe("usePrPaneRepo", () => {
     expect(r.error.value).toBe("gh: boom");
     expect(r.panel.value).toBe(inst);
     expect(r.panel.value!.selectedPr.value?.number).toBe(7);
+    r.show(null);
+  });
+
+  it("refresh in a repository that may not be used for now makes no call, and keeps the pull request", async () => {
+    vi.mocked(ghPrDetail).mockResolvedValue(detailOf(7));
+    hoisted.forgeGetPR.mockResolvedValue(detailOf(7));
+    const blocked = ref(false);
+    const r = usePrPaneRepo((path) => path === A && blocked.value);
+    r.show(A);
+    await r.open(7);
+    hoisted.forgeGetPR.mockClear();
+    blocked.value = true;
+    await r.refresh();
+    expect(hoisted.forgeGetPR).not.toHaveBeenCalled();
+    expect(r.panel.value!.selectedPr.value?.number).toBe(7);
+    blocked.value = false;
+    await r.refresh();
+    expect(hoisted.forgeGetPR).toHaveBeenCalled();
     r.show(null);
   });
 

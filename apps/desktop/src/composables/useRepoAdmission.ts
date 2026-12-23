@@ -27,6 +27,8 @@ const RETRY_MS = 500;
 const CHECK_MS = 10_000;
 /** A picker that closes gives the window its focus back: not a return to it. */
 const PICK_ECHO_MS = 1_000;
+/** The refusals that come this soon after one cause no look of their own. */
+const BURST_MS = 1_000;
 
 type Report = { state: AdmissionState; sessionOnly?: string | null };
 /** The checks of one folder under way: the latest answers for all of them, one before it that hangs or not. */
@@ -142,9 +144,25 @@ async function refreshKnown(awaited: string[]): Promise<void> {
   await refresh([...new Set(awaited)]);
 }
 
-// A refusal names the canonical path, which a tab may spell otherwise: all are
-// read again, once for a burst.
-onRepoRefused(() => void refresh(known().filter((p) => !isLooking(p))));
+/** The folders refused since the latest look a refusal caused, its own first; null once it is old. */
+let burst: Set<string> | null = null;
+
+/**
+ * A refusal names the canonical path, which a tab may spell otherwise: all are
+ * read again, once for a burst. A folder refused after that look, which found
+ * it open, is not lost: one more look, at the end of the burst.
+ */
+function onRefusal(path: string): void {
+  if (burst) return void burst.add(path);
+  const told = (burst = new Set([path]));
+  void refresh(known().filter((p) => !isLooking(p)));
+  setTimeout(() => {
+    burst = null;
+    const missed = [...told].slice(1).find((p) => !blockOf(p));
+    if (missed !== undefined) onRefusal(missed);
+  }, BURST_MS);
+}
+onRepoRefused(onRefusal);
 
 /**
  * Before a repository is loaded: waits for the answer to the start's question

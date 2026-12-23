@@ -28,7 +28,7 @@ export { isTauri };
 // PullRequest is defined in backend-pr.ts but used by workspacePrsAll here.
 import type { PullRequest, AutoMergeState } from './backend-pr';
 import { CLOSED_AUTO_MERGE } from './backend-pr';
-import { wordRows } from './repoRefusal';
+import { repoNotOpenedPath, wordRows } from './repoRefusal';
 // v3.5.0 — Secrets scanner IPC shapes, imported from @gitwand/core to avoid drift
 // between the frontend, the Rust command, and the dev-server route.
 import type { SecretFinding, SecretsScanConfig } from '@gitwand/core';
@@ -2445,7 +2445,8 @@ export async function readGitwandrc(cwd: string): Promise<string> {
       body: JSON.stringify({ cwd }),
     });
     if (res.ok) return await res.text();
-  } catch {
+  } catch (err) {
+    if (repoNotOpenedPath(err) !== null) throw err;
     // ignore — no .gitwandrc in dev mode is fine
   }
   return "";
@@ -3474,7 +3475,8 @@ export async function gitRemoteInfo(cwd: string): Promise<RemoteInfo> {
       return { name: "origin", url: "", provider: "unknown", owner: "", repo: "" };
     }
     return applyGiteaAccountOverride((await res.json()) as RemoteInfo);
-  } catch {
+  } catch (err) {
+    if (repoNotOpenedPath(err) !== null) throw err;
     return { name: "origin", url: "", provider: "unknown", owner: "", repo: "" };
   }
 }
@@ -3995,7 +3997,8 @@ export async function pathExists(cwd: string, rel: string): Promise<boolean> {
   const res = await devFetch(
     `${DEV_SERVER}/api/path-exists?cwd=${encodeURIComponent(cwd)}&rel=${encodeURIComponent(rel)}`,
   );
-  if (!res.ok) return false;
+  // As the command: a folder that cannot be read is an error, not a "no".
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `path-exists failed: ${res.status}`);
   const data = await res.json();
   return typeof data === "boolean" ? data : !!data.exists;
 }

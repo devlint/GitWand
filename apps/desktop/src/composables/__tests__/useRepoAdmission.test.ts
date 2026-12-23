@@ -477,4 +477,63 @@ describe("what makes the states be read again", () => {
     await vi.waitFor(() => expect(a.stateOf("/tmp/a")).toBe("not-opened"));
     expect(backend.repoAdmissionCheck.mock.calls).toEqual([[["/tmp/a"]], [["/b"]]]);
   });
+
+  describe("refusals that go on", () => {
+    let word: (err: unknown) => unknown;
+    const looks = (path: string) => backend.repoAdmissionCheck.mock.calls.filter(([[p]]) => p === path).length;
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      word = (await import("../../utils/repoRefusal")).wordRefusal;
+    });
+    afterEach(() => vi.useRealTimers());
+
+    async function known(states: Record<string, string>) {
+      const a = useRepoAdmission();
+      says(states);
+      await a.refresh(Object.keys(states));
+      backend.repoAdmissionCheck.mockClear();
+      return a;
+    }
+
+    it("ten in one second: one look at each known folder; one after that look: another", async () => {
+      const a = await known({ "/a": "admitted", "/b": "admitted" });
+      says({ "/a": "not-opened", "/b": "admitted" });
+      for (let i = 0; i < 10; i++) {
+        word("repo-not-opened: /a");
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect([looks("/a"), looks("/b")]).toEqual([1, 1]);
+      expect(a.stateOf("/a")).toBe("not-opened");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(looks("/a")).toBe(1);
+      word("repo-not-opened: /a");
+      await vi.advanceTimersByTimeAsync(0);
+      expect([looks("/a"), looks("/b")]).toEqual([2, 2]);
+    });
+
+    it("ten folders refused in one second: still one look", async () => {
+      const paths = Array.from({ length: 10 }, (_, i) => `/r${i}`);
+      const all = (state: string) => Object.fromEntries(paths.map((p) => [p, state]));
+      await known(all("admitted"));
+      says(all("not-opened"));
+      for (const p of paths) {
+        word(`repo-not-opened: ${p}`);
+        await vi.advanceTimersByTimeAsync(90);
+      }
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(paths.map(looks)).toEqual(paths.map(() => 1));
+    });
+
+    it("a folder refused just after a look that found it open is not lost", async () => {
+      const a = await known({ "/a": "admitted", "/b": "admitted" });
+      says({ "/a": "not-opened", "/b": "admitted" });
+      word("repo-not-opened: /a");
+      await vi.advanceTimersByTimeAsync(300);
+      says({ "/a": "not-opened", "/b": "not-opened" });
+      word("repo-not-opened: /b");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(a.stateOf("/b")).toBe("not-opened");
+      expect(looks("/b")).toBe(2);
+    });
+  });
 });

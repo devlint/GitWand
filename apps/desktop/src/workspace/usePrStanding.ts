@@ -91,6 +91,8 @@ export function createPrStanding(deps: {
   repoPath(): string;
   branch(): string;
   shown: Readonly<Ref<boolean>>;
+  /** The repository's folder may not be used: nothing is read, the standing stays, and it is read again at once when this ends. Reactive. */
+  blocked?(): boolean;
   isGithub(repoPath: string): Promise<boolean>;
   branchPr: typeof ghBranchPr;
   checks: typeof ghPrChecks;
@@ -136,7 +138,8 @@ export function createPrStanding(deps: {
    */
   const github = new Set<string>();
 
-  const active = () => !stopped && deps.shown.value && !deps.hidden();
+  const blocked = () => deps.blocked?.() ?? false;
+  const active = () => !stopped && deps.shown.value && !blocked() && !deps.hidden();
 
   function clearTimer() {
     cancelTimer?.();
@@ -219,7 +222,7 @@ export function createPrStanding(deps: {
   }
 
   async function read(): Promise<void> {
-    if (stopped) return;
+    if (stopped || blocked()) return;
     const head = deps.localHead();
     const mine = ++generation;
     const repoPath = deps.repoPath();
@@ -301,7 +304,7 @@ export function createPrStanding(deps: {
   deps.events.addEventListener("focus", onVisible);
   deps.events.addEventListener("visibilitychange", onVisible);
   const unwatch = watch(
-    deps.shown,
+    () => deps.shown.value && !blocked(),
     (on) => {
       if (on) onVisible();
       else {

@@ -228,6 +228,7 @@ const { settings } = useSettings();
 const sessions = useTerminalSessions();
 const repoTabs = useRepoTabs();
 const tasks = useTasks();
+const access = useRepoAdmission();
 const { width: sidebarWidth, startDrag, onKeydown: onResizerKeydown } = useSidebarWidth();
 
 // ─── Confirmation (also what Settings → Hooks asks through) ──────────
@@ -968,7 +969,9 @@ async function launch(type?: TerminalTabType) {
 // for the selected task's open pane and only while that view is the one
 // shown: closing the pane, switching view or moving the selection disposes it.
 const paneRepo = useTreePaneRepo();
-const prRepo = usePrPaneRepo();
+/** Whether the repository of the task at `path` may not be used for now. */
+const taskBlocked = (path: string) => access.blockOf(taskRepoOf(path)) !== null;
+const prRepo = usePrPaneRepo(taskBlocked);
 /** The task whose pane is open (any view), or null. */
 const panePath = computed(() => (selectedPath.value !== null && paneView(selectedPath.value) !== null ? selectedPath.value : null));
 /** The open pane's view. */
@@ -1043,7 +1046,8 @@ watch(
     stopPrStanding();
     prOpened = null;
     if (path !== null) {
-      const standing = usePrPaneStanding({ taskPath: () => path, repoPath: () => taskRepoOf(path), branch: () => taskBranchOf(path), shown: prShown });
+      const readable = computed(() => prShown.value && !taskBlocked(path));
+      const standing = usePrPaneStanding({ taskPath: () => path, repoPath: () => taskRepoOf(path), branch: () => taskBranchOf(path), shown: readable });
       prStanding.value = { path, standing };
     }
   },
@@ -1483,7 +1487,6 @@ onBeforeUnmount(() => {
 });
 
 // ─── Repositories ────────────────────────────────────────────────────
-const access = useRepoAdmission();
 const { showFolderPicker, pickerStart, onFolderPicked } = useBrowserFolderPicker();
 
 /** A repository just opened whose main task is selected once its listing is in. */

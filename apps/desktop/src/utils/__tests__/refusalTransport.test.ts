@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { devFetch, devPtyStream, devWatchRepoOpen, tauriInvoke, _cb } from "../backend-core";
 import {
-  repoAdmissionCheck, workspaceFetchAll, workspaceIssuesAll, workspacePrsAll, workspacePullAll, workspaceStatusAll, workspaceWipAll,
+  gitRemoteInfo, pathExists, readGitwandrc, repoAdmissionCheck, workspaceFetchAll, workspaceIssuesAll, workspacePrsAll, workspacePullAll, workspaceStatusAll, workspaceWipAll,
 } from "../backend";
 import { ghMyPrs } from "../backend-my-prs";
 import { onRepoRefused, repoNotOpenedPath, RepoNotOpenedError } from "../repoRefusal";
@@ -109,6 +109,30 @@ describe("in dev:web", () => {
     expect((err as Error).message).toBe(WORDED("/r"));
     expect(calls.filter(([p]) => p === "/api/x")).toHaveLength(2);
     expect(refused).toHaveBeenCalledTimes(1);
+  });
+
+  it("the remote and the .gitwandrc let a refusal through, and still swallow the rest", async () => {
+    server(false);
+    for (const read of [gitRemoteInfo, readGitwandrc]) {
+      expect(await caught(read("/r")), read.name).toBeInstanceOf(RepoNotOpenedError);
+    }
+    const none = { name: "origin", url: "", provider: "unknown", owner: "", repo: "" };
+    const failures = [
+      async () => Response.json({ error: "cwd does not resolve: /r" }, { status: 400 }),
+      async () => Promise.reject(new Error("away")),
+    ];
+    for (const failure of failures) {
+      vi.stubGlobal("fetch", failure);
+      expect(await gitRemoteInfo("/r")).toEqual(none);
+      expect(await readGitwandrc("/r")).toBe("");
+    }
+  });
+
+  it("whether a path exists: a failed answer is not a no", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ error: "cwd does not resolve: /r" }, { status: 400 }));
+    expect(String(await caught(pathExists("/r", "src")))).toContain("cwd does not resolve: /r");
+    vi.stubGlobal("fetch", async () => Response.json(false));
+    expect(await pathExists("/r", "src")).toBe(false);
   });
 
   it("another failed answer reaches the caller unread", async () => {

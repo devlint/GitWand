@@ -108,12 +108,20 @@ export function useLaunchpadIssues() {
     try {
       // Resolve each repo's provider once, then fetch all three filters per repo.
       const resolved = await Promise.all(
-        workspaceRepos.map(async (repo) => ({ repo, provider: await forgeForRepo(repo.path) }))
+        workspaceRepos.map(async (repo) => {
+          try {
+            return { repo, provider: await forgeForRepo(repo.path) };
+          } catch (e) {
+            // Refused: its row says so, the others load.
+            return { repo, refusal: (e as Error).message ?? String(e) };
+          }
+        })
       );
 
       async function listFor(filter: ConcreteFilter): Promise<WorkspaceRepoIssuesWithForge[]> {
         const out = await Promise.all(
-          resolved.map(async ({ repo, provider }): Promise<WorkspaceRepoIssuesWithForge | null> => {
+          resolved.map(async ({ repo, provider, refusal }): Promise<WorkspaceRepoIssuesWithForge | null> => {
+            if (!provider) return { repoPath: repo.path, repoName: repo.name, issues: [], filter, error: refusal };
             const forge = provider.name as ForgeName;
             // Dropped BEFORE the connection check: `isForgeConnected` would file it
             // under `needsConnection` and render a "connect your account" banner for a

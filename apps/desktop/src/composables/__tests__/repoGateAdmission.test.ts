@@ -127,7 +127,8 @@ describe("a folder that does not answer", () => {
     checksOf("/a")[1].answer("not-opened");
     await settle();
     expect(g.blocked.value).toBe("not-opened");
-    // A second refusal is heard although the first round never ended.
+    // A second refusal, not of the same burst, is heard although the first round never ended.
+    await new Promise((r) => setTimeout(r, 1_000));
     word("repo-not-opened: /a");
     await settle();
     checksOf("/a")[2].answer("admitted");

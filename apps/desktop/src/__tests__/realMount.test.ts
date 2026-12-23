@@ -109,6 +109,33 @@ describe("the interfaces, mounted for real", () => {
     await expectRegions({ ".ws-sidebar__groups": "shop", ".ws-row": "main", "main.ws-centre": "", ".ws-rail": "" });
   }, 30_000);
 
+  it("classic: a repository whose folder went away is polled no more, and is again when it is back", async () => {
+    const asked: string[] = [];
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(input), "http://localhost");
+      asked.push(pathname);
+      if (away && pathname === "/api/repo-admission-check") return Response.json([{ path: REPO, state: "missing" }]);
+      if (away && pathname === "/api/git-exec") return Response.json({ error: `repo-not-opened: ${REPO}` }, { status: 400 });
+      // A rebase in progress: its state is read every 3 s.
+      if (pathname === "/api/git-repo-state") return Response.json({ ...(answers[pathname] as object), state: "rebase", step: 1, total: 2 });
+      return real(input, init);
+    });
+    const count = () => asked.filter((p) => p === "/api/git-repo-state" || p === "/api/git-stash-list").length;
+    let away = false;
+    await import("../main");
+    await vi.waitFor(() => expect(count()).toBeGreaterThan(3), { timeout: 15_000 });
+    away = true;
+    const { useRepoAdmission } = await import("../composables/useRepoAdmission");
+    await vi.waitFor(() => expect(useRepoAdmission().blockOf(REPO)).toBe("missing"), { timeout: 15_000 });
+    await new Promise((r) => setTimeout(r, 300));
+    const before = count();
+    await new Promise((r) => setTimeout(r, 3_500));
+    expect(count()).toBe(before);
+    away = false;
+    await vi.waitFor(() => expect(count()).toBeGreaterThan(before + 1), { timeout: 15_000 });
+  }, 60_000);
+
   it("classic: a repository closed to make room is named, in a region that was there before", async () => {
     const saved = Array.from({ length: 9 }, (_, i) => `/work/r${i}`);
     localStorage.setItem("gitwand-open-tabs", JSON.stringify({ paths: [...saved, REPO], activePath: REPO }));

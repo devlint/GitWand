@@ -3178,12 +3178,12 @@ const showCommandLog = ref(false);
 
 const stashCount = computed(() => stashes.value.length);
 watch(repoFolderPath, () => {
-  if (repoFolderPath.value) loadStashes();
+  if (liveFolder.value) loadStashes();
 }, { immediate: true });
 watch(
   () => repoStats.value.staged + repoStats.value.unstaged + repoStats.value.untracked + repoStats.value.conflicted,
   () => {
-    if (repoFolderPath.value) loadStashes();
+    if (liveFolder.value) loadStashes();
   },
 );
 

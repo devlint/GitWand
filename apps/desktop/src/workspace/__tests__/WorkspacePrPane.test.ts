@@ -182,7 +182,7 @@ vi.mock("../PrPane.vue", async () => {
   };
 });
 
-import { X, container, mountShell, radio, settle, useShellHarness } from "./workspaceShellHarness";
+import { X, blockRepo, container, mountShell, radio, settle, useShellHarness } from "./workspaceShellHarness";
 import { watchRepoStart } from "../../utils/backend";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { TREE_OUTPUT_DEBOUNCE_MS } from "../treePaneRefresh";
@@ -360,6 +360,24 @@ describe("WorkspaceShell — pull request pane", () => {
     await settle();
     await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
     expect(fakePr.opens).toEqual([{ path: X, number: 7 }, { path: X, number: 7 }]);
+  });
+
+  it("the repository refused meanwhile: focus reads no standing, and it is read again once opened", async () => {
+    fakeStanding.next[X] = PR_7;
+    await selectX();
+    await openPr();
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
+    const standing = fakeStanding.instances[0];
+    await blockRepo("/r1", true);
+    const before = standing.refreshes;
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(standing.refreshes).toBe(before);
+    // What was read stays: a review being typed is not taken from under the user.
+    expect(standing.stopped).toBe(false);
+    expect(prPane()!.dataset.panel).toBe("7");
+    await blockRepo("/r1", false);
+    expect(standing.refreshes).toBeGreaterThan(before);
   });
 
   it("window focus refreshes the standing and the panel only while the PR view is on screen", async () => {
