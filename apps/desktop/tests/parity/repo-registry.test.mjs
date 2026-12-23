@@ -957,6 +957,59 @@ describe("parity: processes, worktrees and snapshots", () => {
     });
   });
 
+  it("repair a worktree the user moved, never one of another repository", async () => {
+    const repo = initRepo(at("repair-moved/repo"));
+    // Same names on both sides: git looks a worktree up by its name too.
+    const other = initRepo(at("repair-moved/deep/repo"));
+    const otherWt = at("repair-moved/deep/x");
+    git(other, "worktree", "add", "-q", otherWt);
+    for (const name of ["x", "rel", "rust", "rust-rel"]) git(repo, "worktree", "add", "-q", at(`repair-moved/${name}`));
+    const move = (name, link) => {
+      const to = at(`repair-moved/${name}-moved`);
+      renameSync(at(`repair-moved/${name}`), to);
+      if (link) writeFileSync(join(to, ".git"), `gitdir: ${link}\n`);
+      return to;
+    };
+    const node = [move("x"), move("rel", "../repo/.git/worktrees/rel")];
+    const rust = [move("rust"), move("rust-rel", "../repo/.git/worktrees/rust-rel")];
+
+    // Another repository's worktree, moved too, and the ways to name it.
+    const lost = at("repair-moved/deep/lost");
+    renameSync(otherWt, lost);
+    const admin = join(other, ".git/worktrees/x");
+    const named = forge(join(repo, "named"), admin);
+    const relative = forge(join(repo, "relative"), "../../deep/repo/.git/worktrees/x");
+    const broken = forge(join(repo, "broken"), at("repair-moved/gone/.git/worktrees/x"));
+    const strangers = [lost, named, relative, broken, other, repo, join(repo, "src"), at("repair-moved/nowhere")];
+    if (process.platform !== "win32") {
+      symlinkSync(lost, at("repair-moved/link"));
+      // Read from the folder of the link, this names our own worktree; git
+      // reads it from the folder of the file.
+      mkdirSync(at("repair-moved/deep/er"));
+      writeFileSync(at("repair-moved/deep/er/file"), "gitdir: ../repo/.git/worktrees/x\n");
+      mkdirSync(at("repair-moved/trap"));
+      symlinkSync(at("repair-moved/deep/er/file"), at("repair-moved/trap/.git"));
+      strangers.push(at("repair-moved/link"), at("repair-moved/trap"));
+    }
+    const links = () => [join(admin, "gitdir"), ...[lost, named, relative, broken].map((dir) => join(dir, ".git"))].map((f) => readFileSync(f, "utf-8"));
+    const before = links();
+    await withOpened([repo], async (dev, probe) => {
+      for (const path of strangers) {
+        const args = { cwd: repo, paths: [node[0], path] };
+        const { status, body } = await post(dev, "/api/git-worktree-repair", args);
+        const error = `not a worktree of this repository: ${path}`;
+        expect({ status, error: body.error }, path).toEqual({ status: 400, error });
+        expect(refusal(probe, "git_worktree_repair", args), path).toBe(error);
+      }
+      expect(links()).toEqual(before);
+
+      expect((await post(dev, "/api/git-worktree-repair", { cwd: repo, paths: node })).status).toBe(200);
+      probe("git_worktree_repair", { cwd: repo, paths: rust });
+    });
+    const listed = git(repo, "worktree", "list", "--porcelain");
+    for (const path of [...node, ...rust]) expect(listed).toContain(`worktree ${path}\n`);
+  });
+
   it.skipIf(process.platform === "win32")("a session keeps the folder as the page spelled it", async () => {
     const real = at("spelling-real");
     const repo = initRepo(join(real, "repo"));

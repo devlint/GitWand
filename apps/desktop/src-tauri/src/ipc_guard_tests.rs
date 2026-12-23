@@ -314,7 +314,7 @@ const EXEMPT: &[(&str, &str)] = &[
     ("scratch_worktree_discard.scratch_path", SCRATCH),
     (
         "git_worktree_repair.paths",
-        "git itself: it repairs only the worktrees this repository lists",
+        "has_worktree: the .git file of each leads into this repository's worktrees/",
     ),
 ];
 const ROWS: &str = "each row is a RepoDir of its own, refused in its own answer";

@@ -144,8 +144,18 @@ export function scanRequests(
     const { line } = file.getLineAndCharacterOfPosition(node.getStart());
     opaque.add(file.text.split("\n")[line]!.trim());
   };
+  /** A call that reads one name of a query, given its `searchParams`. */
+  const queryRead = (n: ts.Node): ts.CallExpression | undefined => {
+    const method = n.parent.parent;
+    if (!ts.isPropertyAccessExpression(n.parent) || n.parent.name !== n || !ts.isPropertyAccessExpression(method)) return undefined;
+    const call = method.parent;
+    return ts.isCallExpression(call) && call.expression === method && ["get", "getAll", "has"].includes(method.name.text) ? call : undefined;
+  };
+  /** `searchParams`, by whatever way it is named. */
+  const namesQuery = (n: ts.Node) => (ts.isIdentifier(n) || ts.isStringLiteralLike(n)) && n.text === "searchParams";
   // The other ways to a body or a query, wherever they are.
   each(server, (n) => {
+    if (namesQuery(n) && !queryRead(n)) hides(n);
     if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && ["rawBody", "readCappedBody"].includes(n.expression.text)) hides(n);
     if (ts.isForOfStatement(n) && ts.isIdentifier(n.expression) && n.expression.text === "req") hides(n);
     if (!ts.isPropertyAccessExpression(n) || !ts.isIdentifier(n.expression)) return;
@@ -249,6 +259,17 @@ export function scanRequests(
           if (SAME_ROWS.has(name)) follow(call, path);
           return;
         }
+        // The promise of a body: `then` gives it to its callback, the others
+        // give it back.
+        if (path === "" && call && (name === "catch" || name === "finally")) return follow(call, path);
+        if (path === "" && call && name === "then") {
+          const callback = call.arguments[0] && functionOf(call.arguments[0]);
+          if (!callback) return hides(call);
+          const parameter = callback.parameters[0];
+          // A callback that returns the body is a use it cannot follow: refused.
+          if (parameter) bind(parameter.name, path);
+          return;
+        }
         return follow(up, take(path, name));
       }
       if (ts.isElementAccessExpression(up)) {
@@ -284,11 +305,9 @@ export function scanRequests(
     for (const part of parts) {
       each(part, (n) => {
         if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "readBody") follow(n, "");
-        if (!ts.isPropertyAccessExpression(n) || n.name.text !== "searchParams") return;
-        const call = n.parent.parent;
-        if (!ts.isPropertyAccessExpression(n.parent) || !ts.isCallExpression(call) || !["get", "getAll", "has"].includes(n.parent.name.text)) {
-          return hides(n);
-        }
+        if (!namesQuery(n)) return;
+        const call = queryRead(n);
+        if (!call) return hides(n);
         const asked = call.arguments[0]!;
         if (ts.isStringLiteralLike(asked)) return void take("", asked.text);
         // `const q = (name) => url.searchParams.get(name)`: what `q` is called with.

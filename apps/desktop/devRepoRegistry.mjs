@@ -488,6 +488,22 @@ export function isCheckoutOfEntry(dir) {
   return Boolean(found?.linked && found.top === dir.path && owns(dir.entry, found));
 }
 
+/**
+ * Whether the `.git` file of `path` names a worktree of the repository the
+ * opened folder `dir` is in. Mirrors `RepoDir::has_worktree`.
+ */
+export function isWorktreeOf(dir, path) {
+  try {
+    const file = canonicalize(join(path, ".git"));
+    const text = readLink(file);
+    if (!text?.startsWith("gitdir: ")) return false;
+    const named = canonicalize(linkTarget(dirname(file), text.slice("gitdir: ".length)));
+    return dirname(named) === join(locate(dir.path).gitDir, "worktrees");
+  } catch {
+    return false;
+  }
+}
+
 /** Mirrors `disguises`: a path that would fake, reorder or blank a line of a list. */
 const disguises = (path) =>
   /[\p{Cc}\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/u.test(path);

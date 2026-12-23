@@ -211,7 +211,7 @@ export const EXEMPT_FOLDERS = new Map([
   ["/api/snapshot-restore-as-worktree confirmedDir", CONFIRMED],
   ["/api/snapshot-prune maxTurnsPerWorktree", "a number of turns, not a folder"],
   ["/api/snapshot-capture-turn worktree", "only a label in the snapshot's metadata; the capture runs in cwd"],
-  ["/api/git-worktree-repair paths", "git itself: it repairs only the worktrees this repository lists"],
+  ["/api/git-worktree-repair paths", "isWorktreeOf, in the route: the .git file of each leads into this repository's worktrees/"],
   ["/api/gh-pr-file-history paths", FILES],
   ["/api/gh-pr-hotspots paths", FILES],
 ]);

@@ -1422,6 +1422,21 @@ impl RepoDir {
             .is_some_and(|l| l.linked && owns(entry, &l))
     }
 
+    /// Whether the `.git` file of `path` names a worktree of the repository
+    /// this folder is in. `git worktree repair` rewrites the folder that file
+    /// names, in whichever repository it is. The file is resolved first: git
+    /// reads a relative link from where the file really is.
+    pub fn has_worktree(&self, path: &Path) -> bool {
+        let admin_folder = || {
+            let file = path.join(".git").canonicalize().ok()?;
+            let text = read_link_file(&file).ok()?;
+            let named = resolve_link(file.parent()?, text.strip_prefix("gitdir: ")?)?;
+            let own = locate(&Path::new(&self.canonical).canonicalize().ok()?)?.git_dir;
+            Some(named.parent()? == own.join("worktrees"))
+        };
+        admin_folder().unwrap_or(false)
+    }
+
     /// What the webview sent: only for a command that stores the path for the
     /// frontend to match later.
     pub fn given(&self) -> &str {

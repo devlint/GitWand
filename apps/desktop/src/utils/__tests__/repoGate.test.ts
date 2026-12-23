@@ -160,6 +160,10 @@ describe("the scan of the routes", () => {
     ["a helper of a helper", "return one(req);", "folder", "function one(req) { return two(req); } async function two(req) { const { folder } = await readBody(req); }"],
     ["an arrow function", "return serve(req);", "folder", "const serve = async (req) => { const { folder } = await readBody(req); };"],
     ["a callback given the body", "return serve(req, (b) => b.dir);", "dir", "async function serve(req, handler) { const body = await readBody(req); return handler(body); }"],
+    ["a promise of the body", "readBody(req).then(({ repo }) => run(repo));", "repo"],
+    ["a promise in a variable", "const given = readBody(req); given.then((b) => run(b.repo));", "repo"],
+    ["a promise that may fail", "const { repo } = await readBody(req).catch(() => ({}));", "repo"],
+    ["a function given to the promise", "readBody(req).then(devFoo);", "repo", "function devFoo({ repo }) {}"],
     ["another module", "const body = await readBody(req); devFoo(body);", "repo", 'import { devFoo } from "./dev-foo.mjs";'],
   ])("names a folder taken through %s", (_, code, name, top) => {
     const found = sample([code], top, { "dev-foo.mjs": "export function devFoo(o) { return o.repo; }" });
@@ -188,11 +192,22 @@ describe("the scan of the routes", () => {
     "run(url.searchParams);",
     "run(Object.fromEntries(url.searchParams));",
     "run(url.searchParams.get(name));",
+    'const { searchParams } = url; run(searchParams.get("repo"));',
+    'const { searchParams: q } = url; run(q.get("repo"));',
+    'const q = url.searchParams; run(q.get("repo"));',
+    'run(url["searchParams"].get("repo"));',
+    "readBody(req).then(run);",
+    "run(await readBody(req).then((b) => b));",
     "run(url.search);",
     "run(rawBody(req));",
     'req.on("data", run);',
     "for await (const chunk of req) run(chunk);",
   ])("does not let a use it cannot follow pass: %s", (code) => {
     expect(sample([`const body = await readBody(req);\n${code}`]).opaque).toEqual([code]);
+  });
+
+  it("sees a query taken apart before any route", () => {
+    const top = 'function start(url) {\nconst { searchParams } = url;\nconst q = url.searchParams;\n}';
+    expect(sample(["run();"], top).opaque).toEqual(["const q = url.searchParams;", "const { searchParams } = url;"]);
   });
 });

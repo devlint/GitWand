@@ -3471,6 +3471,9 @@ pub(crate) async fn git_worktree_repair(cwd: RepoDir, paths: Vec<String>) -> Res
         if !std::path::Path::new(p).is_absolute() {
             return Err(format!("the worktree path must be absolute: {p}"));
         }
+        if !cwd.has_worktree(std::path::Path::new(p)) {
+            return Err(format!("not a worktree of this repository: {p}"));
+        }
         cmd.arg(p);
     }
     let output = cmd
