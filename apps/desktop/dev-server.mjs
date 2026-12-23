@@ -20,6 +20,7 @@ import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devForgetWorktree } from "./dev-worktree-forget.mjs";
+import { leftoverConflictMarkers } from "./dev-conflict-markers.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
@@ -4157,6 +4158,22 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, { error: String(e.message || e) }, 500);
       }
       return jsonResponse(req, res, { ok: true });
+    }
+
+    // POST /api/leftover-conflict-markers {cwd, paths}  — mirrors Rust leftover_conflict_markers
+    if (url.pathname === "/api/leftover-conflict-markers" && req.method === "POST") {
+      const { cwd, paths } = await readBody(req);
+      if (!cwd || !Array.isArray(paths)) return jsonResponse(req, res, { error: "Missing cwd or paths" }, 400);
+      try {
+        const top = await combinedToplevel(resolve(cwd));
+        return jsonResponse(req, res, leftoverConflictMarkers(top, paths, {
+          git: GIT,
+          check: (path) => safeRepoEntry(top, path),
+          fileOf: (path) => safeRepoPath(top, path),
+        }));
+      } catch (e) {
+        return jsonResponse(req, res, { error: e.message }, 400);
+      }
     }
 
     // POST /api/reconstruct-conflict {cwd, path}  — mirrors Rust reconstruct_conflict

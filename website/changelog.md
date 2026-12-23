@@ -13,6 +13,12 @@ Git remembers each worktree, even while its folder is out of sight on a disk tha
 
 GitWand now forgets only the worktree it is dealing with. "Prune stale" remains for the others, but it first names them, asks you, and reminds you to connect the disk if one of them is there.
 
+### Automations stay in their lane
+
+A custom automation can rebuild a file in conflict, a lockfile for instance, then commit the result. It committed everything: if other files were still in conflict, they went in too, with Git's conflict markers inside. An automation now runs only when every file in conflict is one that its rule names, and commits only when no conflict marker is left in them. Otherwise it stops and names the files to settle.
+
+If you have used an automation since v3.11.1 while several files were in conflict, search your project for lines starting with `<<<<<<<`.
+
 ## v3.15.5 — December 2026
 
 This is a second security release, the result of a wider check that followed v3.15.4. Please update.

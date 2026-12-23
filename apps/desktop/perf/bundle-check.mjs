@@ -185,6 +185,8 @@ const BUDGETS = {
   // (useGitWand, four en strings); measured at 1,049,730 bytes.
   // 3.15.6: 1,026 KB — the question before worktrees are forgotten (three en
   // strings); measured at 1,050,132 bytes.
+  // And what stops a custom automation (one en string, one command); both
+  // measured at 1,050,690 bytes.
   main_max_kb: 1026,
 
   // Largest chunk other than main — usually a panel or vendor chunk.

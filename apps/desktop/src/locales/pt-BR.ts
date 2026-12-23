@@ -2308,6 +2308,7 @@ const ptBR: Locale = {
     // Custom automation
     automationRun: "Executar automação",
     automationRunning: "Executando…",
+    automationStopped: "A automação parou e nenhum commit foi feito. Resolva estes arquivos no editor de merge e execute a automação novamente: {0}. Eles estão em conflito, ou uma de suas linhas parece um marcador de conflito.",
     // Resolution memory
     memoryApply: "Memória",
     memoryBannerHint: "Regra salva: {0}",

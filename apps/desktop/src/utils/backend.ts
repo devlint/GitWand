@@ -148,6 +148,26 @@ export async function resolveTreeConflict(
   if (!res.ok) throw new Error(`Failed to resolve tree conflict: ${res.status}`);
 }
 
+/**
+ * Those of `paths`, named from the root of the checkout as `getConflictedFiles`
+ * does, whose file on disk still holds conflict markers, looked for in its
+ * bytes, whatever its encoding, at the lengths git uses for it. Absent
+ * files, links and submodules hold none; a file that cannot be read throws.
+ */
+export async function leftoverConflictMarkers(cwd: string, paths: string[]): Promise<string[]> {
+  if (isTauri()) {
+    return tauriInvoke<string[]>("leftover_conflict_markers", { cwd, paths });
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/leftover-conflict-markers`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd, paths }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
 export interface ReconstructedConflict {
   content: string;
   wtMatchesSide: boolean;

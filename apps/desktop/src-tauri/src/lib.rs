@@ -549,6 +549,10 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::ops::git_unstage(s("cwd")?, paths()?))
                 .map(parity_ok_marker)
         }
+        "leftover_conflict_markers" => tauri::async_runtime::block_on(
+            commands::ops::leftover_conflict_markers(s("cwd")?, paths()?),
+        )
+        .map(|left| serde_json::json!(left)),
         "resolve_tree_conflict" => tauri::async_runtime::block_on(
             commands::ops::resolve_tree_conflict(s("cwd")?, s("path")?, s("choice")?),
         )
@@ -1034,6 +1038,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::ops::get_conflicted_files,
             commands::ops::get_tree_conflicts,
+            commands::ops::leftover_conflict_markers,
             commands::ops::resolve_tree_conflict,
             commands::ops::reconstruct_conflict,
             commands::files::read_file,
