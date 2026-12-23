@@ -33,7 +33,7 @@
 
 use super::native_prompt::{prompt, reply, Prompt, Reply};
 use std::path::PathBuf;
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, TryLockError};
 
 use crate::commands::curl_util::{curl_transport_check, quote_config, run_curl, RequestBody};
 
@@ -394,8 +394,8 @@ enum Answer {
 /// this lock: an OS unlock prompt there would stall every other request.
 struct GateState {
     /// Origins whose question is on screen: a second request to one of them
-    /// waits for that answer instead of asking again. Requests to other
-    /// origins do not wait.
+    /// waits for that answer instead of asking again (`MAX_WAITING`).
+    /// Requests to other origins do not wait, nor ask (`ask_alone`).
     asking: Vec<String>,
     /// The answer of the last question per origin, read by the requests that
     /// waited on it. Cleared when a new question for that origin opens.
@@ -421,6 +421,10 @@ static GATE: Mutex<GateState> = Mutex::new(GateState {
     session: Vec::new(),
     refused: Vec::new(),
 });
+/// The most requests that wait on one question, each on a thread: a script may
+/// send any number.
+const MAX_WAITING: usize = 16;
+
 static GATE_ANSWERED: Condvar = Condvar::new();
 
 fn lock_gate() -> std::sync::MutexGuard<'static, GateState> {
@@ -549,6 +553,9 @@ fn check_open_endpoint_with(
             let refused = state.refused.contains(&origin);
             return Err(not_allowed(locale, &origin, !refused));
         }
+        if state.waiting.iter().filter(|o| **o == origin).count() >= MAX_WAITING {
+            return Err(not_allowed(locale, &origin, true));
+        }
         state.waiting.push(origin.clone());
         state = GATE_ANSWERED.wait(state).unwrap_or_else(|p| p.into_inner());
         if let Some(i) = state.waiting.iter().position(|o| o == &origin) {
@@ -670,7 +677,24 @@ fn endpoint_question(locale: Option<&str>, origin: &str) -> Prompt {
 /// it (on Windows a dialog without a parent can open behind the app). Runs on
 /// a blocking thread (`ai_http_request` is in `spawn_blocking`). Enter refuses.
 fn ask_open_endpoint(window: &tauri::WebviewWindow, locale: Option<&str>, origin: &str) -> Answer {
-    answer_of(reply(window, &endpoint_question(locale, origin)))
+    ask_alone(&QUESTION_ON_SCREEN, || {
+        answer_of(reply(window, &endpoint_question(locale, origin)))
+    })
+}
+
+/// Held while the question about one origin is on screen: a script naming many
+/// origins does not stack windows, each with a thread that waits.
+static QUESTION_ON_SCREEN: Mutex<()> = Mutex::new(());
+
+/// `Aborted` at once when another question is on screen: nobody refused this
+/// origin, and its next request asks.
+fn ask_alone(on_screen: &Mutex<()>, ask: impl FnOnce() -> Answer) -> Answer {
+    let _alone = match on_screen.try_lock() {
+        Ok(alone) => alone,
+        Err(TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(TryLockError::WouldBlock) => return Answer::Aborted,
+    };
+    ask()
 }
 
 fn answer_of(reply: Reply) -> Answer {
@@ -1482,6 +1506,52 @@ mod tests {
         let (_, asks) = here.split_once("fn ask_open_endpoint(").unwrap();
         let (asks, _) = asks.split_once("\n}\n").unwrap();
         assert!(asks.contains("reply(") && !asks.contains(".dialog()"));
+    }
+
+    #[test]
+    fn one_question_about_a_server_at_a_time() {
+        let on_screen = Mutex::new(());
+        let second = || ask_alone(&on_screen, || unreachable!("a second window"));
+        assert_eq!(
+            ask_alone(&on_screen, || {
+                assert_eq!(second(), Answer::Aborted);
+                Answer::Refused
+            }),
+            Answer::Refused
+        );
+        // Closed, or its thread panicked: the next one asks.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ask_alone(&on_screen, || panic!("on purpose"))
+        }));
+        assert_eq!(ask_alone(&on_screen, || Answer::Allowed), Answer::Allowed);
+        let here = include_str!("ai_http.rs");
+        assert_eq!(here.matches("ask_alone(&QUESTION_ON_SCREEN, ||").count(), 2);
+    }
+
+    #[test]
+    fn only_so_many_requests_wait_on_one_question() {
+        let store = scratch_store("crowd");
+        let target = url("https://crowd.example/v1");
+        let origin = target.origin().ascii_serialization();
+        lock_gate().asking.push(origin.clone());
+        lock_gate()
+            .waiting
+            .extend(vec![origin.clone(); MAX_WAITING]);
+        let asked = |_: &str| -> Answer { unreachable!("asked") };
+        let (done, over) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(check_open_endpoint(&target, &store, Some(&asked), None));
+        });
+        let got = over.recv_timeout(std::time::Duration::from_secs(5));
+        let mut gate = lock_gate();
+        gate.asking.retain(|o| o != &origin);
+        gate.waiting.retain(|o| o != &origin);
+        assert!(!gate.refused.contains(&origin));
+        drop(gate);
+        assert!(got
+            .expect("it waited")
+            .unwrap_err()
+            .contains("is not allowed yet"));
     }
 
     #[test]

@@ -59,24 +59,42 @@ pub(crate) enum Cause {
     Update,
 }
 
+/// The two causes share the one question on screen, and nothing else: a page
+/// can ask for an update in a loop, which must not hold quitting.
 struct State {
-    /// When the question on screen was asked.
-    asked: Option<Instant>,
-    /// The last request, also when it was ignored.
+    /// The question on screen.
+    asked: Option<Asked>,
+    /// The last request to quit, also when it was ignored.
     requested: Option<Instant>,
-    /// The question that ended without having been on screen, maybe, and when:
-    /// for `UNSEEN_KEPT`, do not ask that one again.
-    maybe_unseen: Option<(Cause, Instant)>,
+    /// When a question ended without having been on screen, maybe: for
+    /// `UNSEEN_KEPT`, do not ask that one again.
+    quit_unseen: Option<Instant>,
+    update_unseen: Option<Instant>,
     unsaved: UnsavedText,
     locale: Option<String>,
 }
 
+struct Asked {
+    /// Insisting to quit counts from here: the quit question itself, or the
+    /// first request to quit over the update question, which does not name
+    /// what quitting loses.
+    quit_from: Option<Instant>,
+}
+
 impl State {
+    fn unseen(&mut self, cause: Cause) -> &mut Option<Instant> {
+        match cause {
+            Cause::Quit => &mut self.quit_unseen,
+            Cause::Update => &mut self.update_unseen,
+        }
+    }
+
     const fn new() -> Self {
         State {
             asked: None,
             requested: None,
-            maybe_unseen: None,
+            quit_unseen: None,
+            update_unseen: None,
             unsaved: UnsavedText {
                 files: 0,
                 merge: false,
@@ -115,7 +133,8 @@ pub(crate) fn page_replaced() {
 fn forget_text(state: &Mutex<State>) {
     if let Ok(mut s) = state.lock() {
         s.unsaved = UnsavedText::default();
-        s.maybe_unseen = None;
+        s.quit_unseen = None;
+        s.update_unseen = None;
     }
 }
 
@@ -340,19 +359,31 @@ impl Answer {
         self.give_at(reply, Instant::now());
     }
 
+    /// GitWand goes on after a yes to an update, should the install fail: both
+    /// questions can be asked again. After one to quit, it is ending.
+    fn agree(&self) {
+        if self.cause == Cause::Update {
+            if let Ok(mut s) = self.state.lock() {
+                s.asked = None;
+                s.update_unseen = None;
+            }
+        }
+        (self.exit)();
+    }
+
     /// Only a yes and a certain failure quit. A "no" never does; one that may
     /// be a failure is remembered, for the next request.
     fn give_at(mut self, reply: Reply, now: Instant) {
         self.given = true;
         let maybe_unseen = match reply {
-            Reply::Accepted | Reply::NotShown => return (self.exit)(),
+            Reply::Accepted | Reply::NotShown => return self.agree(),
             Reply::Declined => false,
             Reply::Unclear => now.saturating_duration_since(self.launched) < UNSEEN,
         };
         match self.state.lock() {
             Ok(mut s) => {
                 s.asked = None;
-                s.maybe_unseen = maybe_unseen.then_some((self.cause, now));
+                *s.unseen(self.cause) = maybe_unseen.then_some(now);
             }
             Err(_) => (self.exit)(),
         }
@@ -362,7 +393,7 @@ impl Answer {
 impl Drop for Answer {
     fn drop(&mut self) {
         if !self.given {
-            (self.exit)();
+            self.agree();
         }
     }
 }
@@ -379,29 +410,33 @@ fn next_step(state: &Mutex<State>, cause: Cause, now: Instant, active: &Active) 
         return Step::Quit;
     };
     let since = |at: Instant| now.saturating_duration_since(at);
-    let separate = s.requested.is_none_or(|at| since(at) >= SEPARATE);
-    s.requested = Some(now);
+    // Two updates at once are one install, and the page may ask in a loop:
+    // nothing to separate there, nor to write here.
+    let separate = cause == Cause::Update
+        || s.requested
+            .replace(now)
+            .is_none_or(|at| since(at) >= SEPARATE);
     let Some(question) = quit_prompt(s.locale.as_deref(), cause, active, &s.unsaved) else {
         return Step::Quit;
     };
-    match s.asked {
-        Some(at) if cause == Cause::Quit && separate && since(at) >= INSISTS_AFTER => Step::Quit,
-        Some(_) => Step::Wait,
-        None if s
-            .maybe_unseen
-            .is_some_and(|(c, at)| c == cause && since(at) <= UNSEEN_KEPT) =>
-        {
-            if separate {
-                Step::Quit
-            } else {
-                Step::Wait
-            }
+    if let Some(asked) = &mut s.asked {
+        if cause == Cause::Update {
+            return Step::Wait;
         }
-        None => {
-            s.asked = Some(now);
-            Step::Ask(question)
-        }
+        let from = *asked.quit_from.get_or_insert(now);
+        return if separate && since(from) >= INSISTS_AFTER {
+            Step::Quit
+        } else {
+            Step::Wait
+        };
     }
+    if s.unseen(cause).is_some_and(|at| since(at) <= UNSEEN_KEPT) {
+        return if separate { Step::Quit } else { Step::Wait };
+    }
+    s.asked = Some(Asked {
+        quit_from: (cause == Cause::Quit).then_some(now),
+    });
+    Step::Ask(question)
 }
 
 /// Asks if something would be lost, and returns at once. True: quit now;
@@ -436,16 +471,49 @@ fn may_quit(
 /// Whether an update may install now, and stop what runs. As for quitting,
 /// a question that cannot be asked is a yes. False: "Later", or another
 /// question is on screen. `ask` returns once `Answer` is given.
+///
+/// What appeared while the question was open was never named: it is asked
+/// about, once. If there is something new again, it is "Later": a page could
+/// change its counts at each answer.
 fn may_update(
     state: &'static Mutex<State>,
-    now: Instant,
-    active: impl FnOnce() -> Active,
-    ask: impl FnOnce(&Prompt, Answer),
+    now: impl Fn() -> Instant,
+    active: impl Fn() -> Active,
+    mut ask: impl FnMut(&Prompt, Answer),
 ) -> bool {
-    let agreed = Arc::new(AtomicBool::new(false));
-    let agree = Arc::clone(&agreed);
-    let install = Arc::new(move || agree.store(true, Ordering::SeqCst));
-    may_quit(state, Cause::Update, now, active, ask, install) || agreed.load(Ordering::SeqCst)
+    // `None`: it cannot be counted, which never holds anything back.
+    let at_stake = || {
+        let active = catch_unwind(AssertUnwindSafe(&active)).ok()?;
+        Some((active, state.lock().ok()?.unsaved.clone()))
+    };
+    for _ in 0..2 {
+        let named = at_stake();
+        let agreed = Arc::new(AtomicBool::new(false));
+        let agree = Arc::clone(&agreed);
+        let install = Arc::new(move || agree.store(true, Ordering::SeqCst));
+        let yes = may_quit(state, Cause::Update, now(), &active, &mut ask, install)
+            || agreed.load(Ordering::SeqCst);
+        if !yes {
+            return false;
+        }
+        match (named, at_stake()) {
+            (Some(named), Some(now)) if more_at_stake(&named, &now) => {}
+            _ => return true,
+        }
+    }
+    false
+}
+
+/// Whether `now` holds more of anything than `named`.
+fn more_at_stake(named: &(Active, UnsavedText), now: &(Active, UnsavedText)) -> bool {
+    let ((a, t), (b, u)) = (named, now);
+    b.agents > a.agents
+        || b.runs > a.runs
+        || b.shells > a.shells
+        || u.files > t.files
+        || u.drafts > t.drafts
+        || (u.merge && !t.merge)
+        || (u.pr_text && !t.pr_text)
 }
 
 /// On a thread of its own, which waits for the answer: the main one is inside
@@ -549,7 +617,7 @@ pub(crate) async fn quit_confirm_update(app: AppHandle) -> bool {
             // Another native question is on screen: not now.
             Err(_) => answer.give(Reply::Declined),
         };
-        may_update(&STATE, Instant::now(), terminal::active, ask)
+        may_update(&STATE, Instant::now, terminal::active, ask)
     });
     // A failure to ask installs.
     let yes = asked.await.unwrap_or(true);
@@ -1145,8 +1213,8 @@ mod tests {
             )
         }
 
-        fn update(&self, at_ms: u64, agents: usize, ask: impl FnOnce(&Prompt, Answer)) -> bool {
-            may_update(self.state, self.at(at_ms), || active(agents, 0, 0), ask)
+        fn update(&self, at_ms: u64, agents: usize, ask: impl FnMut(&Prompt, Answer)) -> bool {
+            may_update(self.state, || self.at(at_ms), || active(agents, 0, 0), ask)
         }
 
         /// A request that must show the question; its answer is returned.
@@ -1360,7 +1428,7 @@ mod tests {
         assert!(case.update(0, 1, never));
         assert!(may_update(
             case.state,
-            case.at(0),
+            || case.at(0),
             || panic!("count"),
             never
         ));
@@ -1388,10 +1456,157 @@ mod tests {
     fn quitting_is_possible_while_an_update_asks() {
         let case = Case::new();
         assert!(!case.update(0, 1, |_, a| {
-            assert!(!case.request(1000, 1, never));
-            assert!(case.request(2500, 1, never));
-            a.give_at(Reply::Declined, case.at(3000));
+            // It never named what quitting loses: the first request does not
+            // quit, however late it comes.
+            assert!(!case.request(3000, 1, never));
+            assert!(!case.request(4999, 1, never));
+            assert!(case.request(5500, 1, never));
+            a.give_at(Reply::Declined, case.at(6000));
         }));
+        // The next question has its own clock.
+        assert!(!case.update(7000, 1, |_, a| {
+            assert!(!case.request(10_000, 1, never));
+            a.give_at(Reply::Declined, case.at(10_500));
+        }));
+        std::mem::forget(case.asked(11_000));
+    }
+
+    /// A page may call `quit_confirm_update` in a loop.
+    #[test]
+    fn a_flood_of_update_requests_does_not_hold_quitting() {
+        let flood = |case: &Case, from: u64, to: u64| {
+            for ms in (from..to).step_by(100) {
+                assert!(!case.update(ms, 1, never), "{ms}");
+            }
+        };
+        // Over the update question.
+        let case = Case::new();
+        assert!(!case.update(0, 1, |_, a| {
+            flood(&case, 100, 3000);
+            assert!(!case.request(3010, 1, never));
+            flood(&case, 3100, 5000);
+            assert!(case.request(5020, 1, never));
+            a.give_at(Reply::Declined, case.at(5100));
+        }));
+        // "Later" was answered: over the quit question.
+        let case = Case::new();
+        assert!(!case.update(0, 1, |_, a| a.give_at(Reply::Declined, case.at(900))));
+        let _answer = std::mem::ManuallyDrop::new(case.asked(1000));
+        flood(&case, 1100, 3000);
+        assert!(case.request(3010, 1, never));
+    }
+
+    /// A question Windows cannot show: the mark must outlive the update's own
+    /// answers, or each request to quit would ask again.
+    #[test]
+    fn an_update_does_not_erase_that_the_quit_question_was_unseen() {
+        for reply in [Reply::Declined, Reply::Unclear, Reply::Accepted] {
+            let case = Case::new();
+            case.asked(0).give_at(Reply::Unclear, case.at(20));
+            case.update(100, 1, |_, a| a.give_at(reply, case.at(120)));
+            assert!(case.request(1000, 1, never), "{reply:?}");
+        }
+    }
+
+    /// The install may fail after a yes.
+    #[test]
+    fn after_a_yes_to_an_update_both_questions_can_be_asked_again() {
+        type Yes = fn(Answer);
+        let yes: [Yes; 3] = [
+            |a| a.give(Reply::Accepted),
+            |a| a.give(Reply::NotShown),
+            drop,
+        ];
+        for yes in yes {
+            let case = Case::new();
+            assert!(case.update(0, 1, |_, a| yes(a)));
+            let mut asked = false;
+            assert!(!case.update(5000, 1, |_, a| {
+                asked = true;
+                a.give_at(Reply::Declined, case.at(6000));
+            }));
+            assert!(asked);
+            let case = Case::new();
+            assert!(case.update(0, 1, |_, a| yes(a)));
+            std::mem::forget(case.asked(5000));
+        }
+    }
+
+    #[test]
+    fn work_that_appears_during_the_update_question_is_named_before_the_install() {
+        // At each yes, `next` is what then runs and is typed. The bodies shown.
+        let run = |agents: usize, drafts: u32, next: &[(usize, u32)]| {
+            let case = Case::new();
+            report(case.state, text(0, false, false, drafts), None);
+            let now = std::cell::Cell::new(agents);
+            let mut shown = Vec::new();
+            let yes = may_update(
+                case.state,
+                || case.at(0),
+                || active(now.get(), 0, 0),
+                |p, a| {
+                    if let Some(&(agents, drafts)) = next.get(shown.len()) {
+                        now.set(agents);
+                        report(case.state, text(0, false, false, drafts), None);
+                    }
+                    shown.push(p.body.clone());
+                    a.give_at(Reply::Accepted, case.at(900));
+                },
+            );
+            (yes, shown)
+        };
+        // Nothing new, or less.
+        assert_eq!(run(2, 1, &[(2, 1)]).1.len(), 1);
+        assert_eq!(run(2, 1, &[(1, 0)]).1.len(), 1);
+        // New: named, then installed.
+        let (yes, shown) = run(1, 0, &[(1, 1), (1, 1)]);
+        assert!(yes);
+        assert_eq!(shown.len(), 2);
+        assert!(shown[1].contains("1 text."), "{shown:?}");
+        assert!(run(1, 0, &[(2, 0)]).1[1].contains("2 agents."));
+        // One kind for another.
+        assert_eq!(run(1, 0, &[(0, 1)]).1.len(), 2);
+        // Something new at each answer: "Later", after two questions.
+        let (yes, shown) = run(1, 0, &[(1, 1), (1, 2), (1, 3)]);
+        assert!(!yes);
+        assert_eq!(shown.len(), 2);
+    }
+
+    #[test]
+    fn no_to_the_second_question_of_an_update_is_later() {
+        let case = Case::new();
+        let agents = std::cell::Cell::new(1);
+        let ask = |_: &Prompt, a: Answer| {
+            let first = agents.replace(2) == 1;
+            a.give_at(
+                if first {
+                    Reply::Accepted
+                } else {
+                    Reply::Declined
+                },
+                case.at(900),
+            );
+        };
+        assert!(!may_update(
+            case.state,
+            || case.at(0),
+            || active(agents.get(), 0, 0),
+            ask
+        ));
+    }
+
+    #[test]
+    fn the_page_may_restart_gitwand_but_not_end_it() {
+        let granted: serde_json::Value =
+            serde_json::from_str(include_str!("../../capabilities/default.json")).unwrap();
+        let granted: Vec<_> = granted["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.as_str())
+            .filter(|p| p.starts_with("process:"))
+            .collect();
+        assert_eq!(granted, ["process:allow-restart"]);
     }
 
     #[test]
@@ -1638,7 +1853,9 @@ mod tests {
         }));
         assert!(asked);
         // And the other way round.
-        std::mem::forget(case.asked(2000));
+        let case = Case::new();
+        assert!(!case.update(0, 1, |_, a| a.give_at(Reply::Unclear, case.at(100))));
+        std::mem::forget(case.asked(1000));
         // Each still answers for itself.
         let case = Case::new();
         assert!(!case.update(0, 1, |_, a| a.give_at(Reply::Unclear, case.at(100))));

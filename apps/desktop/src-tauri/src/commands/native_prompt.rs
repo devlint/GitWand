@@ -345,9 +345,11 @@ fn pressed(label: Option<&str>, p: &Prompt) -> Reply {
     }
 }
 
-/// Held while a picker or a question is on screen, until its answer is
-/// recorded: a script calling in a loop, or a page reloaded meanwhile, does
-/// not stack windows, nor put one over another.
+/// Held while a folder picker, or a question about folders, an MCP server or an
+/// update, is on screen, until its answer is recorded: a script calling in a
+/// loop, or a page reloaded meanwhile, does not stack these windows. The others
+/// can come over one of them: the quit question, which nothing may hold, and
+/// the one about an AI server, alone of its kind (`ask_alone` in `ai_http.rs`).
 static WINDOW_ON_SCREEN: Mutex<()> = Mutex::new(());
 
 pub(crate) fn one_window() -> Result<MutexGuard<'static, ()>, String> {
