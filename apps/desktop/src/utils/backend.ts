@@ -5211,17 +5211,31 @@ export async function checkForUpdates(): Promise<UpdateInfo | null> {
   }
 }
 
+async function installPending(onProgress?: (fraction: number) => void): Promise<boolean> {
+  // None after a failed install: it is looked for again.
+  if (!_pendingUpdate) await checkForUpdates();
+  const update = _pendingUpdate;
+  if (!update) throw Object.assign(new Error("update: not found"), { step: "download" });
+  try {
+    return await (await import("./installUpdate")).installUpdate(update, onProgress);
+  } catch (err) {
+    // On Windows the updater has dropped it on its side: never offered again.
+    if ((err as { step?: string }).step === "install") {
+      _pendingUpdate = null;
+      void update.close().catch(() => {});
+    }
+    throw err;
+  }
+}
+
 /**
  * Installs the update `checkForUpdates()` found, after a question if something
  * would be lost, and relaunches: see `utils/installUpdate.ts`. False: "Later".
  * A second call joins the first. `onProgress` receives a fraction, 0 to 1.
  */
 export function installUpdate(onProgress?: (fraction: number) => void): Promise<boolean> {
-  const update = _pendingUpdate;
-  if (!isTauri() || !update) return Promise.resolve(true);
-  return (_installing ??= import("./installUpdate")
-    .then((m) => m.installUpdate(update, onProgress))
-    .finally(() => (_installing = null)));
+  if (!isTauri()) return Promise.resolve(true);
+  return (_installing ??= installPending(onProgress).finally(() => (_installing = null)));
 }
 
 // ─── Quitting ────────────────────────────────────────────────────────────
@@ -5249,6 +5263,20 @@ export async function quitUnsavedSet(unsaved: UnsavedText, locale: string): Prom
 export async function quitConfirmUpdate(): Promise<boolean> {
   // No time limit: it would be taken for a yes while the question is open.
   return tauriInvoke<boolean>("quit_confirm_update", {}, IPC_TIMEOUT.NONE).catch(() => true);
+}
+
+/**
+ * Just before the install, after a yes: on Windows, stops what runs. Rejects
+ * without a recent yes.
+ */
+export async function quitUpdateInstalling(): Promise<void> {
+  await tauriInvoke<void>("quit_update_installing");
+}
+
+/** The install failed. On Windows, GitWand says so and restarts; elsewhere, nothing. */
+export async function quitUpdateFailed(): Promise<void> {
+  // No time limit: the message waits for the user. Never hides the first error.
+  await tauriInvoke<void>("quit_update_failed", {}, IPC_TIMEOUT.NONE).catch(() => {});
 }
 
 /**

@@ -57,7 +57,7 @@ describe("installUpdate", () => {
   it("downloads, asks, installs and relaunches, in that order, and asks once", async () => {
     const { installUpdate } = await found(update());
     expect(await installUpdate()).toBe(true);
-    expect(calls).toEqual(["download", "quit_confirm_update", "install", "relaunch"]);
+    expect(calls).toEqual(["download", "quit_confirm_update", "quit_update_installing", "install", "relaunch"]);
   });
 
   it("reports the progress of the download, and its end without a length", async () => {
@@ -82,7 +82,7 @@ describe("installUpdate", () => {
     expect(calls).toEqual(["download"]);
     const seen: number[] = [];
     expect(await installUpdate((f) => seen.push(f))).toBe(true);
-    expect(calls).toEqual(["download", "quit_confirm_update", "install", "relaunch"]);
+    expect(calls).toEqual(["download", "quit_confirm_update", "quit_update_installing", "install", "relaunch"]);
     expect(u.download).toHaveBeenCalledTimes(1);
     expect(seen).toEqual([1]);
   });
@@ -113,13 +113,13 @@ describe("installUpdate", () => {
     const { installUpdate } = await found(update());
     tauriInvoke.mockRejectedValueOnce(new Error("no window"));
     expect(await installUpdate()).toBe(true);
-    expect(calls).toEqual(["download", "install", "relaunch"]);
+    expect(calls).toEqual(["download", "quit_update_installing", "install", "relaunch"]);
   });
 
   it("waits for the answer as long as it takes: a time limit would read as a yes", async () => {
     const { installUpdate } = await found(update());
     await installUpdate();
-    expect(tauriInvoke).toHaveBeenCalledExactlyOnceWith("quit_confirm_update", {}, 0);
+    expect(tauriInvoke).toHaveBeenNthCalledWith(1, "quit_confirm_update", {}, 0);
   });
 
   it("a check that ends during an install does not replace the update", async () => {
@@ -148,17 +148,53 @@ describe("installUpdate", () => {
     await expect(installUpdate()).rejects.toMatchObject({ step: "download" });
     expect(calls).toEqual([]);
     expect(await installUpdate()).toBe(true);
-    expect(calls).toEqual(["download", "quit_confirm_update", "install", "relaunch"]);
+    expect(calls).toEqual(["download", "quit_confirm_update", "quit_update_installing", "install", "relaunch"]);
   });
 
-  it("a failed install does not relaunch, and the next try downloads again", async () => {
+  it("a failed install is told to Rust, does not relaunch, and forgets the update", async () => {
     const u = update();
-    u.install.mockRejectedValueOnce(new Error("refused by the user"));
+    u.install.mockRejectedValueOnce(new Error("blocked by a policy"));
     const { installUpdate } = await found(u);
     await expect(installUpdate()).rejects.toMatchObject({ step: "install" });
-    expect(calls).toEqual(["download", "quit_confirm_update"]);
+    expect(calls).toEqual(["download", "quit_confirm_update", "quit_update_installing", "quit_update_failed"]);
+    expect(u.close).toHaveBeenCalledTimes(1);
+    // The next try looks for the update again: the object of the first is dead.
+    const live = update();
+    check.mockResolvedValueOnce(live);
+    expect(await installUpdate()).toBe(true);
+    expect(live.download).toHaveBeenCalledTimes(1);
+    expect(live.install).toHaveBeenCalledTimes(1);
+    expect(u.download).toHaveBeenCalledTimes(1);
+  });
+
+  it("a check after a failed install gives a live update of the same version", async () => {
+    const u = update();
+    u.install.mockRejectedValueOnce(new Error("blocked by a policy"));
+    const { installUpdate, checkForUpdates } = await found(u);
+    await expect(installUpdate()).rejects.toMatchObject({ step: "install" });
+    const live = update();
+    check.mockResolvedValueOnce(live);
+    expect((await checkForUpdates())?.version).toBe("9.9.9");
+    expect(live.close).not.toHaveBeenCalled();
     await installUpdate();
-    expect(u.download).toHaveBeenCalledTimes(2);
+    expect(live.install).toHaveBeenCalledTimes(1);
+  });
+
+  it("a try after a failed install, with no update to be found, says the download failed", async () => {
+    const u = update();
+    u.install.mockRejectedValueOnce(new Error("blocked by a policy"));
+    const { installUpdate } = await found(u);
+    await expect(installUpdate()).rejects.toMatchObject({ step: "install" });
+    check.mockRejectedValueOnce(new Error("offline"));
+    await expect(installUpdate()).rejects.toMatchObject({ step: "download" });
+  });
+
+  it("installs nothing when Rust knows of no recent yes", async () => {
+    const u = update();
+    const { installUpdate } = await found(u);
+    tauriInvoke.mockResolvedValueOnce(true).mockRejectedValueOnce("no update was accepted");
+    await expect(installUpdate()).rejects.toMatchObject({ step: "install" });
+    expect(u.install).not.toHaveBeenCalled();
   });
 
   it("a failed relaunch is told apart, and the next try only asks and relaunches", async () => {
@@ -182,14 +218,14 @@ describe("installUpdate", () => {
     end();
     expect(await Promise.all(both)).toEqual([true, true]);
     expect(u.download).toHaveBeenCalledTimes(1);
-    expect(calls).toEqual(["quit_confirm_update", "install", "relaunch"]);
+    expect(calls).toEqual(["quit_confirm_update", "quit_update_installing", "install", "relaunch"]);
   });
 
-  it("does nothing in the browser, nor without an update", async () => {
+  it("does nothing in the browser", async () => {
+    tauri = false;
     const { installUpdate } = await import("../backend");
     expect(await installUpdate()).toBe(true);
-    tauri = false;
-    expect(await installUpdate()).toBe(true);
     expect(calls).toEqual([]);
+    expect(check).not.toHaveBeenCalled();
   });
 });

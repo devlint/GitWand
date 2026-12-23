@@ -354,6 +354,12 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   quit_confirm_update: {
     desktopOnly: "The native question before an update is installed; dev:web has no updater.",
   },
+  quit_update_failed: {
+    desktopOnly: "Restarts the Windows app after an install that failed; dev:web has no updater.",
+  },
+  quit_update_installing: {
+    desktopOnly: "Stops the sessions before the Windows installer ends the app; dev:web has no updater.",
+  },
   quit_unsaved_set: {
     desktopOnly:
       "Tells Rust what the native question asked on quit must list; dev:web has no window to quit, and closing its tab is the browser's own question.",

@@ -2877,7 +2877,7 @@ const zhCN: Locale = {
     viewChangelog: "查看完整更新日志",
     relaunchErrorHint: "更新已安装——自动重启失败。请退出并重新打开 GitWand 以应用新版本。",
     downloadFailed: "无法下载更新。请检查网络连接后重试。",
-    installFailed: "无法安装更新。请重试；已停止的终端、智能体和后台运行可以重新启动。",
+    installFailed: "无法安装更新。请重试。",
   },
 
   // ─── 原生 macOS 菜单栏 (v2.0)

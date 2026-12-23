@@ -1,5 +1,5 @@
 import type { Update } from "@tauri-apps/plugin-updater";
-import { quitConfirmUpdate } from "./backend";
+import { quitConfirmUpdate, quitUpdateFailed, quitUpdateInstalling } from "./backend";
 
 /** What an update failed at. */
 export type UpdateStep = "download" | "install" | "relaunch";
@@ -45,19 +45,20 @@ export async function installUpdate(update: Update, onProgress?: (fraction: numb
 
   if (!ready.installed) {
     const { update } = ready;
-    // Should it fail, the next try downloads again.
     ready = null;
     // On Windows this starts the installer, which ends GitWand and starts the
     // new version: nothing after it runs.
-    await step("install", () => update.install());
+    await step("install", async () => {
+      try {
+        await quitUpdateInstalling();
+        await update.install();
+      } catch (err) {
+        // On Windows, GitWand says so and restarts.
+        await quitUpdateFailed();
+        throw err;
+      }
+    });
     ready = { update, installed: true };
-    // On macOS, give Gatekeeper up to 3 s to finish its signature/quarantine
-    // check on the newly-written binary before we relaunch. Without this delay,
-    // relaunch() can throw "operation not permitted".
-    const isMac =
-      navigator.userAgent.toLowerCase().includes("macos") ||
-      (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform?.toLowerCase() === "macos";
-    if (isMac) await new Promise<void>((resolve) => setTimeout(resolve, 3000));
   }
 
   await step("relaunch", async () => (await import("@tauri-apps/plugin-process")).relaunch());

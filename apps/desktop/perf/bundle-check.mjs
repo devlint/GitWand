@@ -262,7 +262,9 @@ const BUDGETS = {
   // 2026-12-23: 1052, what quitting really loses of a merge (useGitWand,
   // useRepoScreen) and what the AI wrote told from what was typed; measured at
   // 1,077,649 bytes, same authorisation.
-  main_max_kb: 1052,
+  // 2026-12-23: 1053, a failed update is told to Rust and forgotten (backend.ts, in
+  // main already); measured at 1,078,038 bytes, same authorisation.
+  main_max_kb: 1053,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked

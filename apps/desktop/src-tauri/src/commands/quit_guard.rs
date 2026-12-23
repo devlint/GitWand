@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 
-use super::native_prompt::{one_window, prompt, reply, Prompt, Reply};
+use super::native_prompt::{one_window, prompt, reply, tell, Prompt, Reply};
 use super::terminal::{self, Active};
 
 /// Asking again this long after the question means "just quit".
@@ -27,6 +27,12 @@ const UNSEEN: Duration = Duration::from_millis(500);
 
 /// How long a question that may not have been seen is remembered.
 const UNSEEN_KEPT: Duration = Duration::from_secs(20);
+
+/// How long after a yes the install may start: the page starts it at once.
+const YES_KEPT: Duration = Duration::from_secs(30);
+
+/// The longest a restart waits for its message to be closed.
+const MESSAGE_LIMIT: Duration = Duration::from_secs(60);
 
 /// The longest a way out waits for the cleanup.
 const CLEANUP_LIMIT: Duration = Duration::from_secs(2);
@@ -54,9 +60,9 @@ struct State {
     asked: Option<Instant>,
     /// The last request, also when it was ignored.
     requested: Option<Instant>,
-    /// When a question ended that may never have been on screen: for
-    /// `UNSEEN_KEPT`, do not ask again.
-    maybe_unseen: Option<Instant>,
+    /// The question that ended without having been on screen, maybe, and when:
+    /// for `UNSEEN_KEPT`, do not ask that one again.
+    maybe_unseen: Option<(Cause, Instant)>,
     unsaved: UnsavedText,
     locale: Option<String>,
 }
@@ -99,6 +105,7 @@ fn report(state: &Mutex<State>, unsaved: UnsavedText, locale: Option<String>) {
 /// does not.
 pub(crate) fn page_replaced() {
     forget_text(&STATE);
+    agreement().forget();
 }
 
 fn forget_text(state: &Mutex<State>) {
@@ -317,6 +324,7 @@ type Exit = Arc<dyn Fn() + Send + Sync>;
 /// panic), it quits.
 struct Answer {
     state: &'static Mutex<State>,
+    cause: Cause,
     exit: Exit,
     /// When the dialog was launched.
     launched: Instant,
@@ -340,7 +348,7 @@ impl Answer {
         match self.state.lock() {
             Ok(mut s) => {
                 s.asked = None;
-                s.maybe_unseen = maybe_unseen.then_some(now);
+                s.maybe_unseen = maybe_unseen.then_some((self.cause, now));
             }
             Err(_) => (self.exit)(),
         }
@@ -375,7 +383,10 @@ fn next_step(state: &Mutex<State>, cause: Cause, now: Instant, active: &Active) 
     match s.asked {
         Some(at) if cause == Cause::Quit && separate && since(at) >= INSISTS_AFTER => Step::Quit,
         Some(_) => Step::Wait,
-        None if s.maybe_unseen.is_some_and(|at| since(at) <= UNSEEN_KEPT) => {
+        None if s
+            .maybe_unseen
+            .is_some_and(|(c, at)| c == cause && since(at) <= UNSEEN_KEPT) =>
+        {
             if separate {
                 Step::Quit
             } else {
@@ -406,6 +417,7 @@ fn may_quit(
         Step::Ask(question) => {
             let answer = Answer {
                 state,
+                cause,
                 exit,
                 launched: now,
                 given: false,
@@ -475,14 +487,55 @@ pub(crate) fn request_quit(app: &AppHandle) {
     }
 }
 
+/// What the updater was allowed: a yes, then the install it was given for. Not
+/// in `State`, which a panic may have poisoned: a question that cannot be asked
+/// is a yes.
+struct Agreement {
+    yes: Option<Instant>,
+    installing: bool,
+}
+
+static AGREEMENT: Mutex<Agreement> = Mutex::new(Agreement::new());
+
+fn agreement() -> std::sync::MutexGuard<'static, Agreement> {
+    AGREEMENT.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+impl Agreement {
+    const fn new() -> Self {
+        Agreement {
+            yes: None,
+            installing: false,
+        }
+    }
+
+    fn answer(&mut self, yes: bool, now: Instant) {
+        self.yes = yes.then_some(now);
+        self.installing = false;
+    }
+
+    /// The page that asked is gone.
+    fn forget(&mut self) {
+        self.yes = None;
+    }
+
+    /// The install starts: once for each yes, and soon after it.
+    fn begin(&mut self, now: Instant) -> bool {
+        let yes = self.yes.take();
+        self.installing = yes.is_some_and(|at| now.saturating_duration_since(at) <= YES_KEPT);
+        self.installing
+    }
+
+    /// The install failed: once for each that began.
+    fn fail(&mut self) -> bool {
+        std::mem::take(&mut self.installing)
+    }
+}
+
 /// Asks before an update stops what runs; true at once when nothing would be
-/// lost. The page downloads before it, and installs after a yes.
-///
-/// On Windows the installer ends GitWand without `RunEvent::Exit`: a yes stops
-/// the sessions here. Not with `cleanup`, after which nothing can start: an
-/// install can still fail (the user refuses the system's own question), and
-/// GitWand then goes on, able to start sessions again and to clean up when it
-/// quits. Elsewhere the relaunch after the install goes through `cleanup`.
+/// lost. The page downloads before it; after a yes it calls
+/// `quit_update_installing`, then installs. Nothing is stopped here: a page
+/// reloaded while the question is open would leave it stopped for nothing.
 #[tauri::command]
 pub(crate) async fn quit_confirm_update(app: AppHandle) -> bool {
     let asked = tauri::async_runtime::spawn_blocking(move || {
@@ -491,14 +544,104 @@ pub(crate) async fn quit_confirm_update(app: AppHandle) -> bool {
             // Another native question is on screen: not now.
             Err(_) => answer.give(Reply::Declined),
         };
-        let yes = may_update(&STATE, Instant::now(), terminal::active, ask);
-        if yes && cfg!(windows) {
-            once_within(&Once::new(), CLEANUP_LIMIT, terminal::terminal_stop_all);
-        }
-        yes
+        may_update(&STATE, Instant::now(), terminal::active, ask)
     });
     // A failure to ask installs.
-    asked.await.unwrap_or(true)
+    let yes = asked.await.unwrap_or(true);
+    agreement().answer(yes, Instant::now());
+    yes
+}
+
+/// The page is about to install the update the user accepted; refused without a
+/// recent yes.
+///
+/// On Windows the installer ends GitWand without `RunEvent::Exit`, so the
+/// sessions are stopped here. Not with `cleanup`: should the install fail, the
+/// restart (`quit_update_failed`) still has it to run. Elsewhere the relaunch
+/// after the install goes through `cleanup`.
+#[tauri::command]
+pub(crate) async fn quit_update_installing() -> Result<(), String> {
+    if !agreement().begin(Instant::now()) {
+        return Err("no update was accepted just now".to_string());
+    }
+    if cfg!(windows) {
+        let stop = || once_within(&Once::new(), CLEANUP_LIMIT, terminal::terminal_stop_all);
+        tauri::async_runtime::spawn_blocking(stop)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// The install failed, which only the page is told. Does nothing unless one had
+/// begun, nor outside Windows, where GitWand goes on as it was.
+///
+/// On Windows the updater has by then hidden the window, removed the tray icon
+/// and cleared the page's resources, before it tried to start the installer
+/// (`cleanup_before_exit`): GitWand says so and restarts, without a question.
+#[tauri::command]
+pub(crate) async fn quit_update_failed(app: AppHandle) {
+    if agreement().fail() && cfg!(windows) {
+        let restart = move || restart_after(|| tell_update_failed(&app), || app.request_restart());
+        let _ = tauri::async_runtime::spawn_blocking(restart).await;
+    }
+}
+
+/// Whatever becomes of the message, a restart follows.
+fn restart_after(tell: impl FnOnce(), restart: impl FnOnce()) {
+    let _ = catch_unwind(AssertUnwindSafe(tell));
+    restart();
+}
+
+/// Returns when the message is closed, could not be shown, or was left alone
+/// for `MESSAGE_LIMIT`.
+fn tell_update_failed(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    let locale = STATE.lock().ok().and_then(|s| s.locale.clone());
+    let [title, body, close] = update_failed(locale.as_deref());
+    let (closed, closing) = std::sync::mpsc::channel::<()>();
+    let _ = std::thread::Builder::new().spawn(move || {
+        // Dropped when the message is gone.
+        let _closed = closed;
+        tell(&window, title, body, close);
+    });
+    let _ = closing.recv_timeout(MESSAGE_LIMIT);
+}
+
+/// Title, text, button.
+fn update_failed(locale: Option<&str>) -> [&'static str; 3] {
+    match locale.unwrap_or("en") {
+        "fr" => [
+            "La mise à jour n'a pas pu être installée",
+            "Ce qui était en cours a été arrêté. GitWand va redémarrer dans sa version actuelle.",
+            "Redémarrer",
+        ],
+        "es" => [
+            "No se pudo instalar la actualización",
+            "Lo que estaba en curso se ha detenido. GitWand se reiniciará en su versión actual.",
+            "Reiniciar",
+        ],
+        "pt-BR" => [
+            "Não foi possível instalar a atualização",
+            "O que estava em andamento foi interrompido. O GitWand vai reiniciar na versão atual.",
+            "Reiniciar",
+        ],
+        "zh-CN" => [
+            "无法安装更新",
+            "正在运行的内容已停止。GitWand 将以当前版本重新启动。",
+            "重新启动",
+        ],
+        _ => [
+            "The update could not be installed",
+            "Running work was stopped. GitWand will restart in its current version.",
+            "Restart",
+        ],
+    }
 }
 
 /// The id of the Quit item of both menus. An ordinary item with the usual
@@ -1324,18 +1467,117 @@ mod tests {
         assert!(plugin.contains("iflettauri::RunEvent::Exit=event{cleanup();}"));
     }
 
-    /// `cleanup` lets nothing start after it, and runs once: an install that
-    /// fails would leave a GitWand that can neither work nor clean up.
+    /// Asking stops nothing: the page may be gone before the answer.
     #[test]
-    fn an_update_never_runs_the_cleanup_of_the_exit() {
+    fn an_update_stops_sessions_only_when_its_install_begins() {
         let here = include_str!("quit_guard.rs");
-        let (_, update) = here.split_once("async fn quit_confirm_update(").unwrap();
-        let (update, _) = update.split_once("\n}\n").unwrap();
-        assert!(!update.contains("cleanup()"));
-        // Elsewhere the exit stops them, once the install has succeeded.
-        assert!(update.contains("yes && cfg!(windows)"));
-        assert!(update.contains("terminal::terminal_stop_all"));
-        assert!(include_str!("../lib.rs").contains("quit_guard::quit_confirm_update,"));
+        let body = |name: &str| {
+            let (_, body) = here.split_once(&format!("async fn {name}(")).unwrap();
+            body.split_once("\n}\n").unwrap().0
+        };
+        for name in [
+            "quit_confirm_update",
+            "quit_update_installing",
+            "quit_update_failed",
+        ] {
+            // Runs once, and lets nothing start after it: the exit's alone.
+            assert!(!body(name).contains("cleanup()"), "{name}");
+            let lib = include_str!("../lib.rs");
+            assert!(lib.contains(&format!("quit_guard::{name},")), "{name}");
+        }
+        assert!(!body("quit_confirm_update").contains("terminal_stop_all"));
+        assert!(body("quit_update_installing").contains("terminal::terminal_stop_all"));
+        assert!(body("quit_update_failed").contains("agreement().fail() && cfg!(windows)"));
+    }
+
+    #[test]
+    fn an_install_begins_once_and_soon_after_a_yes() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut a = Agreement::new();
+        assert!(!a.begin(at(0)));
+        a.answer(true, at(1));
+        assert!(a.begin(at(31)));
+        assert!(!a.begin(at(31)));
+        a.answer(true, at(40));
+        assert!(!a.begin(at(71)));
+        // "Later", and a page reloaded after the yes.
+        a.answer(true, at(80));
+        a.answer(false, at(81));
+        assert!(!a.begin(at(81)));
+        a.answer(true, at(90));
+        a.forget();
+        assert!(!a.begin(at(90)));
+    }
+
+    #[test]
+    fn a_failure_counts_only_for_an_install_that_began() {
+        let now = Instant::now();
+        let mut a = Agreement::new();
+        assert!(!a.fail());
+        a.answer(true, now);
+        assert!(!a.fail());
+        assert!(a.begin(now));
+        // The page may be replaced meanwhile: the updater is still at work.
+        a.forget();
+        assert!(a.fail());
+        assert!(!a.fail());
+        a.answer(true, now);
+        assert!(a.begin(now));
+        a.answer(false, now);
+        assert!(!a.fail());
+    }
+
+    #[test]
+    fn a_failed_install_restarts_whatever_becomes_of_its_message() {
+        let steps = Mutex::new(Vec::new());
+        restart_after(
+            || steps.lock().unwrap().push("told"),
+            || steps.lock().unwrap().push("restarted"),
+        );
+        assert_eq!(*steps.lock().unwrap(), ["told", "restarted"]);
+        let restarted = AtomicBool::new(false);
+        restart_after(
+            || panic!("no window"),
+            || restarted.store(true, Ordering::SeqCst),
+        );
+        assert!(restarted.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_failed_update_is_told_in_five_languages() {
+        let mut texts: Vec<_> = LOCALES
+            .iter()
+            .flat_map(|l| update_failed(Some(l)))
+            .collect();
+        assert_eq!(update_failed(None), update_failed(Some("en")));
+        assert!(texts.iter().all(|t| !t.is_empty()));
+        for l in LOCALES {
+            assert!(update_failed(Some(l))[1].contains("GitWand"), "{l}");
+        }
+        texts.sort_unstable();
+        texts.dedup();
+        // The button may read the same in two languages.
+        assert!(texts.len() >= 11, "{texts:?}");
+    }
+
+    #[test]
+    fn a_question_maybe_unseen_never_answers_for_the_other() {
+        // Escape on "Quit?", then Install at once: its own question.
+        let case = Case::new();
+        case.asked(0).give_at(Reply::Unclear, case.at(100));
+        let mut asked = false;
+        assert!(!case.update(1000, 1, |_, a| {
+            asked = true;
+            a.give_at(Reply::Unclear, case.at(1100));
+        }));
+        assert!(asked);
+        // And the other way round.
+        std::mem::forget(case.asked(2000));
+        // Each still answers for itself.
+        let case = Case::new();
+        assert!(!case.update(0, 1, |_, a| a.give_at(Reply::Unclear, case.at(100))));
+        assert!(case.update(1000, 1, never));
     }
 
     #[test]

@@ -318,6 +318,23 @@ pub(crate) fn reply(window: &tauri::WebviewWindow, p: &Prompt) -> Reply {
     }
 }
 
+/// A message with one button. Returns when it is closed, or at once if it could
+/// not be shown. Only Windows has one to give (`quit_update_failed`).
+#[cfg(windows)]
+pub(crate) fn tell(window: &tauri::WebviewWindow, title: &str, body: &str, close: &str) {
+    use rfd::{MessageButtons, MessageDialog, MessageLevel};
+    let _ = MessageDialog::new()
+        .set_parent(window)
+        .set_title(title)
+        .set_description(body)
+        .set_level(MessageLevel::Warning)
+        .set_buttons(MessageButtons::OkCustom(close.to_string()))
+        .show();
+}
+
+#[cfg(not(windows))]
+pub(crate) fn tell(_: &tauri::WebviewWindow, _: &str, _: &str, _: &str) {}
+
 /// `label`: of the button that was pressed, if one was.
 #[cfg(any(windows, test))]
 fn pressed(label: Option<&str>, p: &Prompt) -> Reply {
