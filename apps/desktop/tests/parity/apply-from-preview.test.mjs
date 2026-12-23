@@ -89,6 +89,7 @@ function makeDeps(dev, cwd) {
     },
     saveAll: async () => {
       for (const f of files) await post("/api/write-file", { cwd, path: f.path, content: f.content });
+      return []; // what could not be written
     },
     stage: async (paths) => { await post("/api/git-stage", { cwd, paths }); },
     files: () => files,
