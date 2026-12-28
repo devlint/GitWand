@@ -15,7 +15,7 @@ overrides:
   # @modelcontextprotocol/sdk (the MCP SDK, via packages/mcp), whose own
   # ranges lag behind their patches — pin the patched versions here. The
   # SDK's ranges (hono ^4.11.4, express ^5.2.1, ajv ^8.17.1) accept these.
-  hono: "^4.13.16" # 4.13.16: csrf() and mount() bypasses; 4.13.7: hono/jsx boundary XSS (#121); earlier bumps cleared #6,#7,#9,#10,#11,#41,#42,#43
+  hono: "^4.13.26" # 4.13.26: Host header path confusion in the AWS Lambda adapters (#196); 4.13.16: csrf() and mount() bypasses; 4.13.7: hono/jsx boundary XSS (#121); earlier bumps cleared #6,#7,#9,#10,#11,#41,#42,#43
   # Security: force tmp >= 0.2.6 (CVE fix). @vscode/vsce pins it lower (0.2.5).
   tmp: "^0.2.7"
   # Security (Dependabot): transitive deps their parents cap below the patch.
