@@ -28,7 +28,7 @@
  * kept): hidden, it reads nothing and polls nothing; shown, everything is read
  * again. Nothing in the main chunk imports it.
  */
-import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef, toRef, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef, toRef, useId, watch } from "vue";
 import IntegrationResidual from "./IntegrationResidual.vue";
 import IntegrationPublish from "./IntegrationPublish.vue";
 import IntegrationMerge from "./IntegrationMerge.vue";
@@ -51,7 +51,8 @@ import "./integrationSteps.css";
 import { stepStates, type Step1Fact } from "./integrationChrome";
 import { useGatedWatcher } from "./useGatedWatcher";
 import { useIntegrationState } from "./useIntegrationState";
-import { ASK_MEETING_KEY, meetingFileText } from "./taskMeeting";
+import { ASK_MEETING_KEY, meetingFileText, type MeetingFile } from "./taskMeeting";
+import type { TaskEncounters } from "./taskPairs";
 import { createPrStanding } from "./usePrStanding";
 import { branchPublished } from "./pushStanding";
 import { notifyPrChanged } from "./prPaneSignal";
@@ -80,18 +81,23 @@ const props = defineProps<{
   takeFocus?: boolean;
   /** The task's label: the PR title when the branch adds several commits (the branch by default). */
   label?: string;
+  /** The other tasks this one will conflict with. */
+  encounters?: TaskEncounters | null;
 }>();
 
 const emit = defineEmits<{
   /** The update is refused on uncommitted changes: show Files mode (its commit section). */
   "show-files": [];
   "open-in-editor": [path: string];
+  /** Another task of the repository, in this mode. */
+  "show-task": [path: string];
   /** The PR is merged and the user asked to archive the task. */
   archive: [];
   /** `takeFocus` is settled: the focus was taken, or somebody else has it. */
   focused: [];
 }>();
 
+const metId = useId();
 const taskPath = toRef(props, "taskPath");
 const shown = toRef(props, "shown");
 
@@ -237,14 +243,24 @@ const predictionLine = computed(() => {
   return "";
 });
 
-/** Files listed under the prediction; the rest is counted. */
+/** Files listed under the prediction, and under the other tasks; the rest is counted. */
 const PREDICTED_SHOWN = 5;
+const personFirst = (files: readonly MeetingFile[]) => [...files.filter((f) => f.toDecide > 0), ...files.filter((f) => f.toDecide === 0)];
 /** The files predicted to conflict, those that need a person first. */
 const predicted = computed(() => {
   const p = state.prediction.value;
   const list = p?.kind === "conflicts" ? (p.list ?? []) : [];
-  const ordered = [...list.filter((f) => f.toDecide > 0), ...list.filter((f) => f.toDecide === 0)];
+  const ordered = personFirst(list);
   return { shown: ordered.slice(0, PREDICTED_SHOWN), more: Math.max(0, ordered.length - PREDICTED_SHOWN) };
+});
+/** Every task met is named; its files as long as there is room, the rest is counted. */
+const met = computed(() => {
+  let room = PREDICTED_SHOWN;
+  return (props.encounters?.tasks ?? []).map(({ path, title, files }) => {
+    const shown = personFirst(files).slice(0, room);
+    room -= shown.length;
+    return { path, title, shown, more: files.length - shown.length };
+  });
 });
 
 // ── Step 1: the update.
@@ -662,6 +678,21 @@ defineExpose({
                   <li v-for="f in predicted.shown" :key="f.path"><span class="im__predicted-path">{{ f.path }}</span> <span :class="f.toDecide > 0 ? 'im__warn' : 'im__muted'">{{ meetingFileText(f) }}</span></li>
                   <li v-if="predicted.more > 0" class="im__muted">{{ tw("meeting.more", predicted.more) }}</li>
                 </ul>
+                <template v-if="encounters">
+                  <template v-if="met.length > 0">
+                    <h4 :id="metId" class="im__line im__subhead">{{ tw("meeting.tasks") }}</h4>
+                    <ul class="im__met" :aria-labelledby="metId">
+                      <li v-for="other in met" :key="other.path">
+                        <button type="button" class="im__met-task" @click="emit('show-task', other.path)">{{ other.title }}</button>
+                        <ul class="im__predicted">
+                          <li v-for="f in other.shown" :key="f.path"><span class="im__predicted-path">{{ f.path }}</span> <span :class="f.toDecide > 0 ? 'im__warn' : 'im__muted'">{{ meetingFileText(f) }}</span></li>
+                          <li v-if="other.more > 0" class="im__muted">{{ tw("meeting.more", other.more) }}</li>
+                        </ul>
+                      </li>
+                    </ul>
+                  </template>
+                  <p v-if="encounters.left > 0" class="im__muted">{{ twCount(encounters.left, "meeting.notComparedOne", "meeting.notComparedOther") }}</p>
+                </template>
                 <!-- Where the focus goes when the button that had it leaves (tabindex -1: not a tab stop). -->
                 <div ref="statusEl" class="im__status" tabindex="-1">
                   <p v-if="refusalLine" class="im__line im__refusal" role="status">

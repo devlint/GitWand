@@ -11,7 +11,8 @@ import { useI18n } from "../composables/useI18n";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { waitingMinutes, type AgentType, type SessionSummary } from "./taskSummary";
 import type { Task } from "./useTasks";
-import { filesToDecide, meetingText, type TaskMeeting } from "./taskMeeting";
+import { encountersText, meetingText, type TaskMeeting } from "./taskMeeting";
+import { rowFilesToDecide, type TaskEncounters } from "./taskPairs";
 import { formatStatCount, showsStat, type TaskStat } from "./taskStats";
 import { branchUnderName, taskTitle } from "./taskLabel";
 import { taskNodeLook } from "./taskNode";
@@ -31,6 +32,8 @@ const props = defineProps<{
   stat?: TaskStat | null;
   /** What merging its target would run into; a mark shows when a file needs a person. */
   meeting?: TaskMeeting | null;
+  /** The other tasks it will conflict with, under the same mark. */
+  encounters?: TaskEncounters | null;
 }>();
 
 const emit = defineEmits<{
@@ -58,8 +61,9 @@ const stat = computed(() => {
     ]),
   };
 });
-const toDecide = computed(() => filesToDecide(props.meeting));
-const meetingLine = computed(() => meetingText(props.meeting));
+const toDecide = computed(() => rowFilesToDecide(props.meeting, props.encounters));
+/** One sentence per source: the target, then each task. */
+const meetingLines = computed(() => [meetingText(props.meeting), ...encountersText(props.encounters)].filter(Boolean));
 /** An agent's name as the "+" menu says it: read with its icon by assistive tech. */
 const AGENT_NAMES: Record<AgentType, () => string> = {
   claude: () => t("terminal.menuClaude"),
@@ -124,7 +128,7 @@ const subtitle = computed(() =>
 const spokenSessions = computed(() => {
   const items = props.summary.agents.map((a) => AGENT_NAMES[a]());
   if (stat.value) items.unshift(stat.value.spoken);
-  if (meetingLine.value) items.push(meetingLine.value);
+  items.push(...meetingLines.value);
   if (waiting.value) items.push(twJoin([waiting.value.text, waiting.value.minutes]));
   else if (props.summary.status) items.push(tw(STATUS_LABEL_KEY[props.summary.status]));
   if (props.summary.live > 0) items.push(liveText.value);
@@ -319,7 +323,7 @@ function onRenameKey(e: KeyboardEvent) {
         </span>
         <span class="ws-row__label">{{ label }}</span>
         <span v-if="prMerged" class="ws-row__chip" aria-hidden="true" v-tooltip="tw('row.prMerged', prMerged.number)">{{ tw("row.prChip", prMerged.number) }}</span>
-        <span v-if="toDecide > 0" class="ws-row__meeting" aria-hidden="true" v-tooltip="meetingLine">
+        <span v-if="toDecide > 0" class="ws-row__meeting" aria-hidden="true" v-tooltip="meetingLines.join('\n')">
           <!-- Two lines that cannot join. -->
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M5 3v5a4 4 0 0 0 3 4" /><path d="M19 3v5a4 4 0 0 1-3 4" /><path d="m9 16 6 6" /><path d="m15 16-6 6" />
@@ -559,7 +563,7 @@ function onRenameKey(e: KeyboardEvent) {
   background: var(--ws-pr-chip-bg);
   color: var(--ws-pr-text);
 }
-/* The files that will need a decision against the target. */
+/* The files that will need a decision, against the target or another task. */
 .ws-row__meeting {
   flex: none;
   display: inline-flex;
