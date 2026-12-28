@@ -3,6 +3,7 @@ pub(crate) mod commands;
 pub mod git;
 #[cfg(test)]
 mod ipc_guard_tests;
+pub(crate) mod keychain;
 mod page;
 pub(crate) mod process_tree;
 pub(crate) mod repo_registry;

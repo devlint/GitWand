@@ -156,25 +156,20 @@ struct GiteaCredential {
 /// pointing at the active username (see `backend-gitea.ts`). This reads that
 /// pointer, then the token itself.
 fn gitea_token_for_host(host: &str) -> Result<GiteaCredential, String> {
-    let pointer = keyring::Entry::new(GITEA_SERVICE, host)
-        .map_err(|e| format!("keyring: {}", e))?
-        .get_password()
-        .map_err(|_| {
-            format!(
-                "No Gitea account configured for {host}. \
-                 Add one in Settings > Accounts."
-            )
-        })?;
+    let pointer = crate::keychain::read(GITEA_SERVICE, host).map_err(|_| {
+        format!(
+            "No Gitea account configured for {host}. \
+             Add one in Settings > Accounts."
+        )
+    })?;
     let (username, base) = parse_gitea_pointer(&pointer).map_err(|_| {
         format!(
             "Gitea account pointer for {host} is empty or unreadable. \
              Re-add the account in Settings > Accounts."
         )
     })?;
-    let token = keyring::Entry::new(GITEA_SERVICE, &format!("{}:{}", host, username))
-        .map_err(|e| format!("keyring: {}", e))?
-        .get_password()
-        .map_err(|_| {
+    let token =
+        crate::keychain::read(GITEA_SERVICE, &format!("{}:{}", host, username)).map_err(|_| {
             format!(
                 "Gitea credential for {host} is missing or unreadable. \
                  Re-add the account in Settings > Accounts."
@@ -1868,7 +1863,7 @@ mod gitea_origin_tests {
     #[test]
     fn an_origin_that_is_not_understood_is_not_repeated() {
         // An address that got further would ask the keychain: never the user's.
-        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        crate::keychain::in_memory_for_tests();
         let repo = TempRepo::new();
         repo.git(&["remote", "add", "origin", "x"]);
         for address in [

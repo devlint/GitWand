@@ -93,8 +93,7 @@ fn client_id() -> String {
 
 /// Read a value from the keychain under `AZ_SERVICE` / `account`.
 fn read_secret(account: &str) -> Option<String> {
-    let entry = keyring::Entry::new(AZ_SERVICE, account).ok()?;
-    let v = entry.get_password().ok()?;
+    let v = crate::keychain::read(AZ_SERVICE, account).ok()?;
     let v = v.trim().to_string();
     if v.is_empty() {
         None
@@ -105,23 +104,15 @@ fn read_secret(account: &str) -> Option<String> {
 
 /// Store a value in the keychain under `AZ_SERVICE` / `account`.
 fn write_secret(account: &str, value: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(AZ_SERVICE, account)
-        .map_err(|e| format!("keyring init failed: {}", e))?;
-    entry
-        .set_password(value)
+    crate::keychain::write(AZ_SERVICE, account, value)
         .map_err(|e| format!("Failed to store Azure token: {}", e))
 }
 
 /// Delete a value from the keychain under `AZ_SERVICE` / `account`. A missing
 /// entry is not an error — sign-out is idempotent.
 fn delete_secret(account: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(AZ_SERVICE, account)
-        .map_err(|e| format!("keyring init failed: {}", e))?;
-    match entry.delete_password() {
-        Ok(()) => Ok(()),
-        Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("Failed to delete Azure token: {}", e)),
-    }
+    crate::keychain::delete(AZ_SERVICE, account)
+        .map_err(|e| format!("Failed to delete Azure token: {}", e))
 }
 
 /// Read the Settings-managed Azure access token from the OS keychain.

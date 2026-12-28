@@ -445,18 +445,27 @@ fn a_pull_request_is_checked_out_in_an_opened_repository() {
 struct TestKeychain;
 
 #[cfg(unix)]
-impl keyring::credential::CredentialBuilderApi for TestKeychain {
+impl keyring_core::api::CredentialStoreApi for TestKeychain {
+    fn vendor(&self) -> String {
+        "gitwand tests".to_string()
+    }
+
+    fn id(&self) -> String {
+        "gitwand tests".to_string()
+    }
+
     fn build(
         &self,
-        _target: Option<&str>,
         service: &str,
-        _user: &str,
-    ) -> keyring::Result<Box<keyring::Credential>> {
-        let entry = keyring::mock::MockCredential::default();
+        user: &str,
+        _modifiers: Option<&std::collections::HashMap<&str, &str>>,
+    ) -> keyring_core::Result<keyring_core::Entry> {
+        let empty = keyring_core::mock::Store::new()?;
+        let entry = empty.build(service, user, None)?;
         if service != crate::commands::github_api::GH_SERVICE {
-            keyring::credential::CredentialApi::set_password(&entry, "user:secret")?;
+            entry.set_password("user:secret")?;
         }
-        Ok(Box::new(entry))
+        Ok(entry)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -471,7 +480,7 @@ fn checkouts_of_the_child() {
     if std::env::var_os(CHECKOUT_CHILD).is_none() {
         return;
     }
-    keyring::set_default_credential_builder(Box::new(TestKeychain));
+    keyring_core::set_default_store(std::sync::Arc::new(TestKeychain));
     let repo = TempRepo::new();
     let bare = repo.add_bare_origin();
     repo.git(&["push", "-q", "origin", "main:work"]);

@@ -36,6 +36,7 @@ use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, TryLockError};
 
 use crate::commands::curl_util::{curl_transport_check, quote_config, run_curl, RequestBody};
+use crate::keychain;
 
 /// Keychain service holding the AI provider API key. Backend-only: see
 /// `credentials::BACKEND_ONLY_SERVICES`.
@@ -104,13 +105,8 @@ impl StoredKey {
     }
 }
 
-fn key_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(AI_KEY_SERVICE, AI_KEY_ACCOUNT)
-        .map_err(|e| format!("keyring init failed: {}", e))
-}
-
 fn read_key() -> Option<StoredKey> {
-    StoredKey::parse(&key_entry().ok()?.get_password().ok()?)
+    StoredKey::parse(&keychain::read(AI_KEY_SERVICE, AI_KEY_ACCOUNT).ok()?)
 }
 
 /// Parse an AI endpoint URL: http(s) with a host, nothing else. The
@@ -271,16 +267,9 @@ impl OriginIndex {
     }
 }
 
-impl KeychainOrigins {
-    fn entry(origin: &str) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(AI_KEY_SERVICE, &origin_account(origin))
-            .map_err(|e| format!("keyring init failed: {}", e))
-    }
-}
-
 impl OriginStore for KeychainOrigins {
     fn is_allowed(&self, origin: &str) -> Result<bool, String> {
-        match Self::entry(origin)?.get_password() {
+        match keychain::read(AI_KEY_SERVICE, &origin_account(origin)) {
             Ok(_) => {
                 // Allowed before the index existed: list it from now on.
                 if let Some(index) = OriginIndex::app() {
@@ -290,14 +279,13 @@ impl OriginStore for KeychainOrigins {
                 }
                 Ok(true)
             }
-            Err(keyring::Error::NoEntry) => Ok(false),
+            Err(keychain::Error::NoEntry) => Ok(false),
             Err(e) => Err(format!("cannot read the allowed AI endpoints: {e}")),
         }
     }
 
     fn allow(&self, origin: &str) -> Result<(), String> {
-        Self::entry(origin)?
-            .set_password("allowed")
+        keychain::write(AI_KEY_SERVICE, &origin_account(origin), "allowed")
             .map_err(|e| format!("cannot store the allowed AI endpoint: {e}"))?;
         if let Some(index) = OriginIndex::app() {
             if let Err(e) = index.record(origin) {
@@ -308,10 +296,8 @@ impl OriginStore for KeychainOrigins {
     }
 
     fn forget(&self, origin: &str) -> Result<(), String> {
-        match Self::entry(origin)?.delete_password() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(format!("cannot remove the allowed AI endpoint: {e}")),
-        }
+        keychain::delete(AI_KEY_SERVICE, &origin_account(origin))
+            .map_err(|e| format!("cannot remove the allowed AI endpoint: {e}"))
     }
 }
 
@@ -354,9 +340,10 @@ pub(crate) async fn ai_allowed_endpoints() -> Result<Vec<String>, String> {
             // Dropped only when the keychain says it is gone: a locked or
             // unreadable keychain must not hide an origin it still allows.
             .filter(|o| {
-                KeychainOrigins::entry(o)
-                    .map(|e| !matches!(e.get_password(), Err(keyring::Error::NoEntry)))
-                    .unwrap_or(true)
+                !matches!(
+                    keychain::read(AI_KEY_SERVICE, &origin_account(o)),
+                    Err(keychain::Error::NoEntry)
+                )
             })
             .collect();
         // Allowed in this run only (the keychain could not be written): listed
@@ -742,16 +729,13 @@ pub(crate) async fn ai_api_key_set(
 ) -> Result<Option<AiKeyInfo>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let key = key.trim().to_string();
-        let entry = key_entry()?;
         if key.is_empty() {
-            return match entry.delete_password() {
-                Ok(()) | Err(keyring::Error::NoEntry) => Ok(None),
-                Err(e) => Err(format!("Failed to delete AI API key: {}", e)),
-            };
+            return keychain::delete(AI_KEY_SERVICE, AI_KEY_ACCOUNT)
+                .map(|()| None)
+                .map_err(|e| format!("Failed to delete AI API key: {}", e));
         }
         let value = stored_value(&key, endpoint.as_deref())?;
-        entry
-            .set_password(&value)
+        keychain::write(AI_KEY_SERVICE, AI_KEY_ACCOUNT, &value)
             .map_err(|e| format!("Failed to store AI API key: {}", e))?;
         Ok(StoredKey::parse(&value).map(|s| s.info()))
     })

@@ -88,8 +88,7 @@ const API_BASE: &str = "https://api.github.com";
 /// Settings > Accounts. Ambient env tokens are intentionally ignored here so
 /// existing `gh` users are unaffected (see module docs).
 pub(crate) fn settings_github_token() -> Option<String> {
-    let entry = keyring::Entry::new(GH_SERVICE, GH_ACCOUNT).ok()?;
-    let tok = entry.get_password().ok()?;
+    let tok = crate::keychain::read(GH_SERVICE, GH_ACCOUNT).ok()?;
     let tok = tok.trim().to_string();
     if tok.is_empty() {
         None
@@ -2891,10 +2890,7 @@ fn github_device_poll_inner(device_code: String) -> Result<GithubDevicePoll, Str
     }
 
     // Persist to keychain so the REST path activates.
-    let entry = keyring::Entry::new(GH_SERVICE, GH_ACCOUNT)
-        .map_err(|e| format!("keyring init failed: {}", e))?;
-    entry
-        .set_password(&token)
+    crate::keychain::write(GH_SERVICE, GH_ACCOUNT, &token)
         .map_err(|e| format!("Failed to store GitHub token: {}", e))?;
 
     // Resolve the login for display (non-fatal if it fails).
