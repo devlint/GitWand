@@ -39,9 +39,7 @@ fn get_bb_creds(cwd: &str) -> Result<(String, String), String> {
     let (workspace, _) = parse_workspace_slug(cwd)?;
     // Try workspace-scoped entry first; fall back to generic workspace key.
     let account_key = workspace.clone();
-    let entry =
-        keyring::Entry::new(BB_SERVICE, &account_key).map_err(|e| format!("keyring: {}", e))?;
-    let stored = entry.get_password().map_err(|_| {
+    let stored = crate::keychain::read(BB_SERVICE, &account_key).map_err(|_| {
         format!(
             "No Bitbucket credentials found for workspace '{workspace}'. \
              Please configure your App Password in Settings > Accounts.",

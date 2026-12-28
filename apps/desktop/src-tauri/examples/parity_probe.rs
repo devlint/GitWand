@@ -78,7 +78,13 @@ fn main() -> ExitCode {
     // An empty store instead of the user's keychain, for a suite of commands
     // that would read an account's token there.
     if std::env::var_os("GITWAND_PROBE_NO_KEYCHAIN").is_some() {
-        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        match keyring_core::mock::Store::new() {
+            Ok(empty) => keyring_core::set_default_store(empty),
+            Err(e) => {
+                eprintln!("GITWAND_PROBE_NO_KEYCHAIN: {e}");
+                return ExitCode::from(2);
+            }
+        }
     }
 
     // Corps JSON depuis stdin — vide autorisé si la commande n'attend rien
