@@ -507,7 +507,9 @@ const BUDGETS = {
   // authorisation.
   // 2026-12-28: 5910, what each task will run into against its target, and its
   // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
-  total_max_kb: 5910,
+  // 2026-12-28: 5918, the same between two tasks, its list in Integration and its
+  // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
+  total_max_kb: 5918,
 };
 
 if (!safeStatDir(DIST)) {
