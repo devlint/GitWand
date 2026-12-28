@@ -40,7 +40,7 @@ src/
 
 ## Versioning indépendant
 
-- Version `1.2.0` dans `packages/vscode/package.json`, indépendante des packages npm
+- Version dans `packages/vscode/package.json`, indépendante des packages npm
 - Ne pas utiliser `bump-version.sh` pour cette extension
 - Versionner manuellement ou avec `vsce version`
 

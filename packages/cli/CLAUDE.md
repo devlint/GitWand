@@ -18,10 +18,7 @@ src/
 └── ui.ts           # Terminal UI
 ```
 
-**Commandes disponibles :**
-- `resolve` — Résolution de conflits (fichier ou repo entier)
-- `status` — État des conflits avec confidence scores
-- `report` — Rapport de résolution
+**Commandes disponibles :** voir `src/commands/` et l'aide de `src/cli.ts`.
 
 **Output formats :**
 - Table colorée — pour usage terminal interactif

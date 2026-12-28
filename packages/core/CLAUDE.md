@@ -43,7 +43,7 @@ import { execSync } from 'child_process'
 
 **Règle :** tout nouvel import Node.js dans ce package doit suivre ce même pattern — import dynamique, guard `detectEnvironment()`, commentaire `@vite-ignore`. Ne jamais ajouter d'import statique Node.js.
 
-Avant tout `npm install` ou ajout d'import, vérifier que la dépendance ne tire pas transitoirement un module Node natif.
+Avant tout ajout de dépendance ou d'import, vérifier que la dépendance ne tire pas transitoirement un module Node natif.
 
 ---
 
@@ -108,41 +108,7 @@ interface PatternPlugin {
 }
 ```
 
-### Ajouter un nouveau pattern
-
-1. Créer `patterns/mon-pattern.ts` avec un default export `PatternPlugin` :
-   ```typescript
-   import type { ClassifyInput, ConfidenceScore, PatternPlugin } from "../types.js";
-   import { makeScore, scopeImpact } from "./utils.js";
-
-   const monPattern: PatternPlugin = {
-     type: "mon_pattern",  // ajouter aussi à l'union ConflictType dans types.ts
-     priority: 65,         // choisir un entier entre les voisins souhaités
-     requires: "both",
-
-     detect(h) {
-       // retourner true si le pattern s'applique
-       return false;
-     },
-     confidence(h): ConfidenceScore {
-       return makeScore(/* score 0–100 */, 0, scopeImpact(h.oursLines.length), ["raison"], []);
-     },
-     explanation(_h) { return "Description lisible pour l'UI."; },
-     explanationRef(_h) { return { key: "monPattern" }; }, // la même branche que explanation()
-     passReason(_h) { return "Raison technique du match."; },
-     failReason(_h) { return "Raison technique du non-match."; },
-   };
-   export default monPattern;
-   ```
-2. Ajouter `"mon_pattern"` à l'union `ConflictType` dans `src/types.ts`.
-   Ajouter sa clé d'explication (et son nombre de paramètres) à `EXPLANATION_PARAMS`
-   dans `src/explanation-keys.ts`, puis sa traduction dans chaque
-   `apps/desktop/src/locales/explain/<code>.ts` (ils ne compilent pas sans).
-3. Importer et enregistrer dans `src/classifier.ts` dans le tableau `PATTERNS`
-   (avec un commentaire `// priority XX`).
-4. Ajouter les tests dans `__tests__/patterns/mon-pattern.test.ts`
-   (minimum 10 cas : 5 "should detect" + 5 "should not detect").
-5. Justifier la valeur de `priority` et le score de confiance dans un commentaire.
+Ajouter un pattern : skill `add-pattern`.
 
 ---
 
@@ -156,16 +122,7 @@ Les resolvers enrichissent ou remplacent la résolution générique par des tran
 
 Les lockfiles ont systématiquement `confidence: 0.95` — leurs conflits sont presque toujours triviaux (régénérables).
 
-### Ajouter un nouveau resolver
-
-1. Créer `resolvers/monformat.ts` :
-   ```typescript
-   export function resolve(conflict: ConflictFile): ResolverResult {
-     // ...
-   }
-   ```
-2. Enregistrer dans `resolvers/dispatcher.ts` (4 points : fonction de détection, import, route dans `tryFormatAwareResolve()`, extension de l'union `resolverUsed`).
-3. Ajouter les tests dans `__tests__/resolvers/` (minimum 5 cas de test).
+Ajouter un resolver : skill `add-resolver`.
 
 ---
 
@@ -184,20 +141,6 @@ Les lockfiles ont systématiquement `confidence: 0.95` — leurs conflits sont p
 ---
 
 ## Gotcha CRITIQUE — Parsing diff (context lines)
-
-Ce bug a déjà causé des régressions. Pour détecter une ligne de contexte dans un diff git :
-
-```typescript
-// ✅ Correct — une ligne de contexte commence par un espace
-const isContextLine = (line: string) => line.startsWith(' ')
-
-// ❌ Bug subtil — NE PAS UTILISER
-const isContextLine = (line: string) => !line.startsWith('\\')
-// Les strings vides ('') ne commencent pas par '\' → considérées comme
-// contexte → génèrent des phantom context lines dans le diff.
-```
-
-Voir aussi la note globale dans `AGENTS.md` / mémoire projet sur ce sujet.
 
 Les parseurs de diff unifié doivent passer par `src/hunk-body.ts` (`classifyHunkLine`, `hunkBodyFromHeader`) : le hunk est borné par les comptes de son en-tête `@@`, ce qui distingue un `--- x` de contenu d'un en-tête de fichier, et rend sûr de traiter `''` comme contexte tant qu'il reste des lignes des deux côtés (`diff.suppressBlankEmpty`). Jumeau Rust : `HunkBody` dans `apps/desktop/src-tauri/src/git/parse.rs`.
 
