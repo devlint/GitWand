@@ -102,6 +102,8 @@ import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "./s
 import SessionStatusBar from "./SessionStatusBar.vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { useTaskStats } from "./useTaskStats";
+import { ASK_MEETING_KEY } from "./taskMeeting";
+import { useTaskMeetings } from "./useTaskMeetings";
 import { useBranchFreshness, type FreshnessView } from "./useBranchFreshness";
 import type { TaskChanges } from "../utils/backend-task-changes";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
@@ -247,6 +249,9 @@ const groups = tasks.groups;
 const selected = tasks.selected;
 const selectedPath = computed(() => selected.value?.path ?? null);
 const taskStats = useTaskStats({ groups, selectedPath });
+/** What each task will run into against its target: the sidebar, the home and Integration read the same answers. */
+const taskMeetings = useTaskMeetings({ groups, stats: taskStats.stats, selectedPath });
+provide(ASK_MEETING_KEY, taskMeetings.ask);
 const noRepo = computed(() => repoTabs.tabs.value.length === 0);
 
 /**
@@ -1346,6 +1351,7 @@ const repoWatcher = useRepoWatcher();
 // window focus catch the rest.
 const offWatcher = repoWatcher.on(["refs", "head"], () => {
   taskStats.onRefs();
+  taskMeetings.onRefs();
   restoreCount.onRefs();
   const task = selected.value;
   if (task) void tasks.refreshAnswering(task.repoPath);
@@ -1473,6 +1479,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("focus", onWindowFocus);
   taskStats.stop();
+  taskMeetings.stop();
   restoreCount.stop();
   offWatcher();
   clearTimeout(paneOutputTimer);
@@ -2306,6 +2313,7 @@ const home = computed(() =>
     me: workspacePrs.me.value,
     feed: feed.entries.value,
     stats: taskStats.stats.value,
+    meetings: taskMeetings.meetings.value,
   }),
 );
 /** Durations and "today" on the home; ticks only while it is shown. */
@@ -2460,6 +2468,7 @@ useWorkspaceMenu({
       :activity-open="showActivity"
       :feed-unread-by-task="feed.unreadByTask.value"
       :stats="taskStats.stats.value"
+      :meetings="taskMeetings.meetings.value"
       :archive-failed="archiver.failed.value"
       :archive-busy="archiver.busy.value"
       :pr-hint="mergedPrs.hintFor"

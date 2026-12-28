@@ -51,6 +51,7 @@ import "./integrationSteps.css";
 import { stepStates, type Step1Fact } from "./integrationChrome";
 import { useGatedWatcher } from "./useGatedWatcher";
 import { useIntegrationState } from "./useIntegrationState";
+import { ASK_MEETING_KEY, meetingFileText } from "./taskMeeting";
 import { createPrStanding } from "./usePrStanding";
 import { branchPublished } from "./pushStanding";
 import { notifyPrChanged } from "./prPaneSignal";
@@ -102,7 +103,7 @@ const updater = createTaskUpdate(() => props.taskPath, backendTaskUpdateDeps(ses
 // pass-through follows the prop (it may arrive after mount, or change). Gating
 // on `shown` is the state's own.
 const followedWatcher = useGatedWatcher(toRef(props, "watcher"), ref(true));
-const state = useIntegrationState(taskPath, followedWatcher, { active: shown, suspended: updater.running });
+const state = useIntegrationState(taskPath, followedWatcher, { active: shown, suspended: updater.running }, { ask: inject(ASK_MEETING_KEY, null) });
 const snapshot = state.snapshot;
 
 const askConfirm = inject<((o: ConfirmOptions) => Promise<boolean>) | null>("askConfirm", null);
@@ -222,6 +223,8 @@ const predictionLine = computed(() => {
       return tw("integration.predictClean");
     case "failed":
       return tw("integration.predictFailed", p.message);
+    case "merge-driver":
+      return tw("integration.predictDriver");
     case "conflicts": {
       const parts = twJoin([
         p.auto > 0 ? twCount(p.auto, "integration.predictAutoOne", "integration.predictAutoOther") : "",
@@ -232,6 +235,16 @@ const predictionLine = computed(() => {
     }
   }
   return "";
+});
+
+/** Files listed under the prediction; the rest is counted. */
+const PREDICTED_SHOWN = 5;
+/** The files predicted to conflict, those that need a person first. */
+const predicted = computed(() => {
+  const p = state.prediction.value;
+  const list = p?.kind === "conflicts" ? (p.list ?? []) : [];
+  const ordered = [...list.filter((f) => f.toDecide > 0), ...list.filter((f) => f.toDecide === 0)];
+  return { shown: ordered.slice(0, PREDICTED_SHOWN), more: Math.max(0, ordered.length - PREDICTED_SHOWN) };
 });
 
 // ── Step 1: the update.
@@ -645,6 +658,10 @@ defineExpose({
               </template>
               <template v-else-if="snapshot.plan">
                 <p v-if="predictionLine" class="im__line">{{ predictionLine }}</p>
+                <ul v-if="predicted.shown.length > 0" class="im__predicted" :aria-label="tw('meeting.list')">
+                  <li v-for="f in predicted.shown" :key="f.path"><span class="im__predicted-path">{{ f.path }}</span> <span :class="f.toDecide > 0 ? 'im__warn' : 'im__muted'">{{ meetingFileText(f) }}</span></li>
+                  <li v-if="predicted.more > 0" class="im__muted">{{ tw("meeting.more", predicted.more) }}</li>
+                </ul>
                 <!-- Where the focus goes when the button that had it leaves (tabindex -1: not a tab stop). -->
                 <div ref="statusEl" class="im__status" tabindex="-1">
                   <p v-if="refusalLine" class="im__line im__refusal" role="status">

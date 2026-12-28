@@ -2604,7 +2604,7 @@ pub(crate) async fn preview_cherry_pick(
 pub(crate) struct ScratchDir(std::path::PathBuf);
 
 impl ScratchDir {
-    fn new(tag: &str) -> std::io::Result<Self> {
+    pub(crate) fn new(tag: &str) -> std::io::Result<Self> {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let nanos = std::time::SystemTime::now()
@@ -2622,7 +2622,7 @@ impl ScratchDir {
         Ok(ScratchDir(dir))
     }
 
-    fn path(&self) -> &std::path::Path {
+    pub(crate) fn path(&self) -> &std::path::Path {
         &self.0
     }
 }

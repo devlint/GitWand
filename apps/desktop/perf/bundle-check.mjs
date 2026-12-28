@@ -505,7 +505,9 @@ const BUDGETS = {
   // 2026-12-24: 5900, 3.15.6 carried over: "Prune stale" names what it forgets and
   // asks, in 5 languages (main at 1,087,660 bytes, still 1062); measured, same
   // authorisation.
-  total_max_kb: 5900,
+  // 2026-12-28: 5910, what each task will run into against its target, and its
+  // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
+  total_max_kb: 5910,
 };
 
 if (!safeStatDir(DIST)) {

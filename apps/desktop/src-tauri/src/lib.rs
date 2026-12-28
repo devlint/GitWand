@@ -2059,6 +2059,7 @@ pub fn run() {
             commands::task_changes::task_changes,
             commands::task_changes::task_file_diff,
             commands::task_changes::git_ahead_behind,
+            commands::merge_prediction::predict_merge,
             commands::run_actions::run_actions_list,
             commands::run_actions::run_bots_list,
             commands::worktree_trust::worktree_hooks_trust,
@@ -3104,6 +3105,20 @@ pub fn git_ahead_behind_parity(cwd: String, r#ref: String) -> Result<serde_json:
         r#ref,
     ))?;
     serde_json::to_value(standing).map_err(|e| format!("serialize failure: {e}"))
+}
+
+/// Parity entry point for `predict_merge`.
+pub fn predict_merge_parity(
+    cwd: String,
+    ours: String,
+    theirs: String,
+) -> Result<serde_json::Value, String> {
+    let prediction = tauri::async_runtime::block_on(commands::merge_prediction::predict_merge(
+        RepoDir::parse(&cwd)?,
+        ours,
+        theirs,
+    ))?;
+    serde_json::to_value(prediction).map_err(|e| format!("serialize failure: {e}"))
 }
 
 /// Parity entry point for `worktree_agent_lock`. The lock reason carries the

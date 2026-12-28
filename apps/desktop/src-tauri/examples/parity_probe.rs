@@ -43,7 +43,7 @@ use gitwand_desktop_lib::{
     git_remote_info_parity, git_show_parity, git_stash_list_parity, git_status_libgit2_parity,
     git_status_parity, git_submodule_branches_parity, gl_disable_auto_merge_parity,
     gl_enable_auto_merge_parity, job_log_tail_cut_parity, list_repo_dir_parity,
-    preview_cherry_pick_parity, preview_merge_parity, preview_rebase_parity,
+    predict_merge_parity, preview_cherry_pick_parity, preview_merge_parity, preview_rebase_parity,
     read_commit_template_parity, read_file_parity, run_actions_list_parity, run_bots_list_parity,
     runs_parity, scan_secrets_parity, seed_opened_repos_parity, snapshot_capture_turn_parity,
     snapshot_compare_many_parity, snapshot_compare_parity, snapshot_create_parity,
@@ -60,7 +60,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         eprintln!("usage: parity-probe <command>");
-        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, get-conflicted-files, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, gh-my-prs, claude-hooks, agent-permissions, terminal, tasks-sync, task-changes, git-ahead-behind, task-file-diff, worktree-agent-lock, lock-reason, parse-pid, snapshot-list, snapshot-create, snapshot-restore, snapshot-prune, snapshot-capture-turn, snapshot-compare, snapshot-compare-many");
+        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, get-conflicted-files, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, gh-my-prs, claude-hooks, agent-permissions, terminal, tasks-sync, task-changes, git-ahead-behind, predict-merge, task-file-diff, worktree-agent-lock, lock-reason, parse-pid, snapshot-list, snapshot-create, snapshot-restore, snapshot-prune, snapshot-capture-turn, snapshot-compare, snapshot-compare-many");
         return ExitCode::from(2);
     }
 
@@ -519,6 +519,21 @@ fn main() -> ExitCode {
                 Err(code) => return code,
             };
             to_json(git_ahead_behind_parity(cwd, r#ref))
+        }
+        "predict-merge" => {
+            let cwd = match must_str("cwd") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let ours = match must_str("ours") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let theirs = match must_str("theirs") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            to_json(predict_merge_parity(cwd, ours, theirs))
         }
         "task-file-diff" => {
             let cwd = match must_str("cwd") {
