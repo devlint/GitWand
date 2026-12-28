@@ -2,6 +2,20 @@
 
 13 specs, toutes « draft, not reviewed by the maintainer ». Rien ci-dessous n'est décidé : ce sont les recommandations des auteurs (et, quand c'est dit, de la relecture croisée). Entre parenthèses : la spec (`2026-12-22-v4-<nom>-design.md`) et le numéro de sa décision.
 
+## Décidé le 28/12/2026
+
+Validé par Laurent (« ok pour tout »). Ce bloc passe avant le reste du fichier.
+
+- **Priorité de la 4.0 :** annoncer ce qui va se heurter, entre une tâche et sa cible puis entre tâches. Ne pas promettre que tout se règle seul. Premier plan : `../plans/2026-12-28-v4-task-meets-target.md`.
+- **Dans la 4.0 :** `ipc-scoping-removals` (reste S3, la liste des commandes), `task-guardrails`, `session-control`, `commit-identity`, et la première tranche de `sidebar-pr-ci`. S'y ajoutent quatre morceaux courts : le nom du modèle (`session-attribution` A), la limite de temps au nettoyage (`task-environment` 1), l'inventaire et le test des boutons (`button-system` 0), les limites de taille et d'imports (`internals-rebuild` S0).
+- **Après la 4.0 :** `diff-parser`, `bots-review-comments`, `agent-catalogue`, `worktrees-view-cleanup`, et le reste des quatre specs ci-dessus.
+- **Garde-fou qui dit « oui » (point 2) :** oui, pour une commande exacte écrite par l'utilisateur, jamais pour publier, jamais dans une exécution lancée par un Bot.
+- **GitWand ne répond plus (point 3) :** l'agent d'une tâche protégée est bloqué.
+- **Nom et e-mail dans la configuration git du dépôt (point 10) :** oui, sur un clic explicite.
+- **Pause (point 11) :** interrompre le tour en cours, l'agent reste ouvert.
+- **Déjà réglés avant cette date :** point 5 (décidé le 22/12, livré), point 4 (la confirmation nomme les fichiers ignorés), et les deux réponses fausses du serveur MCP citées au point 9.
+- **Sans objet tant que leur spec est reportée :** points 1, 6, 7, 8, 12, 13, 14. Pour le reste, la recommandation s'applique.
+
 ## À trancher avant de commencer
 
 Classées par conséquence : sécurité d'abord, puis ce qui structure le chantier, puis ce qui ne se défait pas.
