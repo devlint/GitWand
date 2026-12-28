@@ -358,7 +358,12 @@ describe("nothing reads the selected task on the home", () => {
       clear();
       window.dispatchEvent(new Event("focus"));
       await vi.advanceTimersByTimeAsync(65_000);
-      for (const f of reads) expect(f).not.toHaveBeenCalled();
+      for (const f of reads.filter((f) => f !== vi.mocked(gitAheadBehind))) expect(f).not.toHaveBeenCalled();
+      // What each task will run into is shown on the home: read once on the focus, for each
+      // task alike, and not again on a timer.
+      const standings = vi.mocked(gitAheadBehind).mock.calls.map((c) => c.join(" "));
+      expect(standings.length).toBeGreaterThan(0);
+      expect(new Set(standings).size).toBe(standings.length);
     } finally {
       vi.useRealTimers();
     }

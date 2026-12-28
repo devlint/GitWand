@@ -4,6 +4,7 @@ import { HOME_SINCE_MAX, homeModel, prsOfTask, taskPrCase, type HomeInput } from
 import type { WorkspacePr } from "../prDiff";
 import { summarizeSessions, type SessionSummary } from "../taskSummary";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
+import type { TaskMeeting } from "../taskMeeting";
 import type { TaskStat } from "../taskStats";
 import type { PendingRequest } from "../usePermissionRequests";
 import type { Task, TaskGroup } from "../useTasks";
@@ -93,6 +94,28 @@ describe("homeModel: For you", () => {
       stats: new Map([[MAIN, stat({ conflicts: 1 })]]),
     }));
     expect(paths(m)).toEqual([X, Y, MAIN]);
+  });
+
+  describe("what a task will run into against its target", () => {
+    const meeting = (toDecide: number): TaskMeeting => ({ ref: "origin/main", meeting: { kind: "conflicts", files: [], toDecide, autoScores: [] } });
+    const kindsWith = (over: Partial<HomeInput>) => kinds(homeModel(input({ meetings: new Map([[X, meeting(2)]]), ...over })), X);
+
+    it("is an item, after the conflicts already there, and counts in the badge", () => {
+      const m = homeModel(input({ meetings: new Map([[X, meeting(2)], [Y, meeting(0)]]), stats: new Map([[MAIN, stat({ conflicts: 1 })]]) }));
+      expect(paths(m)).toEqual([MAIN, X]);
+      expect(m.forYou[1].items).toMatchObject([{ kind: "meeting", count: 2, ref: "origin/main", key: `meeting:${X}` }]);
+      expect(m.count).toBe(2);
+    });
+
+    it("replaces the PR that only says it conflicts, not one that says more", () => {
+      expect(kindsWith({ prs: [pr({ mergeStateStatus: "DIRTY" })] })).toEqual(["meeting"]);
+      expect(kindsWith({ prs: [pr({ checksRollup: "FAILURE" })] })).toEqual(["pr", "meeting"]);
+      expect(kindsWith({ prs: [pr({ mergeStateStatus: "DIRTY" })], meetings: new Map() })).toEqual(["pr"]);
+    });
+
+    it("gives way to the conflicts of a merge under way", () => {
+      expect(kindsWith({ stats: new Map([[X, stat({ conflicts: 1 })]]) })).toEqual(["conflicts"]);
+    });
   });
 
   it("agent line before cards in a group", () => {

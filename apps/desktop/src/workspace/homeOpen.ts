@@ -32,6 +32,7 @@ export function createHomeOpen(deps: HomeOpenDeps): (item: TaskItem | UnownedIte
         deps.setMode(item.taskPath, "session");
         return deps.activateTab(item.taskPath, item.tabId);
       case "conflicts":
+      case "meeting":
         deps.select(item.taskPath, item.repoPath);
         return deps.setMode(item.taskPath, "integration");
       case "pr":

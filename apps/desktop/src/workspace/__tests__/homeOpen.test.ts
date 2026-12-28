@@ -45,6 +45,12 @@ describe("createHomeOpen", () => {
       ["setMode", "/r1-x", "integration"],
     ]);
   });
+  it("conflicts to come open Integration", () => {
+    expect(open({ ...at, kind: "meeting", count: 2, ref: "main", at: null })).toEqual([
+      ["select", "/r1-x", "/r1"],
+      ["setMode", "/r1-x", "integration"],
+    ]);
+  });
   it.each(["review", "ci", "changes", "conflicts", "merge"] as const)("a task's PR (%s) opens Integration, in the PR's repository", (c) => {
     expect(open({ ...at, kind: "pr", case: c, pr: pr({ repoPath: "/r2" }) })).toEqual([
       ["select", "/r1-x", "/r2"],

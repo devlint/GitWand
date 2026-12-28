@@ -8,6 +8,7 @@ import type { FeedEntry } from "./activityFeed";
 import type { WorkspacePr } from "./prDiff";
 import type { PrRepoRead } from "./prReads";
 import { taskTitle } from "./taskLabel";
+import { filesToDecide, type TaskMeeting } from "./taskMeeting";
 import type { TaskStat } from "./taskStats";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import type { PendingRequest } from "./usePermissionRequests";
@@ -29,6 +30,8 @@ export interface HomeInput {
   me: string;
   feed: readonly FeedEntry[];
   stats: ReadonlyMap<string, TaskStat>;
+  /** What each task will run into against its target. */
+  meetings?: ReadonlyMap<string, TaskMeeting>;
 }
 
 interface At {
@@ -44,6 +47,8 @@ export type TaskItem =
   | (At & { kind: "permission"; key: string; request: PendingRequest; at: number })
   | (At & { kind: "agent"; key: string; status: "blocked" | "yourTurn"; tabId: number; at: number })
   | (At & { kind: "conflicts"; key: string; count: number; at: null })
+  /** Files that will need a person when `ref` is merged into the task. */
+  | (At & { kind: "meeting"; key: string; count: number; ref: string; at: null })
   | (At & { kind: "pr"; key: string; case: TaskPrCase; pr: WorkspacePr; at: number });
 
 export interface UnownedItem {
@@ -139,9 +144,10 @@ function unownedKind(pr: WorkspacePr, me: string): UnownedItem["kind"] | null {
   return pr.assignees.includes(me) ? "assigned" : null;
 }
 
-/** Permissions and blocked agents, then the rest with a start time, then conflicts. */
+/** Permissions and blocked agents, then the rest with a start time, then conflicts, then those to come. */
 function tier(item: TaskItem): number {
   if (item.kind === "permission" || (item.kind === "agent" && item.status === "blocked")) return 0;
+  if (item.kind === "meeting") return 3;
   return item.kind === "conflicts" ? 2 : 1;
 }
 
@@ -226,9 +232,14 @@ export function homeModel(input: HomeInput): HomeModel {
     }
     const count = stats.get(path)?.conflicts ?? 0;
     if (count > 0) items.push({ ...at, kind: "conflicts", key: `conflicts:${path}`, count, at: null });
+    const meeting = input.meetings?.get(path);
+    const toDecide = count > 0 ? 0 : filesToDecide(meeting);
+    if (meeting && toDecide > 0) items.push({ ...at, kind: "meeting", key: `meeting:${path}`, count: toDecide, ref: meeting.ref, at: null });
     for (const pr of ready ? joined : []) {
       // Your login is GitHub's: on another forge, only what the PR itself shows.
       const prCase = taskPrCase(pr, pr.forge === "github" ? me : "");
+      // The forge only says that it conflicts: the meeting says the same, with the files.
+      if (prCase === "conflicts" && toDecide > 0) continue;
       if (prCase) items.push({ ...at, kind: "pr", key: `pr:${pr.repoPath}:${pr.number}`, case: prCase, pr, at: updated(pr) });
     }
   }

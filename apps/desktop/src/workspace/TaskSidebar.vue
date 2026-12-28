@@ -13,6 +13,7 @@ import { repoAvatarHue, repoInitials } from "./repoAvatar";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { orderWaitingFirst, type SessionSummary } from "./taskSummary";
 import { useCollapsedRepos } from "./useCollapsedRepos";
+import type { TaskMeeting } from "./taskMeeting";
 import type { TaskStat } from "./taskStats";
 import { newTaskRepoOf, type ArchivedTask, type Task, type TaskGroup } from "./useTasks";
 import ToolIcon from "../components/icons/ToolIcon.vue";
@@ -48,6 +49,8 @@ const props = defineProps<{
   feedUnreadByTask?: ReadonlyMap<string, number>;
   /** Lines added / removed per task path (absent while unknown). */
   stats?: ReadonlyMap<string, TaskStat>;
+  /** What each task will run into against its target, by path. */
+  meetings?: ReadonlyMap<string, TaskMeeting>;
   /** Archived ids whose restore failed (Forget only). */
   archiveFailed?: ReadonlySet<string>;
   /** The merged-PR hint of a task (null for none). */
@@ -267,6 +270,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
               :now="now"
               :feed-unread="feedUnreadByTask?.get(task.path) ?? 0"
               :stat="stats?.get(task.path) ?? null"
+              :meeting="meetings?.get(task.path) ?? null"
               @select="emit('select', task.path, group.repoPath)"
               @rename="(name) => emit('rename', task, name)"
               :pr-merged="prHint?.(task) ?? null"

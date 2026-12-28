@@ -22,8 +22,10 @@ import { useMergePreview } from "../composables/useMergePreview";
 import { getGitStatus, gitRepoState, type GitStatus, type RepoOperationState } from "../utils/backend";
 import { gitAheadBehind, type RefStanding } from "../utils/backend-integration";
 import { taskChanges, type TaskChanges, type TaskTarget } from "../utils/backend-task-changes";
+import { useResolutionSelection } from "../composables/useResolutionSelection";
 import { isDetached } from "./integrationRefusal";
-import { isOwnTarget, mergePlanFor, type MergePlan } from "./integrationTarget";
+import { readTargetFacts, type MergePlan } from "./integrationTarget";
+import type { AskMeeting, Meeting, MeetingFile } from "./taskMeeting";
 import { useGatedWatcher } from "./useGatedWatcher";
 import { useWatchedLoad } from "./useTaskChanges";
 
@@ -56,13 +58,7 @@ const DEFAULT_READERS: IntegrationReaders = {
 };
 
 /**
- * One read: the target's facts, the plan, then (when `plan.ref` differs from
- * `target.ref`) the standing against `plan.ref`.
- *
- * The task's own upstream (for `isOwnTarget`) comes from the standing of its
- * branch, read only when the answer is not already decided by the target's
- * source or by `target.ref` being the task's branch: `GitStatus` carries the
- * branch but not the upstream's name.
+ * One read: the status, then where the task stands (`readTargetFacts`).
  */
 export async function readIntegration(
   path: string,
@@ -82,30 +78,12 @@ export async function readIntegration(
     }
     return { target: null, plan: null, standing: null, ownTarget: false, repoState, status, head };
   }
-  const branch = status.branch;
-  const decided = target.source === "upstream" || target.ref === branch;
-  // The branch's standing does not depend on the target's: start both together, the target's first.
-  const targetRead = r.standing(path, target.ref);
-  // `upstreamRead` never rejects (a synchronous throw included), so a failing target read
-  // leaves nothing unhandled.
-  const upstreamRead: Promise<string | null> =
-    !decided && branch && !isDetached(branch)
-      ? Promise.resolve()
-          .then(() => r.standing(path, branch))
-          .then(
-            (b) => b.upstream,
-            () => null, // an unborn or unreadable branch: it has no upstream to match
-          )
-      : Promise.resolve(null);
-  let standing = await targetRead;
-  const plan = mergePlanFor(target, standing);
-  if (plan.ref !== target.ref) standing = await r.standing(path, plan.ref);
-  const upstream = await upstreamRead;
+  const { plan, standing, ownTarget } = await readTargetFacts(path, target, status.branch, r.standing);
   return {
     target,
     plan,
     standing,
-    ownTarget: isOwnTarget(target, { branch, upstream }, plan),
+    ownTarget,
     repoState,
     status,
   };
@@ -115,7 +93,9 @@ export type Prediction =
   | { kind: "up-to-date" }
   | { kind: "pending" }
   | { kind: "clean" }
-  | { kind: "conflicts"; files: number; auto: number; manual: number; estimate: number }
+  | { kind: "conflicts"; files: number; auto: number; manual: number; estimate: number; list?: MeetingFile[] }
+  /** The repository names a merge program of its own, which a prediction does not start. */
+  | { kind: "merge-driver" }
   | { kind: "failed"; message: string };
 
 /** A failed prediction is retried on the same key at most this often. */
@@ -151,7 +131,32 @@ async function defaultPreview(cwd: string, oid: string): Promise<PreviewResult> 
   };
 }
 
+/** A meeting as Integration says it; null when this git cannot simulate one (`preview` answers instead). */
+function predictionOf(m: Meeting): Prediction | null {
+  switch (m.kind) {
+    case "clean":
+      return { kind: "clean" };
+    case "failed":
+      return m;
+    case "unavailable":
+      return m.why === "merge-driver" ? { kind: "merge-driver" } : null;
+    case "conflicts": {
+      const bar = useResolutionSelection().minScore.value;
+      return {
+        kind: "conflicts",
+        files: m.files.length,
+        auto: m.files.length - m.toDecide,
+        manual: m.toDecide,
+        estimate: m.autoScores.filter((score) => score >= bar).length,
+        list: m.files,
+      };
+    }
+  }
+}
+
 export interface IntegrationDeps {
+  /** The workspace's predictions, shared with the sidebar; without them, `preview`. */
+  ask?: AskMeeting | null;
   readers?: IntegrationReaders;
   loadChanges?: (path: string) => Promise<TaskChanges>;
   preview?: (cwd: string, oid: string) => Promise<PreviewResult>;
@@ -251,8 +256,11 @@ export function useIntegrationState(
       void (async () => {
         let next: Prediction;
         try {
-          const res = await preview(path.value, s!.standing!.oid);
-          next = !res.ok
+          const { headOid, oid } = s!.standing!;
+          const asked = deps.ask ? predictionOf(await deps.ask(path.value, { ref: s!.plan!.ref, ours: headOid!, theirs: oid })) : null;
+          const res = asked ? null : await preview(path.value, oid);
+          if (asked || !res) next = asked!;
+          else next = !res.ok
             ? { kind: "failed", message: res.message }
             : res.files === 0
               ? { kind: "clean" }

@@ -239,6 +239,8 @@ function lineOf(item: TaskItem | UnownedItem): { text: string; tone: Tone } {
     }
     case "conflicts":
       return { text: twCount(item.count, "home.item.conflictsOne", "home.item.conflictsOther"), tone: "danger" };
+    case "meeting":
+      return { text: twCount(item.count, "home.item.meetingOne", "home.item.meetingOther", item.ref), tone: "waiting" };
     case "pr":
       return prLine(item);
     case "review":

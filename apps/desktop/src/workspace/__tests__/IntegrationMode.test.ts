@@ -494,6 +494,18 @@ describe("IntegrationMode — step 1, follow-ups", () => {
     expect(text()).toContain(`${head}${tw("integration.sepDash")}`);
   });
 
+  it("names the files predicted to conflict, those to decide first, five at most", async () => {
+    await mount();
+    const file = (path: string, toDecide: number) => ({ path, kind: "text" as const, passages: 1, toDecide });
+    const list = [file("auto.ts", 0), ...["a", "b", "c", "d", "e"].map((p) => file(p, 1))];
+    await setState(snapshot(), { kind: "conflicts", files: 6, auto: 1, manual: 5, estimate: 1, list });
+    const lines = () => [...document.querySelectorAll(".im__predicted li")].map((e) => e.textContent!.trim());
+    expect(lines()).toEqual([...["a", "b", "c", "d", "e"].map((p) => `${p} 1 passage to decide`), "and 1 more"]);
+    await setState(snapshot(), { kind: "merge-driver" });
+    expect(lines()).toEqual([]);
+    expect(text()).toContain(tw("integration.predictDriver"));
+  });
+
   it("an Updated result goes when the standing moves afterwards", async () => {
     await mount();
     await setState(snapshot());

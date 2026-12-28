@@ -185,6 +185,12 @@ describe("HomeView: For you", () => {
     ]);
   });
 
+  it("conflicts to come name the target", () => {
+    const item: TaskItem = { ...place("m"), kind: "meeting", key: "m", count: 2, ref: "origin/main", at: null };
+    const v = render(model({ forYou: [group("m", [item])] }));
+    expect(v.all(".ws-home__line").map((e) => e.textContent)).toEqual(["2 files to decide when merging origin/main"]);
+  });
+
   it("each item's name says its task or PR, and its repository", () => {
     const v = render(model({ forYou: [group("a", [permission("a"), ci("a")])], unowned: [review()] }));
     expect(v.items().map((i) => i.getAttribute("aria-label"))).toEqual([

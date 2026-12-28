@@ -3,6 +3,7 @@ import { ref, nextTick, shallowRef } from "vue";
 import { useGatedWatcher } from "../useGatedWatcher";
 import { FAILED_RETRY_MS, predictionKey, readIntegration, useIntegrationState, type IntegrationReaders, type IntegrationSnapshot } from "../useIntegrationState";
 import { WATCH_DEBOUNCE_MS, type TreeWatcher } from "../../composables/useLazyRepoTree";
+import type { AskMeeting, Meeting } from "../taskMeeting";
 import type { RepoChangeKind } from "../../composables/useRepoWatcher";
 import type { GitStatus, RepoOperationState } from "../../utils/backend";
 import type { RefStanding } from "../../utils/backend-integration";
@@ -55,6 +56,7 @@ function setup(
     status?: () => Promise<GitStatus>;
     changes?: () => Promise<TaskChanges>;
     now?: () => number;
+    ask?: AskMeeting;
     /** Hand the state the always-open pass-through IntegrationMode puts in front of the watcher. */
     passThrough?: boolean;
   } = {},
@@ -70,7 +72,7 @@ function setup(
   const active = ref(true);
   const suspended = ref(false);
   const watcher = over.passThrough ? useGatedWatcher(shallowRef(w.watcher), ref(true)) : w.watcher;
-  const state = useIntegrationState(ref("/repo/task"), watcher, { active, suspended }, { readers, loadChanges, preview, now: over.now });
+  const state = useIntegrationState(ref("/repo/task"), watcher, { active, suspended }, { readers, loadChanges, preview, now: over.now, ask: over.ask });
   return { w, readers, loadChanges, preview, active, suspended, state };
 }
 
@@ -108,6 +110,33 @@ describe("useIntegrationState", () => {
     await t.state.refresh();
     await settle();
     expect(t.state.prediction.value).toEqual({ kind: "conflicts", files: 3, auto: 2, manual: 1, estimate: 5 });
+  });
+
+  it("with the workspace's predictions, asks them for the pair and says what they say", async () => {
+    const file = { path: "a", kind: "text" as const, passages: 3, toDecide: 1 };
+    const answers: Meeting[] = [
+      { kind: "conflicts", files: [file, { ...file, path: "b", toDecide: 0 }], toDecide: 1, autoScores: [100, 90, 40] },
+      { kind: "unavailable", why: "merge-driver" },
+      { kind: "unavailable", why: "git-too-old" },
+    ];
+    const ask = vi.fn(async (_path: string, _pair: { ref: string; ours: string; theirs: string }) => answers.shift()!);
+    let oid = "A";
+    const t = setup({ ask, standing: () => standing({ oid }) });
+    await settle();
+    const { headOid } = standing();
+    expect(ask).toHaveBeenLastCalledWith("/repo/task", { ref: t.state.snapshot.value!.plan!.ref, ours: headOid, theirs: "A" });
+    expect(t.state.prediction.value).toMatchObject({ kind: "conflicts", files: 2, auto: 1, manual: 1, estimate: 3, list: [file, { path: "b" }] });
+    oid = "B";
+    await t.state.refresh();
+    await settle();
+    expect(t.state.prediction.value).toEqual({ kind: "merge-driver" });
+    expect(t.preview).not.toHaveBeenCalled();
+    // A git that cannot simulate a merge in memory: the old preview answers.
+    oid = "C";
+    await t.state.refresh();
+    await settle();
+    expect(t.preview).toHaveBeenCalledWith("/repo/task", "C");
+    expect(t.state.prediction.value).toEqual({ kind: "clean" });
   });
 
   it("no prediction while merging or up to date", async () => {
