@@ -559,7 +559,7 @@ function onRenameKey(e: KeyboardEvent) {
   background: var(--ws-pr-chip-bg);
   color: var(--ws-pr-text);
 }
-/* Lines changed (shown from the stats slice): never shrinks, the label does. */
+/* The files that will need a decision against the target. */
 .ws-row__meeting {
   flex: none;
   display: inline-flex;
@@ -572,10 +572,24 @@ function onRenameKey(e: KeyboardEvent) {
   background: var(--ws-waiting-counter-bg);
   color: var(--ws-waiting-counter-text);
 }
+/* Lines changed (shown from the stats slice): never shrinks, the label does. */
 .ws-row__stat {
   flex: none;
   display: inline-flex;
   gap: 4px;
+}
+/* Except beside the mark above, where both would leave nothing of the name: the
+   removed lines wrap out of sight first, whole, so no number is ever cut. */
+.ws-row__label:has(~ .ws-row__meeting) {
+  min-width: 8ch;
+}
+.ws-row__meeting ~ .ws-row__stat {
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  height: 1lh;
+  overflow: hidden;
 }
 .ws-row__add,
 .ws-row__del {
