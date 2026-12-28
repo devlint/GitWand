@@ -15,7 +15,7 @@ const fakeIntegration = vi.hoisted(() => ({
   mounts: [] as string[],
   unmounts: [] as string[],
   /** The props of every mounted IntegrationMode, live. */
-  props: {} as Record<string, { repoPath: string; branch: string; shown: boolean; watcher: unknown; agentState: unknown }>,
+  props: {} as Record<string, { repoPath: string; branch: string; shown: boolean; watcher: unknown; agentState: unknown; takeFocus?: boolean }>,
   catchUps: [] as string[],
   unsaved: {} as Record<string, string[]>,
   writing: {} as Record<string, boolean>,
@@ -45,8 +45,9 @@ vi.mock("../IntegrationMode.vue", async () => {
         shown: Boolean,
         watcher: { type: Object, default: null },
         agentState: { type: String, default: null },
+        takeFocus: Boolean,
       },
-      emits: ["show-files", "open-in-editor", "archive"],
+      emits: ["show-files", "show-task", "open-in-editor", "archive"],
       setup(props, { expose, emit }) {
         fakeIntegration.mounts.push(props.taskPath);
         fakeIntegration.props[props.taskPath] = props;
@@ -64,6 +65,7 @@ vi.mock("../IntegrationMode.vue", async () => {
             "data-shown": String(props.shown),
           }, [
             h("button", { class: "im-stub__files", onClick: () => emit("show-files") }),
+            h("button", { class: "im-stub__task", onClick: () => emit("show-task", "/r1") }),
             h("button", { class: "im-stub__open", onClick: () => emit("open-in-editor", "src/conflict.ts") }),
             h("button", { class: "im-stub__archive", onClick: () => emit("archive") }),
           ]);
@@ -389,6 +391,21 @@ describe("WorkspaceShell — Integration mode", () => {
     expect(selectedMode()).toBe("files");
     expect(fakeFiles.mounts).toEqual([X]);
     expect(stubShown(X)).toBe("false");
+  });
+
+  it("show-task goes to the other task, in Integration, which is asked to take the focus", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    const link = container.querySelector<HTMLElement>(`.im-stub[data-scope="${X}"] .im-stub__task`)!;
+    link.focus();
+    link.click();
+    link.blur(); // its view is hidden
+    await settle();
+    expect(stubShown("/r1")).toBe("true");
+    expect(fakeIntegration.props["/r1"].takeFocus).toBe(true);
+    expect(fakeIntegration.props[X].takeFocus).toBe(false);
   });
 
   it("open-in-editor opens the file in the task's folder", async () => {

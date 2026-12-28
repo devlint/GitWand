@@ -99,17 +99,34 @@ const NAMED = 3;
 /** A row's sentence about its meeting; empty when no file needs a person. */
 export function meetingText(m: TaskMeeting | null | undefined): string {
   if (m?.meeting.kind !== "conflicts" || m.meeting.toDecide === 0) return "";
-  const { files, toDecide } = m.meeting;
+  return twJoin([tw("meeting.with", m.ref), ...filesText(m.meeting.files)]);
+}
+
+/** Tasks named in a row's tooltip. */
+const TASKS_NAMED = 2;
+
+/** A row's sentences about the tasks it will conflict with; none when no file needs a person. */
+export function encountersText(e: { tasks: readonly { title: string; files: MeetingFile[]; toDecide: number }[] } | null | undefined): string[] {
+  const met = (e?.tasks ?? []).filter((t) => t.toDecide > 0);
+  const more = met.length - TASKS_NAMED;
+  return [
+    ...met.slice(0, TASKS_NAMED).map((t) => twJoin([tw("meeting.withTask", t.title), ...filesText(t.files)])),
+    ...(more > 0 ? [twCount(more, "meeting.moreTasksOne", "meeting.moreTasksOther")] : []),
+  ];
+}
+
+/** How many files need a person, how many do not, and the names of the first. */
+function filesText(files: readonly MeetingFile[]): string[] {
+  const toDecide = files.filter((f) => f.toDecide > 0).length;
   const settled = files.length - toDecide;
   const names = files.filter((f) => f.toDecide > 0).map((f) => f.path.slice(f.path.lastIndexOf("/") + 1));
   const more = names.length - NAMED;
-  return twJoin([
-    tw("meeting.with", m.ref),
+  return [
     twCount(toDecide, "meeting.decideOne", "meeting.decideOther"),
     settled > 0 ? twCount(settled, "integration.predictAutoOne", "integration.predictAutoOther") : "",
     ...names.slice(0, NAMED),
     more > 0 ? tw("meeting.more", more) : "",
-  ]);
+  ];
 }
 
 /** What one file of a meeting needs. */

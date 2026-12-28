@@ -249,7 +249,7 @@ const groups = tasks.groups;
 const selected = tasks.selected;
 const selectedPath = computed(() => selected.value?.path ?? null);
 const taskStats = useTaskStats({ groups, selectedPath });
-/** What each task will run into against its target: the sidebar, the home and Integration read the same answers. */
+/** What each task will run into against its target and the other tasks: the sidebar, the home and Integration read the same answers. */
 const taskMeetings = useTaskMeetings({ groups, stats: taskStats.stats, selectedPath });
 provide(ASK_MEETING_KEY, taskMeetings.ask);
 const noRepo = computed(() => repoTabs.tabs.value.length === 0);
@@ -2364,6 +2364,11 @@ async function focusOpened(): Promise<void> {
   if (selectedMode.value !== "session") openedFocusAsk.value = path;
   else if (!selectedHasTabs.value) document.querySelector<HTMLElement>(".ws-launcher [data-launch]")?.focus();
 }
+/** From Integration's list of tasks: the line that had the focus goes with its view. */
+async function showMetTask(path: string): Promise<void> {
+  await selectTaskAt(path, "integration");
+  await focusOpened();
+}
 // Another task or mode chosen before it was settled: that click has the focus.
 watch([selectedPath, selectedMode], () => (openedFocusAsk.value = null));
 const focusHome = computed(() => homeFocusAsk.value && !shellDialogOpen());
@@ -2469,6 +2474,7 @@ useWorkspaceMenu({
       :feed-unread-by-task="feed.unreadByTask.value"
       :stats="taskStats.stats.value"
       :meetings="taskMeetings.meetings.value"
+      :encounters="taskMeetings.encounters.value"
       :archive-failed="archiver.failed.value"
       :archive-busy="archiver.busy.value"
       :pr-hint="mergedPrs.hintFor"
@@ -2766,9 +2772,11 @@ useWorkspaceMenu({
           :watcher="repoWatcher"
           :agent-state="agentStateOf(tabsOf(path))"
           :label="titlesByPath.get(path) ?? taskBranchOf(path)"
+          :encounters="taskMeetings.encounters.value.get(path) ?? null"
           :take-focus="openedFocusAsk === path"
           @focused="openedFocusAsk = null"
           @show-files="setMode(path, 'files')"
+          @show-task="(other: string) => void showMetTask(other)"
           @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
           @archive="archiveTaskAt(path)"
         />

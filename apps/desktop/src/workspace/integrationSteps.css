@@ -86,6 +86,10 @@
 .ws-root .ws-integration .im__predicted { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: var(--font-size-sm); }
 .ws-root .ws-integration .im__predicted li { display: flex; flex-wrap: wrap; gap: 2px 10px; }
 .ws-root .ws-integration .im__predicted-path { font-family: var(--font-mono); color: var(--ws-text); overflow-wrap: anywhere; min-width: 0; }
+/* The other tasks it will conflict with: each a link to it, then the files. */
+.ws-root .ws-integration .im__met { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.ws-root .ws-integration .im__met > li { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.ws-root .ws-integration .im__met-task { padding: 0; border: 0; background: none; font: inherit; font-size: var(--font-size-sm); font-weight: 600; color: var(--ws-text); text-align: start; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; cursor: pointer; }
 .ws-root .ws-integration .im__subhead { font-weight: 600; }
 .ws-root .ws-integration .im__status { display: flex; flex-direction: column; gap: 8px; }
 /* Step 2's box only: the other status boxes are focus fallbacks, and a hidden box cannot take the focus. */

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue";
 import type { IntegrationSnapshot, Prediction } from "../useIntegrationState";
 import type { UpdateResult } from "../useTaskUpdate";
+import type { TaskEncounters } from "../taskPairs";
 
 const fakes = vi.hoisted(() => ({
   state: null as null | {
@@ -201,7 +202,7 @@ function snapshot(over: Partial<IntegrationSnapshot> = {}, standing: Partial<Int
 
 let app: App | null = null;
 let host: HTMLElement;
-let hostProps: { shown: boolean; agentState: AgentState };
+let hostProps: { shown: boolean; encounters?: TaskEncounters | null; agentState: AgentState };
 let emitted: Array<[string, ...unknown[]]> = [];
 
 async function settle(rounds = 10) {
@@ -239,6 +240,8 @@ async function mount(over: Partial<typeof hostProps> = {}) {
           shown: hostProps.shown,
           watcher: null,
           agentState: hostProps.agentState,
+          encounters: hostProps.encounters,
+          "onShow-task": (p: string) => emitted.push(["show-task", p]),
           "onShow-files": () => emitted.push(["show-files"]),
           "onOpen-in-editor": (p: string) => emitted.push(["open-in-editor", p]),
           onArchive: () => emitted.push(["archive"]),
@@ -504,6 +507,29 @@ describe("IntegrationMode — step 1, follow-ups", () => {
     await setState(snapshot(), { kind: "merge-driver" });
     expect(lines()).toEqual([]);
     expect(text()).toContain(tw("integration.predictDriver"));
+  });
+
+  it("names the other tasks it will conflict with, five files in all, and goes to one", async () => {
+    const file = (path: string, toDecide = 1) => ({ path, kind: "text" as const, passages: 1, toDecide });
+    const encounters = { left: 2, tasks: [
+      { path: "/one", title: "Fix login", toDecide: 3, files: [file("auto", 0), file("a"), file("b"), file("c")] },
+      { path: "/two", title: "Dark mode", toDecide: 2, files: [file("d"), file("e")] },
+    ] };
+    await mount({ encounters });
+    await setState(snapshot(), { kind: "clean" });
+    const items = [...host.querySelectorAll(".im__met > li")];
+    expect(items.map((li) => [...li.querySelectorAll(".im__predicted li")].map((e) => e.textContent!.trim()))).toEqual([
+      ["a 1 passage to decide", "b 1 passage to decide", "c 1 passage to decide", "auto resolved by GitWand"],
+      ["d 1 passage to decide", "and 1 more"],
+    ]);
+    const labelled = host.querySelector(".im__met")!.getAttribute("aria-labelledby")!;
+    expect(document.getElementById(labelled)!.textContent).toBe("With other tasks");
+    expect(text()).toContain("2 tasks of this repository are not compared");
+    host.querySelectorAll<HTMLButtonElement>(".im__met-task")[1]!.click();
+    expect(emitted).toEqual([["show-task", "/two"]]);
+    hostProps.encounters = null;
+    await settle();
+    expect(host.querySelector(".im__met")).toBeNull();
   });
 
   it("an Updated result goes when the standing moves afterwards", async () => {

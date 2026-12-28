@@ -29,10 +29,9 @@ afterEach(() => {
 });
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
-function setup(paths = ["/a", "/b"], over: Partial<TaskMeetingsDeps> = {}, selected: string | null = "/a") {
-  /** Each task's commit, and main's. */
+function setup(paths = ["/a", "/b"], over: Partial<TaskMeetingsDeps> = {}, selected: string | null = "/a", facts: Partial<RefStanding> = {}) {
+  /** Each task's commit, and main's. No commit of its own (`ahead`): the tasks are not compared. */
   const at: Record<string, string> = { main: "m1" };
-  const facts: Partial<RefStanding> = {};
   const groups = ref<TaskGroup[]>([group("/r", ...paths.map((p) => task(p)))]);
   const stats = shallowRef<ReadonlyMap<string, TaskStat>>(new Map(paths.map((p) => [p, stat()])));
   const selectedPath = ref(selected);
@@ -40,7 +39,7 @@ function setup(paths = ["/a", "/b"], over: Partial<TaskMeetingsDeps> = {}, selec
   let most = 0;
   const deps = {
     standing: vi.fn(async (cwd: string): Promise<RefStanding> => ({
-      oid: at.main, headOid: at[cwd] ?? `h${cwd}`, ahead: 1, behind: 1, localBranch: true, upstream: null, remote: null, ...facts,
+      oid: at.main, headOid: at[cwd] ?? `h${cwd}`, ahead: 0, behind: 1, localBranch: true, upstream: null, remote: null, ...facts,
     })),
     settled: vi.fn(async () => true),
     rc: vi.fn(async () => ""),
@@ -55,7 +54,7 @@ function setup(paths = ["/a", "/b"], over: Partial<TaskMeetingsDeps> = {}, selec
   };
   const api = scope.run(() => useTaskMeetings({ groups, stats, selectedPath, deps }))!;
   const touch = (...which: string[]) => (stats.value = new Map([...stats.value].map(([p, s]) => [p, which.includes(p) ? { ...s } : s])));
-  return { at, facts, groups, stats, selectedPath, deps, api, touch, most: () => most, read: deps.read as ReturnType<typeof vi.fn> };
+  return { at, groups, stats, selectedPath, deps, api, touch, pairs: () => (deps.read as ReturnType<typeof vi.fn>).mock.calls.filter((c) => c[2] !== at.main).map((c) => [c[1], c[2]]), most: () => most, read: deps.read as ReturnType<typeof vi.fn> };
 }
 const simulated = (t: { read: ReturnType<typeof vi.fn> }) => t.read.mock.calls.map((c) => c[0]);
 
@@ -218,5 +217,110 @@ describe("useTaskMeetings", () => {
     expect(read).toHaveBeenCalledTimes(MEETING_CACHE_MAX + 1);
     await u.api.ask("/x", { ref: "m", ours: "o", theirs: "t0" });
     expect(read).toHaveBeenCalledTimes(MEETING_CACHE_MAX + 2);
+  });
+});
+
+describe("useTaskMeetings, the tasks against each other", () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => `/t${i}`);
+  /** Up to date with their target, each with a commit of its own; they all conflict in `x.ts`. */
+  const own = (paths: string[], over: Partial<TaskMeetingsDeps> = {}, selected: string | null = null) => setup(paths, over, selected, { ahead: 1, behind: 0 });
+  const met = (path = "x.ts"): Meeting => ({ kind: "conflicts", files: [{ path, kind: "text", passages: 1, toDecide: 1 }], toDecide: 1, autoScores: [] });
+
+  it("ten tasks cost 45 simulations, one at a time; one commit costs nine more; a moved target none", async () => {
+    const t = own(many(10));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(t.pairs()).toHaveLength(45);
+    expect(t.most()).toBe(1);
+    await vi.advanceTimersByTimeAsync(MEETING_MIN_AGE_MS);
+    t.at["/t3"] = "h2";
+    t.touch("/t3");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(t.pairs()).toHaveLength(54);
+    await vi.advanceTimersByTimeAsync(MEETING_MIN_AGE_MS);
+    t.at.main = "m2";
+    t.touch(...many(10));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(t.pairs()).toHaveLength(54);
+  });
+
+  it("the targets first, then the selected task's pairs", async () => {
+    const t = setup(["/a", "/b", "/c", "/d"], {}, "/d", { ahead: 1 });
+    t.read.mockResolvedValue({ kind: "clean" });
+    await vi.advanceTimersByTimeAsync(100);
+    const order = t.read.mock.calls.map((c) => (c[2] === "m1" ? "target" : `${c[1]}${c[2]}`.includes("h/d") ? "selected" : "other"));
+    expect(order).toEqual([...Array(4).fill("target"), ...Array(3).fill("selected"), ...Array(3).fill("other")]);
+  });
+
+  it("both tasks say it, with the same files, and lose it as soon as one has moved", async () => {
+    const t = own(["/a", "/b"]);
+    t.read.mockResolvedValue(met());
+    await vi.advanceTimersByTimeAsync(100);
+    const [a, b] = ["/a", "/b"].map((p) => t.api.encounters.value.get(p)!.tasks[0]!);
+    expect([a!.path, a!.title, b!.path]).toEqual(["/b", "b", "/a"]);
+    expect(a!.files).toBe(b!.files);
+    await vi.advanceTimersByTimeAsync(MEETING_MIN_AGE_MS);
+    t.read.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+      return { kind: "clean" };
+    });
+    t.at["/a"] = "h2";
+    t.touch("/a");
+    await vi.advanceTimersByTimeAsync(5);
+    expect(t.api.encounters.value.size).toBe(0);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(t.api.encounters.value.size).toBe(0);
+  });
+
+  it("an answer that arrives after a commit is not shown", async () => {
+    const t = own(["/a", "/b"]);
+    let answer = (_: Meeting) => {};
+    t.read.mockImplementationOnce(() => new Promise<Meeting>((r) => (answer = r)));
+    await vi.advanceTimersByTimeAsync(MEETING_MIN_AGE_MS);
+    t.at["/a"] = "h2";
+    t.touch("/a");
+    t.read.mockResolvedValue({ kind: "clean" });
+    answer(met());
+    await vi.advanceTimersByTimeAsync(100);
+    expect(t.api.encounters.value.size).toBe(0);
+  });
+
+  it("a task whose target is not known is not compared; nor one removed", async () => {
+    const t = own(["/a", "/b", "/c"]);
+    t.read.mockResolvedValue(met());
+    t.stats.value = new Map([...t.stats.value].map(([p, s]) => [p, p === "/c" ? stat({ target: null }) : s]));
+    await vi.advanceTimersByTimeAsync(MEETING_MIN_AGE_MS + 100);
+    expect([...t.api.encounters.value.keys()].sort()).toEqual(["/a", "/b"]);
+    t.groups.value = [group("/r", task("/a"), task("/c"))];
+    await flush();
+    expect(t.api.encounters.value.size).toBe(0);
+  });
+
+  it("a failed pair is absent, and tried again after a minute", async () => {
+    const t = own(["/a", "/b"]);
+    t.read.mockResolvedValue({ kind: "failed", message: "x" });
+    await vi.advanceTimersByTimeAsync(MEETING_MIN_AGE_MS);
+    t.touch("/a");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(t.pairs()).toHaveLength(1);
+    expect(t.api.encounters.value.size).toBe(0);
+    await vi.advanceTimersByTimeAsync(MEETING_RETRY_MS);
+    t.read.mockResolvedValue(met());
+    t.touch("/a");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(t.api.encounters.value.size).toBe(2);
+  });
+
+  it("hidden, no pair is simulated", async () => {
+    const doc = { hidden: true, addEventListener: () => {}, removeEventListener: () => {} };
+    vi.stubGlobal("document", doc);
+    const t = own(["/a", "/b"]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(t.read).not.toHaveBeenCalled();
+    doc.hidden = false;
+    t.touch("/a");
+    await vi.advanceTimersByTimeAsync(5); // the targets are read, the pair is on its way
+    doc.hidden = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(t.pairs().length).toBeLessThanOrEqual(1);
   });
 });
