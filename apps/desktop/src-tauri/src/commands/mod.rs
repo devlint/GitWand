@@ -20,6 +20,7 @@ pub(crate) mod github_api;
 pub(crate) mod gitlab;
 pub(crate) mod image_proxy;
 pub(crate) mod mcp_catalog;
+pub(crate) mod merge_prediction;
 pub(crate) mod native_prompt;
 pub(crate) mod network;
 pub(crate) mod opencode_http;

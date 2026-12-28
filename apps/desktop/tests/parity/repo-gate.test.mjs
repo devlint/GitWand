@@ -192,6 +192,7 @@ const OWN_ARM = new Set([
   "task_changes",
   "task_file_diff",
   "git_ahead_behind",
+  "predict_merge",
   "read_commit_template",
 ]);
 /** What a command answers in Rust: `{ value }` or `{ error }`. */
@@ -536,6 +537,7 @@ const READS = {
   task_changes: {},
   task_file_diff: { args: ({ main }) => ({ ...FILE, mergeBase: main }) },
   git_ahead_behind: { args: () => ({ ref: "side" }) },
+  predict_merge: { args: ({ main, side }) => ({ ours: main, theirs: side }) },
   worktree_hooks_trust: { post: true },
   preview_merge: { post: true, args: () => ({ sourceBranch: "side" }) },
   preview_rebase: { post: true, args: () => ({ onto: "side" }) },
@@ -611,7 +613,7 @@ describe("a read in a repository nobody opened", () => {
     rmSync(join(box, "tools-ran"), { force: true });
   });
 
-  it("is every command of the plan's list", () => expect(Object.keys(READS)).toHaveLength(53));
+  it("is every command of the plan's list", () => expect(Object.keys(READS)).toHaveLength(54));
 
   it.each(Object.keys(READS))("%s is refused, and nothing changes or runs", async (command) => {
     const { args: argsOf = () => ({}), post: isPost, route = COMMAND_REGISTRY[command].route } = READS[command];

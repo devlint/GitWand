@@ -43,6 +43,7 @@ import { safeRepoPath } from "./dev-safe-path.mjs";
 import { createRepoGate } from "./devRepoGate.mjs";
 import { checkGitExec, checkListedRemote, checkRebaseStep, checkRevision } from "./dev-git-exec.mjs";
 import { remoteIsAddress, remoteNames, submoduleUrlError } from "./dev-remote-address.mjs";
+import { devPredictMerge } from "./dev-merge-prediction.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
@@ -6075,6 +6076,19 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, await devGitAheadBehind(cwd, ref, { safeRepoPath }));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, err.status === 400 ? 400 : 500);
+      }
+    }
+
+    // v4 — GET /api/predict-merge?cwd=<path>&ours=<oid>&theirs=<oid> — mirrors predict_merge
+    if (url.pathname === "/api/predict-merge" && req.method === "GET") {
+      const [cwd, ours, theirs] = ["cwd", "ours", "theirs"].map((k) => url.searchParams.get(k));
+      if (cwd === null || ours === null || theirs === null) return jsonResponse(req, res, { error: "Missing cwd, ours or theirs param" }, 400);
+      const dir = openedDir(req, res, cwd);
+      if (!dir) return;
+      try {
+        return jsonResponse(req, res, await devPredictMerge(dir.path, ours, theirs, { gitVersion: gitVersionOnce }));
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.message }, err.status === 400 ? 400 : 500);
       }
     }
 
@@ -13894,6 +13908,7 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`    GET  /api/git-diff?cwd=<path>&path=<file>&staged=<bool>`);
   console.log(`    GET  /api/task-changes?cwd=<path>`);
   console.log(`    GET  /api/git-ahead-behind?cwd=<path>&ref=<ref>`);
+  console.log(`    GET  /api/predict-merge?cwd=<path>&ours=<oid>&theirs=<oid>`);
   console.log(`    GET  /api/task-file-diff?cwd=<path>&path=<file>&mergeBase=<sha>&oldPath=<file>`);
   console.log(`    POST /api/scan-secrets { cwd, config }`);
   console.log(`    GET  /api/git-log?cwd=<path>&count=<n>&all=<bool>`);
