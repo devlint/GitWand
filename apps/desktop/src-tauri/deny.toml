@@ -65,6 +65,14 @@ ignore = [
     # (quick-xml 0.41) has to come through Tauri.
     { id = "RUSTSEC-2026-0194", reason = "quick-xml only parses app/OS-written XML; fix must come through Tauri" },
     { id = "RUSTSEC-2026-0195", reason = "quick-xml only parses app/OS-written XML; fix must come through Tauri" },
+    # zbus 3 (Linux only, keyring 2 -> secret-service 3): a D-Bus message with
+    # an unknown header field makes the connection stop answering. keyring
+    # opens a new connection for each credential operation, on the user's
+    # session bus, so at worst that one operation fails. zbus 5 (the
+    # notifications) is on the fixed 5.19.1: an ignore covers every version,
+    # so do not let it go back. Drop this entry with keyring 3+, which has to
+    # keep reading the credentials keyring 2 stored.
+    { id = "RUSTSEC-2026-0724", reason = "zbus 3 comes with keyring 2, one short connection per operation; fix needs a keyring major bump" },
 ]
 
 [bans]
