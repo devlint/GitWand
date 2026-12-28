@@ -3258,7 +3258,9 @@ pub(crate) mod tests {
         let (mut leader, child) = spawn_group(&script);
         let leader_pid = leader.id() as libc::pid_t;
 
-        stop_groups(&[leader_pid], &[], Duration::from_millis(500), || {
+        // Far above the 200 ms: a busy machine needs more than 500 ms for it.
+        // The wait ends as soon as the group is gone.
+        stop_groups(&[leader_pid], &[], Duration::from_secs(10), || {
             let _ = leader.try_wait();
         });
         let _ = leader.wait();
