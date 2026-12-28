@@ -554,7 +554,7 @@ _What is left of Agent Workspaces II once the workspace itself is in v4.0 (re-cu
 
 **Parallel work — where the engine pays off**
 - **The Integrate view** — the merge queue of ready tasks (agents' and humans'): predicted conflicts between them and against the target, a proposed merge order, what will resolve automatically and what will need a decision, and how many lines are left for a human to read. The centrepiece of this release.
-- **Cross-worktree conflict prediction** (moved up to v4.0.0 by the maintainer, 2026-12-28: against the target, built 2026-12-28 on the `v4` branch, plan `docs/superpowers/plans/2026-12-28-v4-task-meets-target.md`; next, between tasks) — run the Conflict Predictor between parallel tasks and against the target before anything lands: "task A and task B will conflict on `useRepo.ts`, 3 hunks, 2 auto-resolvable". Strand only warns that two worktrees touch the same files; nobody predicts the actual conflicts. The headline of this release
+- **Cross-worktree conflict prediction** (moved up to v4.0.0 by the maintainer, 2026-12-28: against the target, built 2026-12-28 on the `v4` branch, plan `docs/superpowers/plans/2026-12-28-v4-task-meets-target.md`; next, between tasks, plan `docs/superpowers/plans/2026-12-28-v4-task-meets-task.md`) — run the Conflict Predictor between parallel tasks and against the target before anything lands: "task A and task B will conflict on `useRepo.ts`, 3 hunks, 2 auto-resolvable". Strand only warns that two worktrees touch the same files; nobody predicts the actual conflicts. The headline of this release
 - Compare two attempts at the same task side by side, keep one (Strand)
 
 ---
