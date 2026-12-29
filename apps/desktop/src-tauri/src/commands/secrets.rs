@@ -138,9 +138,9 @@ const BUILT_IN_PATTERNS: &[BuiltInPattern] = &[
     },
     BuiltInPattern {
         id: "private_key_header",
-        regex: r"-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----",
+        regex: r"-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY( BLOCK)?-----",
         severity: "high",
-        description: "Private key header (RSA/EC/OpenSSH/PGP)",
+        description: "Private key header (RSA/EC/DSA/OpenSSH/PGP/encrypted)",
     },
     BuiltInPattern {
         id: "jwt",
@@ -577,6 +577,36 @@ mod tests {
                 case.id,
                 case.near_miss
             );
+        }
+    }
+
+    #[test]
+    fn private_key_header_matches_every_private_key_header_and_no_public_one() {
+        let hit = |label: &str| {
+            let text = format!("-----BEGIN {label}-----");
+            let files = [file_with("key.txt", &[text.as_str()])];
+            scan_lines(&files, &base_config())
+                .iter()
+                .any(|f| f.pattern_id == "private_key_header")
+        };
+        for label in [
+            "PRIVATE KEY",
+            "RSA PRIVATE KEY",
+            "EC PRIVATE KEY",
+            "DSA PRIVATE KEY",
+            "OPENSSH PRIVATE KEY",
+            "ENCRYPTED PRIVATE KEY",
+            "PGP PRIVATE KEY BLOCK",
+        ] {
+            assert!(hit(label), "expected a finding for {label}");
+        }
+        for label in [
+            "PUBLIC KEY",
+            "RSA PUBLIC KEY",
+            "PGP PUBLIC KEY BLOCK",
+            "PGP MESSAGE",
+        ] {
+            assert!(!hit(label), "expected no finding for {label}");
         }
     }
 
