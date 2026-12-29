@@ -11,6 +11,9 @@ const h = vi.hoisted(() => ({
   forge: "gitlab",
   fail: false,
   polls: 0,
+  /** What the read by branch answers; null: `gh` cannot. */
+  byBranch: null as object[] | null,
+  branches: [] as string[][],
   stores: [] as import("../useWorkspacePrs").WorkspacePrs[],
 }));
 
@@ -39,7 +42,12 @@ vi.mock("../../composables/forge/useForge", async (importOriginal) => ({
 }));
 vi.mock("../../utils/backend-my-prs", () => ({
   ghMyPrs: async (repos: string[]) =>
-    repos.map((repoPath) => ({ repoPath, authored: [], reviewRequested: [], assigned: [], detailed: false, error: "gh is not logged in" })),
+    repos.map((repoPath) => ({ repoPath, authored: [], reviewRequested: [], assigned: [], detailed: false, error: h.byBranch ? null : "gh is not logged in" })),
+  ghTaskPrs: async (_cwd: string, branches: string[]) => {
+    h.branches.push(branches);
+    if (!h.byBranch) throw new Error("gh is not logged in");
+    return h.byBranch;
+  },
 }));
 vi.mock("../useWorkspacePrs", async (importOriginal) => {
   const real = await importOriginal<typeof import("../useWorkspacePrs")>();
@@ -58,6 +66,7 @@ import { notifyPrChanged } from "../prPaneSignal";
 import { __resetPaneViewsForTests, paneView } from "../usePaneView";
 import { READ_SOON_MS } from "../useWorkspacePrs";
 import { useTasks } from "../useTasks";
+import { tw } from "../../utils/workspaceStrings";
 import { __resetActivityFeedForTests, useActivityFeed } from "../activityFeed";
 import { _resetPinsForTesting, LAUNCHPAD_PINS_STORAGE_KEY } from "../../composables/useLaunchpadPins";
 import { useLogs } from "../../composables/useLogs";
@@ -85,6 +94,8 @@ beforeEach(() => {
   h.stores.length = 0;
   h.forge = "gitlab";
   h.fail = false;
+  h.byBranch = null;
+  h.branches = [];
   __resetPaneViewsForTests();
   __resetActivityFeedForTests();
   _resetPinsForTesting();
@@ -191,6 +202,22 @@ describe("WorkspaceShell — pull requests on the rows", () => {
     await mounted();
     expect(chip()!.querySelector("svg")!.dataset.ci).toBe("passing");
     expect(marks()).toBe(1);
+  });
+
+  it("a task's pull request that neither the poll nor you opened shows, then merged, in one read each", async () => {
+    h.forge = "github";
+    const found = { ...mine("FAILURE"), state: "OPEN", labels: [], reviewDecision: "", mergeStateStatus: "", draft: false, headRefOid: "", mergedAt: null as string | null };
+    h.byBranch = [found];
+    await mounted();
+    expect(h.branches[h.branches.length - 1]).toContain("task/fix");
+    expect(chip()!.textContent).toContain("7");
+    expect(chip()!.querySelector("svg")!.dataset.ci).toBe("failing");
+    expect(marks()).toBe(0);
+    const head = useTasks().groups.value.flatMap((g) => g.tasks).find((t) => t.path === X)!.head;
+    h.byBranch = [{ ...found, state: "MERGED", headRefOid: head, mergedAt: "2026-01-02T00:00:00Z" }];
+    await h.stores[0]!.refresh();
+    await settle();
+    expect(row(X)!.parentElement!.textContent).toContain(tw("row.prMerged", 7));
   });
 
   it("several signals from Integration make one read", async () => {

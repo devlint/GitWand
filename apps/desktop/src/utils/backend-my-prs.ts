@@ -1,4 +1,4 @@
-// backend-my-prs.ts — your open pull requests across the open repositories (v4 home screen).
+// backend-my-prs.ts — the workspace's own pull request reads: yours across the open repositories, and those of the tasks' branches.
 // Imported only by the lazy home code, never re-exported from backend.ts (main-chunk budget).
 
 import { devFetch, DEV_SERVER, IPC_TIMEOUT, isTauri, tauriInvoke } from "./backend-core";
@@ -43,4 +43,32 @@ export async function ghMyPrs(repos: string[], taskRepos: string[]): Promise<MyP
     reviewRequested: r.reviewRequested.map(prFromIpc),
     assigned: r.assigned.map(prFromIpc),
   }));
+}
+
+/** An open or merged pull request found by its head name. */
+export interface TaskBranchPr extends PullRequest {
+  /** The commit it is at: the task's own work when that is the task's HEAD. */
+  headRefOid: string;
+  /** ISO 8601, null while open. */
+  mergedAt: string | null;
+}
+
+type IpcTaskBranchPr = IpcPullRequest & { head_ref_oid: string; merged_at: string | null };
+
+/** The pull requests headed by `branches` in one GitHub repository (through gh), at most 5 for each. */
+export async function ghTaskPrs(cwd: string, branches: string[]): Promise<TaskBranchPr[]> {
+  let raw: IpcTaskBranchPr[];
+  if (isTauri()) {
+    raw = await tauriInvoke<IpcTaskBranchPr[]>("gh_task_prs", { cwd, branches }, IPC_TIMEOUT.NETWORK);
+  } else {
+    const res = await devFetch(`${DEV_SERVER}/api/gh-task-prs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd, branches }),
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(body?.error ?? `gh task PRs failed: ${res.status}`);
+    raw = body as IpcTaskBranchPr[];
+  }
+  return raw.map((r) => ({ ...prFromIpc(r), headRefOid: r.head_ref_oid, mergedAt: r.merged_at }));
 }

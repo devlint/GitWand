@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import { _resetPinsForTesting, LAUNCHPAD_PINS_STORAGE_KEY, useLaunchpadPins } from "../../composables/useLaunchpadPins";
-import type { MyPrsRepo } from "../../utils/backend-my-prs";
+import type { MyPrsRepo, TaskBranchPr } from "../../utils/backend-my-prs";
 import type { PullRequest } from "../../utils/backend-pr";
 import { homeModel } from "../homeItems";
 import { NO_GITHUB_ORIGIN, type PolledRepoPrs } from "../prReads";
@@ -48,6 +48,13 @@ const mine = (over: Partial<MyPrsRepo> = {}): MyPrsRepo => ({
   ...over,
 });
 
+/** Each of these repositories with one task, on `task/fix`. */
+const branchesOf = (paths: Iterable<string>): ReadonlyMap<string, readonly string[]> => new Map([...paths].map((p) => [p, ["task/fix"]]));
+
+/** A PR as the read by branch gives it. */
+const branchPr = (number: number, over: Partial<TaskBranchPr> = {}): TaskBranchPr =>
+  ({ ...pr(number, { state: "OPEN", branch: "task/fix" }), headRefOid: `0${number}`, mergedAt: null, ...over }) as TaskBranchPr;
+
 function deferred<T>() {
   let resolve!: (v: T) => void;
   const promise = new Promise<T>((r) => (resolve = r));
@@ -57,10 +64,11 @@ function deferred<T>() {
 function setup(over: Partial<WorkspacePrsDeps> = {}) {
   const deps = {
     repos: vi.fn(() => [{ path: "/r1", name: "r1" }]),
-    taskRepos: vi.fn((): ReadonlySet<string> => new Set<string>()),
+    taskBranches: vi.fn((): ReadonlyMap<string, readonly string[]> => new Map()),
     online: vi.fn(() => true),
     poll: vi.fn(async (): Promise<PolledRepoPrs[]> => [polledRepo([pr(1)])]),
     myPrs: vi.fn(async (): Promise<MyPrsRepo[]> => [mine()]),
+    taskPrs: vi.fn(async (): Promise<TaskBranchPr[]> => []),
     currentUser: vi.fn(async () => "me"),
     onRead: vi.fn<WorkspacePrsDeps["onRead"]>(),
     now: vi.fn(() => NOW),
@@ -150,9 +158,9 @@ describe("createWorkspacePrs", () => {
     expect(store.state.value).toBe("reading");
   });
 
-  it("only GitHub repos go to myPrs, with the task repos", async () => {
+  it("only GitHub repos are asked for yours and, those with a task, for its branches", async () => {
     const { deps, store } = setup({
-      taskRepos: () => new Set(["/r1", "/gl"]),
+      taskBranches: () => branchesOf(["/r1", "/gl"]),
       poll: async () => [
         polledRepo([]),
         polledRepo([], { repoPath: "/r2", repoName: "r2" }),
@@ -160,7 +168,8 @@ describe("createWorkspacePrs", () => {
       ],
     });
     await store.refresh();
-    expect(deps.myPrs).toHaveBeenCalledWith(["/r1", "/r2"], ["/r1"]);
+    expect(deps.myPrs).toHaveBeenCalledWith(["/r1", "/r2"], []);
+    expect(vi.mocked(deps.taskPrs).mock.calls).toEqual([["/r1", ["task/fix"]]]);
   });
 
   it("asks myPrs nothing without a GitHub repo", async () => {
@@ -170,16 +179,16 @@ describe("createWorkspacePrs", () => {
     expect(store.state.value).toBe("ready");
   });
 
-  it("takes the task repos as they are once the poll is back", async () => {
+  it("takes the task branches as they are once the poll is back", async () => {
     const gate = deferred<PolledRepoPrs[]>();
     let tasks = new Set<string>();
-    const { deps, store } = setup({ poll: () => gate.promise, taskRepos: () => tasks });
+    const { deps, store } = setup({ poll: () => gate.promise, taskBranches: () => branchesOf(tasks) });
     const reading = store.refresh();
     await settle();
     tasks = new Set(["/r1"]);
     gate.resolve([polledRepo([])]);
     await reading;
-    expect(deps.myPrs).toHaveBeenCalledWith(["/r1"], ["/r1"]);
+    expect(deps.taskPrs).toHaveBeenCalledWith("/r1", ["task/fix"]);
   });
 
   it("myPrs throwing marks the GitHub repos failed and keeps the poll rows", async () => {
@@ -209,10 +218,8 @@ describe("createWorkspacePrs", () => {
     let tasks = new Set<string>();
     let reviewers = ["ann"];
     const { record, store } = withFeed({
-      taskRepos: () => tasks,
-      myPrs: async (_repos, taskRepos) => [
-        mine(taskRepos.length ? { authored: [pr(99, { author: "me", reviewRequested: reviewers })], detailed: true } : {}),
-      ],
+      taskBranches: () => branchesOf(tasks),
+      taskPrs: async () => [branchPr(99, { author: "me", reviewRequested: reviewers })],
     });
     await store.refresh();
     tasks = new Set(["/r1"]);
@@ -543,14 +550,14 @@ describe("createWorkspacePrs — the task repositories change", () => {
 
   it("a repository's first task is read at once, with its lists", async () => {
     const tasks = ref(taskSet());
-    const { deps, store } = setup({ taskRepos: () => tasks.value });
+    const { deps, store } = setup({ taskBranches: () => branchesOf(tasks.value) });
     store.start();
     await settle();
     expect(deps.poll).toHaveBeenCalledTimes(1);
     tasks.value = taskSet("/r1");
     await settle();
     expect(deps.poll).toHaveBeenCalledTimes(2);
-    expect(deps.myPrs).toHaveBeenLastCalledWith(["/r1"], ["/r1"]);
+    expect(deps.taskPrs).toHaveBeenLastCalledWith("/r1", ["task/fix"]);
     // Nothing more until the next tick, whatever new set says the same.
     tasks.value = taskSet("/r1");
     await vi.advanceTimersByTimeAsync(WORKSPACE_PR_POLL_MS - 1);
@@ -561,14 +568,14 @@ describe("createWorkspacePrs — the task repositories change", () => {
   it("worktrees listed while the launch poll runs are in that read: no second one", async () => {
     const tasks = ref(taskSet());
     const { calls, poll } = heldPoll();
-    const { deps, store } = setup({ taskRepos: () => tasks.value, poll });
+    const { deps, store } = setup({ taskBranches: () => branchesOf(tasks.value), poll });
     store.start();
     await settle();
     tasks.value = taskSet("/r1");
     await settle();
     calls[0]!.answer([polledOf(1)]);
     await settle();
-    expect(deps.myPrs).toHaveBeenCalledWith(["/r1"], ["/r1"]);
+    expect(deps.taskPrs).toHaveBeenCalledWith("/r1", ["task/fix"]);
     expect(calls).toHaveLength(1);
     store.stop();
   });
@@ -577,7 +584,7 @@ describe("createWorkspacePrs — the task repositories change", () => {
     const tasks = ref(taskSet());
     const gate = deferred<MyPrsRepo[]>();
     const myPrs = vi.fn(async (): Promise<MyPrsRepo[]> => [mine()]).mockReturnValueOnce(gate.promise);
-    const { deps, store } = setup({ repos: () => [repo(1), repo(2), repo(3)], taskRepos: () => tasks.value, myPrs });
+    const { deps, store } = setup({ repos: () => [repo(1), repo(2), repo(3)], taskBranches: () => branchesOf(tasks.value), myPrs });
     store.start();
     await settle();
     expect(myPrs).toHaveBeenCalledTimes(1);
@@ -596,7 +603,7 @@ describe("createWorkspacePrs — the task repositories change", () => {
 
   it("a repository that loses its tasks, or a listing that fails and comes back, reads nothing", async () => {
     const tasks = ref(taskSet("/r1"));
-    const { deps, store } = setup({ taskRepos: () => tasks.value });
+    const { deps, store } = setup({ taskBranches: () => branchesOf(tasks.value) });
     store.start();
     await settle();
     for (let i = 0; i < 5; i++) {
@@ -611,7 +618,7 @@ describe("createWorkspacePrs — the task repositories change", () => {
 
   it("taskCreated reads once, joining the read a first task has just started", async () => {
     const tasks = ref(taskSet());
-    const { deps, store } = setup({ taskRepos: () => tasks.value });
+    const { deps, store } = setup({ taskBranches: () => branchesOf(tasks.value) });
     store.start();
     await settle();
     // The repository had no task: both ask, one read.
@@ -630,7 +637,7 @@ describe("createWorkspacePrs — the task repositories change", () => {
 
   it("after stop, neither reads", async () => {
     const tasks = ref(taskSet());
-    const { deps, store } = setup({ taskRepos: () => tasks.value });
+    const { deps, store } = setup({ taskBranches: () => branchesOf(tasks.value) });
     store.start();
     await settle();
     store.stop();
@@ -679,7 +686,7 @@ describe("a GitHub, a GitLab and a remote-less repository open together", () => 
     const repos = ["/gh", "/gl", "/none"].map((path) => ({ path, name: path.slice(1) }));
     const at = (path: string, over: Partial<PolledRepoPrs>) => polledRepo([], { repoPath: path, repoName: path.slice(1), ...over });
     const task = (repoPath: string, path: string, branch: string) =>
-      ({ repoPath, path, branch, isMain: path === repoPath, name: null, id: null, error: null }) as Task;
+      ({ repoPath, path, branch, head: "f00", isMain: path === repoPath, name: null, id: null, error: null }) as Task;
     const groups = repos.map(({ path, name }) => ({
       repoPath: path, name, defaultBranch: "main", tasks: [task(path, path, "main"), task(path, `${path}-x`, "fix")],
     })) as unknown as TaskGroup[];
@@ -690,12 +697,16 @@ describe("a GitHub, a GitLab and a remote-less repository open together", () => 
     const sink = createPrFeedSink({ groups: () => groups, record, echo: () => {} });
     const { store } = setup({
       repos: () => repos,
-      taskRepos: () => new Set(repos.map((r) => r.path)),
+      taskBranches: () => new Map(repos.map((r) => [r.path, ["fix"]])),
       poll: async () => [at("/gh", { prs: ghRows }), at("/gl", { forge: "gitlab", prs: glRows }), at("/none", { error: "Could not determine GitHub repo from git remote origin" })],
       myPrs: async (paths) =>
         paths.map((repoPath) =>
-          repoPath === "/none" ? mine({ repoPath, error: NO_GITHUB_ORIGIN }) : mine({ repoPath, authored: ghRows.filter((p) => p.author === "me"), detailed: true }),
+          repoPath === "/none" ? mine({ repoPath, error: NO_GITHUB_ORIGIN }) : mine({ repoPath }),
         ),
+      taskPrs: async (path) => {
+        if (path === "/none") throw new Error(NO_GITHUB_ORIGIN);
+        return ghRows.filter((p) => p.branch === "fix").map((p) => ({ ...p, state: "OPEN", headRefOid: "a", mergedAt: null }));
+      },
       onRead: (events, prs, polled) => sink(events, prs, polled),
     });
     const home = () =>
@@ -721,6 +732,61 @@ describe("a GitHub, a GitLab and a remote-less repository open together", () => 
     expect(m.count).toBe(3);
     const fed = record.mock.calls.map(([e]) => [e.repoPath, e.kind, e.prNumber]).sort();
     expect(fed).toEqual([["/gh", "ci-failed", 1], ["/gh", "review-requested", 2], ["/gl", "ci-failed", 1], ["/gl", "pr-new", 2]]);
+  });
+});
+
+describe("createWorkspacePrs — the read by branch", () => {
+  const withTask = { taskBranches: () => branchesOf(["/r1"]) };
+
+  it("a task's old PR by someone else is found, and following it is no news until its checks flip", async () => {
+    let row = branchPr(3, { checksRollup: "PENDING" });
+    const { record, store } = withFeed({ ...withTask, taskPrs: async () => [row] });
+    await store.refresh();
+    expect(store.prs.value.map((p) => [p.number, p.source, p.headRefOid])).toEqual([[1, "poll", undefined], [3, "heavy", "03"]]);
+    await store.refresh();
+    expect(record).not.toHaveBeenCalled();
+    row = branchPr(3, { checksRollup: "FAILURE" });
+    await store.refresh();
+    expect(record.mock.calls.map(([e]) => [e.kind, e.prNumber])).toEqual([["ci-failed", 3]]);
+  });
+
+  it("a merge is one \"closed\", and the merged PR is kept through a read that fails", async () => {
+    let answer: () => TaskBranchPr[] = () => [branchPr(1, { url: pr(1).url })];
+    const { record, store } = withFeed({ ...withTask, taskPrs: async () => answer() });
+    expect(store.mergedOf("/r1")).toBe("pending");
+    await store.refresh();
+    expect(store.mergedOf("/r1")).toEqual([]);
+    // The poll still lists it open: it answered before the merge.
+    answer = () => [branchPr(1, { url: pr(1).url, state: "MERGED", mergedAt: "2026-01-02T00:00:00Z" })];
+    await store.refresh();
+    await store.refresh();
+    expect(store.prs.value).toEqual([]);
+    expect(record.mock.calls.map(([e]) => [e.kind, e.prNumber])).toEqual([["pr-closed", 1]]);
+    answer = () => { throw new Error("rate limit"); };
+    await store.refresh();
+    expect(store.mergedOf("/r1")).toMatchObject([{ number: 1 }]);
+  });
+
+  it("a read by branch that fails marks the repository, keeps the rest, and lists your PRs at the next one", async () => {
+    let fails = true;
+    const { deps, store } = setup({
+      ...withTask,
+      taskPrs: vi.fn(async () => {
+        if (fails) throw new Error("graphql");
+        return [];
+      }),
+    });
+    await store.refresh();
+    expect(store.repos.value[0]).toMatchObject({ ok: false, error: "graphql" });
+    expect(store.prs.value.map((p) => p.number)).toEqual([1]);
+    expect(store.mergedOf("/r1")).toBe("unread");
+    expect(deps.myPrs).toHaveBeenLastCalledWith(["/r1"], []);
+    fails = false;
+    await store.refresh();
+    expect(deps.myPrs).toHaveBeenLastCalledWith(["/r1"], ["/r1"]);
+    expect(store.repos.value[0]!.ok).toBe(true);
+    await store.refresh();
+    expect(deps.myPrs).toHaveBeenLastCalledWith(["/r1"], []);
   });
 });
 

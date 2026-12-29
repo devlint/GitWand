@@ -4,14 +4,18 @@
  *
  * Candidates: tasks of the `showsArchive` group of each repository, with a
  * registry id, not the main checkout, on a branch that is not the default one,
- * in a GitHub repository. Each is checked at most every 10 minutes, at most 2
+ * in a GitHub repository. The PR store reads their branches at each of its ticks
+ * and the hint comes from there. Where it cannot (no `gh`, but a token in
+ * Settings), each is checked here at most every 10 minutes, at most 2
  * checks at a time, only while the window has focus. A failed check is silent:
  * the next one is an interval away. The hint shows only while the task's HEAD
  * is the merged PR's head commit (a reused branch name is new work).
  */
 import { effectScope, shallowRef, watch, type Ref } from "vue";
 import type { BranchPr } from "../utils/backend-pr";
+import { atHead } from "./homeItems";
 import type { Task, TaskGroup } from "./useTasks";
+import type { MergedRead } from "./useWorkspacePrs";
 
 export const CHECK_INTERVAL_MS = 10 * 60_000;
 export const MAX_IN_FLIGHT = 2;
@@ -33,6 +37,8 @@ export interface MergedPrDeps {
     state: "merged",
   ): Promise<Pick<BranchPr, "number" | "url" | "head_ref_oid"> | null>;
   isGithub(repoPath: string): Promise<boolean>;
+  /** The PR store's own read: this module checks only the repositories it could not read. */
+  merged(repoPath: string): MergedRead;
   focused: Ref<boolean>;
   now(): number;
   /** Runs `fn` after `ms`; returns what cancels it. */
@@ -95,16 +101,16 @@ export function createMergedPrHints(deps: MergedPrDeps) {
     }
   }
 
-  /**
-   * The PR is this task's work: its head is the task's HEAD. A branch name
-   * reused after an archive (`task/<slug>` again) has an old merged PR whose
-   * head is not the new work's.
-   */
-  const sameHead = (hint: MergedPrHint, task: Task) => {
-    const a = hint.headOid.toLowerCase();
-    const b = task.head.toLowerCase();
-    return a !== "" && b !== "" && (a.startsWith(b) || b.startsWith(a));
-  };
+  /** The merged PR at the task's HEAD, the last merged: a branch name reused after an archive has an old one, elsewhere. */
+  function fromStore(task: Task): MergedPrHint | null {
+    const at = candidates().find((c) => keyOf(c.task) === keyOf(task));
+    const read = at ? deps.merged(at.cwd) : "unread";
+    if (typeof read === "string") return null;
+    const [pr] = read
+      .filter((p) => p.branch === task.branch && atHead(p.headRefOid, task))
+      .sort((a, b) => (b.mergedAt ?? "").localeCompare(a.mergedAt ?? ""));
+    return pr ? { number: pr.number, url: pr.url, headOid: pr.headRefOid } : null;
+  }
 
   /** Forgets what was kept for a task or branch that is no longer a candidate. */
   function prune(live: Set<string>) {
@@ -121,6 +127,7 @@ export function createMergedPrHints(deps: MergedPrDeps) {
     const list = candidates();
     prune(new Set(list.map((c) => keyOf(c.task))));
     for (const { task, cwd } of list) {
+      if (deps.merged(cwd) !== "unread") continue;
       if (inFlight >= MAX_IN_FLIGHT) break;
       const last = lastChecked.get(keyOf(task));
       if (last !== undefined && now - last < CHECK_INTERVAL_MS) continue;
@@ -143,9 +150,9 @@ export function createMergedPrHints(deps: MergedPrDeps) {
 
   const scope = effectScope(true);
   scope.run(() => {
-    // New candidates and a regained focus are looked at at once.
+    // New candidates, a repository the store could not read and a regained focus are looked at at once.
     watch(
-      [() => candidates().map((c) => `${c.cwd}\n${c.task.id}\n${c.task.branch}`).join("\0"), deps.focused],
+      [() => candidates().map((c) => `${c.cwd}\n${c.task.id}\n${c.task.branch}\n${deps.merged(c.cwd) === "unread"}`).join("\0"), deps.focused],
       () => void tick(),
       { flush: "post" },
     );
@@ -156,8 +163,8 @@ export function createMergedPrHints(deps: MergedPrDeps) {
   return {
     hintFor(task: Task): MergedPrHint | null {
       if (task.id === null) return null;
-      const h = hints.value.get(keyOf(task));
-      return h && task.dismissedPr !== h.number && sameHead(h, task) ? h : null;
+      const h = fromStore(task) ?? hints.value.get(keyOf(task));
+      return h && task.dismissedPr !== h.number && atHead(h.headOid, task) ? h : null;
     },
     tick,
     stop() {

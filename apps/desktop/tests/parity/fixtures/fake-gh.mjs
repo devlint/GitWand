@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Stand-in `gh` for gh-my-prs parity. Appends its argv to $FAKE_GH_ARGV.
+ * Stand-in `gh` for gh-my-prs and gh-task-prs parity. Appends its argv to $FAKE_GH_ARGV.
  *  - $FAKE_GH_FAIL: comma-separated calls that exit 1 — `search-review`,
- *    `search-assigned`, `list-authored`, `list-review`, `list-assigned`;
+ *    `search-assigned`, `list-authored`, `list-review`, `list-assigned`, `graphql`;
  *  - $FAKE_GH_NO_REVIEW=1: the review-requested search has no hit.
  * A call with the wrong GH_HOST / GH_REPO is unexpected, like a wrong argv.
  */
@@ -42,6 +42,25 @@ const heavy = (number, headRefName, more) => ({
 
 if (process.env.GH_HOST !== "github.com") unexpected();
 const [a, b] = argv;
+if (a === "api" && b === "graphql") {
+  const fields = argv.filter((_, i) => argv[i - 1] === "-f").map((f) => [f.slice(0, f.indexOf("=")), f.slice(f.indexOf("=") + 1)]);
+  const { o, r, query, ...branches } = Object.fromEntries(fields);
+  if (o !== "acme" || r !== "widgets" || !query?.startsWith("query(")) unexpected();
+  failIf("graphql");
+  const node = (number, state, more) => ({
+    number, title: `PR ${number}`, state, isDraft: false, url: `https://github.com/acme/widgets/pull/${number}`,
+    author: { login: "bot" }, createdAt: "2026-12-19T09:00:00Z", updatedAt: "2026-12-20T09:00:00Z", mergedAt: null,
+    headRefName: "task/fix", headRefOid: "abc", isCrossRepository: false, baseRefName: "main", reviewDecision: null,
+    mergeStateStatus: "CLEAN", autoMergeRequest: null, reviewRequests: { nodes: [{ requestedReviewer: { login: "ann" } }, { requestedReviewer: {} }] },
+    commits: { nodes: [{ commit: { statusCheckRollup: { state: "ERROR" } } }] }, ...more,
+  });
+  const repository = Object.fromEntries(Object.entries(branches).map(([key, branch]) => [`a${key.slice(1)}`, {
+    nodes: branch === "task/fix"
+      ? [node(12, "OPEN", { isCrossRepository: true, autoMergeRequest: { enabledAt: "e" } }), node(9, "MERGED", { author: null, mergedAt: "2026-12-20T09:00:00Z", commits: { nodes: [] } }), { number: "bad" }]
+      : branch === "last" ? [node(60, "OPEN", { headRefName: "last" })] : [],
+  }]));
+  answer({ data: { repository } });
+}
 if (a === "repo" && b === "view") answer({ isFork: false, parent: null });
 if (a === "search" && b === "prs") {
   if (argv.includes("--review-requested")) {

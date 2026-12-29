@@ -19,8 +19,10 @@ export interface WorkspacePr extends PrWithRepo {
   source: PrSource;
   /** The review fields come from a read that covers them. */
   reviewKnown: boolean;
-  /** Only the targeted read listed it (the poll did not). */
+  /** Only a targeted read listed it (the poll did not). */
   onlyTargeted: boolean;
+  /** The commit it is at; only the read by branch says it. */
+  headRefOid?: string;
 }
 
 /** `firstSeen`: a review request on a PR this diff had never seen. */

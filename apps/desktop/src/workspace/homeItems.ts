@@ -102,17 +102,49 @@ export const HOME_SINCE_MAX = 20;
 const updated = (pr: WorkspacePr) => Date.parse(pr.updatedAt) || 0;
 
 /**
- * Pure. The open PRs of a task's branch (its Quiet line names the first): every one from the repository itself, newest
- * first, else the newest from a fork. The main task joins only off a known
- * default branch (a fork PR headed `main` is not the main checkout's).
+ * Pure. Whether a pull request headed by the task's branch is the task's. The
+ * main task only off a known default branch (a fork PR headed `main` is not the
+ * main checkout's).
+ */
+function joinsPr(task: Task, group: TaskGroup): boolean {
+  if (!task.branch) return false;
+  return !task.isMain || (group.defaultBranch !== null && task.branch !== group.defaultBranch);
+}
+
+/** Pure. The branches whose pull requests are a task's, by repository; one without any is not in it. */
+export function taskBranches(groups: readonly TaskGroup[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const g of groups) {
+    const branches = new Set(g.tasks.filter((t) => joinsPr(t, g)).map((t) => t.branch));
+    if (branches.size) out.set(g.repoPath, [...branches]);
+  }
+  return out;
+}
+
+/**
+ * Pure. The commit (short or full spelling) is the task's HEAD: a pull request
+ * at it is this task's work, whatever else had that branch name.
+ */
+export function atHead(oid: string | undefined, task: Task): boolean {
+  const a = (oid ?? "").toLowerCase();
+  const b = task.head.toLowerCase();
+  return a !== "" && b !== "" && (a.startsWith(b) || b.startsWith(a));
+}
+
+/**
+ * Pure. The open PRs of a task's branch (its Quiet line names the first): the one at the task's HEAD, then every one
+ * from the repository itself, newest first; with neither, the newest from a fork.
  */
 export function prsOfTask(task: Task, group: TaskGroup, prs: readonly WorkspacePr[]): WorkspacePr[] {
-  if (!task.branch) return [];
-  if (task.isMain && (group.defaultBranch === null || task.branch === group.defaultBranch)) return [];
+  if (!joinsPr(task, group)) return [];
   const matches = prs
     .filter((p) => p.repoPath === group.repoPath && p.branch === task.branch)
     .sort((a, b) => updated(b) - updated(a));
   const own = matches.filter((p) => !p.crossRepo);
+  const here = matches.filter((p) => atHead(p.headRefOid, task));
+  // At the same commit too, the repository's own comes before a fork's.
+  const first = here.find((p) => !p.crossRepo) ?? here[0];
+  if (first) return [first, ...own.filter((p) => p !== first)];
   return own.length ? own : matches.slice(0, 1);
 }
 

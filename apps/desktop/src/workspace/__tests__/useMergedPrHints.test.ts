@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import { createMergedPrHints } from "../useMergedPrHints";
 import type { Task, TaskGroup } from "../useTasks";
+import type { MergedRead } from "../useWorkspacePrs";
 
 function task(over: Partial<Task> = {}): Task {
   return {
@@ -39,21 +40,23 @@ function group(tasks: Task[], over: Partial<TaskGroup> = {}): TaskGroup {
 const PR = { number: 7, url: "https://github.com/o/r/pull/7", head_ref_oid: "abc" };
 const HINT = { number: 7, url: "https://github.com/o/r/pull/7", headOid: "abc" };
 
-function setup(opts: { groups?: TaskGroup[]; github?: boolean; branchPr?: (b: string) => Promise<unknown> } = {}) {
+function setup(opts: { groups?: TaskGroup[]; github?: boolean; merged?: MergedRead; branchPr?: (b: string) => Promise<unknown> } = {}) {
   const groups = ref<TaskGroup[]>(opts.groups ?? [group([MAIN, task()])]);
   const focused = ref(true);
   let clock = 1_000_000;
   const branchPr = vi.fn(async (_cwd: string, branch: string) => (opts.branchPr ? opts.branchPr(branch) : PR) as never);
   const isGithub = vi.fn(async () => opts.github ?? true);
+  const merged = ref<MergedRead>(opts.merged ?? "unread");
   const hints = createMergedPrHints({
     groups,
     branchPr,
     isGithub,
+    merged: () => merged.value,
     focused,
     now: () => clock,
     setTimer: () => () => {},
   });
-  return { groups, focused, branchPr, isGithub, hints, advance: (ms: number) => (clock += ms) };
+  return { groups, focused, branchPr, isGithub, merged, hints, advance: (ms: number) => (clock += ms) };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -224,6 +227,7 @@ describe("createMergedPrHints", () => {
       groups,
       branchPr,
       isGithub: async () => github,
+      merged: () => "unread",
       focused: ref(true),
       now: () => clock,
       setTimer: () => () => {},
@@ -255,6 +259,42 @@ describe("createMergedPrHints", () => {
     await s.hints.tick();
     await flush();
     expect(s.hints.hintFor(s.groups.value[0].tasks[1])).toEqual(HINT);
+    s.hints.stop();
+  });
+});
+
+describe("createMergedPrHints: what the PR store read", () => {
+  const read = (over: object = {}) => ({ number: 7, url: HINT.url, branch: "task/a", headRefOid: "abc", mergedAt: "2026-01-01T00:00:00Z", ...over });
+  const store = (...prs: object[]) => prs as unknown as MergedRead;
+
+  it("no check of its own before the store read, nor for what it covers; one as soon as it could not", async () => {
+    const s = setup({ merged: "pending" });
+    await s.hints.tick();
+    await flush();
+    s.merged.value = store();
+    s.advance(60_000);
+    await s.hints.tick();
+    await flush();
+    expect(s.branchPr).not.toHaveBeenCalled();
+    s.merged.value = "unread";
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(1);
+    s.hints.stop();
+  });
+
+  it("the hint is the last merged PR at the task's HEAD, dismissed by number", () => {
+    const s = setup({ merged: store(read({ number: 3 }), read({ mergedAt: "2026-01-02T00:00:00Z" }), read({ number: 9, headRefOid: "0ld", mergedAt: "2026-01-03T00:00:00Z" })) });
+    const t = s.groups.value[0].tasks[1];
+    expect(s.hints.hintFor(t)).toEqual(HINT);
+    expect(s.hints.hintFor({ ...t, dismissedPr: 7 })).toBeNull();
+    expect(s.hints.hintFor({ ...t, head: "fff" })).toBeNull();
+    s.hints.stop();
+  });
+
+  it("never on the main checkout or the default branch", () => {
+    const onDefault = task({ id: "d", path: "/r.worktrees/d", branch: "main" });
+    const s = setup({ groups: [group([MAIN, onDefault])], merged: store(read({ branch: "main" })) });
+    for (const t of s.groups.value[0].tasks) expect(s.hints.hintFor(t)).toBeNull();
     s.hints.stop();
   });
 });

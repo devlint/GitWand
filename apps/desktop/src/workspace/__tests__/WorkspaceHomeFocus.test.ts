@@ -56,7 +56,7 @@ vi.mock("../../utils/backend-pr", async (importOriginal) => ({
   ghBranchPr: vi.fn(async () => null),
   ghPrChecks: vi.fn(async () => []),
 }));
-vi.mock("../../utils/backend-my-prs", () => ({ ghMyPrs: vi.fn() }));
+vi.mock("../../utils/backend-my-prs", () => ({ ghMyPrs: vi.fn(), ghTaskPrs: vi.fn(async () => []) }));
 
 import { X, choose, container, entry, mountShell, row, settle, useShellHarness, world } from "./workspaceShellHarness";
 import { useTasks } from "../useTasks";

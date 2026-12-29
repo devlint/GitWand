@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { homeModel } from "../homeItems";
+import { homeModel, taskBranches } from "../homeItems";
 import type { WorkspacePr } from "../prDiff";
 import { rollupToCi, rowPr, rowPrText, type RowPrRead } from "../rowPr";
 import type { Task, TaskGroup } from "../useTasks";
@@ -66,6 +66,27 @@ describe("rowPr", () => {
     expect(rowPr(task(), group(), read([pr()]), HINT)).toMatchObject({ number: 12, state: "open" });
     expect(rowPr(task(), group(), read([pr({ crossRepo: true })]), HINT)).toMatchObject({ number: 9, state: "merged" });
     expect(rowPr(task(), group(), read([pr({ crossRepo: true })]), null)).toMatchObject({ number: 12 });
+    // At the task's HEAD, the fork's is this task's.
+    expect(rowPr(task(), group(), read([pr({ crossRepo: true, headRefOid: "abc1234def" })]), HINT)).toMatchObject({ number: 12, state: "open" });
+  });
+
+  it("among several, the one at the task's HEAD, then the repository's own, then the latest", () => {
+    const at = { headRefOid: "ABC1234def" };
+    const newer = { updatedAt: "2026-02-01T00:00:00Z" };
+    const first = (...prs: WorkspacePr[]) => rowPr(task(), group(), read(prs), null)?.number;
+    expect(first(pr({ number: 1, ...at }), pr({ number: 2, ...newer }))).toBe(1);
+    expect(first(pr({ number: 1, crossRepo: true, ...at }), pr({ number: 2, ...newer }))).toBe(1);
+    expect(first(pr({ number: 1, ...at }), pr({ number: 2, crossRepo: true, ...at, ...newer }))).toBe(1);
+    expect(first(pr({ number: 1, crossRepo: true, ...newer }), pr({ number: 2 }))).toBe(2);
+    expect(first(pr({ number: 1 }), pr({ number: 2, ...newer }))).toBe(2);
+  });
+
+  it("the branches to read are those a pull request can be joined to, once each", () => {
+    const main = task({ isMain: true, branch: "main", path: "/r1" });
+    const tasks = [main, task(), task({ path: "/r1-y" }), task({ path: "/r1-z", branch: "" }), task({ path: "/r1-w", branch: "task/w" })];
+    expect([...taskBranches([group({ tasks }), group({ repoPath: "/r2", tasks: [main] })])]).toEqual([[R, ["task/fix", "task/w"]]]);
+    expect(taskBranches([group({ tasks: [{ ...main, branch: "wip" }] })]).get(R)).toEqual(["wip"]);
+    expect(taskBranches([group({ tasks: [{ ...main, branch: "wip" }], defaultBranch: null })]).size).toBe(0);
   });
 
   it("your login is GitHub's: elsewhere, and unknown, only what the pull request shows", () => {

@@ -516,7 +516,9 @@ const BUDGETS = {
   // in 5 languages; measured, same authorisation.
   // 2026-12-29: 5924, the pull request and its checks on the sidebar rows, and its
   // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
-  total_max_kb: 5924,
+  // 2026-12-29: 5926, the read of the tasks' pull requests by branch (lazy; main
+  // unchanged); measured, same authorisation.
+  total_max_kb: 5926,
 };
 
 if (!safeStatDir(DIST)) {

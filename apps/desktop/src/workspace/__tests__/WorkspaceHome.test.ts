@@ -74,7 +74,7 @@ vi.mock("../../utils/backend-pr", async (importOriginal) => ({
   ghCurrentUser: vi.fn(),
   ghListPrs: vi.fn(),
 }));
-vi.mock("../../utils/backend-my-prs", () => ({ ghMyPrs: vi.fn() }));
+vi.mock("../../utils/backend-my-prs", () => ({ ghMyPrs: vi.fn(), ghTaskPrs: vi.fn(async () => []) }));
 
 import { fakeFiles, menu, perm } from "./workspaceShellMocks";
 import { X, choose, container, entry, key, mountShell, row, settle, task, useShellHarness, world } from "./workspaceShellHarness";

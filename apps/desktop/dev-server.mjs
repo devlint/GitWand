@@ -33,6 +33,7 @@ import { resolveBin } from "./dev-bin.mjs";
 import { spawnCapture } from "./dev-spawn.mjs";
 import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
 import { devHitsByRepo, devMyPrsRow, devParseGhPrList, devParseGhSearchPrs } from "./dev-gh-my-prs.mjs";
+import { DEV_TASK_PRS_CHUNK, devParseTaskPrs, devTaskPrsQuery } from "./dev-gh-task-prs.mjs";
 import { devPrNumber, devPrTaskSource } from "./dev-pr-repo.mjs";
 import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devIsBranchName, devValidateBranchName, snapshotCanonicalKey, snapshotLinkedGitDir } from "./dev-stack-service.mjs";
 import { byPath, declaredPaths, gitmodulesEntries, submoduleStates } from "./dev-submodules.mjs";
@@ -3490,6 +3491,28 @@ async function devGhMyPrs(repos, taskRepos) {
     if (row.error === null && taskRepos.includes(repo)) await devMyPrsDetail(row, resolve(repo), nwo);
     return row;
   }));
+}
+
+/** `gh_task_prs_inner`: the open and merged PRs whose head is one of `branches`. */
+async function devGhTaskPrs(cwd, branches) {
+  for (const b of branches) if (b === "" || b.startsWith("-")) throw new Error(`invalid branch name: ${b}`);
+  if (!branches.length) return [];
+  const nwo = await devGhBaseNwo(cwd);
+  if (!nwo) throw new Error("No GitHub origin");
+  const [owner, name] = nwo.split("/");
+  const chunks = [];
+  for (let i = 0; i < branches.length; i += DEV_TASK_PRS_CHUNK) chunks.push(branches.slice(i, i + DEV_TASK_PRS_CHUNK));
+  const read = await Promise.all(chunks.map(async (chunk) => {
+    const r = await ghSpawn([
+      "api", "graphql", "-f", `o=${owner}`, "-f", `r=${name}`,
+      ...chunk.flatMap((b, i) => ["-f", `b${i}=${b}`]),
+      "-f", `query=${devTaskPrsQuery(chunk.length)}`,
+    ], { cwd, env: { ...process.env, GH_HOST: "github.com" } });
+    if (r.error) throw new Error(`gh api graphql failed: ${r.error.message}`);
+    if (r.code !== 0) throw new Error(`gh api graphql failed: ${(r.stderr || "").trim()}`);
+    return devParseTaskPrs(r.stdout || "", chunk.length);
+  }));
+  return read.flat();
 }
 
 /** `gh_api_failure` (commands/gh.rs): GitHub's own message when gh relayed a
@@ -8442,6 +8465,21 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, await devGhMyPrs(repos, taskRepos));
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 500);
+      }
+    }
+
+    // POST /api/gh-task-prs  { cwd, branches }  -> TaskBranchPr[]
+    // Mirrors `gh_task_prs` (commands/gh.rs); github.com origins only.
+    if (url.pathname === "/api/gh-task-prs" && req.method === "POST") {
+      const { cwd, branches } = await readBody(req);
+      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      if (!Array.isArray(branches) || !branches.every((b) => typeof b === "string")) {
+        return jsonResponse(req, res, { error: "Missing branches" }, 400);
+      }
+      try {
+        return jsonResponse(req, res, await devGhTaskPrs(resolve(cwd), branches));
+      } catch (e) {
+        return jsonResponse(req, res, { error: e.message }, 400);
       }
     }
 

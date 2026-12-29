@@ -1090,6 +1090,10 @@ pub fn command_parity(
             parity_arg(&args, "taskRepos")?,
         )
         .and_then(parity_json),
+        "gh_task_prs" => {
+            commands::gh::gh_task_prs_inner(dir("cwd")?.as_str(), parity_arg(&args, "branches")?)
+                .and_then(parity_json)
+        }
         "workspace_read" => {
             tauri::async_runtime::block_on(commands::workspace::workspace_read(dir("path")?))
                 .and_then(parity_json)
@@ -2140,6 +2144,7 @@ pub fn run() {
             commands::read::git_remote_is_address,
             commands::gh::gh_list_prs,
             commands::gh::gh_my_prs,
+            commands::gh::gh_task_prs,
             commands::gh::gh_pr_count,
             commands::gh::gh_pr_freshness_signal,
             commands::gh::gh_create_pr,
