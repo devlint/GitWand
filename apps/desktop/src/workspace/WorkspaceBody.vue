@@ -1186,6 +1186,7 @@ const freshnessView = computed<FreshnessView | null>(() =>
   freshnessTask.value
     ? {
         remote: freshness.remote.value,
+        remoteRef: freshness.remoteRef.value,
         target: freshness.target.value,
         pull: freshness.pull.value,
         push: freshness.push.value,
@@ -1194,6 +1195,11 @@ const freshnessView = computed<FreshnessView | null>(() =>
       }
     : null,
 );
+/** The shown task's files left to commit; null when not known (not read, or a list cut short). */
+const uncommittedCount = computed(() => {
+  const stat = freshnessTask.value ? taskStats.stats.value.get(freshnessTask.value.path) : undefined;
+  return stat && !stat.truncated ? stat.uncommitted : null;
+});
 /** Session's status bar has something to show (under the launcher, or in the terminal frame). */
 const barShown = computed(() => !selectedBlocked.value && (selectedChips.value !== null || freshnessView.value !== null));
 /** The target chip: Integration's step 1 updates from the target. */
@@ -2710,6 +2716,7 @@ useWorkspaceMenu({
               :chips="selectedChips"
               :restore-opens="railState.disabledReason === null"
               :freshness="freshnessView"
+              :uncommitted="uncommittedCount"
               @restore="showRestoreView"
               @refresh="freshness.refresh"
               @pull="freshness.doPull"
@@ -2781,6 +2788,7 @@ useWorkspaceMenu({
             :chips="selectedChips"
             :restore-opens="railState.disabledReason === null"
             :freshness="freshnessView"
+            :uncommitted="uncommittedCount"
             @restore="showRestoreView"
             @refresh="freshness.refresh"
             @pull="freshness.doPull"
@@ -3341,12 +3349,14 @@ useWorkspaceMenu({
   flex: 1;
   min-height: 0;
 }
-/* Alone under the launcher, not closing a terminal frame: a full outline. Two classes:
-   the bar's own scoped rule must not win on load order. */
+/* Under the launcher, not closing a terminal frame: the panel's own foot, a line above it.
+   Two classes: the bar's own scoped rule must not win on load order. */
 .ws-launch .ws-launch__bar {
-  margin: 0 20px 20px;
-  border-top-color: var(--ws-inset-border);
-  border-radius: var(--ws-radius-frame);
+  padding: 10px 16px 10px 24px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--ws-line);
+  border-radius: 0;
 }
 .ws-confirm__message {
   margin: 0;

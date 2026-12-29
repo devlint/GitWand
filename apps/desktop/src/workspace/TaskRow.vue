@@ -551,7 +551,7 @@ function onRenameKey(e: KeyboardEvent) {
 .ws-row--selected:hover:not(:disabled) {
   background: var(--ws-sel-bg);
   color: var(--ws-text);
-  box-shadow: inset 0 0 0 1px var(--ws-sel-ring), var(--ws-sel-shadow);
+  box-shadow: var(--ws-sel-shadow);
 }
 .ws-row--selected .ws-row__label {
   font-weight: var(--font-weight-semibold);

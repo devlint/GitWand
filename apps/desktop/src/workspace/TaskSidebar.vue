@@ -409,7 +409,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
 .ws-sidebar__home--current:hover:not(:disabled) {
   background: var(--ws-sel-bg);
   color: var(--ws-text);
-  box-shadow: inset 0 0 0 1px var(--ws-sel-ring), var(--ws-sel-shadow);
+  box-shadow: var(--ws-sel-shadow);
   font-weight: var(--font-weight-semibold);
 }
 .ws-sidebar__home-label {
@@ -597,14 +597,16 @@ function ordered(tasks: TaskGroup["tasks"]) {
 .ws-sidebar__newtask {
   width: 100%;
   padding: 10px;
-  border: 0;
+  border: 1px solid var(--ws-btn-secondary-border);
   border-radius: var(--ws-radius-row);
-  background: var(--ws-newtask);
-  color: #fff;
+  background: var(--ws-btn-secondary-bg);
+  color: var(--ws-btn-secondary-text);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: var(--ws-newtask-shadow);
+}
+.ws-sidebar__newtask:hover:not(:disabled) {
+  background: var(--ws-btn-secondary-hover);
 }
 .ws-sidebar__newtask:focus-visible {
   outline: 2px solid var(--ws-focus);
@@ -613,7 +615,6 @@ function ordered(tasks: TaskGroup["tasks"]) {
 .ws-sidebar__newtask:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-  transform: none;
 }
 .ws-sidebar__tiles {
   display: flex;

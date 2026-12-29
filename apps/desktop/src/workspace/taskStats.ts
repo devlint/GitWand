@@ -15,6 +15,8 @@ export interface TaskStat {
   target: TaskTarget | null;
   /** Files left in conflict. */
   conflicts: number;
+  /** Files with changes no commit holds yet (the task's committed files are not counted). */
+  uncommitted: number;
 }
 
 /** Sum of the rows' additions / deletions (a binary row counts as a file, 0 lines). */
@@ -26,7 +28,8 @@ export function statOf(c: TaskChanges): TaskStat {
     deletions += f.deletions;
   }
   const conflicts = c.files.filter((f) => f.conflicted).length;
-  return { additions, deletions, files: c.files.length, truncated: c.truncated, target: c.target, conflicts };
+  const uncommitted = c.files.filter((f) => f.uncommitted).length;
+  return { additions, deletions, files: c.files.length, truncated: c.truncated, target: c.target, conflicts, uncommitted };
 }
 
 /** Shown on a row: known, not truncated, and at least one line added or removed. */

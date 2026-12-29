@@ -261,6 +261,13 @@ const SLICE7: Array<[fg: string, bg: string, min: number, under?: string]> = [
 for (const bg of ["--ws-card", "--ws-card-hover"]) {
   SLICE7.push(["--ws-text", bg, TEXT], ["--ws-text-secondary", bg, TEXT], ["--ws-text-muted", bg, TEXT], ["--ws-empty-icon", bg, GRAPHIC]);
 }
+// Session's status bar: its words on the terminal frame's foot (the inset) and on the launcher's (the panel).
+for (const bg of ["--ws-inset", "--ws-panel"]) {
+  for (const fg of ["--ws-text-secondary", "--ws-text-muted", "--ws-pr-text", "--ws-waiting-text", "--ws-danger-text"]) SLICE7.push([fg, bg, TEXT]);
+  SLICE7.push(["--ws-text-secondary", "--ws-chip-bg", TEXT, bg]);
+}
+// New task, on the sidebar's ground.
+SLICE7.push(["--ws-btn-secondary-text", "--ws-btn-secondary-bg", TEXT, "--ws-ground"], ["--ws-btn-secondary-text", "--ws-btn-secondary-hover", TEXT, "--ws-ground"]);
 const SLICE7_NAMES = ["card", "card-hover", "rail-icon", "rail-icon-hover", "rail-tile-hover",
   "popover-shadow"].map((n) => `--ws-${n}`);
 
@@ -272,7 +279,7 @@ const TABLE_NAMES = [
   "waiting-counter-bg", "waiting-counter-text", "badge-text", "working", "you", "pr", "pr-ring",
   "pr-text", "pr-chip-bg", "danger-text", "danger-bg", "danger-border", "idle", "add", "del",
   "btn-secondary-bg", "btn-secondary-border", "btn-secondary-text", "btn-secondary-hover",
-  "newtask", "newtask-shadow", "radius-row", "radius-panel", "radius-btn", "radius-sm", "gap",
+  "radius-row", "radius-panel", "radius-btn", "radius-sm", "gap",
 ].map((n) => `--ws-${n}`);
 
 function check(vars: Record<string, string>, [fg, bg, min]: [string, string, number], theme: string) {
@@ -304,14 +311,6 @@ describe("workspaceTheme.css contrast", () => {
   it("white initials on every avatar hue are at least 4.5:1", () => {
     expect(REPO_AVATAR_HUES.length).toBe(8);
     for (const h of REPO_AVATAR_HUES) expect(contrast("#ffffff", h), `white on ${h}`).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("white on both stops of the New task gradient is at least 4.5:1", () => {
-    for (const theme of ["dark", "light"] as const) {
-      const stops = themeVars(css, theme)["--ws-newtask"].match(/#[0-9a-f]{6}\b/gi) ?? [];
-      expect(stops.length).toBe(2);
-      for (const s of stops) expect(contrast("#ffffff", s), `${theme}: white on ${s}`).toBeGreaterThanOrEqual(4.5);
-    }
   });
 
   it("every variable of the table is declared in the dark block", () => {

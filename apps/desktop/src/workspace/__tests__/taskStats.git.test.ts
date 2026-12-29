@@ -58,7 +58,7 @@ describe("task changes on real git", () => {
     const c = (await devTaskChanges(wt, deps)) as TaskChanges;
     expect(statOf(c)).toEqual({
       additions: 5, deletions: 1, files: 2, truncated: false,
-      target: { ref: "main", source: "default-branch" }, conflicts: 0,
+      target: { ref: "main", source: "default-branch" }, conflicts: 0, uncommitted: 2,
     });
   }, GIT_TEST_TIMEOUT_MS);
 

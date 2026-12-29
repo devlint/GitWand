@@ -49,7 +49,7 @@ function request(scope: string, receivedAt: number, requestId = `req-${receivedA
   return { requestId, sessionId: 1, toolName: "Bash", summary: { kind: "command", text: "ls", detail: "", lineCount: 1, truncated: false } as PendingRequest["summary"], receivedAt, scope, tabId: 1 };
 }
 
-const stat = (over: Partial<TaskStat> = {}): TaskStat => ({ additions: 1, deletions: 1, files: 3, truncated: false, target: null, conflicts: 0, ...over });
+const stat = (over: Partial<TaskStat> = {}): TaskStat => ({ additions: 1, deletions: 1, files: 3, truncated: false, target: null, conflicts: 0, uncommitted: 0, ...over });
 
 const entry = (id: string, at: number, taskPath = X, read = false): FeedEntry => ({ id, at, kind: "ci-failed", repoPath: MAIN, taskPath, title: id, body: "", read });
 
