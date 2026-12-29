@@ -7,7 +7,7 @@
  */
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
@@ -373,5 +373,99 @@ describe("dev route: /api/gh-job-log-tail", () => {
     const res = await dev.fetch(`/api/gh-job-log-tail?cwd=${cwd}&jobId=0`);
     expect(res.status).toBe(400);
     expect((await res.json()).error).toBe("Invalid job id.");
+  });
+});
+
+describe("parity: run-bot-create", () => {
+  /** @type {Awaited<ReturnType<typeof startDevServer>>} */
+  let dev;
+  const made = [];
+  let main;
+  const TEXT = "---\nname: Réparer\non: ci-failed\naction: fix-ci\n---\n";
+  const task = (label) => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "gw-parity-botnew-wt-")));
+    made.push(base);
+    const wt = join(base, label);
+    git(main, "worktree", "add", "-q", "-b", label, wt);
+    return wt;
+  };
+  const viaNode = async (taskPath, name, text) => {
+    const res = await dev.fetch("/api/run-bot-create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ taskPath, name, text }),
+    });
+    const body = await res.json();
+    return res.ok ? { ok: true, value: body } : { ok: false, error: body.error };
+  };
+  const viaRust = (taskPath, name, text) => {
+    const r = runProbe("run-bot-create", { taskPath, name, text });
+    return r.ok ? { ok: true, value: r.value } : { ok: false, error: r.error };
+  };
+  /** The same call on two worktrees set up alike, one per backend. */
+  async function both(label, name, text, prepare = () => {}) {
+    const [a, b] = [task(`${label}-rust`), task(`${label}-node`)];
+    prepare(a);
+    prepare(b);
+    const rust = viaRust(a, name, text);
+    expect(await viaNode(b, name, text)).toEqual(rust);
+    return { result: rust, trees: [a, b] };
+  }
+
+  beforeAll(async () => {
+    main = mkTempRepo("gw-parity-botnew-");
+    made.push(main);
+    commitFile(main, "README.md", "# base\n", "base", 0);
+    dev = await startDevServer();
+  }, 15_000);
+  afterAll(async () => {
+    await dev?.stop();
+    for (const p of made) rmSync(p, { recursive: true, force: true });
+  });
+
+  it("makes the folders and the file, byte for byte", async () => {
+    const { result, trees } = await both("new", "fix-ci.md", TEXT);
+    expect(result).toEqual({ ok: true, value: true });
+    for (const wt of trees) expect(readFileSync(join(wt, ".gitwand/bots/fix-ci.md"), "utf-8")).toBe(TEXT);
+  });
+
+  it("answers false and leaves an existing file as it is", async () => {
+    const { result, trees } = await both("exists", "fix-ci.md", TEXT, (wt) => {
+      mkdirSync(join(wt, ".gitwand/bots"), { recursive: true });
+      writeFileSync(join(wt, ".gitwand/bots/fix-ci.md"), "mine");
+    });
+    expect(result).toEqual({ ok: true, value: false });
+    for (const wt of trees) expect(readFileSync(join(wt, ".gitwand/bots/fix-ci.md"), "utf-8")).toBe("mine");
+  });
+
+  it("refuses a bad name and a text over 32 KiB, and makes no folder", async () => {
+    for (const [i, [name, text]] of [["../x.md", "x"], ["a b.md", "x"], ["big.md", "a".repeat(32769)]].entries()) {
+      const { result, trees } = await both(`bad${i}`, name, text);
+      expect(result.ok).toBe(false);
+      for (const wt of trees) expect(existsSync(join(wt, ".gitwand"))).toBe(false);
+    }
+  });
+
+  it("refuses the main checkout", async () => {
+    const rust = viaRust(main, "x.md", TEXT);
+    expect(rust.ok).toBe(false);
+    expect(await viaNode(main, "x.md", TEXT)).toEqual(rust);
+    expect(existsSync(join(main, ".gitwand"))).toBe(false);
+  });
+
+  it.runIf(posix)("never writes through a linked folder or a dangling link", async () => {
+    const folder = await both("linkdir", "x.md", TEXT, (wt) => {
+      mkdirSync(join(wt, "docs"));
+      mkdirSync(join(wt, ".gitwand"));
+      symlinkSync("../docs", join(wt, ".gitwand/bots"));
+    });
+    expect(folder.result.ok).toBe(false);
+    const dangling = await both("linkfile", "x.md", TEXT, (wt) => {
+      mkdirSync(join(wt, "docs"));
+      mkdirSync(join(wt, ".gitwand/bots"), { recursive: true });
+      symlinkSync("../../docs/target.md", join(wt, ".gitwand/bots/x.md"));
+    });
+    expect(dangling.result).toEqual({ ok: true, value: false });
+    for (const wt of [...folder.trees, ...dangling.trees]) expect(readdirSync(join(wt, "docs"))).toEqual([]);
   });
 });

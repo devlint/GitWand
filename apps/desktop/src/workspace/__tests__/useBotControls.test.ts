@@ -39,8 +39,13 @@ function setup(bots: RepoActionFile[], actions: RepoActionFile[] = []) {
   };
   const store = createBotStore({ store: memory(), now: () => Date.UTC(2026, 11, 21, 12) });
   const onEnabled = vi.fn();
-  const controls = createBotControls({ list, listActions, trust, store, builtinText: (k) => en[k], onEnabled });
-  return { fs, list, listActions, trusted, store, onEnabled, controls };
+  const create = vi.fn(async (_path: string, name: string, text: string) => {
+    if (fs.bots.some((f) => f.name === name)) return false;
+    fs.bots = [...fs.bots, file(name, text)];
+    return true;
+  });
+  const controls = createBotControls({ list, create, listActions, trust, store, builtinText: (k) => en[k], onEnabled });
+  return { fs, create, list, listActions, trusted, store, onEnabled, controls };
 }
 
 describe("useBotControls", () => {
@@ -215,5 +220,70 @@ describe("useBotControls", () => {
     await p;
     expect(controls.state.value).toBeNull();
     expect(controls.enableAsk.value).toBeNull();
+  });
+});
+
+describe("useBotControls: creating a Bot", () => {
+  const draft = { name: "Fix the CI", action: "fix-ci", perDay: 2 };
+
+  it("writes the file in the task's worktree, lists it off, and trusts nothing", async () => {
+    const { controls, create, trusted, store, onEnabled } = setup([]);
+    await controls.load(task);
+    await controls.askCreate();
+    expect(controls.createAsk.value).toMatchObject({ taken: [], busy: false, error: null });
+    await controls.answerCreate(draft);
+    expect(create).toHaveBeenCalledExactlyOnceWith("/w/t1", "fix-the-ci.md", "---\nname: Fix the CI\non: ci-failed\naction: fix-ci\nperDay: 2\n---\n");
+    expect(controls.createAsk.value).toBeNull();
+    expect(controls.state.value).toMatchObject({ created: "fix-the-ci.md", busy: false });
+    expect(controls.state.value!.entries!.map((e) => [e.file, e.state, e.perDay])).toEqual([["fix-the-ci.md", "off", 2]]);
+    expect(trusted).toEqual([]);
+    expect(store.enabledIn(ROOT).size).toBe(0);
+    expect(onEnabled).not.toHaveBeenCalled();
+    // The new Bot is turned on through the usual dialog, which clears the message.
+    await controls.askEnable("fix-the-ci.md");
+    expect(controls.enableAsk.value).not.toBeNull();
+    expect(controls.state.value!.created).toBeNull();
+  });
+
+  it("a file made meanwhile is left alone: the form stays, with the next name free", async () => {
+    const { fs, controls, create } = setup([]);
+    await controls.load(task);
+    await controls.askCreate();
+    const theirs = file("fix-the-ci.md", BUILTIN_BOT);
+    fs.bots = [theirs];
+    await controls.answerCreate(draft);
+    expect(fs.bots).toEqual([theirs]);
+    expect(controls.createAsk.value).toMatchObject({ busy: false });
+    expect(controls.createAsk.value!.error).toContain("fix-the-ci.md");
+    await controls.answerCreate(draft);
+    expect(create.mock.calls[1][1]).toBe("fix-the-ci-2.md");
+    expect(controls.createAsk.value).toBeNull();
+  });
+
+  it("a write that fails keeps the form with the reason; Cancel writes nothing", async () => {
+    const { controls, create } = setup([]);
+    await controls.load(task);
+    await controls.askCreate();
+    create.mockRejectedValueOnce(new Error("disk full"));
+    await controls.answerCreate(draft);
+    expect(controls.createAsk.value).toMatchObject({ busy: false });
+    expect(controls.createAsk.value!.error).toContain("disk full");
+    await controls.answerCreate(null);
+    expect(controls.createAsk.value).toBeNull();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("an answer that lands after the picker closed changes nothing", async () => {
+    const { controls, create } = setup([]);
+    await controls.load(task);
+    await controls.askCreate();
+    let done!: (v: boolean) => void;
+    create.mockReturnValueOnce(new Promise<boolean>((r) => (done = r)));
+    const p = controls.answerCreate(draft);
+    controls.close();
+    done(true);
+    await p;
+    expect(controls.state.value).toBeNull();
+    expect(controls.createAsk.value).toBeNull();
   });
 });

@@ -1184,6 +1184,7 @@ describe("parity: processes, worktrees and snapshots", () => {
         ["snapshot_compare_many", { cwd, ids: [] }],
         ["run_actions_list", { taskPath: cwd }, true],
         ["run_bots_list", { taskPath: cwd }, true],
+        ["run_bot_create", { taskPath: cwd, name: "x.md", text: "x" }],
         ["run_start", { taskPath: cwd, agent: "vibe", prompt: "x", level: "read", maxTurns: 5 }],
       ], error);
       // Rust only: the dev-server has no such route.

@@ -518,7 +518,9 @@ const BUDGETS = {
   // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
   // 2026-12-29: 5926, the read of the tasks' pull requests by branch (lazy; main
   // unchanged); measured, same authorisation.
-  total_max_kb: 5926,
+  // 2026-12-29: 5940, the form that creates a Bot, and its strings in 5 languages (lazy;
+  // main unchanged); measured, same authorisation.
+  total_max_kb: 5940,
 };
 
 if (!safeStatDir(DIST)) {

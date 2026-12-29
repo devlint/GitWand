@@ -134,7 +134,7 @@ import { defaultResolveDeps } from "./actionResolve";
 import { sharedActionTrust } from "./actionTrust";
 import { readPersonalActions } from "./personalActions";
 import { createActionLaunch } from "./useActionLaunch";
-import { runActionsList, runBotsList } from "../utils/backend-actions";
+import { runActionsList, runBotCreate, runBotsList } from "../utils/backend-actions";
 import { sharedBotStore } from "./botStore";
 import { defaultTaskCiSource } from "./botCiSource";
 import { isOpenRun, isPersonSession, taskBusy } from "./botDecide";
@@ -213,6 +213,10 @@ const ActionTrustDialog = defineAsyncComponent({
 const BotEnableDialog = defineAsyncComponent({
   loader: () => import("./BotEnableDialog.vue"),
   onError: releaseOnError(() => void botControls.answerEnable(null)),
+});
+const BotCreateDialog = defineAsyncComponent({
+  loader: () => import("./BotCreateDialog.vue"),
+  onError: releaseOnError(() => void botControls.answerCreate(null)),
 });
 const ActionEditDialog = defineAsyncComponent({
   loader: () => import("./ActionEditDialog.vue"),
@@ -359,7 +363,8 @@ function shellDialogOpen(): boolean {
     actionPicker.value !== null ||
     trustAsk.value !== null ||
     actionEditor.value !== null ||
-    botControls.enableAsk.value !== null
+    botControls.enableAsk.value !== null ||
+    botControls.createAsk.value !== null
   );
 }
 /**
@@ -891,6 +896,7 @@ const { picker: actionPicker, trustAsk, editor: actionEditor } = actionLaunch;
 // engine: its first pass comes BOT_FIRST_TICK_MS later, not at the next 60 s poll.
 const botControls = createBotControls({
   list: runBotsList,
+  create: runBotCreate,
   listActions: runActionsList,
   trust: sharedActionTrust(),
   store: sharedBotStore(),
@@ -898,6 +904,7 @@ const botControls = createBotControls({
   onEnabled: () => botEngine.kick(),
 });
 const botEnableAsk = botControls.enableAsk;
+const botCreateAsk = botControls.createAsk;
 // The picker's task: its Bots are read when it opens (or opens on another task), dropped when it closes.
 // Watched by path: a new object for the same task never reloads the list under an open enable dialog.
 watch(
@@ -2982,6 +2989,16 @@ useWorkspaceMenu({
       :bots="botControls.state.value"
       @enable-bot="(file) => void botControls.askEnable(file)"
       @disable-bot="botControls.disable"
+      @create-bot="() => void botControls.askCreate()"
+    />
+    <BotCreateDialog
+      v-if="botCreateAsk"
+      :choices="botCreateAsk.choices"
+      :taken="botCreateAsk.taken"
+      :busy="botCreateAsk.busy"
+      :error="botCreateAsk.error"
+      @create="(draft) => void botControls.answerCreate(draft)"
+      @cancel="() => void botControls.answerCreate(null)"
     />
     <BotEnableDialog
       v-if="botEnableAsk"
