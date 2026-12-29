@@ -520,7 +520,9 @@ const BUDGETS = {
   // unchanged); measured, same authorisation.
   // 2026-12-29: 5940, the form that creates a Bot, and its strings in 5 languages (lazy;
   // main unchanged); measured, same authorisation.
-  total_max_kb: 5940,
+  // 2026-12-29: 5949, the empty session as a page, the names on the tool rail and the status
+  // bar in words, in 5 languages (lazy; main unchanged); measured, same authorisation.
+  total_max_kb: 5949,
 };
 
 if (!safeStatDir(DIST)) {

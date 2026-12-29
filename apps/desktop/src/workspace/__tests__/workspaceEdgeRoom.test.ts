@@ -85,7 +85,8 @@ describe("workspace edge room", () => {
   it("the rail keeps 4 px around its tiles", () => {
     const rail = style("ToolRail.vue");
     expect(decl(rail, ".ws-rail", "padding")).toBe("8px 0");
-    expect(decl(rail, ".ws-rail", "gap")).toBe("8px");
+    // The last rules are the icons-only rail's; with the names: 84 and 76 px (toolRailComponent.test.ts).
+    expect(decl(rail, ".ws-rail", "gap")).toBe("6px");
     const w = parseFloat(decl(rail, ".ws-rail", "width")!);
     const tile = parseFloat(decl(rail, ".ws-rail__tile", "width")!);
     expect((w - tile) / 2).toBeGreaterThanOrEqual(4);

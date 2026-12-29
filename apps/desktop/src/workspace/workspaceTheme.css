@@ -67,8 +67,6 @@
   --ws-btn-secondary-text: #ececf6;
   --ws-btn-secondary-hover: #ffffff14;
 
-  --ws-newtask: linear-gradient(135deg, #7c3aed, #5b21b6);
-  --ws-newtask-shadow: 0 8px 24px #7c3aed40;
 
   --ws-radius-row: 10px;
   --ws-radius-panel: 14px;
@@ -79,7 +77,6 @@
   /* Slice 4: centre header, mode path, tabs, terminal frame, permission card. */
   --ws-track: #0c0c12;
   --ws-chevron: #6e6e88;
-  --ws-mode-count-on-bg: #4c1d95;
   --ws-radius-frame: 12px;
   --ws-frame-gap: 8px;
   --ws-term-fg: #d4d4e4;
@@ -122,12 +119,13 @@
   --ws-step-done-dot-text: #0c0c12;
   --ws-step-cur-border: #f59e0b55;
   /* Slice 7a: tool rail, popovers. */
-  --ws-rail-tile: #14141c;
-  --ws-rail-tile-shadow: none;
   --ws-rail-icon: #b9b9d0;
   --ws-rail-icon-hover: #ececf6;
   --ws-rail-tile-hover: #1c1c27;
   --ws-popover-shadow: 0 16px 40px #00000080;
+  /* The empty session's cards. */
+  --ws-card: #1c1c27;
+  --ws-card-hover: #242432;
 }
 
 [data-theme="light"] .ws-root,
@@ -224,12 +222,12 @@
   --ws-step-done-dot-text: #ffffff;
   --ws-step-cur-border: #fcd9a0;
   /* Slice 7a: tool rail, popovers. */
-  --ws-rail-tile: #ffffff;
-  --ws-rail-tile-shadow: 0 1px 3px #1d1b2e18, inset 0 0 0 1px #e4e1ef;
   --ws-rail-icon: #3f3b5c;
   --ws-rail-icon-hover: #1d1b2e;
-  --ws-rail-tile-hover: #f3f1fa;
+  --ws-rail-tile-hover: #ffffff;
   --ws-popover-shadow: 0 16px 40px #4c1d9524;
+  --ws-card: #f7f6fb;
+  --ws-card-hover: #eeecf6;
 }
 
 /*

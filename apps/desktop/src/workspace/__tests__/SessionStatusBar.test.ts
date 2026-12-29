@@ -167,6 +167,7 @@ const AT = new Date(2026, 11, 15, 14, 2).getTime();
 function fresh(over: Partial<FreshnessView> = {}): FreshnessView {
   return {
     remote: { kind: "up-to-date", stale: false, lastOk: AT },
+    remoteRef: "origin/main",
     target: null,
     pull: { offer: null, refusal: null },
     push: { offered: false, refusal: null },
@@ -176,10 +177,11 @@ function fresh(over: Partial<FreshnessView> = {}): FreshnessView {
   };
 }
 /** Mounts the bar with freshness only (no agent, no restore chip); records the emits. */
-function mountFresh(f: FreshnessView) {
+function mountFresh(f: FreshnessView, uncommitted: number | null = null) {
   const emitted: Array<[string, ...unknown[]]> = [];
   const bar = mount(null, undefined, undefined, {
     freshness: f,
+    uncommitted,
     onRefresh: () => emitted.push(["refresh"]),
     onPull: (a: boolean) => emitted.push(["pull", a]),
     onPush: (a: boolean) => emitted.push(["push", a]),
@@ -200,21 +202,43 @@ describe("SessionStatusBar — freshness", () => {
     expect(remoteChip(bar)).not.toBeNull();
   });
 
-  it("counts: only the non-zero parts", () => {
-    let { bar } = mountFresh(fresh({ remote: { kind: "counts", ahead: 3, behind: 2, stale: false, lastOk: AT } }));
-    expect(text(remoteChip(bar))).toBe("↓2 ↑3");
-    ({ bar } = mountFresh(fresh({ remote: { kind: "counts", ahead: 0, behind: 4, stale: false, lastOk: AT } })));
-    expect(text(remoteChip(bar))).toBe("↓4");
-    ({ bar } = mountFresh(fresh({ remote: { kind: "counts", ahead: 1, behind: 0, stale: false, lastOk: AT } })));
-    expect(text(remoteChip(bar))).toBe("↑1");
-    expect(remoteChip(bar).getAttribute("aria-label")).toContain("1 commit to push.");
+  it("counts in words, only the non-zero parts, pull first; the name says what is shown", () => {
+    const counts = (ahead: number, behind: number) => mountFresh(fresh({ remote: { kind: "counts", ahead, behind, stale: false, lastOk: AT } })).bar;
+    const parts = (bar: HTMLElement) => [...remoteChip(bar).querySelectorAll(".ws-statusbar__part")].map(text);
+    expect(parts(counts(3, 2))).toEqual(["2 commits to pull from origin/main", "3 commits to push to origin/main"]);
+    expect(parts(counts(0, 4))).toEqual(["4 commits to pull from origin/main"]);
+    const bar = counts(1, 0);
+    expect(parts(bar)).toEqual(["1 commit to push to origin/main"]);
+    expect(bar.querySelector(".ws-statusbar__remote b")!.textContent).toBe("1 commit");
+    expect(remoteChip(bar).getAttribute("aria-label")).toContain("1 commit to push to origin/main.");
+  });
+
+  it("Pull and Push carry their counts; not while they run, nor when unpublished", () => {
+    const over = { pull: { offer: { kind: "ff" }, refusal: null }, push: { offered: true, refusal: null } } as Partial<FreshnessView>;
+    const labels = (o: Partial<FreshnessView>) => {
+      const { bar } = mountFresh(fresh({ ...over, ...o }));
+      return [text(bar.querySelector(".ws-statusbar__pull")!), text(bar.querySelector(".ws-statusbar__push")!)];
+    };
+    const remote = { kind: "counts", ahead: 3, behind: 2, stale: false, lastOk: AT } as const;
+    expect(labels({ remote })).toEqual(["Pull2", "Push3"]);
+    expect(labels({ remote, busy: "push" })).toEqual(["Pull2", tw("integration.pushing")]);
+    expect(labels({ remote, busy: "pull" })).toEqual([tw("freshness.pulling"), "Push3"]);
+    expect(labels({ remote: { kind: "unpublished" } })).toEqual(["Pull", "Push"]);
+  });
+
+  it("the files left to commit: none, one, several; nothing when not known", () => {
+    const files = (n: number | null) => mountFresh(fresh(), n).bar.querySelector(".ws-statusbar__files")?.textContent;
+    expect(files(0)).toBe("Nothing to commit");
+    expect(files(1)).toBe("1 file to commit");
+    expect(files(4)).toBe("4 files to commit");
+    expect(files(null)).toBeUndefined();
   });
 
   it("up to date: a check, its words for screen readers, the last check time in the tooltip", () => {
     const { bar } = mountFresh(fresh());
     const chip = remoteChip(bar);
     expect(chip.querySelector("svg")!.getAttribute("aria-hidden")).toBe("true");
-    expect(chip.getAttribute("aria-label")).toContain(tw("freshness.state.upToDate"));
+    expect(chip.getAttribute("aria-label")).toContain(tw("statusBar.upToDate", "origin/main"));
     expect(String(tooltips.get(chip))).toContain(tw("freshness.lastChecked", time));
   });
 
@@ -222,8 +246,8 @@ describe("SessionStatusBar — freshness", () => {
     let { bar } = mountFresh(fresh());
     expect(remoteChip(bar).classList.contains("ws-statusbar__remote--ok")).toBe(true);
     // The word beside the check, not the check alone (hidden: the label already says it).
-    expect(text(remoteChip(bar))).toBe(tw("freshness.upToDate"));
-    expect(remoteChip(bar).querySelector(".ws-statusbar__remote-word")!.getAttribute("aria-hidden")).toBe("true");
+    expect(text(remoteChip(bar))).toBe(tw("statusBar.upToDate", "origin/main"));
+    expect(remoteChip(bar).querySelector(".ws-statusbar__part")!.getAttribute("aria-hidden")).toBe("true");
     ({ bar } = mountFresh(fresh({ remote: { kind: "counts", ahead: 1, behind: 2, stale: false, lastOk: AT } })));
     expect(remoteChip(bar).classList.contains("ws-statusbar__remote--behind")).toBe(true);
     expect(remoteChip(bar).classList.contains("ws-statusbar__remote--ok")).toBe(false);
@@ -254,10 +278,8 @@ describe("SessionStatusBar — freshness", () => {
     const src = readFileSync(resolve(__dirname, "../SessionStatusBar.vue"), "utf-8");
     const css = src.slice(src.indexOf("<style"));
     expect(css).toMatch(/\n\.ws-statusbar \{[^}]*color:\s*var\(--ws-text-secondary\);/);
-    expect(css).toMatch(/\.ws-statusbar__remote--ok \{[^}]*color:\s*var\(--ws-pr-text\);[^}]*background:\s*var\(--ws-pr-chip-bg\);/);
-    // Busy: the plain chip background under the muted text, not the state colour.
-    expect(css).toMatch(/\nbutton\.ws-statusbar__remote\[aria-disabled="true"\] \{[^}]*background:\s*var\(--ws-chip-bg\);/);
-    expect(css).toMatch(/\.ws-statusbar__remote--behind \{[^}]*color:\s*var\(--ws-waiting-counter-text\);[^}]*background:\s*var\(--ws-waiting-counter-bg\);/);
+    expect(css).toMatch(/\.ws-statusbar__remote--ok:hover[^{]*\{[^}]*color:\s*var\(--ws-pr-text\);/);
+    expect(css).toMatch(/\.ws-statusbar__remote--behind[^{]*\.ws-statusbar__part--pull \{[^}]*color:\s*var\(--ws-waiting-text\);/);
   });
 
   it("the remote chip's name and tooltip are one text: the state is read once", () => {
@@ -265,7 +287,7 @@ describe("SessionStatusBar — freshness", () => {
     const chip = remoteChip(bar);
     expect(useI18n().locale.value).toBe("en");
     expect(chip.getAttribute("aria-label")).toBe(
-      tw("freshness.remoteLabel", `${tw("freshness.state.behindOther", 2)} ${tw("freshness.state.aheadOne")} ${tw("freshness.lastChecked", time)} ${tw("freshness.checkNow")}`),
+      tw("freshness.remoteLabel", `2 commits to pull from origin/main. 1 commit to push to origin/main. ${tw("freshness.lastChecked", time)} ${tw("freshness.checkNow")}`),
     );
     expect(tooltips.get(chip)).toBe(chip.getAttribute("aria-label"));
   });
@@ -275,13 +297,13 @@ describe("SessionStatusBar — freshness", () => {
     expect(text(remoteChip(bar))).toBe(tw("freshness.notPushed"));
   });
 
-  it("unknown: an ellipsis, never a 0, and the reason in the tooltip", () => {
+  it("unknown: why in words (an ellipsis before the first check), never a 0, and the same in the tooltip", () => {
     for (const reason of ["no-fetch-yet", "offline", "no-remote", "failed"] as const) {
       const { bar } = mountFresh(fresh({ remote: { kind: "unknown", reason, lastOk: null } }));
       const chip = remoteChip(bar);
-      expect(text(chip)).toBe("…");
       expect(chip.textContent).not.toMatch(/0/);
       const key = { "no-fetch-yet": "freshness.state.noFetchYet", offline: "freshness.state.offline", "no-remote": "freshness.state.noRemote", failed: "freshness.state.failed" }[reason] as Parameters<typeof tw>[0];
+      expect(text(chip)).toBe(reason === "no-fetch-yet" ? "…" : tw(key));
       expect(String(tooltips.get(chip))).toContain(tw(key));
       expect(chip.getAttribute("aria-label")).toContain(tw(key));
       app?.unmount();
@@ -410,11 +432,11 @@ describe("SessionStatusBar — freshness", () => {
     expect(emitted).toEqual([]);
     // No invitation to click while it does nothing; the state words stay.
     expect(chip.getAttribute("aria-label")).not.toContain(tw("freshness.checkNow"));
-    expect(chip.getAttribute("aria-label")).toBe(tw("freshness.remoteLabel", `${tw("freshness.state.upToDate")} ${tw("freshness.lastChecked", time)}`));
+    expect(chip.getAttribute("aria-label")).toBe(tw("freshness.remoteLabel", `Up to date with origin/main. ${tw("freshness.lastChecked", time)}`));
     expect(tooltips.get(chip)).toBe(chip.getAttribute("aria-label"));
     const css = readFileSync(resolve(__dirname, "../SessionStatusBar.vue"), "utf-8").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(css).toMatch(/button\.ws-statusbar__remote:hover:not\(\[aria-disabled="true"\]\)/);
-    expect(css).toMatch(/\nbutton\.ws-statusbar__remote\[aria-disabled="true"\] \{[^}]*color:\s*var\(--ws-text-muted\);[^}]*cursor:\s*not-allowed;/);
+    expect(css).toMatch(/\nbutton\.ws-statusbar__remote\.ws-statusbar__action\[aria-disabled="true"\] \{[^}]*color:\s*var\(--ws-text-muted\);[^}]*cursor:\s*not-allowed;/);
   });
 
   it("the line: a notice is a status, an error an alert", () => {

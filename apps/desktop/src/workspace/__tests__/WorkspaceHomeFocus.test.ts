@@ -182,7 +182,7 @@ describe("opened from the home, the focus lands in", () => {
     await focused(() => $(`.ws-surface[data-scope="${X}"] .gw-vt-input`));
   });
 
-  it("the launcher for a task with no terminal; a sidebar row keeps its own", async () => {
+  it("the launcher for a task with no terminal; a sidebar row clicked keeps its own", async () => {
     await mountShell({ home: true });
     (await found(".ws-home__quiet-toggle")).click();
     const quiet = await found(".ws-home__quiet-row");
@@ -192,7 +192,8 @@ describe("opened from the home, the focus lands in", () => {
     useTasks().showHome();
     await settle();
     row(X)!.focus();
-    row(X)!.click();
+    // A pointer's click (detail 1); with the keyboard: WorkspaceLauncherKeyboard.test.ts.
+    row(X)!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
     await settle();
     expect(document.activeElement).toBe(row(X));
   });

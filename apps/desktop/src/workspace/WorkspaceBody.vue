@@ -1186,6 +1186,7 @@ const freshnessView = computed<FreshnessView | null>(() =>
   freshnessTask.value
     ? {
         remote: freshness.remote.value,
+        remoteRef: freshness.remoteRef.value,
         target: freshness.target.value,
         pull: freshness.pull.value,
         push: freshness.push.value,
@@ -1194,6 +1195,11 @@ const freshnessView = computed<FreshnessView | null>(() =>
       }
     : null,
 );
+/** The shown task's files left to commit; null when not known (not read, or a list cut short). */
+const uncommittedCount = computed(() => {
+  const stat = freshnessTask.value ? taskStats.stats.value.get(freshnessTask.value.path) : undefined;
+  return stat && !stat.truncated ? stat.uncommitted : null;
+});
 /** Session's status bar has something to show (under the launcher, or in the terminal frame). */
 const barShown = computed(() => !selectedBlocked.value && (selectedChips.value !== null || freshnessView.value !== null));
 /** The target chip: Integration's step 1 updates from the target. */
@@ -2393,6 +2399,20 @@ async function focusOpened(): Promise<void> {
   if (selectedMode.value !== "session") openedFocusAsk.value = path;
   else if (!selectedHasTabs.value) document.querySelector<HTMLElement>(".ws-launcher [data-launch]")?.focus();
 }
+/**
+ * A row of the sidebar. Chosen with the keyboard, a task with nothing running gives the
+ * focus to "Start a shell": a second Enter starts it. Chosen with the mouse, or with a
+ * session, the focus stays on the row.
+ */
+async function selectFromSidebar(path: string, repoPath: string, keyboard?: boolean): Promise<void> {
+  tasks.select(path, { repoPath });
+  const row = document.activeElement;
+  if (!keyboard || !row?.classList.contains("ws-row")) return;
+  await nextTick();
+  await nextTick();
+  if (document.activeElement !== row || selectedPath.value !== path || shellDialogOpen()) return;
+  if (sessionShown.value && !selectedHasTabs.value) document.querySelector<HTMLElement>('.ws-launcher [data-launch="shell"]')?.focus();
+}
 /** From Integration's list of tasks: the line that had the focus goes with its view. */
 async function showMetTask(path: string): Promise<void> {
   await selectTaskAt(path, "integration");
@@ -2511,7 +2531,7 @@ useWorkspaceMenu({
       @toggle-waiting-first="waitingFirst.toggle"
       @requests="perm.toggle"
       @activity="toggleActivity"
-      @select="(path, repoPath) => tasks.select(path, { repoPath })"
+      @select="selectFromSidebar"
       @new-task="newTask.open"
       @close-repo="(path) => void thenFocusHome(closeRepo(path))"
       @open-repo="openRepo"
@@ -2689,13 +2709,14 @@ useWorkspaceMenu({
               <template #detail><p class="ws-centre__blockedpath">{{ selectedBlocked.repoPath }}</p></template>
               <RepoBlockAction class="btn ws-btn--primary" :path="selectedBlocked.repoPath" :state="selectedBlocked.blocked" @open="openBlocked(selectedBlocked.repoPath)" @retry="retryBlocked(selectedBlocked.repoPath)" />
             </WorkspaceEmpty>
-            <TaskLauncher v-else class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" />
+            <TaskLauncher v-else class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" @new-task="newTask.open(selected.repoPath)" />
             <SessionStatusBar
               v-if="barShown"
               class="ws-launch__bar"
               :chips="selectedChips"
               :restore-opens="railState.disabledReason === null"
               :freshness="freshnessView"
+              :uncommitted="uncommittedCount"
               @restore="showRestoreView"
               @refresh="freshness.refresh"
               @pull="freshness.doPull"
@@ -2767,6 +2788,7 @@ useWorkspaceMenu({
             :chips="selectedChips"
             :restore-opens="railState.disabledReason === null"
             :freshness="freshnessView"
+            :uncommitted="uncommittedCount"
             @restore="showRestoreView"
             @refresh="freshness.refresh"
             @pull="freshness.doPull"
@@ -3197,7 +3219,7 @@ useWorkspaceMenu({
   gap: 14px;
   padding: 20px 24px 16px;
   background: radial-gradient(600px 120px at 10% 0%, var(--ws-halo-header), transparent);
-  border-bottom: none;
+  border-bottom: 1px solid var(--ws-line);
 }
 .ws-centre__agent {
   flex: none;
@@ -3272,9 +3294,8 @@ useWorkspaceMenu({
 }
 .ws-mode--current,
 .ws-mode--current:hover {
-  background: var(--ws-accent);
-  color: var(--ws-on-accent);
-  box-shadow: var(--ws-glow);
+  background: var(--ws-accent-soft);
+  color: var(--ws-text);
   font-weight: var(--font-weight-semibold);
 }
 .ws-mode__count {
@@ -3284,10 +3305,6 @@ useWorkspaceMenu({
   border-radius: 5px;
   background: var(--ws-waiting-counter-bg);
   color: var(--ws-waiting-counter-text);
-}
-.ws-mode--current .ws-mode__count {
-  background: var(--ws-mode-count-on-bg);
-  color: var(--ws-on-accent);
 }
 .ws-mode__sr {
   position: absolute;
@@ -3332,12 +3349,14 @@ useWorkspaceMenu({
   flex: 1;
   min-height: 0;
 }
-/* Alone under the launcher, not closing a terminal frame: a full outline. Two classes:
-   the bar's own scoped rule must not win on load order. */
+/* Under the launcher, not closing a terminal frame: the panel's own foot, a line above it.
+   Two classes: the bar's own scoped rule must not win on load order. */
 .ws-launch .ws-launch__bar {
-  margin: 0 20px 20px;
-  border-top-color: var(--ws-inset-border);
-  border-radius: var(--ws-radius-frame);
+  padding: 10px 16px 10px 24px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--ws-line);
+  border-radius: 0;
 }
 .ws-confirm__message {
   margin: 0;

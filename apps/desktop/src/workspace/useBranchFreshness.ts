@@ -105,6 +105,8 @@ type Task = { path: string; repo: string };
 /** What Session's status bar draws: the unwrapped state of `useBranchFreshness`. */
 export interface FreshnessView {
   remote: RemoteChip;
+  /** The remote branch the counts are against (`origin/main`): where a push goes, else the upstream. Null before the status is read. */
+  remoteRef: string | null;
   /** `ref` is the full ref (tooltip, aria-label); `label` its short name, the remote dropped. */
   target: { ref: string; label: string; behind: number; stale: boolean } | null;
   pull: { offer: PullOffer; refusal: Refusal | null };
@@ -291,6 +293,11 @@ export function useBranchFreshness(opts: {
   });
 
   const remote = computed<RemoteChip>(() => remoteChip(facts.value.status, meta.value, facts.value.repoState?.state ?? null));
+  /** The status counts against the push remote's branch when it differs, else the upstream, else the branch of the same name. */
+  const remoteRef = computed(() => {
+    const st = facts.value.status;
+    return st ? (st.pushRemote ?? st.remote ?? st.branch) : null;
+  });
   const target = computed(() => {
     const chip = targetChip(facts.value.standing, facts.value.status?.branch ?? null, remotes.value);
     if (!chip) return null;
@@ -426,7 +433,7 @@ export function useBranchFreshness(opts: {
   }
 
   return {
-    remote,
+    remote, remoteRef,
     target,
     pull,
     push,

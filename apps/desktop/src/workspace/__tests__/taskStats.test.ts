@@ -25,7 +25,7 @@ function changes(files: TaskChangedFile[], extra: Partial<TaskChanges> = {}): Ta
 describe("statOf", () => {
   it("sums lines and counts files", () => {
     expect(statOf(changes([row(2, 1), row(5, 0), row(0, 0, true)]))).toEqual({
-      additions: 7, deletions: 1, files: 3, truncated: false, target, conflicts: 0,
+      additions: 7, deletions: 1, files: 3, truncated: false, target, conflicts: 0, uncommitted: 0,
     });
   });
   it("statOf counts conflicted files", () => {
@@ -34,13 +34,13 @@ describe("statOf", () => {
   });
   it("keeps truncated and target", () => {
     expect(statOf(changes([row(1, 1)], { truncated: true, target: null }))).toEqual({
-      additions: 1, deletions: 1, files: 1, truncated: true, target: null, conflicts: 0,
+      additions: 1, deletions: 1, files: 1, truncated: true, target: null, conflicts: 0, uncommitted: 0,
     });
   });
 });
 
 describe("showsStat", () => {
-  const s = (additions: number, deletions: number, truncated = false) => ({ additions, deletions, files: 1, truncated, target: null, conflicts: 0 });
+  const s = (additions: number, deletions: number, truncated = false) => ({ additions, deletions, files: 1, truncated, target: null, conflicts: 0, uncommitted: 0 });
   it("hides unknown, truncated and empty counts", () => {
     expect(showsStat(undefined)).toBe(false);
     expect(showsStat(null)).toBe(false);

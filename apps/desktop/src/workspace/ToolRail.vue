@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /**
- * The tool rail: a 44 px icon toolbar on the window's right edge. Its upper
+ * The tool rail: a toolbar on the window's right edge, each icon over its name.
+ * In a low or narrow window the names go (their tooltips stay). Its upper
  * group holds the views (the Git Tree, a toggle with `aria-pressed`), a rule
  * below them, then the actions, which toggle their window in the pane
- * (`aria-pressed` too). One tab stop; the arrow keys move across
- * every button. Presentational: every action goes up as an event.
+ * (`aria-pressed` too); Search and Help sit at the bottom. One tab stop; the
+ * arrow keys move across every button. Presentational: every action goes up
+ * as an event.
  *
  * Actions that cannot run are `aria-disabled`, not `disabled`: they keep
  * their hover, their focus and their place in the arrow-key order (APG
@@ -18,7 +20,7 @@ import type { WorkspaceKey } from "../locales/workspace/en";
 import { IS_MAC } from "../utils/platform";
 import { newIssueShortcutLabel } from "../composables/useCreateIssue";
 import {
-  RAIL_ICON, RAIL_VIEW_ICON, RAIL_VIEWS, viewDisabledReason, visibleRailActions, type RailAction, type RailState, type RailView,
+  RAIL_ICON, RAIL_TOP_VIEWS, RAIL_VIEW_ICON, viewDisabledReason, visibleRailActions, type RailAction, type RailState, type RailView,
 } from "./toolRail";
 import { paletteAriaShortcut, paletteShortcutLabel } from "./workspacePalette";
 
@@ -52,7 +54,7 @@ const viewKey = (v: RailView) => `view:${v}`;
 /** The key (view key, action name or "search") the tab stop was last left on. */
 const stopKey = ref<string>(SEARCH);
 /** The keys of the buttons, in order (as in the DOM). */
-const keys = computed<string[]>(() => [...RAIL_VIEWS.map(viewKey), ...actions.value, SEARCH]);
+const keys = computed<string[]>(() => [...RAIL_TOP_VIEWS.map(viewKey), ...actions.value, SEARCH, viewKey("help")]);
 /** The tab stop: the remembered key while its button is still there, else the first button. */
 const stop = computed(() => (keys.value.includes(stopKey.value) ? stopKey.value : keys.value[0]));
 
@@ -123,7 +125,7 @@ function onKey(e: KeyboardEvent) {
     @keydown="onKey"
   >
     <button
-      v-for="v in RAIL_VIEWS"
+      v-for="v in RAIL_TOP_VIEWS"
       :key="viewKey(v)"
       type="button"
       class="btn btn--icon ws-rail__tile"
@@ -138,6 +140,7 @@ function onKey(e: KeyboardEvent) {
       @click="onView(v)"
     >
       <ToolIcon :name="RAIL_VIEW_ICON[v]" :size="17" />
+      <span class="ws-rail__name">{{ tw(VIEW_LABEL[v]) }}</span>
     </button>
     <div class="ws-rail__sep" role="separator" />
     <button
@@ -156,6 +159,7 @@ function onKey(e: KeyboardEvent) {
       @click="onAction(a)"
     >
       <ToolIcon :name="RAIL_ICON[a]" :size="17" />
+      <span class="ws-rail__name">{{ labelOf(a) }}</span>
     </button>
     <button
       type="button"
@@ -168,18 +172,35 @@ function onKey(e: KeyboardEvent) {
       @click="emit('palette')"
     >
       <ToolIcon name="search" :size="17" />
+      <span class="ws-rail__name">{{ tw("rail.palette") }}</span>
+    </button>
+    <button
+      type="button"
+      class="btn btn--icon ws-rail__tile"
+      :class="{ 'btn--disabled': viewReason('help') !== null }"
+      v-tooltip="viewName('help')"
+      :aria-label="viewName('help')"
+      :aria-pressed="pressed.help === true ? 'true' : 'false'"
+      data-rail="help"
+      :aria-disabled="viewReason('help') !== null ? 'true' : undefined"
+      :tabindex="viewKey('help') === stop ? 0 : -1"
+      @focus="stopKey = viewKey('help')"
+      @click="onView('help')"
+    >
+      <ToolIcon :name="RAIL_VIEW_ICON.help" :size="17" />
+      <span class="ws-rail__name">{{ tw(VIEW_LABEL.help) }}</span>
     </button>
   </div>
 </template>
 
 <style scoped>
-/* Tiles on the ground: the rail has no panel of its own. */
+/* Straight on the ground: neither the rail nor its buttons at rest have a panel. */
 .ws-rail {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  width: 46px;
+  gap: 4px;
+  width: 84px;
   flex: none;
   box-sizing: border-box;
   padding: 8px 0;
@@ -187,14 +208,25 @@ function onKey(e: KeyboardEvent) {
   border: none;
 }
 .ws-rail__tile {
-  width: 34px;
-  height: 34px;
-  padding: 0;
+  flex: none;
+  flex-direction: column;
+  gap: 5px;
+  width: 76px;
+  height: auto;
+  padding: 7px 2px;
   border: none;
   border-radius: var(--ws-radius-btn);
-  background: var(--ws-rail-tile);
-  box-shadow: var(--ws-rail-tile-shadow);
+  background: transparent;
   color: var(--ws-rail-icon);
+}
+.ws-rail__name {
+  max-width: 100%;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .ws-rail__tile:hover:not(.btn--disabled) {
   background: var(--ws-rail-tile-hover);
@@ -205,19 +237,18 @@ function onKey(e: KeyboardEvent) {
 .ws-rail__tile[aria-pressed="true"]:not(.btn--disabled):hover {
   background: var(--ws-accent);
   color: var(--ws-on-accent);
-  box-shadow: var(--ws-glow);
 }
 /* Disabled: muted by colour, no hover feedback, never by opacity. */
 .ws-rail__tile.btn--disabled,
 .ws-rail__tile.btn--disabled:hover {
   opacity: 1;
   cursor: not-allowed;
-  background: var(--ws-rail-tile);
+  background: transparent;
   color: var(--ws-text-muted);
 }
 /* The line is drawn by CSS; its role="separator" groups the views and the actions. */
 .ws-rail__sep {
-  width: 20px;
+  width: 28px;
   height: 1px;
   flex: none;
   margin: 4px 0;
@@ -225,5 +256,20 @@ function onKey(e: KeyboardEvent) {
 }
 .ws-rail__search {
   margin-top: auto;
+}
+/* No room for the names: icons only, their tooltips say them. */
+@media (max-height: 719px), (max-width: 1079px) {
+  .ws-rail {
+    gap: 6px;
+    width: 46px;
+  }
+  .ws-rail__tile {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+  }
+  .ws-rail__name {
+    display: none;
+  }
 }
 </style>

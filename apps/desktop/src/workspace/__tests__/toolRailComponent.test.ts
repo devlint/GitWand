@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp, h, nextTick, ref, type App } from "vue";
 import ToolRail from "../ToolRail.vue";
-import { RAIL_ACTIONS, RAIL_VIEWS, type RailAction, type RailState, type RailView } from "../toolRail";
+import { RAIL_ACTIONS, RAIL_TOP_VIEWS, RAIL_VIEWS, type RailAction, type RailState, type RailView } from "../toolRail";
 import { IS_MAC } from "../../utils/platform";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -20,9 +20,9 @@ let tooltips: Map<Element, unknown>;
 const stateRef = ref<RailState>({ disabledReason: null, issueAvailable: true, releaseNotesAvailable: true });
 const pressedRef = ref<Partial<Record<RailView | RailAction, boolean>>>({});
 
-/** The buttons after the views (the six actions, then search), as slice 12's tests index them. */
+/** The buttons between the upper views and Help: the six actions, then search. */
 function mount(state: RailState, events: Array<[string, ...unknown[]]> = []) {
-  return mountAll(state, events).slice(RAIL_VIEWS.length);
+  return mountAll(state, events).slice(RAIL_TOP_VIEWS.length, -1);
 }
 
 function mountAll(
@@ -114,7 +114,7 @@ describe("ToolRail", () => {
     b[1].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
     expect(document.activeElement).toBe(b[0]);
     b[0].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
-    expect(document.activeElement).toBe(b[b.length - 1]);
+    expect(document.activeElement).toBe(document.querySelector('[data-rail="help"]'));
     b[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
     // Home is the upper group's first (Git Tree) button, above the actions.
     expect(document.activeElement).toBe(document.querySelector("button"));
@@ -149,32 +149,20 @@ describe("ToolRail", () => {
     b[0].focus();
     key(b[0], "ArrowDown");
     expect(document.activeElement).toBe(b[1]);
+    const all = Array.from(document.querySelectorAll("button"));
+    const [tree, pr, restore] = all;
+    const help = all[all.length - 1];
     key(b[1], "End");
-    expect(document.activeElement).toBe(search);
-    // Past the end, round to the Git Tree button (disabled too), then the pull request, restore points and help ones, then the first action.
-    const [tree, pr, restore, help] = Array.from(document.querySelectorAll("button"));
-    key(search, "ArrowDown");
-    expect(document.activeElement).toBe(tree);
-    key(tree, "ArrowDown");
-    expect(document.activeElement).toBe(pr);
-    key(pr, "ArrowDown");
-    expect(document.activeElement).toBe(restore);
-    key(restore, "ArrowDown");
     expect(document.activeElement).toBe(help);
-    key(help, "ArrowDown");
-    expect(document.activeElement).toBe(b[0]);
-    key(b[0], "ArrowUp");
-    expect(document.activeElement).toBe(help);
-    key(help, "ArrowUp");
-    expect(document.activeElement).toBe(restore);
-    key(restore, "ArrowUp");
-    expect(document.activeElement).toBe(pr);
-    key(pr, "ArrowUp");
-    expect(document.activeElement).toBe(tree);
-    key(tree, "ArrowUp");
-    expect(document.activeElement).toBe(search);
-    key(search, "ArrowUp");
-    expect(document.activeElement).toBe(b[5]);
+    // Past the end, round to the Git Tree button (disabled too), the other views, then the first action.
+    for (const next of [tree, pr, restore, b[0]]) {
+      key(document.activeElement as HTMLButtonElement, "ArrowDown");
+      expect(document.activeElement).toBe(next);
+    }
+    for (const next of [restore, pr, tree, help, search, b[5]]) {
+      key(document.activeElement as HTMLButtonElement, "ArrowUp");
+      expect(document.activeElement).toBe(next);
+    }
     await nextTick();
     // The tab stop follows the focus onto a disabled action: it is reachable.
     expect(stops(b)).toEqual([b[5]]);
@@ -202,13 +190,17 @@ describe("ToolRail", () => {
       expect(pr.getAttribute("aria-label")).toBe("Pull request");
       const restore = all[2];
       expect(restore.getAttribute("aria-label")).toBe("Restore points");
-      const sep = all[3].nextElementSibling as HTMLElement;
+      const sep = restore.nextElementSibling as HTMLElement;
       expect(sep.getAttribute("role")).toBe("separator");
-      expect(restore.nextElementSibling).toBe(all[3]);
-      expect(all[3].getAttribute("aria-label")).toBe("Help");
-      expect(all[3].nextElementSibling).toBe(sep);
-      expect(sep.nextElementSibling).toBe(all[4]);
-      expect(all[4].getAttribute("aria-label")).toBe("L-stash");
+      expect(sep.nextElementSibling).toBe(all[3]);
+      expect(all[3].getAttribute("aria-label")).toBe("L-stash");
+    });
+
+    it("Search, then Help, close the rail, pushed to its bottom", () => {
+      const all = mountAll(open);
+      expect(all[all.length - 2].classList.contains("ws-rail__search")).toBe(true);
+      expect(decl(".ws-rail__search", "margin-top")).toBe("auto");
+      expect(all[all.length - 1].getAttribute("aria-label")).toBe("Help");
     });
 
     it("its aria-pressed follows pressed.tree", async () => {
@@ -249,38 +241,28 @@ describe("ToolRail", () => {
     it("arrow keys move from the Git Tree button into the actions and back (one tab stop)", async () => {
       const all = mountAll(open);
       expect(stops(all)).toHaveLength(1);
-      const [tree, pr, restore, help, stash] = all;
+      const [tree, pr, restore, stash] = all;
       expect(RAIL_VIEWS).toEqual(["tree", "pr", "restore", "help"]);
-      expect(tree.getAttribute("aria-label")).toBe("Git Tree");
-      const search = all[all.length - 1];
+      const help = all[all.length - 1];
       tree.focus();
-      key(tree, "ArrowDown");
-      expect(document.activeElement).toBe(pr);
-      key(pr, "ArrowDown");
-      expect(document.activeElement).toBe(restore);
-      key(restore, "ArrowDown");
-      expect(document.activeElement).toBe(help);
+      for (const next of [pr, restore, stash]) {
+        key(document.activeElement as HTMLButtonElement, "ArrowDown");
+        expect(document.activeElement).toBe(next);
+      }
+      for (const next of [restore, pr, tree, help]) {
+        key(document.activeElement as HTMLButtonElement, "ArrowUp");
+        expect(document.activeElement).toBe(next);
+      }
       key(help, "ArrowDown");
-      expect(document.activeElement).toBe(stash);
-      key(stash, "ArrowUp");
-      expect(document.activeElement).toBe(help);
-      key(help, "ArrowUp");
-      expect(document.activeElement).toBe(restore);
-      key(restore, "ArrowUp");
-      expect(document.activeElement).toBe(pr);
-      key(pr, "ArrowUp");
       expect(document.activeElement).toBe(tree);
-      key(tree, "ArrowUp");
-      expect(document.activeElement).toBe(search);
-      key(search, "ArrowDown");
-      expect(document.activeElement).toBe(tree);
+      const search = all[all.length - 2];
       key(search, "Home");
       expect(document.activeElement).toBe(tree);
       await nextTick();
       expect(stops(all)).toEqual([tree]);
     });
   });
-  describe("tiles on the ground", () => {
+  describe("buttons on the ground", () => {
     it("every button is a tile, the icons are 17 px", () => {
       const all = mountAll(open);
       expect(all).toHaveLength(RAIL_VIEWS.length + 6 + 1);
@@ -292,25 +274,28 @@ describe("ToolRail", () => {
       }
     });
 
-    it("no badge or count on a tile", () => {
-      for (const b of mountAll(open)) {
-        expect(b.children).toHaveLength(1);
-        expect(b.children[0].tagName.toLowerCase()).toBe("svg");
-        expect(b.textContent?.trim()).toBe("");
+    it("the icon, then its name, in full and part of the accessible one; no badge or count", () => {
+      for (const b of mountAll({ ...open, disabledReason: "no" })) {
+        expect([...b.children].map((c) => c.tagName.toLowerCase())).toEqual(["svg", "span"]);
+        const name = b.textContent!.trim();
+        expect(name).not.toBe("");
+        expect(b.getAttribute("aria-label")!.startsWith(name)).toBe(true);
       }
     });
 
-    it("the rail sits on the ground", () => {
-      expect(decl(".ws-rail", "width")).toBe("46px");
-      expect(decl(".ws-rail", "background")).toBe("transparent");
-      expect(ruleBodies(railCss, ".ws-rail")).not.toMatch(/border-left/);
+    it("a low or narrow window keeps the icons only", () => {
+      const media = railCss.slice(railCss.indexOf("@media"));
+      expect(media).toMatch(/^@media \(max-height: \d+px\), \(max-width: \d+px\)/);
+      expect(media).toMatch(/\.ws-rail__name\s*\{\s*display: none;/);
+      expect(media).toMatch(/\.ws-rail\s*\{[^}]*width: 46px;/);
     });
 
-    it("tiles: 34 px, the rail's tile variables", () => {
-      expect(decl(".ws-rail__tile", "width")).toBe("34px");
-      expect(decl(".ws-rail__tile", "height")).toBe("34px");
-      expect(decl(".ws-rail__tile", "background")).toBe("var(--ws-rail-tile)");
-      expect(decl(".ws-rail__tile", "box-shadow")).toBe("var(--ws-rail-tile-shadow)");
+    it("the rail sits on the ground, its buttons bare at rest", () => {
+      expect(railCss).toMatch(/\.ws-rail\s*\{[^}]*width: 84px;/);
+      expect(railCss).toMatch(/\.ws-rail__tile\s*\{[^}]*width: 76px;/);
+      expect(decl(".ws-rail", "background")).toBe("transparent");
+      expect(ruleBodies(railCss, ".ws-rail")).not.toMatch(/border-left/);
+      expect(decl(".ws-rail__tile", "background")).toBe("transparent");
       expect(decl(".ws-rail__tile", "color")).toBe("var(--ws-rail-icon)");
       expect(decl(".ws-rail__tile", "border-radius")).toBe("var(--ws-radius-btn)");
       const hover = ".ws-rail__tile:hover:not(.btn--disabled)";
@@ -326,7 +311,6 @@ describe("ToolRail", () => {
       expect(list.indexOf(on)).toBeGreaterThan(list.indexOf(".ws-rail__tile:hover:not(.btn--disabled)"));
       expect(decl(on, "background")).toBe("var(--ws-accent)");
       expect(decl(on, "color")).toBe("var(--ws-on-accent)");
-      expect(decl(on, "box-shadow")).toBe("var(--ws-glow)");
     });
 
     it("disabled is muted by colour, never opacity", () => {
@@ -336,7 +320,7 @@ describe("ToolRail", () => {
       expect(list.indexOf(d)).toBeGreaterThan(list.indexOf('.ws-rail__tile[aria-pressed="true"]:not(.btn--disabled):hover'));
       expect(decl(d, "opacity")).toBe("1");
       expect(decl(d, "color")).toBe("var(--ws-text-muted)");
-      expect(decl(d, "background")).toBe("var(--ws-rail-tile)");
+      expect(decl(d, "background")).toBe("transparent");
       expect(decl(d, "cursor")).toBe("not-allowed");
     });
 
@@ -361,9 +345,9 @@ describe("ToolRail window tiles", () => {
 
   it("every tile names its view or action", () => {
     const all = mountAll(open);
-    expect(all.slice(0, -1).map((b) => b.getAttribute("data-rail"))).toEqual([...RAIL_VIEWS, ...RAIL_ACTIONS]);
-    expect(all[all.length - 1].hasAttribute("data-rail")).toBe(false);
-    expect(all[all.length - 1].hasAttribute("aria-pressed")).toBe(false);
+    // Null: Search, neither a view nor a window.
+    expect(all.map((b) => b.getAttribute("data-rail"))).toEqual([...RAIL_TOP_VIEWS, ...RAIL_ACTIONS, null, "help"]);
+    expect(all[all.length - 2].hasAttribute("aria-pressed")).toBe(false);
   });
 
   it("the views come first among the pressed buttons", () => {

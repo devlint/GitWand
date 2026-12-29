@@ -10,7 +10,7 @@ const blocked = vi.hoisted(() => new Set<string>());
 vi.mock("../../composables/useRepoAdmission", () => ({ useRepoAdmission: () => ({ blockOf: (p: string) => (blocked.has(p) ? "not-opened" : null) }) }));
 
 const stat = (over: Partial<TaskStat> = {}): TaskStat => ({
-  additions: 1, deletions: 0, files: 1, truncated: false, target: { ref: "main", source: "default-branch" }, conflicts: 0, ...over,
+  additions: 1, deletions: 0, files: 1, truncated: false, target: { ref: "main", source: "default-branch" }, conflicts: 0, uncommitted: 0, ...over,
 });
 const task = (path: string, over = {}) => ({ path, branch: path.slice(1), error: null, ...over });
 const group = (repoPath: string, ...tasks: ReturnType<typeof task>[]) => ({ repoPath, name: repoPath, tasks }) as unknown as TaskGroup;

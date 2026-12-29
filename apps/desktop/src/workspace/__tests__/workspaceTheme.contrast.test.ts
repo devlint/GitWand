@@ -97,7 +97,7 @@ const SLICE4: Array<[fg: string, bg: string, min: number, under?: string]> = [
   ["--ws-text-muted", "--ws-track", TEXT],            // mode segments at rest
   ["--ws-chevron", "--ws-track", GRAPHIC],
   ["--ws-waiting-counter-text", "--ws-waiting-counter-bg", TEXT, "--ws-track"],
-  ["--ws-on-accent", "--ws-mode-count-on-bg", TEXT],
+  ["--ws-text", "--ws-accent-soft", TEXT, "--ws-track"], // the current mode
   ["--ws-text-muted", "--ws-panel", TEXT],             // inactive tabs
   ["--ws-text", "--ws-inset", TEXT],                   // active tab
   ["--ws-term-fg", "--ws-inset", TEXT],
@@ -126,7 +126,7 @@ for (const v of AGENT_LINES) SLICE4.push([v, "--ws-inset", GRAPHIC], [v, "--ws-p
 const LIGHT_ONLY_4: typeof SLICE4 = [["--ws-term-thumb", "--ws-inset", GRAPHIC]];
 
 const SLICE4_NAMES = [
-  "track", "chevron", "mode-count-on-bg", "radius-frame", "term-fg", "chip-bg", "chip-shadow",
+  "track", "chevron", "radius-frame", "term-fg", "chip-bg", "chip-shadow",
   "perm-bg", "perm-border", "perm-title", "agent-claude", "agent-codex", "agent-opencode",
   "agent-antigravity", "agent-vibe", "agent-shell", "frame-gap",
 ].map((n) => `--ws-${n}`);
@@ -242,9 +242,8 @@ const SLICE6_NAMES = ["step-dot-bg", "step-dot-text", "step-cur-dot-bg", "step-c
   "step-done-dot-bg", "step-done-dot-text", "step-cur-border"].map((n) => `--ws-${n}`);
 
 const SLICE7: Array<[fg: string, bg: string, min: number, under?: string]> = [
-  // Rail tiles on the ground.
-  ["--ws-rail-icon", "--ws-rail-tile", GRAPHIC], ["--ws-rail-icon-hover", "--ws-rail-tile-hover", GRAPHIC],
-  ["--ws-text-muted", "--ws-rail-tile", GRAPHIC],                // a disabled rail
+  // The rail's icons and names on the ground (muted: a disabled rail, pinned in PAIRS).
+  ["--ws-rail-icon", "--ws-ground", TEXT], ["--ws-rail-icon-hover", "--ws-rail-tile-hover", TEXT],
   ["--ws-on-accent", "--ws-accent", GRAPHIC], ["--ws-accent", "--ws-ground", GRAPHIC], // the shown view
   // Accent icon tiles (pane heads, empty states) on the panel.
   ["--ws-empty-icon", "--ws-accent-soft", GRAPHIC, "--ws-panel"],
@@ -258,7 +257,18 @@ const SLICE7: Array<[fg: string, bg: string, min: number, under?: string]> = [
   ["--ws-text", "--ws-danger-bg", TEXT, "--ws-panel"], ["--ws-text", "--ws-accent-soft", TEXT, "--ws-panel"],
   ["--ws-text-muted", "--ws-inset", TEXT], ["--ws-danger-text", "--ws-inset", TEXT],
 ];
-const SLICE7_NAMES = ["rail-tile", "rail-tile-shadow", "rail-icon", "rail-icon-hover", "rail-tile-hover",
+// The empty session's cards on the panel.
+for (const bg of ["--ws-card", "--ws-card-hover"]) {
+  SLICE7.push(["--ws-text", bg, TEXT], ["--ws-text-secondary", bg, TEXT], ["--ws-text-muted", bg, TEXT], ["--ws-empty-icon", bg, GRAPHIC]);
+}
+// Session's status bar: its words on the terminal frame's foot (the inset) and on the launcher's (the panel).
+for (const bg of ["--ws-inset", "--ws-panel"]) {
+  for (const fg of ["--ws-text-secondary", "--ws-text-muted", "--ws-pr-text", "--ws-waiting-text", "--ws-danger-text"]) SLICE7.push([fg, bg, TEXT]);
+  SLICE7.push(["--ws-text-secondary", "--ws-chip-bg", TEXT, bg]);
+}
+// New task, on the sidebar's ground.
+SLICE7.push(["--ws-btn-secondary-text", "--ws-btn-secondary-bg", TEXT, "--ws-ground"], ["--ws-btn-secondary-text", "--ws-btn-secondary-hover", TEXT, "--ws-ground"]);
+const SLICE7_NAMES = ["card", "card-hover", "rail-icon", "rail-icon-hover", "rail-tile-hover",
   "popover-shadow"].map((n) => `--ws-${n}`);
 
 const TABLE_NAMES = [
@@ -269,7 +279,7 @@ const TABLE_NAMES = [
   "waiting-counter-bg", "waiting-counter-text", "badge-text", "working", "you", "pr", "pr-ring",
   "pr-text", "pr-chip-bg", "danger-text", "danger-bg", "danger-border", "idle", "add", "del",
   "btn-secondary-bg", "btn-secondary-border", "btn-secondary-text", "btn-secondary-hover",
-  "newtask", "newtask-shadow", "radius-row", "radius-panel", "radius-btn", "radius-sm", "gap",
+  "radius-row", "radius-panel", "radius-btn", "radius-sm", "gap",
 ].map((n) => `--ws-${n}`);
 
 function check(vars: Record<string, string>, [fg, bg, min]: [string, string, number], theme: string) {
@@ -301,14 +311,6 @@ describe("workspaceTheme.css contrast", () => {
   it("white initials on every avatar hue are at least 4.5:1", () => {
     expect(REPO_AVATAR_HUES.length).toBe(8);
     for (const h of REPO_AVATAR_HUES) expect(contrast("#ffffff", h), `white on ${h}`).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("white on both stops of the New task gradient is at least 4.5:1", () => {
-    for (const theme of ["dark", "light"] as const) {
-      const stops = themeVars(css, theme)["--ws-newtask"].match(/#[0-9a-f]{6}\b/gi) ?? [];
-      expect(stops.length).toBe(2);
-      for (const s of stops) expect(contrast("#ffffff", s), `${theme}: white on ${s}`).toBeGreaterThanOrEqual(4.5);
-    }
   });
 
   it("every variable of the table is declared in the dark block", () => {
@@ -391,7 +393,7 @@ describe("workspaceTheme.css contrast", () => {
     for (const theme of ["dark", "light"] as const) {
       const v = themeVars(css, theme);
       expect(v["--ws-rail-tile-hover"], `${theme}: rail tile hover`).toBeTruthy();
-      expect(v["--ws-rail-tile-hover"], `${theme}: rail tile hover equals the tile`).not.toBe(v["--ws-rail-tile"]);
+      expect(v["--ws-rail-tile-hover"], `${theme}: rail tile hover equals the ground`).not.toBe(v["--ws-ground"]);
       expect(over(v["--ws-hover"], v["--ws-panel"]), `${theme}: row hover equals the panel`).not.toBe(v["--ws-panel"]);
     }
   });
@@ -399,7 +401,6 @@ describe("workspaceTheme.css contrast", () => {
   it("light rail values are the mockup's", () => {
     const light = themeVars(css, "light");
     expect(light["--ws-rail-icon"]).toBe("#3f3b5c");
-    expect(light["--ws-rail-tile-shadow"]).toContain("inset 0 0 0 1px #e4e1ef");
   });
 
   it("a refused Go back's muted label on the button over a hovered restore row keeps 4.5:1, both themes", () => {

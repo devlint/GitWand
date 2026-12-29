@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, type App } from "vue";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -15,6 +15,7 @@ const launches: unknown[][] = [];
 const runs: number[] = [];
 const actions: number[] = [];
 const helps: unknown[][] = [];
+const newTasks: number[] = [];
 async function mountLauncher(over: Partial<Task> = {}) {
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -22,9 +23,10 @@ async function mountLauncher(over: Partial<Task> = {}) {
   runs.length = 0;
   actions.length = 0;
   helps.length = 0;
+  newTasks.length = 0;
   const task = { path: "/repo/wt", repoPath: "/repo", branch: "feat", isMain: false, ...over } as unknown as Task;
   app = createApp({
-    render: () => h(TaskLauncher, { task, onLaunch: (...a: unknown[]) => launches.push(a), onRun: () => runs.push(1), onAction: () => actions.push(1), onHelp: (...a: unknown[]) => helps.push(a) }),
+    render: () => h(TaskLauncher, { task, onLaunch: (...a: unknown[]) => launches.push(a), onRun: () => runs.push(1), onAction: () => actions.push(1), onHelp: (...a: unknown[]) => helps.push(a), onNewTask: () => newTasks.push(1) }),
   });
   app.mount(host);
   await nextTick();
@@ -37,28 +39,55 @@ afterEach(() => {
 });
 
 describe("TaskLauncher", () => {
-  it("an empty state with the session icon, the sentence and the path", async () => {
-    await mountLauncher();
-    const root = host.querySelector(".ws-empty.ws-launcher")!;
-    expect(root).not.toBeNull();
-    expect(root.querySelector(".ws-empty__icon svg")).not.toBeNull();
-    expect(root.querySelector(".ws-empty__line")!.textContent).toBe(tw("launcherTitle"));
-    const hint = root.querySelector<HTMLElement>(".ws-launcher__hint")!;
-    expect(hint.textContent).toBe(tw("launcherHint", "/repo/wt"));
-    expect(hint.getAttribute("title")).toBe("/repo/wt");
+  it("a title, then the folder sessions start in, shortened, whole in its title", async () => {
+    const path = "/private/tmp/claude-501/s/841604617050/scratchpad/qa/meet";
+    await mountLauncher({ path });
+    expect(host.querySelector("h2")!.textContent).toBe(tw("launcherTitle"));
+    expect(host.querySelector(".ws-launcher__hint")!.textContent).toBe(tw("launcherHint", "/private/tmp/…/scratchpad/qa/meet"));
+    expect(host.querySelector(".ws-launcher__path")!.getAttribute("title")).toBe(path);
   });
 
-  it("exactly one primary, Start a shell; the agents are secondary with their icons", async () => {
+  it("Copy copies the whole path and says so", async () => {
+    const writeText = vi.fn(async (_: string) => {});
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    try {
+      const path = "/private/tmp/claude-501/s/841604617050/scratchpad/qa/meet";
+      await mountLauncher({ path });
+      const status = host.querySelector('[role="status"]')!;
+      expect(status.textContent).toBe("");
+      host.querySelector<HTMLElement>(".ws-launcher__copy")!.click();
+      await vi.waitFor(() => expect(status.textContent).toBe(tw("launcher.copied")));
+      expect(writeText).toHaveBeenCalledWith(path);
+      writeText.mockRejectedValueOnce(new Error("no"));
+      host.querySelector<HTMLElement>(".ws-launcher__copy")!.click();
+      await vi.waitFor(() => expect(status.textContent).toBe(tw("launcher.copyFailed")));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("exactly one primary, Start a shell; the agents are cards with icon, name and maker", async () => {
     await mountLauncher();
     const shell = host.querySelector('[data-launch="shell"]')!;
     expect(shell.classList.contains("ws-btn--primary")).toBe(true);
     expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
-    for (const a of ["claude", "codex", "opencode", "antigravity", "vibe"]) {
-      const b = host.querySelector(`[data-launch="${a}"]`)!;
-      expect(b.classList.contains("ws-btn--secondary")).toBe(true);
+    for (const [a, maker] of [["claude", "Anthropic"], ["codex", "OpenAI"], ["opencode", "Open source"], ["antigravity", "Google"], ["vibe", "Mistral"]]) {
+      const b = host.querySelector(`.ws-launcher__card[data-launch="${a}"]`)!;
       expect(b.querySelector("svg, img")).not.toBeNull(); // antigravity is an <img>
+      expect(b.querySelector(".ws-launcher__sub")!.textContent).toBe(maker);
     }
-    expect(host.querySelectorAll(".btn--primary, .btn--secondary")).toHaveLength(0);
+  });
+
+  it("a held Enter does not start the shell; a new press does", async () => {
+    await mountLauncher();
+    const shell = host.querySelector('[data-launch="shell"]')!;
+    const press = (repeat: boolean) => {
+      const e = new KeyboardEvent("keydown", { key: "Enter", repeat, cancelable: true });
+      shell.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(press(true)).toBe(true);
+    expect(press(false)).toBe(false);
   });
 
   it("no illustration", async () => {
@@ -76,11 +105,10 @@ describe("TaskLauncher", () => {
 });
 
 describe("TaskLauncher background run", () => {
-  it("a secondary button, after the agents, emits run", async () => {
+  it("a card, after the agents, emits run", async () => {
     await mountLauncher();
     const b = host.querySelector<HTMLElement>('[data-launch="run"]')!;
-    expect(b.textContent!.trim()).toBe(tw("run.menuItem"));
-    expect(b.classList.contains("ws-btn--secondary")).toBe(true);
+    expect(b.querySelector(".ws-launcher__name")!.textContent).toBe(tw("run.menuItem"));
     expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
     const all = [...host.querySelectorAll("[data-launch]")];
     expect(all[all.length - 2]).toBe(b);
@@ -94,14 +122,23 @@ describe("TaskLauncher background run", () => {
     expect(host.querySelector('[data-launch="run"]')).toBeNull();
     expect(host.querySelector('[data-launch-hint="run"]')!.textContent).toBe(tw("run.mainTaskHint"));
   });
+
+  it("the main task offers to create a task instead; another one does not", async () => {
+    await mountLauncher({ isMain: true });
+    host.querySelector<HTMLElement>(".ws-launcher__newtask")!.click();
+    expect(newTasks).toEqual([1]);
+    app!.unmount();
+    host.remove();
+    await mountLauncher();
+    expect(host.querySelector(".ws-launcher__newtask")).toBeNull();
+  });
 });
 
 describe("TaskLauncher Run an Action", () => {
-  it("a secondary button after the run button emits action", async () => {
+  it("a card after the run button emits action", async () => {
     await mountLauncher();
     const b = host.querySelector<HTMLElement>('[data-launch="action"]')!;
-    expect(b.textContent!.trim()).toBe(tw("action.menuItem"));
-    expect(b.classList.contains("ws-btn--secondary")).toBe(true);
+    expect(b.querySelector(".ws-launcher__name")!.textContent).toBe(tw("action.menuItem"));
     expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
     const all = [...host.querySelectorAll("[data-launch]")];
     expect(all[all.length - 1]).toBe(b);
@@ -159,11 +196,10 @@ describe("TaskLauncher help buttons", () => {
 
 describe("TaskLauncher source rules", () => {
   const css = styleOf(readFileSync(resolve(__dirname, "../TaskLauncher.vue"), "utf8"));
-  it("uses no --color- token and keeps only the height on .ws-launcher", () => {
+  it("uses no --color- token; Enter's mark shows with the focus only", () => {
     expect(css).not.toContain("--color-");
-    const body = ruleBodies(css, ".ws-launcher");
-    expect(body).toContain("height: 100%");
-    for (const d of ["gap", "padding", "align-items", "display"]) expect(body).not.toContain(d + ":");
+    expect(ruleBodies(css, ".ws-launcher__enter")).toContain("display: none");
+    expect(ruleBodies(css, ".ws-launcher__start:focus .ws-launcher__enter")).toContain("display: block");
   });
 });
 

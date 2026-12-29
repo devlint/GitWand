@@ -76,7 +76,7 @@ describe("WorkspaceBody — branch freshness in Session's status bar", () => {
     useTasks().select(X);
     await settle();
     await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
-    await vi.waitFor(() => expect(bar()?.querySelector(".ws-statusbar__remote")?.textContent).toContain("↓2"));
+    await vi.waitFor(() => expect(bar()?.querySelector(".ws-statusbar__remote")?.textContent).toContain("2 commits to pull"));
     expect(bar()!.querySelector(".ws-statusbar__agent")).toBeNull();
     expect(container.querySelector(".ws-surfaces")!.classList.contains("ws-surfaces--bar")).toBe(true);
     expect(bar()!.querySelector(".ws-statusbar__pull")).not.toBeNull();
@@ -87,7 +87,7 @@ describe("WorkspaceBody — branch freshness in Session's status bar", () => {
     await mountShell();
     useTasks().select(X);
     await settle();
-    await vi.waitFor(() => expect(bar()?.querySelector(".ws-statusbar__remote")?.textContent).toContain("↓2"));
+    await vi.waitFor(() => expect(bar()?.querySelector(".ws-statusbar__remote")?.textContent).toContain("2 commits to pull"));
     expect(container.querySelectorAll(".ws-statusbar")).toHaveLength(1);
     expect(bar()!.closest(".ws-launch")).not.toBeNull();
     expect(container.querySelector(".ws-launch .ws-launcher")).not.toBeNull();
