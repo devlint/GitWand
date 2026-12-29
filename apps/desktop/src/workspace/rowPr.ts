@@ -6,7 +6,7 @@
  */
 import type { ForgeName } from "../composables/forge/types";
 import { tw } from "../utils/workspaceStrings";
-import { prsOfTask, taskPrCase, type TaskPrCase } from "./homeItems";
+import { atHead, prsOfTask, taskPrCase, type TaskPrCase } from "./homeItems";
 import type { WorkspacePr } from "./prDiff";
 import type { MergedPrHint } from "./useMergedPrHints";
 import type { Task, TaskGroup } from "./useTasks";
@@ -41,8 +41,8 @@ export function rollupToCi(rollup: string): RowCi | null {
 /** `merged`: the merged-PR hint, which is for the task's own HEAD. */
 export function rowPr(task: Task, group: TaskGroup, read: RowPrRead, merged: MergedPrHint | null): RowPr | null {
   const pr = read.ready ? prsOfTask(task, group, read.prs)[0] : undefined;
-  // A fork's pull request joins by its branch name only: the merged one is surer.
-  if (pr && !(pr.crossRepo && merged)) {
+  // Away from the task's HEAD, a fork's pull request joins by its branch name only: the merged one is surer.
+  if (pr && !(pr.crossRepo && merged && !atHead(pr.headRefOid, task))) {
     return {
       number: pr.number,
       url: pr.url,

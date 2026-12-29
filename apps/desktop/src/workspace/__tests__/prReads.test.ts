@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { mergePrReads, NO_GITHUB_ORIGIN, type PolledRepoPrs } from "../prReads";
-import type { MyPrsRepo } from "../../utils/backend-my-prs";
+import type { MyPrsRepo, TaskBranchPr } from "../../utils/backend-my-prs";
 import type { PullRequest } from "../../utils/backend-pr";
 
 const pr = (number: number, over: Partial<PullRequest> = {}): PullRequest =>
@@ -202,5 +202,43 @@ describe("mergePrReads", () => {
       none,
     );
     expect(out.prs.map((p) => [p.repoPath, p.reviewRequested])).toEqual([["/r", ["me"]], ["/r2", []]]);
+  });
+});
+
+describe("mergePrReads: the read by branch", () => {
+  const branchPr = (number: number, over: Partial<TaskBranchPr> = {}): TaskBranchPr => ({ ...pr(number, { state: "OPEN" }), headRefOid: "abc", mergedAt: null, ...over });
+  const merge = (prs: TaskBranchPr[], poll: PullRequest[] = [], mine: Partial<MyPrsRepo> = {}, me = "me") =>
+    mergePrReads([polledRepo(poll)], [myRepo(mine)], me, none, new Map([["/r", { prs }]]));
+
+  it("an open row replaces the poll's and knows its review fields, yours included", () => {
+    const out = merge([branchPr(7, { author: "me", checksRollup: "FAILURE" }), branchPr(30)], [pr(7, { author: "me" })]);
+    expect(out.prs).toEqual([
+      expect.objectContaining({ number: 7, source: "heavy", checksRollup: "FAILURE", reviewKnown: true, onlyTargeted: false, headRefOid: "abc" }),
+      expect.objectContaining({ number: 30, source: "heavy", onlyTargeted: true }),
+    ]);
+    expect(out.polled[0].coverage).toBe("poll+search+me+branches");
+    expect(merge([branchPr(7)], [], {}, "").prs[0].reviewKnown).toBe(false);
+  });
+
+  it("a review hit joins the branch of its PR", () => {
+    const out = merge([branchPr(30)], [], { reviewRequested: [hit(30)] });
+    expect(out.prs).toEqual([expect.objectContaining({ number: 30, branch: "b30", source: "heavy", reviewRequested: ["me"] })]);
+  });
+
+  it("a merged one is apart, and out of the open ones the poll listed just before", () => {
+    const out = merge([branchPr(7, { state: "MERGED", mergedAt: "2026-01-01T00:00:00Z" })], [pr(7), pr(8)]);
+    expect(out.prs.map((p) => p.number)).toEqual([8]);
+    expect(out.mergedPrs.get("/r")!.map((p) => p.number)).toEqual([7]);
+  });
+
+  it("failed: said on the repository, the other reads still apply; no GitHub origin is not a failure", () => {
+    const failed = (error: string, mine: Partial<MyPrsRepo>) =>
+      mergePrReads([polledRepo([pr(7)])], [myRepo(mine)], "me", none, new Map([["/r", { error }]]));
+    const out = failed("boom", { reviewRequested: [hit(812)] });
+    expect(out.repos[0]).toMatchObject({ ok: false, error: "boom" });
+    expect(out.prs.map((p) => p.number)).toEqual([7, 812]);
+    expect(out.mergedPrs.has("/r")).toBe(false);
+    expect(out.polled).toEqual([{ repoPath: "/r", ok: true, coverage: "poll+search+me" }]);
+    expect(failed(NO_GITHUB_ORIGIN, { error: NO_GITHUB_ORIGIN }).repos[0].ok).toBe(true);
   });
 });

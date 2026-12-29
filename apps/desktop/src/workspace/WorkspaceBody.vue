@@ -48,7 +48,7 @@ import { osNotify } from "../composables/useOsNotification";
 import { createPrFeedSink } from "./prFeedSink";
 import { createWorkspacePrs, needsHomeRefresh } from "./useWorkspacePrs";
 import { rowPr, type RowPr } from "./rowPr";
-import { homeModel as composeHome, type TaskItem } from "./homeItems";
+import { homeModel as composeHome, taskBranches, type TaskItem } from "./homeItems";
 import { createHomeOpen } from "./homeOpen";
 import { loadSettings, refreshSettings, useSettings } from "../composables/useSettings";
 import {
@@ -74,7 +74,7 @@ import {
   terminalClose,
 } from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
-import { ghMyPrs } from "../utils/backend-my-prs";
+import { ghMyPrs, ghTaskPrs } from "../utils/backend-my-prs";
 import { ghBranchPr, ghCurrentUser } from "../utils/backend-pr";
 import { IS_MAC, platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
@@ -1685,24 +1685,13 @@ function archiveTaskAt(path: string): void {
   if (t) void archiver.archive(t);
 }
 
-// ─── Merged-PR hints and the agent lock ──────────────────────────────
+// ─── The window's focus and the agent lock ──────────────────────────────
 const windowFocused = ref(typeof document === "undefined" ? true : document.hasFocus());
 const syncFocus = () => (windowFocused.value = document.hasFocus());
 onMounted(() => {
   window.addEventListener("focus", syncFocus);
   window.addEventListener("blur", syncFocus);
   document.addEventListener("visibilitychange", syncFocus);
-});
-const mergedPrs = createMergedPrHints({
-  groups,
-  branchPr: ghBranchPr,
-  isGithub: async (repoPath) => (await gitRemoteInfo(repoPath))?.provider === "github",
-  focused: windowFocused,
-  now: () => Date.now(),
-  setTimer: (fn, ms) => {
-    const id = setTimeout(fn, ms);
-    return () => clearTimeout(id);
-  },
 });
 const agentLock = createAgentLock({
   tasks: () => groups.value.flatMap((g) => g.tasks),
@@ -2153,7 +2142,7 @@ const launchpadPrs = useLaunchpadPrs();
 const { isSnoozed } = useLaunchpadPins();
 const workspacePrs = createWorkspacePrs({
   repos: () => repoTabs.tabs.value.filter((r) => access.isUsable(r.path)).map((r) => ({ path: r.path, name: r.name })),
-  taskRepos: () => new Set(groups.value.filter((g) => g.tasks.some((t) => !t.isMain)).map((g) => g.repoPath)),
+  taskBranches: () => taskBranches(groups.value),
   online: () => !isOffline.value,
   // The unfiltered list: a snoozed PR is still a task's PR.
   poll: async (repos) => {
@@ -2161,6 +2150,7 @@ const workspacePrs = createWorkspacePrs({
     return launchpadPrs.repos.value;
   },
   myPrs: ghMyPrs,
+  taskPrs: ghTaskPrs,
   currentUser: ghCurrentUser,
   onRead: (events, prs, polled) => {
     // A PR snoozed in the classic Today stays muted. Filtered here, not in the
@@ -2178,6 +2168,18 @@ onBeforeUnmount(() => workspacePrs.stop());
 // Integration pushed, opened, marked ready or merged: the rows follow before the next tick.
 const offRowPrChanged = onPrChanged(() => workspacePrs.readSoon());
 onBeforeUnmount(offRowPrChanged);
+const mergedPrs = createMergedPrHints({
+  groups,
+  branchPr: ghBranchPr,
+  isGithub: async (repoPath) => (await gitRemoteInfo(repoPath))?.provider === "github",
+  merged: (repoPath) => workspacePrs.mergedOf(repoPath),
+  focused: windowFocused,
+  now: () => Date.now(),
+  setTimer: (fn, ms) => {
+    const id = setTimeout(fn, ms);
+    return () => clearTimeout(id);
+  },
+});
 /** A sidebar row's pull request, from what the home reads. */
 function rowPrOf(task: Task, group: TaskGroup): RowPr | null {
   const read = { prs: workspacePrs.prs.value, me: workspacePrs.me.value, ready: !isOffline.value && workspacePrs.state.value === "ready" };

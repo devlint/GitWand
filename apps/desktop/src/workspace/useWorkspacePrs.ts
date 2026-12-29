@@ -1,7 +1,7 @@
 /**
- * The workspace's open PRs: its own 60 s clock over the two reads (the poll of
- * each repository's latest PRs, and the targeted read of yours), merged,
- * diffed and handed on. It reads at launch and whatever the notification
+ * The workspace's open PRs: its own 60 s clock over the reads (the poll of
+ * each repository's latest PRs, the targeted read of yours, and the one of the
+ * tasks' branches), merged, diffed and handed on. It reads at launch and whatever the notification
  * settings are; the classic interface's poller is separate. Between two ticks it
  * reads again when what it covers grows (a repository opened, a repository's
  * first task, a task made from a PR) and when the network is back: never because
@@ -9,10 +9,10 @@
  */
 import { readonly, ref, shallowRef, watch, type Ref, type ShallowRef } from "vue";
 import type { WorkspaceRepo } from "../utils/backend";
-import type { MyPrsRepo } from "../utils/backend-my-prs";
+import type { MyPrsRepo, TaskBranchPr } from "../utils/backend-my-prs";
 import { createPrDiff, type WorkspacePr, type WorkspacePrEvent } from "./prDiff";
 import type { WorkspacePolledRepo } from "./prFeedSink";
-import { mergePrReads, type PolledRepoPrs, type PrRepoRead } from "./prReads";
+import { mergePrReads, type BranchRead, type PolledRepoPrs, type PrRepoRead } from "./prReads";
 
 export const WORKSPACE_PR_POLL_MS = 60_000; // mirrors useLaunchpadPoller's POLL_INTERVAL
 
@@ -23,16 +23,25 @@ export type PrReadState = "reading" | "ready";
 
 export interface WorkspacePrsDeps {
   repos(): WorkspaceRepo[];
-  /** Repositories with at least one task besides the main one. */
-  taskRepos(): ReadonlySet<string>;
+  /** The task branches a pull request can be joined to, by repository; one without any is not in it. */
+  taskBranches(): ReadonlyMap<string, readonly string[]>;
   online(): boolean;
   poll(repos: WorkspaceRepo[]): Promise<PolledRepoPrs[]>;
   myPrs(repos: string[], taskRepos: string[]): Promise<MyPrsRepo[]>;
+  /** The open and merged PRs headed by these branches of one GitHub repository. */
+  taskPrs(repo: string, branches: string[]): Promise<TaskBranchPr[]>;
   currentUser(): Promise<string>;
   /** Every read: the diff's events (unfiltered), the merged PRs, the per-repo read. */
   onRead(events: WorkspacePrEvent[], prs: readonly WorkspacePr[], polled: readonly WorkspacePolledRepo[]): void;
   now(): number;
 }
+
+/**
+ * What the reads by branch say of a repository's merged PRs: `pending` until
+ * one read of it ended, `unread` when its branches never were (another forge,
+ * no `gh`), else the PRs of its last read that worked.
+ */
+export type MergedRead = "pending" | "unread" | readonly TaskBranchPr[];
 
 export interface WorkspacePrs {
   prs: Readonly<ShallowRef<readonly WorkspacePr[]>>;
@@ -40,6 +49,7 @@ export interface WorkspacePrs {
   me: Readonly<Ref<string>>;
   state: Readonly<Ref<PrReadState>>;
   lastReadAt: Readonly<Ref<number | null>>;
+  mergedOf(repoPath: string): MergedRead;
   /**
    * Reads now; joins a read in flight; resolves at once offline or with no
    * repository. With none open, what was read is forgotten.
@@ -64,9 +74,11 @@ export function needsHomeRefresh(lastReadAt: number | null, now: number): boolea
 
 /** A targeted read that failed as a whole, as one failed entry per repository. */
 function failedRead(repos: string[], e: unknown): MyPrsRepo[] {
-  const error = e instanceof Error ? e.message : String(e);
+  const error = errorOf(e);
   return repos.map((repoPath) => ({ repoPath, authored: [], reviewRequested: [], assigned: [], detailed: false, error }));
 }
+
+const errorOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
   const prs = shallowRef<readonly WorkspacePr[]>([]);
@@ -81,7 +93,11 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
   // Something the running read may miss (a repository opened): one more read follows it.
   let again = false;
   // The repositories the last completed read asked about, whatever they answered.
-  let readRepos: ReadonlySet<string> = new Set();
+  const readRepos = shallowRef<ReadonlySet<string>>(new Set());
+  // Kept when a later read fails: a merged PR stays merged.
+  const mergedPrs = shallowRef<ReadonlyMap<string, readonly TaskBranchPr[]>>(new Map());
+  // The repositories whose last read by branch failed: your PRs there are listed instead.
+  let branchesFailed: ReadonlySet<string> = new Set();
   // The task repositories the last read asked with; null while a read runs that has not taken them yet.
   let askedTasks: ReadonlySet<string> | null = new Set();
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -95,7 +111,9 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     repos.value = [];
     lastReadAt.value = null;
     state.value = "reading";
-    readRepos = new Set();
+    readRepos.value = new Set();
+    mergedPrs.value = new Map();
+    branchesFailed = new Set();
     if (!diffSeeded) return;
     diffSeeded = false;
     diff = createPrDiff();
@@ -107,6 +125,7 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
   function keep(open: ReadonlySet<string>): void {
     prs.value = prs.value.filter((p) => open.has(p.repoPath));
     repos.value = repos.value.filter((r) => open.has(r.repoPath));
+    mergedPrs.value = new Map([...mergedPrs.value].filter(([path]) => open.has(path)));
   }
 
   const openPaths = () => new Set(deps.repos().map((r) => r.path));
@@ -118,16 +137,20 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
       deps.poll(open),
     ]);
     if (started !== generation) return;
-    // Taken once, after the poll (at launch the worktrees are listed by then):
-    // what myPrs is asked and what the merge says it covered must agree.
-    const taskRepos = new Set(deps.taskRepos());
-    askedTasks = taskRepos;
+    // Taken once, after the poll (at launch the worktrees are listed by then).
+    const branches = deps.taskBranches();
+    askedTasks = new Set(branches.keys());
     const github = polledAll.filter((r) => r.forge === "github").map((r) => r.repoPath);
-    const mine = github.length
-      ? await deps
-          .myPrs(github, github.filter((p) => taskRepos.has(p)))
-          .catch((e: unknown) => failedRead(github, e))
-      : null;
+    const authored = github.filter((p) => branches.has(p) && branchesFailed.has(p));
+    const byBranch = new Map<string, BranchRead>();
+    const readBranches = async (path: string) => {
+      const prs = await deps.taskPrs(path, [...branches.get(path)!]).catch(errorOf);
+      byBranch.set(path, typeof prs === "string" ? { error: prs } : { prs });
+    };
+    const [mine] = await Promise.all([
+      github.length ? deps.myPrs(github, authored).catch((e: unknown) => failedRead(github, e)) : null,
+      ...github.filter((p) => branches.has(p)).map(readBranches),
+    ]);
     if (started !== generation) return;
     // A repository closed while this read ran takes its rows with it.
     const stillOpen = openPaths();
@@ -136,13 +159,15 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     // Every repository swapped: nothing here is about what is open.
     if (![...stillOpen].some((p) => readPaths.has(p))) return;
     const poll = polledAll.filter((r) => stillOpen.has(r.repoPath));
-    const merged = mergePrReads(poll, mine, login, taskRepos);
+    const merged = mergePrReads(poll, mine, login, new Set(authored), byBranch);
     const events = diff(merged.prs, login);
     diffSeeded = true;
     me.value = login;
     prs.value = merged.prs;
     repos.value = merged.repos;
-    readRepos = readPaths;
+    readRepos.value = readPaths;
+    branchesFailed = new Set([...byBranch].filter(([, r]) => "error" in r).map(([path]) => path));
+    mergedPrs.value = new Map([...mergedPrs.value, ...merged.mergedPrs].filter(([path]) => stillOpen.has(path)));
     // Not a read of what is open if a repository was opened meanwhile.
     if ([...stillOpen].every((p) => readPaths.has(p))) {
       state.value = "ready";
@@ -211,7 +236,7 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     if (now.every((p) => before.includes(p))) return;
     // What was read stays; it is no longer a read of everything open.
     lastReadAt.value = null;
-    if (!now.some((p) => readRepos.has(p))) state.value = "reading";
+    if (!now.some((p) => readRepos.value.has(p))) state.value = "reading";
     readAgain();
   }
 
@@ -226,10 +251,10 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
         () => JSON.stringify([...openPaths()].sort()),
         (now, before) => onOpenChanged(JSON.parse(now), JSON.parse(before)),
       ),
-      // Your PRs are listed in full only for a repository with a task. Against the
-      // last read's set, not the previous one: a listing that fails and comes back reads nothing.
+      // Only a repository with a task has its branches read. Against the last
+      // read's set, not the previous one: a listing that fails and comes back reads nothing.
       watch(
-        () => JSON.stringify([...deps.taskRepos()].sort()),
+        () => JSON.stringify([...deps.taskBranches().keys()].sort()),
         (now) => {
           if ((JSON.parse(now) as string[]).some((p) => !askedTasks?.has(p))) readForTasks();
         },
@@ -256,5 +281,7 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     inFlight = null;
   }
 
-  return { prs, repos, me: readonly(me), state: readonly(state), lastReadAt: readonly(lastReadAt), refresh, taskCreated: readForTasks, readSoon, start, stop };
+  const mergedOf = (path: string): MergedRead => mergedPrs.value.get(path) ?? (readRepos.value.has(path) ? "unread" : "pending");
+
+  return { prs, repos, mergedOf, me: readonly(me), state: readonly(state), lastReadAt: readonly(lastReadAt), refresh, taskCreated: readForTasks, readSoon, start, stop };
 }
