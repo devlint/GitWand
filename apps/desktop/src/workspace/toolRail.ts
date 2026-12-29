@@ -19,14 +19,13 @@ export const RAIL_ICON: Record<RailAction, ToolIconName> = {
   "release-notes": "release",
 };
 
-/**
- * The rail's upper group: views the task can show beside it, as toggles
- * (slice 12 kept that group for them). Same disabled rule as the actions.
- */
+/** The views a task can show beside it, as toggles. Same disabled rule as the actions. */
 export type RailView = "tree" | "pr" | "restore" | "help";
 
-/** Help is last in the group, so the Git Tree stays the first pressed-capable tile. */
 export const RAIL_VIEWS: readonly RailView[] = ["tree", "pr", "restore", "help"];
+
+/** The rail's upper group. Help is not in it: it sits at the bottom, after Search. */
+export const RAIL_TOP_VIEWS: readonly RailView[] = RAIL_VIEWS.filter((v) => v !== "help");
 
 export const RAIL_VIEW_ICON: Record<RailView, ToolIconName> = {
   tree: "tree", pr: "pr", restore: "restore", help: "help",
