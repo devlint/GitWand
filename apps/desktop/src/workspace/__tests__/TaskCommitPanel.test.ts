@@ -42,9 +42,6 @@ vi.mock("../../utils/backend", async (importOriginal) => ({
   readGitwandrc: vi.fn(async () => ""),
   writeGitwandrc: vi.fn(async () => {}),
 }));
-vi.mock("../../composables/useIdentity", () => ({
-  commitIdentityFor: () => null,
-}));
 vi.mock("../../composables/useCommitReview", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../composables/useCommitReview")>();
   return {

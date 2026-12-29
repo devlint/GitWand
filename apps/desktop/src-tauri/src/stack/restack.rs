@@ -679,6 +679,7 @@ pub(crate) fn run(
     hints: &[MergedParentHint],
     previewed: &PreviewedRestack,
     git_version: Option<(u32, u32)>,
+    identity: &[String],
 ) -> Result<RestackRun, String> {
     let p = plan(repo, configured_trunk, layer, hints, git_version)?;
     if let Some(r) = p.refusal {
@@ -740,6 +741,7 @@ pub(crate) fn run(
     let back = detached.then_some(original.as_str());
 
     let output = git_cmd()
+        .args(identity)
         .args([
             "rebase",
             "--update-refs",
@@ -1976,7 +1978,7 @@ mod tests {
 
     fn restack(r: &TempRepo, layer: &str, h: &[MergedParentHint]) -> RestackRun {
         let p = plan(&r.path, Some("main"), layer, h, V).unwrap();
-        run(&r.path, Some("main"), layer, h, &previewed(&p), V).unwrap()
+        run(&r.path, Some("main"), layer, h, &previewed(&p), V, &[]).unwrap()
     }
 
     fn cfg_opt(r: &TempRepo, k: &str) -> Option<String> {
@@ -2396,7 +2398,7 @@ mod tests {
         r.git(&["worktree", "add", "-q", wt.to_str().unwrap(), "step-2"]);
         let p = plan(&wt, Some("main"), "step-2", &[], V).unwrap();
         assert!(
-            run(&wt, Some("main"), "step-2", &[], &previewed(&p), V)
+            run(&wt, Some("main"), "step-2", &[], &previewed(&p), V, &[])
                 .unwrap()
                 .conflict
         );
@@ -2435,7 +2437,7 @@ mod tests {
         r.git(&["worktree", "add", "-q", wt.to_str().unwrap(), "step-2"]);
         let p = plan(&wt, Some("main"), "step-2", &[], V).unwrap();
         assert!(
-            !run(&wt, Some("main"), "step-2", &[], &previewed(&p), V)
+            !run(&wt, Some("main"), "step-2", &[], &previewed(&p), V, &[])
                 .unwrap()
                 .conflict
         );
@@ -2482,7 +2484,7 @@ mod tests {
         let lock = r.path.join(".git/refs/heads/step-2.lock");
         std::fs::write(&lock, "").unwrap();
         let p = plan(&r.path, Some("main"), "step-2", &[], V).unwrap();
-        let e = run(&r.path, Some("main"), "step-2", &[], &previewed(&p), V).unwrap_err();
+        let e = run(&r.path, Some("main"), "step-2", &[], &previewed(&p), V, &[]).unwrap_err();
         std::fs::remove_file(&lock).unwrap();
         assert!(e.starts_with("git rebase failed:"), "{e}");
         assert!(e.contains("refs/heads/step-2"), "{e}");
@@ -2573,7 +2575,7 @@ mod tests {
         moved_stack(&r);
         let p = plan(&r.path, Some("main"), "step-2", &[], V).unwrap();
         r.commit("c2.txt", "late\n", "s3 late");
-        let e = run(&r.path, Some("main"), "step-2", &[], &previewed(&p), V).unwrap_err();
+        let e = run(&r.path, Some("main"), "step-2", &[], &previewed(&p), V, &[]).unwrap_err();
         assert_eq!(
             e,
             "stale preview: the stack changed since the preview. Preview again."
@@ -2587,7 +2589,7 @@ mod tests {
         moved_stack(&r);
         let p = plan(&r.path, Some("main"), "step-2", &[], V).unwrap();
         r.write("c.txt", "edited\n");
-        let e = run(&r.path, Some("main"), "step-2", &[], &previewed(&p), V).unwrap_err();
+        let e = run(&r.path, Some("main"), "step-2", &[], &previewed(&p), V, &[]).unwrap_err();
         assert_eq!(
             e,
             "You have uncommitted changes to tracked files. Commit or stash them first."
@@ -2606,11 +2608,20 @@ mod tests {
             top_sha: String::new(),
             moving: Vec::new(),
         };
-        let e = run(&r.path, Some("main"), "step-3", &[], &pv, V).unwrap_err();
+        let e = run(&r.path, Some("main"), "step-3", &[], &pv, V, &[]).unwrap_err();
         assert_eq!(e, "restack step-2 first");
-        assert!(run(&r.path, Some("main"), "nope", &[], &pv, V).is_err());
+        assert!(run(&r.path, Some("main"), "nope", &[], &pv, V, &[]).is_err());
         // An old git: the refusal message, not a rebase.
-        let e = run(&r.path, Some("main"), "step-2", &[], &pv, Some((2, 37))).unwrap_err();
+        let e = run(
+            &r.path,
+            Some("main"),
+            "step-2",
+            &[],
+            &pv,
+            Some((2, 37)),
+            &[],
+        )
+        .unwrap_err();
         assert_eq!(e, "Restacking needs git 2.38 or later (found 2.37).");
         assert_eq!(snapshot(&r), before);
     }

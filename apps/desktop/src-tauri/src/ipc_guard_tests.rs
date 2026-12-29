@@ -128,6 +128,10 @@ const TYPES: &[(&str, &str)] = &[
     ("WebviewWindow", "the calling window"),
     ("Channel", "where the answers go: only an id comes in"),
     // `apps/desktop/src-tauri/src`.
+    (
+        "CommitIdentity",
+        "a name, an email and a key id, given to git with `-c`",
+    ),
     ("CreateIssueInput", "its repo is a forge's owner/repo"),
     ("GitwandIssueInput", "a title and a body"),
     ("MergedParentHint", "a branch, a PR number and commits"),

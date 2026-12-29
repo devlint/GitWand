@@ -509,8 +509,12 @@ pub fn list_repo_dir_parity(
 /// parity test drives two independent fixture clones rather than comparing two
 /// runs against one working tree.
 pub fn git_rebase_onto_parity(cwd: String, onto: String) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::block_on(commands::ops::git_rebase_onto(RepoDir::parse(&cwd)?, onto))
-        .map(|r| serde_json::json!({ "conflict": r.conflict }))
+    tauri::async_runtime::block_on(commands::ops::git_rebase_onto(
+        RepoDir::parse(&cwd)?,
+        onto,
+        None,
+    ))
+    .map(|r| serde_json::json!({ "conflict": r.conflict }))
 }
 
 /// Parity entry point for `git_operation_action`. Destructive, so its parity
@@ -525,6 +529,7 @@ pub fn git_operation_action_parity(
         RepoDir::parse(&cwd)?,
         operation,
         action,
+        None,
     ))
     .map(|r| serde_json::json!({ "halted": r.halted }))
 }
@@ -593,6 +598,7 @@ pub fn command_parity(
             .ok_or_else(|| format!("missing required arg '{}' for {}", key, command))
     };
 
+    let identity = || parity_arg::<Option<commands::identity::CommitIdentity>>(&args, "identity");
     // A command's folder, refused as Tauri refuses its argument.
     let dir = |key: &str| RepoDir::parse(&s(key)?);
     let number = || {
@@ -616,19 +622,22 @@ pub fn command_parity(
         "git_merge" => tauri::async_runtime::block_on(commands::ops::git_merge(
             dir("cwd")?,
             s("branch")?,
-            Some(false),
+            args["noFf"].as_bool(),
+            identity()?,
         ))
         .map(|r| serde_json::json!({ "success": r.success, "message": r.message })),
         "git_cherry_pick" => tauri::async_runtime::block_on(commands::ops::git_cherry_pick(
             dir("cwd")?,
             vec![s("hash")?],
             None,
+            identity()?,
         ))
         .map(|r| serde_json::json!({ "success": r.success, "message": r.message })),
         "git_revert_commit" => tauri::async_runtime::block_on(commands::ops::git_revert_commit(
             dir("cwd")?,
             s("hash")?,
             None,
+            identity()?,
         ))
         .map(|r| serde_json::json!({ "success": r.success, "message": r.message })),
         "git_reset_to_commit" => tauri::async_runtime::block_on(
@@ -644,8 +653,10 @@ pub fn command_parity(
             Some(false),
         ))
         .map(parity_ok_marker),
-        "git_stash" => tauri::async_runtime::block_on(commands::ops::git_stash(dir("cwd")?, None))
-            .map(parity_ok_marker),
+        "git_stash" => {
+            tauri::async_runtime::block_on(commands::ops::git_stash(dir("cwd")?, None, identity()?))
+                .map(parity_ok_marker)
+        }
         // Takes no index, unlike git_stash_apply.
         "git_stash_pop" => {
             tauri::async_runtime::block_on(commands::ops::git_stash_pop(dir("cwd")?))
@@ -670,17 +681,41 @@ pub fn command_parity(
             commands::ops::git_add_to_gitignore(dir("cwd")?, s("path")?),
         )
         .map(parity_ok_marker),
+        "git_rebase_onto" => tauri::async_runtime::block_on(commands::ops::git_rebase_onto(
+            dir("cwd")?,
+            s("onto")?,
+            identity()?,
+        ))
+        .map(|r| serde_json::json!({ "conflict": r.conflict })),
+        "git_operation_action" => {
+            tauri::async_runtime::block_on(commands::ops::git_operation_action(
+                dir("cwd")?,
+                s("operation")?,
+                s("action")?,
+                identity()?,
+            ))
+            .map(|r| serde_json::json!({ "halted": r.halted }))
+        }
+        "git_commit_fixup" => tauri::async_runtime::block_on(commands::ops::git_commit_fixup(
+            dir("cwd")?,
+            s("target")?,
+            identity()?,
+        ))
+        .map(parity_ok_marker),
+        "git_rebase_autosquash" => tauri::async_runtime::block_on(
+            commands::ops::git_rebase_autosquash(dir("cwd")?, s("base")?, identity()?),
+        )
+        .map(parity_ok_marker),
         "git_amend_commit" => tauri::async_runtime::block_on(commands::ops::git_amend_commit(
             dir("cwd")?,
             s("message")?,
+            identity()?,
         ))
         .map(parity_ok_marker),
         "git_commit" => tauri::async_runtime::block_on(commands::ops::git_commit(
             dir("cwd")?,
             s("message")?,
-            None,
-            None,
-            None,
+            identity()?,
         ))
         .map(parity_ok_marker),
         "git_create_branch" => tauri::async_runtime::block_on(commands::ops::git_create_branch(
@@ -761,6 +796,7 @@ pub fn command_parity(
                 dir("cwd")?,
                 s("base")?,
                 parity_arg::<Option<_>>(&args, "todoLines")?.unwrap_or_default(),
+                identity()?,
             ))
             .map(|r| serde_json::json!({ "conflict": r.conflict }))
         }
@@ -768,6 +804,7 @@ pub fn command_parity(
             dir("cwd")?,
             s("strategy")?,
             Some(false),
+            identity()?,
         ))
         .map(|r| serde_json::json!({ "success": r.success, "message": r.message })),
         // As the interface calls it for a background fetch: no progress shown.
@@ -854,6 +891,7 @@ pub fn command_parity(
             s("firstPatch")?,
             s("firstMessage")?,
             s("secondMessage")?,
+            identity()?,
         ))
         .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         "git_stash_clear" => {
@@ -982,14 +1020,10 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::identity::repo_identity_key(dir("cwd")?))
                 .and_then(parity_json)
         }
-        "git_committer_ident" => {
-            tauri::async_runtime::block_on(commands::identity::git_committer_ident(
-                dir("cwd")?,
-                parity_opt(&args, "identityName"),
-                parity_opt(&args, "identityEmail"),
-            ))
-            .and_then(parity_json)
-        }
+        "git_committer_ident" => tauri::async_runtime::block_on(
+            commands::identity::git_committer_ident(dir("cwd")?, identity()?),
+        )
+        .and_then(parity_json),
         "git_get_user" => tauri::async_runtime::block_on(commands::ops::git_get_user(dir("cwd")?))
             .and_then(parity_json),
         "git_autocomplete" => tauri::async_runtime::block_on(commands::ops::git_autocomplete(
@@ -1121,7 +1155,9 @@ pub fn command_parity(
             dir("cwd")?,
             s("name")?,
             s("sha")?,
-            None,
+            parity_opt(&args, "message"),
+            args["force"].as_bool(),
+            identity()?,
         ))
         .map(parity_ok_marker),
         "git_delete_tag" => {
@@ -1320,10 +1356,15 @@ pub fn command_parity(
             commands::worktree::worktree_merge_back_check(dir("cwd")?, s("path")?, None),
         )
         .and_then(parity_json),
-        "worktree_merge_back_prepare" => tauri::async_runtime::block_on(
-            commands::worktree::worktree_merge_back_prepare(dir("cwd")?, s("path")?, s("target")?),
-        )
-        .and_then(parity_json),
+        "worktree_merge_back_prepare" => {
+            tauri::async_runtime::block_on(commands::worktree::worktree_merge_back_prepare(
+                dir("cwd")?,
+                s("path")?,
+                s("target")?,
+                identity()?,
+            ))
+            .and_then(parity_json)
+        }
         "worktree_merge_back_squash" => tauri::async_runtime::block_on(
             commands::worktree::worktree_merge_back_squash(dir("cwd")?, s("path")?, s("target")?),
         )
@@ -1507,6 +1548,7 @@ pub fn command_parity(
                 parity_opt(&args, "trunk"),
                 parity_merged_parents(&args)?,
                 previewed,
+                identity()?,
             ))
             .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
         }
@@ -2007,6 +2049,8 @@ pub fn run() {
             commands::ops::git_unstage_patch,
             commands::ops::git_commit,
             commands::ops::git_amend_commit,
+            commands::ops::git_commit_fixup,
+            commands::ops::git_rebase_autosquash,
             commands::ops::git_split_commit,
             commands::ops::git_push,
             commands::ops::git_pull,

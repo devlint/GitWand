@@ -2082,7 +2082,7 @@ describe("parity: the other commands that run programs or write files", () => {
     const error = `repo-not-opened: ${cwd}`;
     await withOpened([opened], async (dev, probe) => {
       await expectRefused(dev, probe, [
-        ["git_exec", { cwd, args: ["tag", "-f", "x", "HEAD"] }],
+        ["git_exec", { cwd, args: ["reset", "--hard", "HEAD"] }],
         ["git_diff", { cwd, path: "src/a.txt", staged: false }, true],
         ["git_diff", { cwd, path: "src/", staged: false }, true],
         ["git_hook_list", { cwd }, true],
@@ -2224,18 +2224,12 @@ describe("parity: git_exec", () => {
       ["diff", "--stat", "--no-color", "origin/main...HEAD"],
       ["blame", "-L", "1,1", "--porcelain", "HEAD", "--", "src/a.txt"],
       ["--literal-pathspecs", "add", "--", "src/a.txt"],
-      ["-c", "sequence.editor=true", "rebase", "--continue"],
-      ["rebase", "--skip"],
-      ["rebase", "--abort"],
-      ["tag", "-f", "v2", "HEAD"],
-      ["tag", "-f", "-a", "v2", "HEAD", "-m", "--a message"],
     ];
     const both = async (dev, probe, args) => {
       const node = await post(dev, "/api/git-exec", { cwd: repo, args });
       expect(node.status, args.join(" ")).toBe(200);
       const rust = probe("git_exec", { cwd: repo, args });
-      // A moved tag names the one before, which the first call replaced.
-      if (args[0] !== "tag") expect(rust.stdout, args.join(" ")).toBe(node.body.stdout);
+      expect(rust.stdout, args.join(" ")).toBe(node.body.stdout);
       expect(rust.exit_code ?? rust.exitCode, args.join(" ")).toBe(node.body.exitCode);
     };
     await withOpened([repo], async (dev, probe) => {
@@ -2244,11 +2238,11 @@ describe("parity: git_exec", () => {
         const node = await post(dev, "/api/git-exec", { cwd: repo, args });
         expect([node.status, node.body.exitCode], `${args} ${node.body.stderr}`).toEqual([200, 0]);
       };
+      git(repo, "tag", "v2");
       await exec(["push", "--force", "origin", "refs/tags/v2"]);
       expect(git(origin, "tag")).toContain("v2");
       expect(probe("git_exec", { cwd: repo, args: ["push", "--force", "origin", "refs/tags/v2"] }).stderr).toContain("up-to-date");
-      await exec(["commit", "--fixup=HEAD"]);
-      await exec(["-c", "sequence.editor=true", "rebase", "--autosquash", "HEAD~1"]);
+      git(repo, "commit", "-q", "--allow-empty", "-m", "undone");
       await exec(["reset", "--soft", "HEAD~1"]);
       await exec(["reset", "--hard", "HEAD"]);
     });
@@ -2305,7 +2299,9 @@ describe("parity: git_exec", () => {
       ["bisect", "log", "x"],
       ["commit", "-F", victim],
       ["commit"],
-      ["commit", "--fixup=HEAD", "src/a.txt"],
+      ["commit", "--fixup=HEAD"],
+      ["-c", "sequence.editor=true", "rebase", "--continue"],
+      ["rebase", "--abort"],
       ["config", "core.fsmonitor", `touch ${ran}`],
       ["config", "--file", victim, "a.b", "c"],
       ["config", "--get", "user.name", "--file", victim],
@@ -2325,7 +2321,7 @@ describe("parity: git_exec", () => {
       ["reset", "--hard", "HEAD", "--", "src/a.txt"],
       ["symbolic-ref", "-q", "HEAD", "refs/heads/other"],
       ["tag", "-d", "x"],
-      ["tag", "-f", "-F", victim, "x"],
+      ["tag", "-f", "x", "HEAD"],
     ];
     await withOpened([repo], async (dev, probe) => {
       for (const args of refused) {

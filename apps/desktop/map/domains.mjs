@@ -159,6 +159,7 @@ export const DOMAINS = {
       "git_branches",
       "git_clone",
       "git_commit",
+      "git_commit_fixup",
       "git_committer_ident",
       "git_commit_submodule_changes",
       "git_create_branch",
@@ -277,6 +278,7 @@ export const DOMAINS = {
       // The Git Tree's fork point.
       "git_merge_base",
       "git_push_tags",
+      "git_rebase_autosquash",
       "git_rebase_onto",
       "git_reset_to_commit",
       "git_revert_commit",

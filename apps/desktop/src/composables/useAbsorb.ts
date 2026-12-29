@@ -1,6 +1,6 @@
 import { ref } from "vue";
 import { classifyHunkLine, diffFileLineName, hunkBodyFromHeader, noHunkBody, parseHunkHeader, type HunkBody } from "@gitwand/core";
-import { gitExec } from "../utils/backend";
+import { gitCommitFixup, gitExec, gitRebaseAutosquash } from "../utils/backend";
 import { useAIProvider } from "./useAIProvider";
 import { patchDiffArgs } from "../utils/patchArgs";
 
@@ -453,15 +453,7 @@ export function useAbsorb() {
       }
 
       // Create fixup commit
-      const fixupResult = await gitExec(cwd, [
-        "commit",
-        `--fixup=${candidate.targetHash}`,
-      ]);
-      if (fixupResult.exitCode !== 0) {
-        throw new Error(
-          (fixupResult.stderr ?? "").trim() || "git commit --fixup failed",
-        );
-      }
+      await gitCommitFixup(cwd, candidate.targetHash);
 
       // Optionally autosquash
       if (autoSquash) {
@@ -473,20 +465,7 @@ export function useAbsorb() {
         ]);
 
         if (baseResult.exitCode === 0 && (baseResult.stdout ?? "").trim()) {
-          const base = (baseResult.stdout ?? "").trim();
-          const rebaseResult = await gitExec(cwd, [
-            "-c",
-            "sequence.editor=true",
-            "rebase",
-            "--autosquash",
-            base,
-          ]);
-          if (rebaseResult.exitCode !== 0) {
-            throw new Error(
-              (rebaseResult.stderr ?? "").trim() ||
-                "git rebase --autosquash failed",
-            );
-          }
+          await gitRebaseAutosquash(cwd, (baseResult.stdout ?? "").trim());
         }
       }
     } catch (err: unknown) {

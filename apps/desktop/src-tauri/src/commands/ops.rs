@@ -1,3 +1,4 @@
+use super::identity::{identity_args, CommitIdentity};
 use crate::git::*;
 use crate::repo_registry::{RepoDir, UNTRACKED};
 use crate::types::*;
@@ -176,20 +177,13 @@ pub(crate) async fn git_unstage_patch(cwd: RepoDir, patch: String) -> Result<(),
 pub(crate) async fn git_commit(
     cwd: RepoDir,
     message: String,
-    identity_name: Option<String>,
-    identity_email: Option<String>,
-    identity_signing_key: Option<String>,
+    identity: Option<CommitIdentity>,
 ) -> Result<String, String> {
+    let identity = identity_args(identity.as_ref())?;
     let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
-    let mut cmd = git_cmd();
-    // Before the subcommand, or git does not see them.
-    cmd.args(super::identity::identity_args(
-        identity_name.as_deref(),
-        identity_email.as_deref(),
-        identity_signing_key.as_deref(),
-    ));
-    let output = cmd
+    let output = git_cmd()
+        .args(&identity)
         .args(["commit", "-m", &message])
         .current_dir(cwd.as_str())
         .output()
@@ -220,10 +214,16 @@ pub(crate) async fn git_commit(
 }
 
 #[tauri::command]
-pub(crate) async fn git_amend_commit(cwd: RepoDir, message: String) -> Result<String, String> {
+pub(crate) async fn git_amend_commit(
+    cwd: RepoDir,
+    message: String,
+    identity: Option<CommitIdentity>,
+) -> Result<String, String> {
+    let identity = identity_args(identity.as_ref())?;
     let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
     let output = git_cmd()
+        .args(&identity)
         .args(["commit", "--amend", "-m", &message])
         .current_dir(cwd.as_str())
         .output()
@@ -258,8 +258,10 @@ pub(crate) async fn git_split_commit(
     first_patch: String,
     first_message: String,
     second_message: String,
+    identity: Option<CommitIdentity>,
 ) -> Result<GitSplitCommitResult, String> {
     refuse_lossy_patch(&first_patch, '+')?;
+    let identity = identity_args(identity.as_ref())?;
 
     // Step 1: save original HEAD SHA for rollback
     let original_sha = {
@@ -330,6 +332,33 @@ pub(crate) async fn git_split_commit(
         }
     }
 
+    // Both halves stay by the author of the commit, at its date: whoever splits
+    // it is their committer, as for an amend or a rebase.
+    let author = {
+        let output = git_cmd()
+            .args([
+                "show",
+                "-s",
+                "--no-show-signature",
+                "--date=raw",
+                "--format=%an%x00%ae%x00%ad",
+                "HEAD",
+            ])
+            .current_dir(cwd.as_str())
+            .output()
+            .map_err(|e| format!("Failed to read the commit's author: {}", e))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut fields = stdout.trim_end().splitn(3, '\0');
+        match (fields.next(), fields.next(), fields.next()) {
+            (Some(name), Some(email), Some(date)) if output.status.success() => [
+                ("GIT_AUTHOR_NAME", name.to_string()),
+                ("GIT_AUTHOR_EMAIL", email.to_string()),
+                ("GIT_AUTHOR_DATE", format!("@{date}")),
+            ],
+            _ => return Err("Failed to read the commit's author".to_string()),
+        }
+    };
+
     // Step 2: reset --mixed HEAD^ — changes from the commit become unstaged
     {
         let output = git_cmd()
@@ -392,7 +421,9 @@ pub(crate) async fn git_split_commit(
     // Step 4: create commit A
     let first_hash = {
         let output = git_cmd()
+            .args(&identity)
             .args(["commit", "-m", &first_message])
+            .envs(author.clone())
             .current_dir(cwd.as_str())
             .output()
             .map_err(|e| {
@@ -434,7 +465,9 @@ pub(crate) async fn git_split_commit(
     // Step 6: create commit B with the remaining hunks
     let second_hash = {
         let output = git_cmd()
+            .args(&identity)
             .args(["commit", "-m", &second_message])
+            .envs(author.clone())
             .current_dir(cwd.as_str())
             .output()
             .map_err(|e| {
@@ -922,8 +955,10 @@ pub(crate) async fn git_merge(
     cwd: RepoDir,
     branch: String,
     no_ff: Option<bool>,
+    identity: Option<CommitIdentity>,
 ) -> Result<GitPushPullResult, String> {
     check_revision(&branch)?;
+    let identity = identity_args(identity.as_ref())?;
     let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
     let mut args: Vec<&str> = vec!["merge", &branch];
@@ -934,6 +969,7 @@ pub(crate) async fn git_merge(
         args.push("--no-edit");
     }
     let output = git_cmd()
+        .args(&identity)
         .args(&args)
         .current_dir(cwd.as_str())
         .output()
@@ -969,7 +1005,9 @@ pub(crate) async fn git_pull(
     cwd: RepoDir,
     strategy: String,
     autostash: Option<bool>,
+    identity: Option<CommitIdentity>,
 ) -> Result<GitPushPullResult, String> {
+    let identity = identity_args(identity.as_ref())?;
     let _t0 = Instant::now();
     // Pass the strategy flag EXPLICITLY so the user's pull-mode choice is
     // authoritative. A bare `git pull` defers to the ambient `pull.rebase`
@@ -989,6 +1027,7 @@ pub(crate) async fn git_pull(
     }
     let _repo = repo_lock::write(cwd.as_str());
     let output = git_cmd()
+        .args(&identity)
         .args(&args)
         .current_dir(cwd.as_str())
         .output()
@@ -1233,13 +1272,16 @@ pub(crate) async fn git_operation_action(
     cwd: RepoDir,
     operation: String,
     action: String,
+    identity: Option<CommitIdentity>,
 ) -> Result<OperationActionResult, String> {
+    let identity = identity_args(identity.as_ref())?;
     let args = operation_action_args(&operation, &action)?;
     let label = format!("git {} {}", args[0], args[1]);
 
     let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
     let output = git_cmd()
+        .args(&identity)
         .args(&args)
         .env("GIT_EDITOR", "true")
         .env("EDITOR", "true")
@@ -1280,6 +1322,10 @@ pub(crate) struct InteractiveRebaseResult {
     pub conflict: bool,
 }
 
+fn is_commit_hash(s: &str) -> bool {
+    (4..=64).contains(&s.len()) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Refuses a line of an interactive rebase the interface does not write:
 /// git's other verbs run a command (`exec`) or move refs (`update-ref`).
 fn check_rebase_step(line: &str) -> Result<(), String> {
@@ -1288,11 +1334,7 @@ fn check_rebase_step(line: &str) -> Result<(), String> {
     let mut words = line.splitn(3, ' ');
     let verb = words.next().unwrap_or("");
     let commit = words.next().unwrap_or("");
-    let is_commit = (4..=64).contains(&commit.len())
-        && commit
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    if !VERBS.contains(&verb) || !is_commit || line.contains('\n') {
+    if !VERBS.contains(&verb) || !is_commit_hash(commit) || line.contains('\n') {
         return Err(format!("not a rebase step: {line}"));
     }
     Ok(())
@@ -1315,8 +1357,10 @@ pub(crate) async fn git_interactive_rebase(
     cwd: RepoDir,
     base: String,
     todo_lines: Vec<String>,
+    identity: Option<CommitIdentity>,
 ) -> Result<InteractiveRebaseResult, String> {
     check_revision(&base)?;
+    let identity = identity_args(identity.as_ref())?;
     for line in &todo_lines {
         check_rebase_step(line)?;
     }
@@ -1350,6 +1394,7 @@ pub(crate) async fn git_interactive_rebase(
 
     let _t0 = Instant::now();
     let result = git_cmd()
+        .args(&identity)
         .args(["rebase", "-i", &base])
         .env("GIT_SEQUENCE_EDITOR", &editor_cmd)
         .env("GIT_EDITOR", "true")
@@ -1404,7 +1449,9 @@ pub(crate) async fn git_interactive_rebase(
 pub(crate) async fn git_rebase_onto(
     cwd: RepoDir,
     onto: String,
+    identity: Option<CommitIdentity>,
 ) -> Result<InteractiveRebaseResult, String> {
+    let identity = identity_args(identity.as_ref())?;
     let target = onto.trim().to_string();
     if target.is_empty() {
         return Err("rebase target must not be empty".to_string());
@@ -1418,6 +1465,7 @@ pub(crate) async fn git_rebase_onto(
     let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
     let output = git_cmd()
+        .args(&identity)
         .args(["rebase", &target])
         .env("GIT_EDITOR", "true")
         .env("EDITOR", "true")
@@ -1908,10 +1956,93 @@ pub(crate) async fn git_rename_branch(
     Ok(())
 }
 
+// ─── Absorb ───────────────────────────────────────────────
+
+/// Commit what is staged as a fixup of `target`.
+#[tauri::command]
+pub(crate) async fn git_commit_fixup(
+    cwd: RepoDir,
+    target: String,
+    identity: Option<CommitIdentity>,
+) -> Result<(), String> {
+    if !is_commit_hash(&target) {
+        return Err(format!("not a commit: {target}"));
+    }
+    let identity = identity_args(identity.as_ref())?;
+    run_absorb_step(
+        &cwd,
+        &identity,
+        &["commit", &format!("--fixup={target}")],
+        "git commit --fixup",
+    )
+}
+
+/// Fold the fixup commits made since `base` into the commits they fix. A
+/// conflict is an error, with the rebase left in progress.
+#[tauri::command]
+pub(crate) async fn git_rebase_autosquash(
+    cwd: RepoDir,
+    base: String,
+    identity: Option<CommitIdentity>,
+) -> Result<(), String> {
+    if !is_commit_hash(&base) {
+        return Err(format!("not a commit: {base}"));
+    }
+    let identity = identity_args(identity.as_ref())?;
+    // Without `-i`, git before 2.44 ignores `--autosquash`.
+    run_absorb_step(
+        &cwd,
+        &identity,
+        &["rebase", "-i", "--autosquash", &base],
+        "git rebase --autosquash",
+    )
+}
+
+fn run_absorb_step(
+    cwd: &RepoDir,
+    identity: &[String],
+    args: &[&str],
+    label: &str,
+) -> Result<(), String> {
+    let _repo = repo_lock::write(cwd.as_str());
+    let _t0 = Instant::now();
+    let output = git_cmd()
+        .args(identity)
+        .args(args)
+        .env("GIT_SEQUENCE_EDITOR", "true")
+        .env("GIT_EDITOR", "true")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .current_dir(cwd.as_str())
+        .output()
+        .map_err(|e| format!("Failed to run {label}: {e}"))?;
+    record_cmd(
+        &format!("git {}", args.join(" ")),
+        cwd.as_str(),
+        _t0.elapsed().as_millis() as u64,
+        output.status.code().unwrap_or(-1),
+    );
+    if output.status.success() {
+        return Ok(());
+    }
+    // A commit with nothing staged says so on stdout.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let said = [stderr.trim(), stdout.trim()]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or("no output");
+    Err(format!("{label} failed: {said}"))
+}
+
 // ─── Git stash ────────────────────────────────────────────
 
 #[tauri::command]
-pub(crate) async fn git_stash(cwd: RepoDir, message: Option<String>) -> Result<(), String> {
+pub(crate) async fn git_stash(
+    cwd: RepoDir,
+    message: Option<String>,
+    identity: Option<CommitIdentity>,
+) -> Result<(), String> {
+    let identity = identity_args(identity.as_ref())?;
     let _repo = repo_lock::write(cwd.as_str());
     let mut args: Vec<&str> = vec!["stash", "push", "--include-untracked"];
     let trimmed = message.as_deref().map(str::trim).filter(|s| !s.is_empty());
@@ -1921,6 +2052,7 @@ pub(crate) async fn git_stash(cwd: RepoDir, message: Option<String>) -> Result<(
     }
     let _t0 = Instant::now();
     let output = git_cmd()
+        .args(&identity)
         .args(&args)
         .current_dir(cwd.as_str())
         .output()
@@ -2113,7 +2245,9 @@ pub(crate) async fn git_cherry_pick(
     cwd: RepoDir,
     hashes: Vec<String>,
     no_commit: Option<bool>,
+    identity: Option<CommitIdentity>,
 ) -> Result<GitPushPullResult, String> {
+    let identity = identity_args(identity.as_ref())?;
     for hash in &hashes {
         check_revision(hash)?;
     }
@@ -2133,6 +2267,7 @@ pub(crate) async fn git_cherry_pick(
 
     let _t0 = Instant::now();
     let output = hidden_cmd(&git)
+        .args(&identity)
         .args(&args)
         .current_dir(cwd.as_str())
         .output()
@@ -2299,7 +2434,9 @@ pub(crate) async fn git_revert_commit(
     cwd: RepoDir,
     sha: String,
     mainline: Option<u32>,
+    identity: Option<CommitIdentity>,
 ) -> Result<GitPushPullResult, String> {
+    let identity = identity_args(identity.as_ref())?;
     check_revision(&sha)?;
     let _repo = repo_lock::write(cwd.as_str());
     let mut args = vec!["revert".to_string(), "--no-edit".to_string()];
@@ -2310,6 +2447,7 @@ pub(crate) async fn git_revert_commit(
     args.push(sha);
     let _t0 = Instant::now();
     let output = git_cmd()
+        .args(&identity)
         .args(&args)
         .current_dir(cwd.as_str())
         .output()
@@ -2337,30 +2475,36 @@ pub(crate) async fn git_revert_commit(
 
 // ─── Git tags ──────────────────────────────────────────────────
 
+/// Tag `sha`, annotated when there is a message, and push the tag. `force`
+/// moves a tag that exists, here and on the remote.
 #[tauri::command]
 pub(crate) async fn git_create_tag(
     cwd: RepoDir,
     name: String,
     sha: String,
     message: Option<String>,
+    force: Option<bool>,
+    identity: Option<CommitIdentity>,
 ) -> Result<(), String> {
+    let identity = identity_args(identity.as_ref())?;
     check_revision(&name)?;
     check_revision(&sha)?;
     let tag_name = name.clone();
     let trimmed = message.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let args: Vec<String> = if let Some(m) = trimmed {
-        vec![
-            "tag".into(),
-            "-a".into(),
-            name,
-            sha,
-            "-m".into(),
-            m.to_string(),
-        ]
-    } else {
-        vec!["tag".into(), name, sha]
-    };
+    let force = force.unwrap_or(false);
+    let mut args = vec!["tag".to_string()];
+    if force {
+        args.push("-f".into());
+    }
+    if trimmed.is_some() {
+        args.push("-a".into());
+    }
+    args.extend([name, sha]);
+    if let Some(m) = trimmed {
+        args.extend(["-m".into(), m.to_string()]);
+    }
     let output = git_cmd()
+        .args(&identity)
         .args(&args)
         .current_dir(cwd.as_str())
         .output()
@@ -2393,8 +2537,13 @@ pub(crate) async fn git_create_tag(
 
     if let Some(r) = remote {
         // We ignore push failure if we're offline, as the local tag was already successfully created.
-        let _ = git_cmd()
-            .args(["push", &r, &format!("refs/tags/{}", tag_name)])
+        let mut push = git_cmd();
+        push.arg("push");
+        if force {
+            push.arg("--force");
+        }
+        let _ = push
+            .args([&r, &format!("refs/tags/{}", tag_name)])
             .current_dir(cwd.as_str())
             .output();
     }
@@ -7123,6 +7272,7 @@ mod interactive_rebase_tests {
             RepoDir::opened_for_test(&repo.path),
             base.to_string(),
             todo,
+            None,
         ))
     }
 
@@ -7958,6 +8108,7 @@ mod merge_no_ff_tests {
             repo.opened(),
             "feature".to_string(),
             Some(true),
+            None,
         ))
         .expect("merge must succeed");
 
@@ -7978,6 +8129,7 @@ mod merge_no_ff_tests {
             repo.opened(),
             "feature".to_string(),
             Some(false),
+            None,
         ))
         .expect("merge must succeed");
 

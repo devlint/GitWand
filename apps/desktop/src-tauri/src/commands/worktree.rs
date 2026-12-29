@@ -355,7 +355,9 @@ pub(crate) async fn worktree_merge_back_prepare(
     cwd: RepoDir,
     path: String,
     target: String,
+    identity: Option<super::identity::CommitIdentity>,
 ) -> Result<crate::worktree::merge_back::Prepared, String> {
+    let identity = super::identity::identity_args(identity.as_ref())?;
     let root = canonical_cwd(&cwd)?;
     let worktree =
         crate::git::safe_repo_path(path.trim(), ".").map_err(|e| format!("invalid path: {e}"))?;
@@ -363,7 +365,7 @@ pub(crate) async fn worktree_merge_back_prepare(
         // Same lock as the scratch merge-back: no other GitWand write to the
         // repo while the task is committed and both sides snapshotted.
         let _repo = crate::git::repo_lock::write(&root.to_string_lossy());
-        crate::worktree::merge_back::prepare(&root, &worktree, &target, |wt| {
+        crate::worktree::merge_back::prepare(&root, &worktree, &target, &identity, |wt| {
             super::worktree_processes::stop_processes_in(&root, wt, false)
         })
     })

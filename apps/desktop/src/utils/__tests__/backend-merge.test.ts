@@ -38,7 +38,7 @@ describe("gitMerge", () => {
 
     await gitMerge("/repo", "feature", true);
 
-    expect(tauriInvoke).toHaveBeenCalledWith("git_merge", { cwd: "/repo", branch: "feature", noFf: true });
+    expect(tauriInvoke).toHaveBeenCalledWith("git_merge", { cwd: "/repo", branch: "feature", noFf: true, identity: null });
   });
 
   it("defaults noFf to false when omitted, over dev-server HTTP", async () => {
@@ -51,7 +51,7 @@ describe("gitMerge", () => {
     expect(devFetch).toHaveBeenCalledWith(
       expect.stringContaining("/api/git-merge"),
       expect.objectContaining({
-        body: JSON.stringify({ cwd: "/repo", branch: "feature", noFf: false }),
+        body: JSON.stringify({ cwd: "/repo", branch: "feature", noFf: false, identity: null }),
       }),
     );
   });

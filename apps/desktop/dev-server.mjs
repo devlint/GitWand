@@ -20,7 +20,7 @@ import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devListRunActions, devListRunBots, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
 import { leftoverConflictMarkers } from "./dev-conflict-markers.mjs";
-import { committerIdent, identityArgs, repoIdentityKey } from "./dev-identity.mjs";
+import { authorOfHead, commitFixup, committerIdent, identityArgs, rebaseAutosquash, repoIdentityKey } from "./dev-identity.mjs";
 import { devTrustStatus, devTrustSet, gitwandrcText, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devForgetNamedWorktree } from "./dev-worktree-forget.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
@@ -6309,11 +6309,11 @@ async function handleRequest(req, res) {
       }
     }
 
-    // POST /api/git-committer-ident  { cwd, identityName?, identityEmail? } — mirrors git_committer_ident
+    // POST /api/git-committer-ident  { cwd, identity? } — mirrors git_committer_ident
     if (url.pathname === "/api/git-committer-ident" && req.method === "POST") {
       try {
-        const { cwd, identityName, identityEmail } = await readBody(req);
-        return jsonResponse(req, res, committerIdent(cwd, identityName, identityEmail));
+        const { cwd, identity } = await readBody(req);
+        return jsonResponse(req, res, committerIdent(cwd, identity));
       } catch (err) {
         return jsonResponse(req, res, { error: err.message }, 500);
       }
@@ -6611,13 +6611,15 @@ async function handleRequest(req, res) {
       }
     }
 
-    // POST /api/git-commit  { cwd, message }
+    // POST /api/git-commit  { cwd, message, identity? }
     if (url.pathname === "/api/git-commit" && req.method === "POST") {
-      const { cwd, message, identityName, identityEmail, identitySigningKey } = await readBody(req);
+      const { cwd, message, identity } = await readBody(req);
       if (!cwd || !message) return jsonResponse(req, res, { error: "Missing cwd or message" }, 400);
+      const as = orRefuse(req, res, () => identityArgs(identity));
+      if (as === null) return;
       try {
         const resolvedCwd = resolve(cwd);
-        execFileSync("git", [...identityArgs(identityName, identityEmail, identitySigningKey), "commit", "-m", message], {
+        execFileSync("git", [...as, "commit", "-m", message], {
           cwd: resolvedCwd,
           encoding: "utf-8",
         });
@@ -6631,13 +6633,30 @@ async function handleRequest(req, res) {
       }
     }
 
+    // POST /api/git-commit-fixup  { cwd, target, identity? }
+    // POST /api/git-rebase-autosquash  { cwd, base, identity? }
+    if (url.pathname === "/api/git-commit-fixup" && req.method === "POST") {
+      const { cwd, target, identity } = await readBody(req);
+      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const value = orRefuse(req, res, () => commitFixup(resolve(cwd), target, identity));
+      return value && jsonResponse(req, res, value);
+    }
+    if (url.pathname === "/api/git-rebase-autosquash" && req.method === "POST") {
+      const { cwd, base, identity } = await readBody(req);
+      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const value = orRefuse(req, res, () => rebaseAutosquash(resolve(cwd), base, identity));
+      return value && jsonResponse(req, res, value);
+    }
+
     // POST /api/git-amend-commit  { cwd, message }
     if (url.pathname === "/api/git-amend-commit" && req.method === "POST") {
-      const { cwd, message } = await readBody(req);
+      const { cwd, message, identity } = await readBody(req);
       if (!cwd || !message) return jsonResponse(req, res, { error: "Missing cwd or message" }, 400);
+      const as = orRefuse(req, res, () => identityArgs(identity));
+      if (as === null) return;
       try {
         const resolvedCwd = resolve(cwd);
-        execFileSync("git", ["commit", "--amend", "-m", message], {
+        execFileSync("git", [...as, "commit", "--amend", "-m", message], {
           cwd: resolvedCwd,
           encoding: "utf-8",
         });
@@ -6657,14 +6676,17 @@ async function handleRequest(req, res) {
     //         → add -A . → commit secondMessage
     // On any failure, rolls back to the original HEAD via git reset --hard.
     if (url.pathname === "/api/git-split-commit" && req.method === "POST") {
-      const { cwd, firstPatch, firstMessage, secondMessage } = await readBody(req);
+      const { cwd, firstPatch, firstMessage, secondMessage, identity } = await readBody(req);
       if (!cwd || !firstPatch || !firstMessage || !secondMessage) {
         return jsonResponse(req, res, { error: "Missing cwd, firstPatch, firstMessage, or secondMessage" }, 400);
       }
       const lossy = lossyPatchError(firstPatch, "+");
       if (lossy) return jsonResponse(req, res, { error: lossy }, 400);
+      const as = orRefuse(req, res, () => identityArgs(identity));
+      if (as === null) return;
       const resolvedCwd = resolve(cwd);
       let originalSha = null;
+      let author;
       const rollback = () => {
         if (!originalSha) return;
         try {
@@ -6729,6 +6751,9 @@ async function handleRequest(req, res) {
           );
         }
 
+        // Both halves stay by the author of the commit.
+        author = { ...process.env, ...authorOfHead(resolvedCwd) };
+
         // 3. Undo HEAD, changes become unstaged
         execFileSync("git", ["reset", "--mixed", "HEAD^"], {
           cwd: resolvedCwd,
@@ -6754,7 +6779,8 @@ async function handleRequest(req, res) {
         });
 
         // 5. Commit A
-        execFileSync("git", ["commit", "-m", firstMessage], {
+        execFileSync("git", [...as, "commit", "-m", firstMessage], {
+          env: author,
           cwd: resolvedCwd,
           encoding: "utf-8",
         });
@@ -6770,7 +6796,8 @@ async function handleRequest(req, res) {
         });
 
         // 7. Commit B
-        execFileSync("git", ["commit", "-m", secondMessage], {
+        execFileSync("git", [...as, "commit", "-m", secondMessage], {
+          env: author,
           cwd: resolvedCwd,
           encoding: "utf-8",
         });
@@ -6961,15 +6988,17 @@ async function handleRequest(req, res) {
 
     // POST /api/git-merge  { cwd, branch, noFf? }
     if (url.pathname === "/api/git-merge" && req.method === "POST") {
-      const { cwd, branch, noFf } = await readBody(req);
+      const { cwd, branch, noFf, identity } = await readBody(req);
       if (!cwd || !branch) return jsonResponse(req, res, { success: false, message: "Missing cwd or branch" }, 400);
       if (refusedRef(req, res, branch)) return;
+      const as = orRefuse(req, res, () => identityArgs(identity));
+      if (as === null) return;
       try {
         const resolvedCwd = resolve(cwd);
         // --no-ff always creates a merge commit, which otherwise opens an
         // editor for the commit message; --no-edit keeps it non-interactive.
         const args = noFf ? ["merge", branch, "--no-ff", "--no-edit"] : ["merge", branch];
-        const stdout = execFileSync(GIT, args, {
+        const stdout = execFileSync(GIT, [...as, ...args], {
           cwd: resolvedCwd,
           encoding: "utf-8",
         });
@@ -6994,14 +7023,16 @@ async function handleRequest(req, res) {
 
     // POST /api/git-cherry-pick  { cwd, hashes, noCommit? }
     if (url.pathname === "/api/git-cherry-pick" && req.method === "POST") {
-      const { cwd, hashes, noCommit } = await readBody(req);
+      const { cwd, hashes, noCommit, identity } = await readBody(req);
       if (!cwd || !Array.isArray(hashes) || hashes.length === 0)
         return jsonResponse(req, res, { success: false, message: "Missing cwd or hashes" }, 400);
       if (refusedRef(req, res, ...hashes)) return;
+      const as = orRefuse(req, res, () => identityArgs(identity));
+      if (as === null) return;
       try {
         const resolvedCwd = resolve(cwd);
         const { spawnSync } = await import("child_process");
-        const result = spawnSync("git", ["cherry-pick", ...(noCommit ? ["--no-commit"] : []), ...hashes], {
+        const result = spawnSync("git", [...as, "cherry-pick", ...(noCommit ? ["--no-commit"] : []), ...hashes], {
           cwd: resolvedCwd,
           encoding: "utf-8",
         });
@@ -7026,23 +7057,24 @@ async function handleRequest(req, res) {
 
     // POST /api/git-pull  { cwd, strategy?, autostash? }  strategy: "merge" | "rebase" | "ff-only"
     if (url.pathname === "/api/git-pull" && req.method === "POST") {
-      const { cwd, strategy, autostash } = await readBody(req);
+      const { cwd, strategy, autostash, identity } = await readBody(req);
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const as = orRefuse(req, res, () => identityArgs(identity));
+      if (as === null) return;
       try {
         const resolvedCwd = resolve(cwd);
         // Explicit strategy flag so the user's pull-mode choice wins over the
         // ambient `pull.rebase` git config (parity with the Rust git_pull cmd).
         const flag = strategy === "rebase" ? "--rebase"
           : strategy === "ff-only" ? "--ff-only" : "--no-rebase";
-        const cmd = `git pull ${flag}${autostash ? " --autostash" : ""} 2>&1`;
-        const stdout = execSync(cmd, {
+        const r = spawnSync(GIT, [...as, "pull", flag, ...(autostash ? ["--autostash"] : [])], {
           cwd: resolvedCwd,
           encoding: "utf-8",
-          shell: true,
         });
-        return jsonResponse(req, res, { success: true, message: stdout.trim() });
+        if (r.error) throw r.error;
+        return jsonResponse(req, res, { success: r.status === 0, message: (r.stdout + r.stderr).trim() });
       } catch (err) {
-        return jsonResponse(req, res, { success: false, message: ((err.stdout || "") + (err.stderr || "")).toString().trim() || err.message });
+        return jsonResponse(req, res, { success: false, message: err.message });
       }
     }
 
@@ -7218,7 +7250,7 @@ async function handleRequest(req, res) {
       "/api/stack-unset": (b) => devStackUnset(b.cwd, b.branch),
       "/api/stack-delete-merged-parent": (b) => devStackDeleteMergedParent(b.cwd, b.branch, b.tip),
       "/api/stack-restack-plan": (b) => devStackRestackPlan(b.cwd, b.branch, b.configuredTrunk, b.mergedParents),
-      "/api/git-restack": (b) => devGitRestack(b.cwd, b.branch, b.configuredTrunk, b.mergedParents, b.previewed),
+      "/api/git-restack": (b) => devGitRestack(b.cwd, b.branch, b.configuredTrunk, b.mergedParents, b.previewed, b.identity),
     };
     if (Object.hasOwn(STACK_ROUTES, url.pathname) && req.method === "POST") {
       const body = await readBody(req);
@@ -7274,7 +7306,7 @@ async function handleRequest(req, res) {
 
     // POST /api/git-rebase-onto  { cwd, onto }  -> { conflict }
     if (url.pathname === "/api/git-rebase-onto" && req.method === "POST") {
-      const { cwd, onto } = await readBody(req);
+      const { cwd, onto, identity } = await readBody(req);
       if (!cwd || !onto) return jsonResponse(req, res, { error: "Missing cwd or onto" }, 400);
       const target = String(onto).trim();
       if (!target) return jsonResponse(req, res, { error: "rebase target must not be empty" }, 400);
@@ -7283,7 +7315,9 @@ async function handleRequest(req, res) {
       if (target.startsWith("-")) {
         return jsonResponse(req, res, { error: `invalid rebase target: ${target}` }, 400);
       }
-      const r = spawnSync(GIT, ["rebase", target], {
+      const as = orRefuse(req, res, () => identityArgs(identity));
+      if (as === null) return;
+      const r = spawnSync(GIT, [...as, "rebase", target], {
         cwd: resolve(cwd),
         encoding: "utf-8",
         env: { ...process.env, GIT_EDITOR: "true", EDITOR: "true", GIT_TERMINAL_PROMPT: "0" },
@@ -7303,7 +7337,7 @@ async function handleRequest(req, res) {
     // the five per-operation routes, which each ran a shell string (forbidden
     // by AGENTS.md) and disagreed on how failure was reported.
     if (url.pathname === "/api/git-operation-action" && req.method === "POST") {
-      const { cwd, operation, action } = await readBody(req);
+      const { cwd, operation, action, identity } = await readBody(req);
       const OPS = { merge: "merge", cherry_pick: "cherry-pick", revert: "revert", rebase: "rebase" };
       const ACTIONS = { continue: "--continue", abort: "--abort", skip: "--skip" };
       const op = OPS[operation];
@@ -7314,7 +7348,9 @@ async function handleRequest(req, res) {
       if (op === "merge" && act === "--skip") {
         return jsonResponse(req, res, { error: "git merge has no --skip" }, 400);
       }
-      const r = spawnSync(GIT, [op, act], {
+      const as = orRefuse(req, res, () => identityArgs(identity));
+      if (as === null) return;
+      const r = spawnSync(GIT, [...as, op, act], {
         cwd: resolve(cwd),
         encoding: "utf-8",
         env: {
@@ -8060,8 +8096,10 @@ async function handleRequest(req, res) {
 
     // POST /api/git-stash  { cwd, message? }
     if (url.pathname === "/api/git-stash" && req.method === "POST") {
-      const { cwd, message } = await readBody(req);
+      const { cwd, message, identity } = await readBody(req);
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      const as = orRefuse(req, res, () => identityArgs(identity));
+      if (as === null) return;
       try {
         const resolvedCwd = resolve(cwd);
         const args = ["stash", "push", "--include-untracked"];
@@ -8069,7 +8107,7 @@ async function handleRequest(req, res) {
         if (trimmed) {
           args.push("-m", trimmed);
         }
-        execFileSync("git", args, { cwd: resolvedCwd, encoding: "utf-8" });
+        execFileSync("git", [...as, ...args], { cwd: resolvedCwd, encoding: "utf-8" });
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
@@ -11052,7 +11090,7 @@ async function handleRequest(req, res) {
     // Uses async spawn (NOT spawnSync) to avoid blocking the event loop.
     if (url.pathname === "/api/git-interactive-rebase" && req.method === "POST") {
       try {
-        const { cwd, base, todoLines } = await readBody(req);
+        const { cwd, base, todoLines, identity } = await readBody(req);
         if (!cwd || !base || !todoLines) {
           return jsonResponse(req, res, { error: "Missing cwd, base, or todoLines" }, 400);
         }
@@ -11060,6 +11098,8 @@ async function handleRequest(req, res) {
         if (!dir || refusedRef(req, res, base)) return;
         const lines = orRefuse(req, res, () => todoLines.map((line) => (checkRebaseStep(line), line)));
         if (lines === null) return;
+      const as = orRefuse(req, res, () => identityArgs(identity));
+      if (as === null) return;
         const resolvedCwd = dir.path;
         const todoContent = lines.join("\n") + "\n";
         const tmpFile = join(tmpdir(), `gitwand-rebase-todo-${Date.now()}.txt`);
@@ -11072,7 +11112,7 @@ async function handleRequest(req, res) {
         console.log("[rebase] Starting: git rebase -i", base, "in", resolvedCwd);
 
         const result = await new Promise((resolveP, rejectP) => {
-          const child = spawn(GIT, ["rebase", "-i", base], {
+          const child = spawn(GIT, [...as, "rebase", "-i", base], {
             cwd: resolvedCwd,
             env: {
               ...process.env,
@@ -11289,11 +11329,12 @@ async function handleRequest(req, res) {
     // POST /api/worktree-merge-back-prepare  { cwd, path, target } — mirrors worktree_merge_back_prepare
     if (url.pathname === "/api/worktree-merge-back-prepare" && req.method === "POST") {
       try {
-        const { cwd, path, target } = await readBody(req);
+        const { cwd, path, target, identity } = await readBody(req);
         const dir = openedDir(req, res, cwd);
         if (!dir) return;
         const repo = dir.path;
         const value = await devMergeBackPrepare(repo, resolve(String(path ?? "")), String(target ?? ""), {
+          identity,
           createSnapshot,
           stop: (wt) => devStopProcessesIn(repo, wt, false, devPtys),
         });
@@ -12588,14 +12629,16 @@ async function handleRequest(req, res) {
 
     // POST /api/git-revert-commit  { cwd, sha, mainline? }
     if (url.pathname === "/api/git-revert-commit" && req.method === "POST") {
-      const { cwd, sha, mainline } = await readBody(req);
+      const { cwd, sha, mainline, identity } = await readBody(req);
       if (!cwd || !sha) return jsonResponse(req, res, { error: "Missing cwd or sha" }, 400);
       if (refusedRef(req, res, sha)) return;
+      const as = orRefuse(req, res, () => identityArgs(identity));
+      if (as === null) return;
       try {
         const args = ["revert", "--no-edit"];
         if (mainline != null) { args.push("-m", String(mainline)); }
         args.push(sha);
-        const out = spawnSync(GIT, args, { cwd: resolve(cwd), encoding: "utf-8" });
+        const out = spawnSync(GIT, [...as, ...args], { cwd: resolve(cwd), encoding: "utf-8" });
         const hasConflicts = (out.stderr || "").includes("CONFLICT") || (out.stdout || "").includes("CONFLICT");
         return jsonResponse(req, res, {
           success: out.status === 0,
@@ -12609,14 +12652,15 @@ async function handleRequest(req, res) {
 
     // POST /api/git-create-tag  { cwd, name, sha, message? }
     if (url.pathname === "/api/git-create-tag" && req.method === "POST") {
-      const { cwd, name, sha, message } = await readBody(req);
+      const { cwd, name, sha, message, force, identity } = await readBody(req);
       if (!cwd || !name || !sha) return jsonResponse(req, res, { error: "Missing cwd, name, or sha" }, 400);
       if (refusedRef(req, res, name, sha)) return;
+      const as = orRefuse(req, res, () => identityArgs(identity));
+      if (as === null) return;
       try {
-        const args = message?.trim()
-          ? ["tag", "-a", name, sha, "-m", message.trim()]
-          : ["tag", name, sha];
-        execFileSync(GIT, args, { cwd: resolve(cwd) });
+        const text = message?.trim();
+        const args = ["tag", ...(force ? ["-f"] : []), ...(text ? ["-a"] : []), name, sha, ...(text ? ["-m", text] : [])];
+        execFileSync(GIT, [...as, ...args], { cwd: resolve(cwd) });
 
         // Auto-push to remote directly as requested (v2.16)
         // We try 'origin' first, then fall back to the first available remote.
@@ -12624,7 +12668,7 @@ async function handleRequest(req, res) {
           const remotes = execFileSync(GIT, ["remote"], { cwd: resolve(cwd) }).toString().trim().split("\n").filter(Boolean);
           const remote = remotes.includes("origin") ? "origin" : remotes[0];
           if (remote) {
-            execFileSync(GIT, ["push", remote, `refs/tags/${name}`], { cwd: resolve(cwd) });
+            execFileSync(GIT, ["push", ...(force ? ["--force"] : []), remote, `refs/tags/${name}`], { cwd: resolve(cwd) });
           }
         } catch {
           // Ignore push errors (missing remote, offline, etc.)

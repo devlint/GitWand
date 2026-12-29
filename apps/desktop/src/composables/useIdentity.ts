@@ -3,10 +3,11 @@
  *
  * Allows users to maintain several named git identities (Perso, Pro, Client…)
  * and select which one is active globally or per-repo. Each repo remembers its
- * own choice (`identityOverrideByRepo`). The resolved identity is passed to
- * `gitCommit()` (see `commitIdentityFor`), which injects `-c user.name=…
- * -c user.email=…` (and `user.signingkey` when the profile has one) for that
- * commit only (git_commit in ops.rs / the dev-server route).
+ * own choice (`identityOverrideByRepo`). `utils/backend.ts` gives the resolved
+ * identity (`commitIdentityFor`) to every command that writes a commit, which
+ * passes it to git as `-c user.name=… -c user.email=…` (and `user.signingkey`
+ * when the profile has one) for that command only (`identity_args` in
+ * commands/identity.rs / dev-identity.mjs).
  *
  * Resolution order:
  *   the project's own choice > activeIdentityId > null (use git global config)
@@ -94,7 +95,7 @@ export async function repoIdentityId(cwd: string): Promise<string | null> {
   return chosenId(await identityKey(cwd));
 }
 
-/** What `gitCommit()` takes for a commit in this repo, trimmed. */
+/** What a command that writes a commit takes, trimmed. */
 export interface CommitIdentity {
   name: string;
   email: string;
@@ -103,11 +104,12 @@ export interface CommitIdentity {
 
 /**
  * The identity a commit in `cwd` is made with, or null to use git's own
- * config. Every commit call site goes through this, so the profile's signing
+ * config. Every command that writes one goes through this, so the profile's signing
  * key travels with its name and email: an overridden email signed with the
  * global key shows as Unverified on the forges.
  */
 export async function commitIdentityFor(cwd: string): Promise<CommitIdentity | null> {
+  if (!allIdentities().length) return null;
   const p = await resolveIdentity(cwd);
   if (!p) return null;
   const name = p.gitName.trim();

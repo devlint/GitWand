@@ -5,7 +5,7 @@ use crate::git::git_cmd;
 use crate::repo_registry::RepoDir;
 use crate::worktree::hooks::display_path;
 use crate::worktree::record::repo_key;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -23,25 +23,44 @@ pub(crate) struct CommitterIdent {
     email: String,
 }
 
+/// The profile a command that writes a commit is run with.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommitIdentity {
+    name: String,
+    email: String,
+    signing_key: Option<String>,
+}
+
 /// The `-c` arguments that make a git command use a profile, to put before the
 /// subcommand. None unless both the name and the email are there. The signing
 /// key goes with them: the profile's email signed with the global key shows as
 /// Unverified on the forges.
-pub(crate) fn identity_args(
-    name: Option<&str>,
-    email: Option<&str>,
-    signing_key: Option<&str>,
-) -> Vec<String> {
-    let given = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).map(String::from);
-    let (Some(name), Some(email)) = (given(name), given(email)) else {
-        return Vec::new();
+///
+/// Git forgets them when an operation stops, so its continue takes them again.
+pub(crate) fn identity_args(identity: Option<&CommitIdentity>) -> Result<Vec<String>, String> {
+    let Some(identity) = identity else {
+        return Ok(Vec::new());
     };
-    let mut entries = vec![format!("user.name={name}"), format!("user.email={email}")];
-    entries.extend(given(signing_key).map(|key| format!("user.signingkey={key}")));
-    entries
-        .into_iter()
-        .flat_map(|entry| ["-c".to_string(), entry])
-        .collect()
+    let (name, email) = (identity.name.trim(), identity.email.trim());
+    if name.is_empty() || email.is_empty() {
+        return Ok(Vec::new());
+    }
+    let key = identity.signing_key.as_deref().unwrap_or("").trim();
+    let mut args = Vec::new();
+    for (setting, value) in [
+        ("user.name", name),
+        ("user.email", email),
+        ("user.signingkey", key),
+    ] {
+        if value.contains(['\n', '\r', '\0']) {
+            return Err(format!("invalid {setting} in the commit identity"));
+        }
+        if !value.is_empty() {
+            args.extend(["-c".to_string(), format!("{setting}={value}")]);
+        }
+    }
+    Ok(args)
 }
 
 fn key_of(cwd: &RepoDir) -> Result<RepoIdentityKey, String> {
@@ -64,11 +83,10 @@ fn parse_ident(line: &str) -> Option<CommitterIdent> {
 
 fn committer(
     cwd: &RepoDir,
-    name: Option<&str>,
-    email: Option<&str>,
+    identity: Option<&CommitIdentity>,
 ) -> Result<Option<CommitterIdent>, String> {
     let output = git_cmd()
-        .args(identity_args(name, email, None))
+        .args(identity_args(identity)?)
         .args(["var", "GIT_COMMITTER_IDENT"])
         .current_dir(cwd.as_str())
         .output()
@@ -92,19 +110,17 @@ pub(crate) async fn repo_identity_key(cwd: RepoDir) -> Result<RepoIdentityKey, S
 #[tauri::command]
 pub(crate) async fn git_committer_ident(
     cwd: RepoDir,
-    identity_name: Option<String>,
-    identity_email: Option<String>,
+    identity: Option<CommitIdentity>,
 ) -> Result<Option<CommitterIdent>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        committer(&cwd, identity_name.as_deref(), identity_email.as_deref())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || committer(&cwd, identity.as_ref()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::ops::git_split_commit;
     use crate::worktree::test_support::TempRepo;
     use std::path::Path;
 
@@ -160,13 +176,23 @@ mod tests {
         assert!(key_of(&RepoDir::opened_for_test(&bare)).is_err());
     }
 
+    fn profile(name: &str, email: &str, key: Option<&str>) -> CommitIdentity {
+        CommitIdentity {
+            name: name.into(),
+            email: email.into(),
+            signing_key: key.map(String::from),
+        }
+    }
+
     #[test]
     fn a_profile_needs_a_name_and_an_email() {
+        let args = |p: CommitIdentity| identity_args(Some(&p)).unwrap();
         let none: Vec<String> = Vec::new();
-        assert_eq!(identity_args(Some("Jo"), Some("  "), Some("K")), none);
-        assert_eq!(identity_args(None, Some("jo@x"), None), none);
+        assert_eq!(identity_args(None).unwrap(), none);
+        assert_eq!(args(profile("Jo", "  ", Some("K"))), none);
+        assert_eq!(args(profile("", "jo@x", None)), none);
         assert_eq!(
-            identity_args(Some(" Jo "), Some("jo@x"), Some(" K ")),
+            args(profile(" Jo ", "jo@x", Some(" K "))),
             [
                 "-c",
                 "user.name=Jo",
@@ -179,18 +205,66 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_of_several_lines_is_refused() {
+        for p in [
+            profile("Jo\nEve", "jo@x", None),
+            profile("Jo", "jo@x\r\ny", None),
+            profile("Jo", "jo@x", Some("K\0")),
+        ] {
+            assert!(identity_args(Some(&p)).is_err(), "{p:?}");
+        }
+    }
+
+    #[test]
     fn the_committer_is_the_profile_unless_the_repository_names_one() {
         let r = TempRepo::new();
         let dir = RepoDir::opened_for_test(&r.path);
-        let who = |name, email| {
-            let c = committer(&dir, name, email).unwrap().unwrap();
+        let who = |p: Option<CommitIdentity>| {
+            let c = committer(&dir, p.as_ref()).unwrap().unwrap();
             (c.name, c.email)
         };
+        let jo = || Some(profile("Jo", "jo@x", None));
         let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
-        assert_eq!(who(None, None), pair("Test", "test@example.com"));
-        assert_eq!(who(Some("Jo"), Some("jo@x")), pair("Jo", "jo@x"));
+        assert_eq!(who(None), pair("Test", "test@example.com"));
+        assert_eq!(who(jo()), pair("Jo", "jo@x"));
         r.git(&["config", "committer.name", "Release Bot"]);
-        assert_eq!(who(Some("Jo"), Some("jo@x")), pair("Release Bot", "jo@x"));
+        assert_eq!(who(jo()), pair("Release Bot", "jo@x"));
+    }
+
+    // Each command that writes a commit is run with a profile, on both
+    // backends, in tests/parity/identity.test.mjs.
+    #[test]
+    fn a_split_commit_stays_by_its_author() {
+        let r = TempRepo::new();
+        r.write("a.txt", "a\n");
+        r.write("b.txt", "b\n");
+        r.git(&["add", "-A"]);
+        r.git(&[
+            "-c",
+            "user.name=Zoé <3",
+            "-c",
+            "user.email=zoe@x",
+            "commit",
+            "-q",
+            "-m",
+            "both",
+            "--date=@1000000000 +0530",
+        ]);
+        let author = "--format=%an|%ae|%ad";
+        let before = r.git(&["log", "-1", "--date=raw", author]);
+        let patch = r.git(&["show", "--format=", "HEAD", "--", "a.txt"]) + "\n";
+        tauri::async_runtime::block_on(git_split_commit(
+            RepoDir::opened_for_test(&r.path),
+            patch,
+            "one".into(),
+            "two".into(),
+            Some(profile("Jo", "jo@x", None)),
+        ))
+        .unwrap();
+        let after = r.git(&["log", "-2", "--date=raw", author]);
+        assert_eq!(after, format!("{before}\n{before}"));
+        let by = r.git(&["log", "-2", "--format=%s %cn"]);
+        assert_eq!(by, "two Jo\none Jo");
     }
 
     #[test]
@@ -200,6 +274,6 @@ mod tests {
         r.git(&["config", "user.email", ""]);
         r.git(&["config", "user.useConfigOnly", "true"]);
         let dir = RepoDir::opened_for_test(&r.path);
-        assert_eq!(committer(&dir, None, None).unwrap(), None);
+        assert_eq!(committer(&dir, None).unwrap(), None);
     }
 }

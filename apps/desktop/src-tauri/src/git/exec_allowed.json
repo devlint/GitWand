@@ -8,14 +8,12 @@
     "diff.dstPrefix=b/",
     "diff.submodule=short",
     "log.showRoot=true",
-    "log.diffMerges=first-parent",
-    "sequence.editor=true"
+    "log.diffMerges=first-parent"
   ],
   "commands": {
     "add": { "max": 0, "paths": true },
     "bisect": { "first": ["log"], "max": 1 },
     "blame": { "flags": ["--porcelain"], "values": ["-L"], "paths": true },
-    "commit": { "prefixes": ["--fixup="], "max": 0, "needsOption": true },
     "config": { "flags": ["--get", "--get-all"], "needsOption": true },
     "describe": { "flags": ["--tags", "--abbrev=0"], "max": 0 },
     "diff": {
@@ -32,11 +30,6 @@
     },
     "merge-base": { "flags": ["--is-ancestor", "--fork-point"] },
     "push": { "flags": ["--force"], "max": 2, "pushesTag": true },
-    "rebase": {
-      "flags": ["--continue", "--abort", "--skip", "--autosquash"],
-      "max": 1,
-      "needsOption": true
-    },
     "reflog": { "first": ["show"], "prefixes": ["--format="], "counts": true },
     "remote": { "max": 0 },
     "reset": { "flags": ["--soft", "--hard"], "max": 1, "needsOption": true },
@@ -53,7 +46,6 @@
       "flags": ["--porcelain", "--porcelain=v1", "--branch", "--short", "--untracked-files=no"],
       "max": 0
     },
-    "symbolic-ref": { "flags": ["-q"], "max": 1 },
-    "tag": { "flags": ["-f", "-a"], "values": ["-m"], "max": 2, "needsOption": true }
+    "symbolic-ref": { "flags": ["-q"], "max": 1 }
   }
 }

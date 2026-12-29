@@ -351,3 +351,18 @@ canonical (the roadmap line); the signing key travels with name and email (#246,
   former choice cannot come back once the project's is cleared.
 - Not covered: an override kept under a link to the repository, when only one of its
   worktrees has been opened since the upgrade. It is taken over when the repository is.
+
+## Slice 2 as built (2026-12-29)
+
+- M1 and M2 as recommended: stash and annotated tags take the identity; both halves of a
+  split keep the author and date of the original.
+- `identity_args` lives in `commands/identity.rs`, next to the committer it announces.
+- One more writer than the table lists: moving an annotated tag (`gitRetagTo`) ran
+  `tag -f -a` and its push through `git_exec`. `git_create_tag` takes `force` instead.
+- With no commit, rebase or tag left to run through `git_exec`, the three left its table
+  (`exec_allowed.json`): it refuses them.
+- `git_rebase_autosquash` runs with `-i`: before 2.44, git ignores `--autosquash` without it.
+- The identity goes with `git pull` as a whole, so its autostash has it too.
+- A `reword` goes on without an editor (parity test, both backends).
+- The registry test reads the Rust signatures both ways: a command that takes an identity
+  must be marked, and a marked one must take it and be sent it.

@@ -18,6 +18,7 @@ import { lstatSync, existsSync, readdirSync, readFileSync, realpathSync, statSyn
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveBin } from "./dev-bin.mjs";
+import { identityArgs } from "./dev-identity.mjs";
 
 /** The git dev-server.mjs spawns (`resolveBin`), not whatever is first on PATH. */
 const GIT = resolveBin("git");
@@ -1302,7 +1303,8 @@ function currentBranch(repo) {
 /** Runs the previewed restack (spec §5.4, D5): re-plans and refuses as `plan`
  *  does, or on a stale preview; writes the pending record once every check
  *  passed; one `git rebase --update-refs`. Never finalizes. */
-function runRestack(repo, configuredTrunk, layer, hints, previewed, version) {
+function runRestack(repo, configuredTrunk, layer, hints, previewed, version, identity) {
+  const as = identityArgs(identity);
   const p = plan(repo, configuredTrunk, layer, hints, version);
   if (p.refusal) fail(p.refusal.message);
   const moving = p.moving.map((m) => m.branch);
@@ -1352,7 +1354,7 @@ function runRestack(repo, configuredTrunk, layer, hints, previewed, version) {
     if (msg !== null) fail(rebaseFailed(repo, p.top, null, msg));
   }
 
-  const r = spawnSync(GIT, ["rebase", "--update-refs", "--onto", p.onto_sha, p.upstream_sha, p.top], {
+  const r = spawnSync(GIT, [...as, "rebase", "--update-refs", "--onto", p.onto_sha, p.upstream_sha, p.top], {
     cwd: repo,
     encoding: "utf-8",
     maxBuffer: Infinity,
@@ -1694,7 +1696,7 @@ export function devStackRestackPlan(cwd, branch, configuredTrunk, mergedParents)
   return plan(cwd, optString(configuredTrunk), branch, mergedParentHints(mergedParents, "stack_restack_plan"), gitVersion());
 }
 
-export function devGitRestack(cwd, branch, configuredTrunk, mergedParents, previewed) {
+export function devGitRestack(cwd, branch, configuredTrunk, mergedParents, previewed, identity) {
   return runRestack(
     cwd,
     optString(configuredTrunk),
@@ -1702,6 +1704,7 @@ export function devGitRestack(cwd, branch, configuredTrunk, mergedParents, previ
     mergedParentHints(mergedParents, "git_restack"),
     previewedRestack(previewed, "git_restack"),
     gitVersion(),
+    identity,
   );
 }
 
