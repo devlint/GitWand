@@ -295,6 +295,12 @@ backend, so a command with no route means manual QA silently tests something
 other than what ships. A broken `glab` flag survived in `gl_merge_mr` for
 exactly that reason.
 
+A command that writes a commit or a tag takes `identity: Option<CommitIdentity>`
+and passes it to git through `identity_args`; its wrapper sends
+`commitIdentityFor(cwd)`, and its registry entry says `identity: true`. Git
+forgets it when an operation stops, so continuing one sends it again. Never
+write a commit through `git_exec`.
+
 Invoke with a string literal — `tauriInvoke("git_status", …)`. A name built at
 runtime is invisible to the registry, and the guard refuses it.
 

@@ -41,6 +41,11 @@ vi.mock("../../utils/backend", () => ({
     return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", exitCode: r.status ?? 1 };
   }),
   gitInteractiveRebase: vi.fn(),
+  gitOperationAction: vi.fn(async (cwd: string, operation: string, action: string) => {
+    const r = spawnSync("git", [operation, `--${action}`], { cwd, env: gitEnv(), encoding: "utf-8" });
+    if (r.status !== 0 && !/CONFLICT|could not apply/.test(r.stdout + r.stderr)) throw new Error(r.stderr);
+    return { halted: r.status !== 0 };
+  }),
   gitRepoState: vi.fn(async (cwd: string) => {
     const read = (p: string) => (existsSync(p) ? readFileSync(p, "utf-8").trim() : null);
     const rebaseMerge = join(cwd, ".git", "rebase-merge");

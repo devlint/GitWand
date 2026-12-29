@@ -24,9 +24,6 @@ vi.mock("../../utils/backend", () => ({
   }),
   gitCommit: vi.fn(async () => "abc123"),
 }));
-vi.mock("../../composables/useIdentity", () => ({
-  commitIdentityFor: (cwd: string) => ({ name: `n-${cwd}`, email: "e@x" }),
-}));
 vi.mock("../../composables/useSettings", async () => {
   const { reactive } = await import("vue");
   const settings = reactive(settingsState);
@@ -111,10 +108,7 @@ describe("commit", () => {
     tc.summary.value = "feat: x";
     tc.description.value = "why";
     expect(await tc.commit("Signed-off-by: a")).toBe(true);
-    expect(gitCommit).toHaveBeenCalledWith("/repo/a", "feat: x\n\nwhy\n\nSigned-off-by: a", {
-      name: "n-/repo/a",
-      email: "e@x",
-    });
+    expect(gitCommit).toHaveBeenCalledWith("/repo/a", "feat: x\n\nwhy\n\nSigned-off-by: a");
     expect(tc.summary.value).toBe("");
     expect(tc.description.value).toBe(COMMIT_SIGNATURE);
     expect(tc.committing.value).toBe(false);

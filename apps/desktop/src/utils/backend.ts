@@ -43,6 +43,8 @@ export type { SecretFinding, SecretsScanConfig };
 // every browser provide localStorage synchronously, and src/test-setup.ts
 // shims it for the node test environment.
 import { useAccounts } from '../composables/useAccounts';
+// It imports this module back, and calls it only once an identity is asked for.
+import { commitIdentityFor } from '../composables/useIdentity';
 import { useI18n } from '../composables/useI18n';
 import { reportSessionOnly } from './sessionOnly';
 
@@ -1080,39 +1082,31 @@ export async function repoIdentityKey(cwd: string): Promise<{ key: string; mainR
  * Who git would name as the committer of the next commit, `identity` applied;
  * null when it has nobody to name and would refuse the commit.
  */
-export async function gitCommitterIdent(
-  cwd: string,
-  identity: { name: string; email: string } | null,
-): Promise<{ name: string; email: string } | null> {
-  const identityName = identity?.name ?? null;
-  const identityEmail = identity?.email ?? null;
+export async function gitCommitterIdent(cwd: string): Promise<{ name: string; email: string } | null> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<{ name: string; email: string } | null>("git_committer_ident", { cwd, identityName, identityEmail });
+    return tauriInvoke<{ name: string; email: string } | null>("git_committer_ident", { cwd, identity });
   }
-  return devPost("/api/git-committer-ident", { cwd, identityName, identityEmail }, "Failed to read who commits");
+  return devPost("/api/git-committer-ident", { cwd, identity }, "Failed to read who commits");
 }
 
 /**
- * Commit staged changes; returns the short hash. When `identity` is given
- * (see `commitIdentityFor`), it is injected as `-c user.name=… -c
- * user.email=…` — plus `user.signingkey` when set — for this commit only:
- * the repo's git config is left untouched.
+ * Commit staged changes; returns the short hash.
+ *
+ * Like every command here that writes a commit or a tag, it is run with the
+ * project's identity (`commitIdentityFor`), given to git for that command only:
+ * the repository's git config is left untouched. `identity: true` in
+ * `commandRegistry.ts` marks them.
  */
-export async function gitCommit(
-  cwd: string,
-  message: string,
-  identity?: { name: string; email: string; signingKey?: string | null } | null,
-): Promise<string> {
-  const identityName = identity?.name ?? null;
-  const identityEmail = identity?.email ?? null;
-  const identitySigningKey = identity?.signingKey ?? null;
+export async function gitCommit(cwd: string, message: string): Promise<string> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<string>("git_commit", { cwd, message, identityName, identityEmail, identitySigningKey });
+    return tauriInvoke<string>("git_commit", { cwd, message, identity });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-commit`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, message, identityName, identityEmail, identitySigningKey }),
+    body: JSON.stringify({ cwd, message, identity }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -1123,13 +1117,14 @@ export async function gitCommit(
 }
 
 export async function gitAmendCommit(cwd: string, message: string): Promise<string> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<string>("git_amend_commit", { cwd, message });
+    return tauriInvoke<string>("git_amend_commit", { cwd, message, identity });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-amend-commit`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, message }),
+    body: JSON.stringify({ cwd, message, identity }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -1168,17 +1163,18 @@ export async function gitSplitCommit(
   firstMessage: string,
   secondMessage: string,
 ): Promise<GitSplitCommitResult> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
     const raw = await tauriInvoke<{ first_hash: string; second_hash: string }>(
       "git_split_commit",
-      { cwd, firstPatch, firstMessage, secondMessage },
+      { cwd, firstPatch, firstMessage, secondMessage, identity },
     );
     return { firstHash: raw.first_hash, secondHash: raw.second_hash };
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-split-commit`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, firstPatch, firstMessage, secondMessage }),
+    body: JSON.stringify({ cwd, firstPatch, firstMessage, secondMessage, identity }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -1254,13 +1250,14 @@ export async function gitPull(
   strategy: PullStrategy = "merge",
   autostash: boolean = false,
 ): Promise<GitPushPullResult> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<GitPushPullResult>("git_pull", { cwd, strategy, autostash }, IPC_TIMEOUT.NETWORK);
+    return tauriInvoke<GitPushPullResult>("git_pull", { cwd, strategy, autostash, identity }, IPC_TIMEOUT.NETWORK);
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-pull`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, strategy, autostash }),
+    body: JSON.stringify({ cwd, strategy, autostash, identity }),
   });
   return res.json();
 }
@@ -1323,13 +1320,14 @@ export async function gitFetch(
  * always creating a merge commit even when a fast-forward is possible.
  */
 export async function gitMerge(cwd: string, branch: string, noFf: boolean = false): Promise<GitPushPullResult> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<GitPushPullResult>("git_merge", { cwd, branch, noFf });
+    return tauriInvoke<GitPushPullResult>("git_merge", { cwd, branch, noFf, identity });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-merge`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, branch, noFf }),
+    body: JSON.stringify({ cwd, branch, noFf, identity }),
   });
   return res.json();
 }
@@ -1361,17 +1359,19 @@ export async function gitOperationAction(
   operation: OperationKind,
   action: OperationActionKind,
 ): Promise<OperationActionResult> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
     return tauriInvoke<OperationActionResult>("git_operation_action", {
       cwd,
       operation,
       action,
+      identity,
     });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-operation-action`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, operation, action }),
+    body: JSON.stringify({ cwd, operation, action, identity }),
   });
   const body = (await res.json()) as { halted?: boolean; error?: string };
   if (!res.ok) {
@@ -1518,13 +1518,14 @@ export async function gitRebaseOnto(
   cwd: string,
   onto: string,
 ): Promise<{ conflict: boolean }> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<{ conflict: boolean }>("git_rebase_onto", { cwd, onto });
+    return tauriInvoke<{ conflict: boolean }>("git_rebase_onto", { cwd, onto, identity });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-rebase-onto`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, onto }),
+    body: JSON.stringify({ cwd, onto, identity }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
@@ -1788,6 +1789,7 @@ export async function gitRestack(
   mergedParents: MergedParentHint[],
   previewed: PreviewedRestack,
 ): Promise<{ conflict: boolean }> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
     return tauriInvoke<{ conflict: boolean }>("git_restack", {
       cwd,
@@ -1795,11 +1797,12 @@ export async function gitRestack(
       configuredTrunk: trunk,
       mergedParents,
       previewed,
+      identity,
     });
   }
   return devStackPost<{ conflict: boolean }>(
     "/api/git-restack",
-    { cwd, branch, configuredTrunk: trunk, mergedParents, previewed },
+    { cwd, branch, configuredTrunk: trunk, mergedParents, previewed, identity },
     `restack of ${branch} failed`,
   );
 }
@@ -1833,17 +1836,19 @@ export async function gitInteractiveRebase(
   base: string,
   todoLines: string[]
 ): Promise<{ conflict: boolean }> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
     return tauriInvoke<{ conflict: boolean }>("git_interactive_rebase", {
       cwd,
       base,
       todoLines,
+      identity,
     });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-interactive-rebase`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, base, todoLines }),
+    body: JSON.stringify({ cwd, base, todoLines, identity }),
   });
   const data = await res.json().catch(() => ({ error: res.statusText }));
   if (!res.ok || data.error) {
@@ -2364,20 +2369,35 @@ export async function gitSwitchBranch(cwd: string, name: string, snapshotsEnable
   return ((await res.json()) as { snapshot?: SnapshotMeta | null }).snapshot ?? null;
 }
 
+/** Commit what is staged as a fixup of the commit `target`. */
+export async function gitCommitFixup(cwd: string, target: string): Promise<void> {
+  const identity = await commitIdentityFor(cwd);
+  if (isTauri()) await tauriInvoke("git_commit_fixup", { cwd, target, identity });
+  else await devPost("/api/git-commit-fixup", { cwd, target, identity }, "git commit --fixup failed");
+}
+
+/** Fold the fixup commits made since `base` into the commits they fix. Throws on a conflict, the rebase left in progress. */
+export async function gitRebaseAutosquash(cwd: string, base: string): Promise<void> {
+  const identity = await commitIdentityFor(cwd);
+  if (isTauri()) await tauriInvoke("git_rebase_autosquash", { cwd, base, identity });
+  else await devPost("/api/git-rebase-autosquash", { cwd, base, identity }, "git rebase --autosquash failed");
+}
+
 /**
  * Stash all local changes (staged + unstaged + untracked).
  * Passes an optional custom message (shown in `git stash list`).
  */
 export async function gitStash(cwd: string, message?: string): Promise<void> {
   const trimmed = message?.trim() || undefined;
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    await tauriInvoke("git_stash", { cwd, message: trimmed });
+    await tauriInvoke("git_stash", { cwd, message: trimmed, identity });
     return;
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-stash`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, message: trimmed }),
+    body: JSON.stringify({ cwd, message: trimmed, identity }),
   });
   if (!res.ok) throw new Error(`Failed to stash: ${res.status}`);
 }
@@ -2637,13 +2657,14 @@ export async function gitCherryPick(
   hashes: string[],
   noCommit = false,
 ): Promise<GitPushPullResult> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<GitPushPullResult>("git_cherry_pick", { cwd, hashes, noCommit });
+    return tauriInvoke<GitPushPullResult>("git_cherry_pick", { cwd, hashes, noCommit, identity });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-cherry-pick`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, hashes, noCommit }),
+    body: JSON.stringify({ cwd, hashes, noCommit, identity }),
   });
   return res.json();
 }
@@ -2893,67 +2914,44 @@ export async function gitResetToCommit(cwd: string, sha: string, mode: "soft" | 
  * Pass mainline=1 for merge commits (uses -m 1).
  */
 export async function gitRevertCommit(cwd: string, sha: string, mainline?: number): Promise<GitPushPullResult> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<GitPushPullResult>("git_revert_commit", { cwd, sha, mainline: mainline ?? null });
+    return tauriInvoke<GitPushPullResult>("git_revert_commit", { cwd, sha, mainline: mainline ?? null, identity });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-revert-commit`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, sha, mainline }),
+    body: JSON.stringify({ cwd, sha, mainline, identity }),
   });
   return res.json();
 }
 
 /**
- * Create a tag at a specific commit SHA.
+ * Create a tag at a specific commit SHA, and push it.
  * If message is provided, creates an annotated tag; otherwise lightweight.
  */
-export async function gitCreateTag(cwd: string, name: string, sha: string, message?: string): Promise<void> {
+export async function gitCreateTag(cwd: string, name: string, sha: string, message?: string, force = false): Promise<void> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    await tauriInvoke("git_create_tag", { cwd, name, sha, message: message ?? null });
+    await tauriInvoke("git_create_tag", { cwd, name, sha, message: message ?? null, force, identity });
     return;
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-create-tag`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, name, sha, message }),
+    body: JSON.stringify({ cwd, name, sha, message, force, identity }),
   });
   if (!res.ok) throw new Error(((await res.json()) as any).error ?? `git tag failed: ${res.status}`);
 }
 
 /**
- * Force-move an existing tag to a different ref.
+ * Force-move an existing tag to a different ref, here and on the remote.
  *
- * For annotated tags: pass the original (or new) `message` to recreate with
- * `-a -m`. For lightweight tags: omit `message`.
- * Thin wrapper around `gitExec` — no new Tauri command needed.
- *
- * To also update the remote, call `gitPushTags(cwd, remote, "single", name, true)`
- * (force flag) after this.
+ * For annotated tags: pass the original (or new) `message` to recreate it
+ * annotated. For lightweight tags: omit `message`.
  */
-export async function gitRetagTo(
-  cwd: string,
-  name: string,
-  ref: string,
-  message?: string,
-): Promise<void> {
-  const args = message
-    ? ["tag", "-f", "-a", name, ref, "-m", message]
-    : ["tag", "-f", name, ref];
-  const result = await gitExec(cwd, args);
-  if (result.exitCode !== 0) {
-    throw new Error(result.stderr?.trim() || `git tag -f failed (exit ${result.exitCode})`);
-  }
-
-  // Auto-push to remote as requested (v2.16)
-  // We use --force because retagging overwrites an existing tag.
-  try {
-    const remoteInfo = await gitRemoteInfo(cwd);
-    const remote = remoteInfo?.name || "origin";
-    await gitExec(cwd, ["push", "--force", remote, `refs/tags/${name}`]);
-  } catch {
-    // Ignore push errors (missing remote, offline, etc.)
-  }
+export function gitRetagTo(cwd: string, name: string, ref: string, message?: string): Promise<void> {
+  return gitCreateTag(cwd, name, ref, message, true);
 }
 
 // ─── Tags manager (v1.9) ───────────────────────────────────
@@ -4726,8 +4724,9 @@ export async function worktreeMergeBackCheck(cwd: string, path: string, target?:
 
 /** v3.13 — stop the task's processes, commit its outstanding work, snapshot both sides. */
 export async function worktreeMergeBackPrepare(cwd: string, path: string, target: string): Promise<MergeBackPrepared> {
-  if (isTauri()) return tauriInvoke<MergeBackPrepared>("worktree_merge_back_prepare", { cwd, path, target });
-  return devPost<MergeBackPrepared>("/api/worktree-merge-back-prepare", { cwd, path, target }, "Failed to prepare the merge-back");
+  const identity = await commitIdentityFor(cwd);
+  if (isTauri()) return tauriInvoke<MergeBackPrepared>("worktree_merge_back_prepare", { cwd, path, target, identity });
+  return devPost<MergeBackPrepared>("/api/worktree-merge-back-prepare", { cwd, path, target, identity }, "Failed to prepare the merge-back");
 }
 
 /** v3.13 — squash mode: the task's changes staged on the target. */

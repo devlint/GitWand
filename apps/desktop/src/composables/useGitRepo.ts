@@ -69,7 +69,6 @@ import { resolveConflictOperation } from "../utils/conflictOperation";
 import { useWorkspaceScope } from "./useWorkspaceScope";
 import { useSettings } from "./useSettings";
 import { useUndoToast } from "./useUndoToast";
-import { commitIdentityFor } from "./useIdentity";
 import { COMMIT_SIGNATURE, isTypedMessage } from "../utils/commitSignature";
 import { useTypedDraft } from "../utils/unsavedWork";
 
@@ -1354,7 +1353,7 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
       // git trailer convention: one blank line before the trailer block.
       const trailerBlock = trailers.trim();
       if (trailerBlock) fullMessage += `\n\n${trailerBlock}`;
-      const hash = await gitCommit(cwd, fullMessage, await commitIdentityFor(cwd));
+      const hash = await gitCommit(cwd, fullMessage);
       lastCommitHash.value = hash;
       commitSummary.value = "";
       commitDescription.value = getCommitSignatureDefault();

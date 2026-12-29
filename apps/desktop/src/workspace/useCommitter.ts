@@ -5,7 +5,6 @@
  * nobody to name.
  */
 import { onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
-import { commitIdentityFor } from "../composables/useIdentity";
 import { settingsRevision } from "../composables/useSettings";
 import { gitCommitterIdent } from "../utils/backend";
 
@@ -24,7 +23,7 @@ export function useCommitter(taskPath: Ref<string>, alsoOn: Ref<unknown>): Ref<C
     const cwd = taskPath.value;
     let found: Committer | null = null;
     try {
-      found = (await gitCommitterIdent(cwd, await commitIdentityFor(cwd))) ?? { name: "", email: "" };
+      found = (await gitCommitterIdent(cwd)) ?? { name: "", email: "" };
     } catch {
       // Nothing is shown rather than a name that may be wrong.
     }

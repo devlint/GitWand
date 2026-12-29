@@ -144,9 +144,8 @@ mod tests {
     fn only_the_listed_commands_run() {
         for ok in [
             &["--no-optional-locks", "status", "--porcelain", "--branch"][..],
-            &["-c", "sequence.editor=true", "rebase", "--continue"],
+            &["-c", "log.showRoot=true", "show", "HEAD"],
             &["log", "-n50", "--format=%H", "HEAD", "--", "-a file"],
-            &["tag", "-f", "-a", "v1", "HEAD", "-m", "--output=x"],
             &["push", "--force", "origin", "refs/tags/v1"],
         ] {
             assert_eq!(check(ok), Ok(()), "{ok:?}");
@@ -154,7 +153,12 @@ mod tests {
         for no in [
             &[][..],
             &["-c", "core.pager=x", "log"],
-            &["-c", "sequence.editor=true;x", "rebase", "--continue"],
+            &["-c", "log.showRoot=true;x", "show", "HEAD"],
+            // What writes a commit goes through a command that takes the
+            // project's identity.
+            &["commit", "--fixup=HEAD"],
+            &["rebase", "--continue"],
+            &["tag", "-f", "-a", "v1", "HEAD", "-m", "x"],
             &["log", "--outpu=x"],
             &["diff", "--", "a", "b/../../c"],
             &["config", "a.b", "c"],

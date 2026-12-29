@@ -20,6 +20,8 @@ vi.mock("../../utils/backend", () => ({
     const r = spawnSync("git", args, { cwd, env: ENV, encoding: "utf-8" });
     return { stdout: r.stdout, stderr: r.stderr, exitCode: r.status ?? -1 };
   },
+  gitCommitFixup: async (cwd: string, target: string) =>
+    void execFileSync("git", ["commit", `--fixup=${target}`], { cwd, env: ENV }),
 }));
 vi.mock("../useAIProvider", () => ({ useAIProvider: () => ({}) }));
 

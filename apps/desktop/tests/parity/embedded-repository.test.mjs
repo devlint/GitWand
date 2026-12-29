@@ -138,7 +138,7 @@ describe("parity: a tracked folder that git takes for a repository", () => {
         for (const [command, args] of [
           ["git_exec", { cwd, args: ["show", "HEAD"] }],
           ["git_create_branch", { cwd, name: "planted" }],
-          ["git_exec", { cwd, args: ["tag", "-f", "planted"] }],
+          ["git_create_tag", { cwd, name: "planted-tag", sha: "HEAD" }],
           ["git_status", { cwd }],
         ]) {
           expect(await call(command, args), `${side} ${command}`).toEqual(refusal(cwd));

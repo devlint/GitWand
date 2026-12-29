@@ -7,6 +7,7 @@
 //! overlapping calls must not interleave. `git_restack` holds the lock across
 //! the whole `git rebase`, exactly as `git_rebase_onto` does.
 
+use super::identity::{identity_args, CommitIdentity};
 use crate::git::*;
 use crate::repo_registry::RepoDir;
 use crate::stack::{
@@ -72,7 +73,9 @@ pub(crate) async fn git_restack(
     configured_trunk: Option<String>,
     merged_parents: Vec<MergedParentHint>,
     previewed: PreviewedRestack,
+    identity: Option<CommitIdentity>,
 ) -> Result<RestackRun, String> {
+    let identity = identity_args(identity.as_ref())?;
     let _repo = repo_lock::write(cwd.as_str());
     restack::run(
         Path::new(cwd.as_str()),
@@ -81,6 +84,7 @@ pub(crate) async fn git_restack(
         &merged_parents,
         &previewed,
         guard::git_version(),
+        &identity,
     )
 }
 

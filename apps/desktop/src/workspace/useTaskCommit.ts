@@ -10,7 +10,6 @@
  */
 import { computed, ref, type Ref } from "vue";
 import { gitCommit, gitDiscard, gitStage, gitUnstage } from "../utils/backend";
-import { commitIdentityFor } from "../composables/useIdentity";
 import { useSettings } from "../composables/useSettings";
 import type { RepoFileEntry } from "../composables/useGitRepo";
 import { planDiscard, selectDiscardEntries, summarizeDiscard } from "../utils/discardPlan";
@@ -251,7 +250,7 @@ export function useTaskCommit(
     const sentDescription = draft.description.value;
     try {
       const full = buildCommitMessage(sentSummary, sentDescription, trailers);
-      await gitCommit(cwd, full, await commitIdentityFor(cwd));
+      await gitCommit(cwd, full);
     } catch (err) {
       // The draft stays: the user retries without retyping.
       deps.onError(message(err));

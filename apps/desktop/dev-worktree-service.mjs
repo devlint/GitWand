@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, sep } from "node:path";
 import { checkStillLinked, isGitFolderName, keptIn, newFolder } from "./devRepoRegistry.mjs";
+import { identityArgs } from "./dev-identity.mjs";
 import { devIsBranchName } from "./dev-stack-service.mjs";
 import { devForgetWorktree } from "./dev-worktree-forget.mjs";
 import { devAssertTrusted, devHooksFromRcText, mainWorktreeRoot, readRcText, refusedRc } from "./dev-worktree-trust.mjs";
@@ -1105,7 +1106,8 @@ function refuseCheck(c) {
 }
 
 /** Mirror of `merge_back::prepare`. */
-export async function devMergeBackPrepare(repo, worktree, target, { createSnapshot, stop = async () => [] }) {
+export async function devMergeBackPrepare(repo, worktree, target, { createSnapshot, identity, stop = async () => [] }) {
+  const as = identityArgs(identity);
   const c = devMergeBackCheck(repo, worktree, target);
   refuseCheck(c);
   const survivors = await stop(c.task_path);
@@ -1116,7 +1118,7 @@ export async function devMergeBackPrepare(repo, worktree, target, { createSnapsh
   const committedWip = changedPaths(c.task_path).size > 0;
   if (committedWip) {
     git(c.task_path, [
-      "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+      ...as, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
       "commit", "--no-verify", "-q", "-m", `wip(${c.name}): uncommitted work at merge-back`,
     ]);
   }

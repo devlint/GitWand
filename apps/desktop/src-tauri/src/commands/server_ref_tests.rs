@@ -356,7 +356,7 @@ fn a_listed_branch_is_never_an_option_of_the_branch_commands() {
         assert!(err.starts_with("not a revision"), "{what}: {err}");
     };
     let opt = || "--quiet".to_string();
-    let merged = block_on(ops::git_merge(opened(&repo), opt(), None));
+    let merged = block_on(ops::git_merge(opened(&repo), opt(), None, None));
     refused(merged.map(|_| ()), "merge");
     for checkout in [false, true] {
         for (name, start) in [("new".to_string(), Some(opt())), (opt(), None)] {
@@ -376,6 +376,7 @@ fn a_listed_branch_is_never_an_option_of_the_branch_commands() {
         opened(&repo),
         "--exec=touch ran".into(),
         vec!["noop".into()],
+        None,
     ));
     refused(rebased.map(|_| ()), "rebase");
     let tree = repo.sandbox.join("tree").to_string_lossy().to_string();

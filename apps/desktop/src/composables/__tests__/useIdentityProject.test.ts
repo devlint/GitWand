@@ -12,8 +12,7 @@ const TASK = "/private/repos/app.worktrees/fix";
 const LINKED = "/repos/app";
 const BARE = "/repos/bare.git";
 
-vi.mock("../../utils/backend", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../utils/backend")>()),
+vi.mock("../../utils/backend", () => ({
   repoIdentityKey: vi.fn(async (cwd: string) => {
     if (cwd === BARE) throw new Error("This repository is bare: it has no main worktree.");
     return { key: MAIN, mainRoot: MAIN };
