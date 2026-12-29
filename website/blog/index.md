@@ -6,6 +6,12 @@ description: Technical articles on Git workflows, AI-powered conflict resolution
 # Blog
 
 <div class="blog-list">
+  <a href="/blog/secret-committed-by-mistake" class="blog-card">
+    <div class="blog-meta">December 29, 2026 · 12 min read</div>
+    <h2 class="blog-title">A secret committed by mistake: catching it before the push, purging it after</h2>
+    <p class="blog-excerpt">Before the push: what GitWand's local scanner actually catches, tested on 14 staged lines, and what <strong>no pattern-and-entropy scan can see</strong>: commit messages, history, hex keys at the default threshold, human passwords, PGP and encrypted key headers. After the push: <strong>revoke the key first</strong>, then <code>git filter-repo --sensitive-data-removal</code>, <code>git push --force --mirror</code>, the old clones that put the secret back, and what the forge still keeps.</p>
+    <span class="blog-read">Read article →</span>
+  </a>
   <a href="/blog/undo-merge-or-rebase" class="blog-card">
     <div class="blog-meta">December 22, 2026 · 11 min read</div>
     <h2 class="blog-title">After a conflict goes wrong: undoing a merge or a rebase, at each stage</h2>
