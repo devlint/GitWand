@@ -175,6 +175,11 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
     cliPathOnly:
       "The dev-server covers github.com origins only; the Rust command also reads GitHub Enterprise hosts through `gh`.",
   },
+  gh_task_prs: {
+    route: "/api/gh-task-prs",
+    cliPathOnly:
+      "The dev-server covers github.com origins only; the Rust command also reads GitHub Enterprise hosts through `gh`.",
+  },
   gh_pr_checks: { route: "/api/gh-pr-checks" },
   gh_pr_comments: { route: "/api/gh-pr-comments" },
   gh_pr_count: { route: "/api/gh-pr-count" },

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-/** `ghMyPrs`: the snake_case rows of both backends become `PullRequest`s. */
+/** `ghMyPrs` and `ghTaskPrs`: the snake_case rows of both backends become `PullRequest`s. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ghMyPrs } from "../utils/backend-my-prs";
+import { ghMyPrs, ghTaskPrs } from "../utils/backend-my-prs";
 
 const RAW = {
   number: 12, title: "Fix", state: "OPEN", author: "me", branch: "task/fix", base: "main", draft: false,
@@ -46,5 +46,27 @@ describe("ghMyPrs", () => {
   it("throws on a non-OK answer", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 400 }));
     await expect(ghMyPrs(["/a"], [])).rejects.toThrow("400");
+  });
+});
+
+describe("ghTaskPrs", () => {
+  const ROW = { ...RAW, head_ref_oid: "abc", merged_at: null };
+
+  it("maps the rows of the Tauri command, head commit included", async () => {
+    const invoke = vi.fn().mockResolvedValue([ROW]);
+    (window as any).__TAURI_INTERNALS__ = { invoke };
+    const [pr] = await ghTaskPrs("/a", ["task/fix"]);
+    expect(invoke).toHaveBeenCalledWith("gh_task_prs", { cwd: "/a", branches: ["task/fix"] });
+    expect(pr).toMatchObject({ ...MAPPED, branch: "task/fix", headRefOid: "abc", mergedAt: null });
+  });
+
+  it("posts to the dev-server, and throws what it refuses with", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => [ROW] });
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await ghTaskPrs("/a", ["task/fix"]))[0]).toMatchObject(MAPPED);
+    expect(fetchMock.mock.calls[0]![0]).toMatch(/\/api\/gh-task-prs$/);
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ cwd: "/a", branches: ["task/fix"] });
+    fetchMock.mockResolvedValue({ ok: false, status: 400, json: async () => ({ error: "No GitHub origin" }) });
+    await expect(ghTaskPrs("/a", ["task/fix"])).rejects.toThrow("No GitHub origin");
   });
 });

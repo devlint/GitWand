@@ -702,6 +702,335 @@ mod my_prs_tests {
     }
 }
 
+// ─── The pull requests of the tasks' branches (v4 sidebar) ──────────────────
+//
+// `gh_my_prs` finds a task's pull request only when it is recent or yours. This
+// one asks by head name, for every task branch of a repository at once: one
+// GraphQL query, one alias per branch, whoever opened the pull request.
+
+/// A pull request found by its head name: open or merged, and the commit it is
+/// at, which says whether it is the task's own work.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct TaskBranchPr {
+    #[serde(flatten)]
+    pub pr: PullRequest,
+    pub head_ref_oid: String,
+    pub merged_at: Option<String>,
+}
+
+/// Branches of one query: GitHub charges by the connections asked for.
+const TASK_PRS_CHUNK: usize = 50;
+
+/// The latest pull requests of one head name (a reused name, a fork's).
+const TASK_PRS_FIELDS: &str = "(headRefName:$b,states:[OPEN,MERGED],first:5,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title state isDraft url author{login} createdAt updatedAt mergedAt headRefName headRefOid isCrossRepository baseRefName reviewDecision mergeStateStatus autoMergeRequest{enabledAt} reviewRequests(first:20){nodes{requestedReviewer{... on User{login}}}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}";
+
+/// The query for `n` branches. They are the variables `$b0`…, never its text.
+fn task_prs_query(n: usize) -> String {
+    let vars: String = (0..n).map(|i| format!(",$b{i}:String!")).collect();
+    let fields: String = (0..n)
+        .map(|i| {
+            let fields = TASK_PRS_FIELDS.replacen("$b", &format!("$b{i}"), 1);
+            format!(" a{i}:pullRequests{fields}")
+        })
+        .collect();
+    format!("query($o:String!,$r:String!{vars}){{repository(owner:$o,name:$r){{{fields}}}}}")
+}
+
+#[derive(Deserialize)]
+struct GqlNodes<T> {
+    nodes: Vec<T>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskPrRaw {
+    number: i64,
+    title: String,
+    state: String,
+    is_draft: bool,
+    url: String,
+    /// Null for a deleted account.
+    author: Option<GhPrAuthor>,
+    created_at: String,
+    updated_at: String,
+    merged_at: Option<String>,
+    head_ref_name: String,
+    head_ref_oid: String,
+    is_cross_repository: bool,
+    base_ref_name: String,
+    review_decision: Option<String>,
+    merge_state_status: Option<String>,
+    auto_merge_request: Option<serde_json::Value>,
+    review_requests: Option<GqlNodes<TaskPrReviewRequest>>,
+    commits: GqlNodes<TaskPrCommit>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskPrReviewRequest {
+    /// `{}` for a team.
+    requested_reviewer: Option<GhPrAuthor>,
+}
+
+#[derive(Deserialize)]
+struct TaskPrCommit {
+    commit: TaskPrCommitRollup,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskPrCommitRollup {
+    status_check_rollup: Option<TaskPrRollup>,
+}
+
+#[derive(Deserialize)]
+struct TaskPrRollup {
+    state: String,
+}
+
+/// GitHub's rollup state in the words of `rollup_status_checks`.
+fn task_pr_rollup(state: &str) -> &'static str {
+    match state {
+        "SUCCESS" => "SUCCESS",
+        "FAILURE" | "ERROR" => "FAILURE",
+        "PENDING" | "EXPECTED" => "PENDING",
+        _ => "",
+    }
+}
+
+fn task_pr_from_raw(r: TaskPrRaw) -> TaskBranchPr {
+    let rollup = r.commits.nodes.into_iter().next();
+    let rollup = rollup.and_then(|c| c.commit.status_check_rollup);
+    TaskBranchPr {
+        head_ref_oid: r.head_ref_oid,
+        merged_at: r.merged_at,
+        pr: PullRequest {
+            number: r.number,
+            title: r.title,
+            state: r.state,
+            author: r.author.and_then(|a| a.login).unwrap_or_default(),
+            branch: r.head_ref_name,
+            base: r.base_ref_name,
+            draft: r.is_draft,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+            url: r.url,
+            additions: 0,
+            deletions: 0,
+            // Not asked for: a task's row needs neither, and each costs points.
+            labels: Vec::new(),
+            assignees: Vec::new(),
+            review_requested: r
+                .review_requests
+                .map(|l| l.nodes)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|n| n.requested_reviewer?.login)
+                .collect(),
+            review_decision: r.review_decision.unwrap_or_default(),
+            merge_state_status: r.merge_state_status.unwrap_or_default(),
+            checks_rollup: rollup.map_or("", |s| task_pr_rollup(&s.state)).to_string(),
+            comment_count: 0,
+            auto_merge: gh_auto_merge_state(&serde_json::json!({
+                "autoMergeRequest": r.auto_merge_request
+            })),
+            cross_repo: r.is_cross_repository,
+        },
+    }
+}
+
+/// The pull requests of `n` aliases, in their order. A malformed one is
+/// skipped; an answer without the repository or one of the aliases is an error,
+/// never "no pull request".
+fn parse_task_prs(json: &str, n: usize) -> Result<Vec<TaskBranchPr>, String> {
+    let v: serde_json::Value = serde_json::from_str(json.trim())
+        .map_err(|e| format!("Failed to parse the pull requests of the branches: {}", e))?;
+    let mut out = Vec::new();
+    for i in 0..n {
+        let nodes = v["data"]["repository"][format!("a{i}")]["nodes"]
+            .as_array()
+            .ok_or("Failed to parse the pull requests of the branches: a branch is missing")?;
+        for node in nodes {
+            match serde_json::from_value::<TaskPrRaw>(node.clone()) {
+                Ok(raw) => out.push(task_pr_from_raw(raw)),
+                Err(e) => eprintln!("[parse_task_prs] skipping a pull request: {}", e),
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn task_prs_chunk(
+    cwd: &str,
+    base: &GhRepo,
+    owner: &str,
+    name: &str,
+    branches: &[String],
+) -> Result<Vec<TaskBranchPr>, String> {
+    let mut cmd = gh_host_cmd(Some(base));
+    // `-f`: raw strings, as `gh_pr_count_inner` says.
+    cmd.args(["api", "graphql"])
+        .args(["-f", &format!("o={}", owner)])
+        .args(["-f", &format!("r={}", name)]);
+    for (i, branch) in branches.iter().enumerate() {
+        cmd.args(["-f", &format!("b{}={}", i, branch)]);
+    }
+    cmd.args(["-f", &format!("query={}", task_prs_query(branches.len()))])
+        .current_dir(cwd);
+    let output = output_with_timeout(cmd, GH_TIMEOUT)
+        .map_err(|e| format!("gh api graphql failed: {}", e))?;
+    if !output.status.success() {
+        return Err(format!(
+            "gh api graphql failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    parse_task_prs(&String::from_utf8_lossy(&output.stdout), branches.len())
+}
+
+pub(crate) fn gh_task_prs_inner(
+    cwd: &str,
+    branches: Vec<String>,
+) -> Result<Vec<TaskBranchPr>, String> {
+    for branch in &branches {
+        if branch.is_empty() {
+            return Err("invalid branch name: ".to_string());
+        }
+        check_branch_arg(branch)?;
+    }
+    if branches.is_empty() {
+        return Ok(Vec::new());
+    }
+    let base = gh_base_repo(cwd)?.ok_or("No GitHub origin")?;
+    let (owner, name) = base.nwo.split_once('/').ok_or(UNRESOLVED_REPO)?;
+    let chunks: Vec<Vec<TaskBranchPr>> = branches
+        .par_chunks(TASK_PRS_CHUNK)
+        .map(|chunk| task_prs_chunk(cwd, &base, owner, name, chunk))
+        .collect::<Result<_, _>>()?;
+    Ok(chunks.into_iter().flatten().collect())
+}
+
+/// The open and merged pull requests whose head is one of `branches`, at most
+/// the 5 latest of each. The caller picks: only it knows each task's HEAD.
+#[tauri::command]
+pub(crate) async fn gh_task_prs(
+    cwd: RepoDir,
+    branches: Vec<String>,
+) -> Result<Vec<TaskBranchPr>, String> {
+    tauri::async_runtime::spawn_blocking(move || gh_task_prs_inner(cwd.as_str(), branches))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod task_prs_tests {
+    use super::*;
+
+    // The same answer as `src/__tests__/ghTaskPrs.devserver.test.ts`.
+    const ANSWER: &str = r#"{"data":{"repository":{
+      "a0":{"nodes":[
+        {"number":12,"title":"Fix","state":"OPEN","isDraft":true,"url":"u12","author":{"login":"ann"},
+         "createdAt":"c","updatedAt":"d","mergedAt":null,"headRefName":"task/fix","headRefOid":"abc",
+         "isCrossRepository":true,"baseRefName":"main","reviewDecision":"REVIEW_REQUIRED",
+         "mergeStateStatus":"BLOCKED","autoMergeRequest":{"enabledAt":"e"},
+         "reviewRequests":{"nodes":[{"requestedReviewer":{"login":"bob"}},{"requestedReviewer":{}},{"requestedReviewer":null}]},
+         "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"ERROR"}}}]}},
+        {"number":9,"title":"Old","state":"MERGED","isDraft":false,"url":"u9","author":null,
+         "createdAt":"c","updatedAt":"d","mergedAt":"m","headRefName":"task/fix","headRefOid":"0ld",
+         "isCrossRepository":false,"baseRefName":"main","reviewDecision":null,
+         "mergeStateStatus":"UNKNOWN","autoMergeRequest":null,"reviewRequests":null,
+         "commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}},
+        {"number":"bad"}
+      ]},
+      "a1":{"nodes":[]}
+    }}}"#;
+
+    #[test]
+    fn reads_open_and_merged_rows_and_skips_a_malformed_one() {
+        let prs = parse_task_prs(ANSWER, 2).unwrap();
+        assert_eq!(prs.len(), 2);
+        let open = &prs[0];
+        assert_eq!((open.pr.number, open.pr.state.as_str()), (12, "OPEN"));
+        assert_eq!((open.pr.author.as_str(), open.pr.draft), ("ann", true));
+        assert_eq!(
+            (open.pr.branch.as_str(), open.pr.base.as_str()),
+            ("task/fix", "main")
+        );
+        assert_eq!(open.pr.review_requested, ["bob"]);
+        assert_eq!(open.pr.review_decision, "REVIEW_REQUIRED");
+        assert_eq!(open.pr.merge_state_status, "BLOCKED");
+        assert_eq!(open.pr.checks_rollup, "FAILURE");
+        assert!(open.pr.auto_merge.armed && open.pr.cross_repo);
+        assert_eq!(
+            (open.head_ref_oid.as_str(), &open.merged_at),
+            ("abc", &None)
+        );
+        let merged = &prs[1];
+        assert_eq!((merged.pr.number, merged.pr.state.as_str()), (9, "MERGED"));
+        assert_eq!(
+            (merged.pr.author.as_str(), merged.pr.checks_rollup.as_str()),
+            ("", "")
+        );
+        assert!(!merged.pr.auto_merge.armed);
+        assert_eq!(merged.merged_at.as_deref(), Some("m"));
+    }
+
+    #[test]
+    fn an_answer_missing_a_branch_or_the_repository_is_an_error() {
+        assert!(parse_task_prs(ANSWER, 3).is_err());
+        assert!(parse_task_prs(r#"{"data":{"repository":null}}"#, 1).is_err());
+        assert!(parse_task_prs("", 1).is_err());
+    }
+
+    #[test]
+    fn rollup_states() {
+        for (state, want) in [
+            ("SUCCESS", "SUCCESS"),
+            ("FAILURE", "FAILURE"),
+            ("ERROR", "FAILURE"),
+            ("PENDING", "PENDING"),
+            ("EXPECTED", "PENDING"),
+            ("NEW", ""),
+        ] {
+            assert_eq!(task_pr_rollup(state), want);
+        }
+    }
+
+    #[test]
+    fn the_query_names_each_branch_by_its_variable() {
+        let query = task_prs_query(11);
+        assert!(query.starts_with("query($o:String!,$r:String!,$b0:String!,"));
+        assert!(query.contains(" a1:pullRequests(headRefName:$b1,"));
+        assert!(query.contains(" a10:pullRequests(headRefName:$b10,"));
+        assert_eq!(query.matches('{').count(), query.matches('}').count());
+    }
+
+    #[test]
+    fn a_branch_that_reads_as_an_option_or_is_empty_is_refused() {
+        for bad in ["", "-x"] {
+            let err = gh_task_prs_inner("/nowhere", vec!["ok".into(), bad.into()]).unwrap_err();
+            assert!(err.contains("invalid branch name"), "{err}");
+        }
+        assert_eq!(gh_task_prs_inner("/nowhere", vec![]), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_row_is_a_pull_request_with_two_more_fields() {
+        let row = parse_task_prs(ANSWER, 1).unwrap().remove(1);
+        let value = serde_json::to_value(row).unwrap();
+        for key in [
+            "number",
+            "checks_rollup",
+            "crossRepo",
+            "autoMerge",
+            "head_ref_oid",
+            "merged_at",
+        ] {
+            assert!(value.get(key).is_some(), "missing {key}");
+        }
+    }
+}
+
 /// Pure extraction of `(number, updated_at)` from `gh pr list --json
 /// number,updatedAt` output (already `--limit 1 -S "sort:updated-desc"`
 /// sorted) — the gh CLI's JSON keys are camelCase, unlike the REST API's

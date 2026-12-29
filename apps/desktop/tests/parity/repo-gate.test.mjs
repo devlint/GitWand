@@ -458,6 +458,7 @@ const FORGE_READS = {
   gh_pr_reviews: {},
   gh_check_annotations: {},
   gh_job_log_tail: { args: { jobId: 1 } },
+  gh_task_prs: { post: true, args: { branches: ["side"] } },
   gh_branch_pr: { post: true, args: { branch: "side", state: "open" } },
   gh_pr_review_threads: {},
   gl_list_issues: {},
