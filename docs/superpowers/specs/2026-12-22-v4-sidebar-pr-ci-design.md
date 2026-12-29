@@ -402,3 +402,27 @@ Windows and Linux. Spike before slice 2: points spent per tick, read with
 - After a merge made in GitWand the open chip goes within seconds, but the merged one still waits
   for the 10-minute hint: slice 2 puts both on one read.
 - Not verified: a real forge (the browser QA used faked answers), Tauri, a screen reader.
+
+## Spike RATE: measured 2026-12-29
+
+`gh` 2.103.3 on `devlint/GitWand` (no open pull request that day). The `rate_limit` counter lags by
+several calls, so the costs are the ones GitHub returns (`rateLimit.cost`) for the queries `gh` sends.
+
+| Call | GraphQL points |
+|---|---|
+| Poll, 10 most recent | 1 |
+| Authored list, 50 (one per task repository) | 3, plus a second small request (not measured, counted 1) |
+| Fill list, 50 (only with a review or assignment hit) | 3, plus the same |
+| `gh search prs` | one search request of the 30 a minute, plus a small GraphQL request (counted 1) |
+| Read by branch, 1 / 20 / 50 branches | 1 / 1 / 3 |
+
+Computed from it, for 5 repositories and 20 tasks, a tick a minute, against 5,000 points an hour
+shared with the user's agents and terminals:
+
+- as built: 27 points a tick, about 1,600 an hour; up to 67 a tick, about 4,000 an hour, when every
+  repository has a review and an assignment hit;
+- with slice 2: 12 points a tick, about 720 an hour, whatever the hits.
+
+The query of D11 works as written: every field exists, the rollup is at
+`commits(last: 1).nodes.commit.statusCheckRollup.state`, and 50 branches answer in about 2 s. Not
+tried: a GHES host.
