@@ -8,10 +8,9 @@
  * without one clobbering the other — so this module builds ONE script that can carry either or
  * both sections, each marked by parseable boundary comments.
  *
- * The secrets section, when present, is BYTE-IDENTICAL to the shipped v3.5.0
- * `buildSecretsHookScript()` invocation (`npx --no-install @gitwand/cli scan --staged --strict
- * --json || { ... exit 1 }`) — this is a regression guard on a shipped, enforcing feature; do not
- * change that invocation without updating the CLI's `scan` command in lockstep.
+ * The secrets section keeps the v3.5.0 invocation (`npx --no-install @gitwand/cli scan --staged
+ * --strict --json`) and reads its JSON output: do not change either without updating the CLI's
+ * `scan` command in lockstep.
  *
  * The review section is WARN-ONLY: review state lives in the app's `localStorage` (the
  * established per-repo client-state pattern — see `usePrCache`/`useAiTasks`), which a shell hook
@@ -36,14 +35,22 @@ const REVIEW_SECTION_START = "# >>> gitwand:review";
 const REVIEW_SECTION_END = "# <<< gitwand:review";
 
 /**
- * Regression guard: byte-identical to `secretsHook.ts`'s `buildSecretsHookScript()` body (minus
- * its own shebang/marker lines, which the v2 composable script owns instead).
+ * Blocks on any failure, but announces secrets only when the scan reported some. The exit code
+ * cannot tell the two apart: `npx` exits 1 when the CLI is not installed, as `--strict` does on
+ * findings. A finding always carries `"patternId"` in the CLI's JSON output.
  */
 function secretsSectionLines(): string[] {
   return [
     SECRETS_SECTION_START,
-    "npx --no-install @gitwand/cli scan --staged --strict --json || {",
-    '  echo "GitWand: potential secrets in staged changes (see above). Commit blocked."',
+    'gitwand_scan="$(npx --no-install @gitwand/cli scan --staged --strict --json)" || {',
+    "  printf '%s\\n' \"$gitwand_scan\"",
+    '  case "$gitwand_scan" in',
+    "    *'\"patternId\"'*)",
+    '      echo "GitWand: potential secrets in staged changes (see above). Commit blocked." ;;',
+    "    *)",
+    '      echo "GitWand: the secrets scan could not run, so nothing was checked. Commit blocked."',
+    '      echo "If the GitWand CLI is missing: npm install --save-dev @gitwand/cli (or npm install -g @gitwand/cli)" ;;',
+    "  esac",
     '  echo "Bypass once with: git commit --no-verify"',
     "  exit 1",
     "}",

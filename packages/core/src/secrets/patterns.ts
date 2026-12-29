@@ -86,9 +86,9 @@ export const BUILT_IN_PATTERNS: SecretPattern[] = [
   },
   {
     id: "private_key_header",
-    regex: "-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----",
+    regex: "-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY( BLOCK)?-----",
     severity: "high",
-    description: "Private key header (RSA/EC/OpenSSH/PGP)",
+    description: "Private key header (RSA/EC/DSA/OpenSSH/PGP/encrypted)",
   },
   {
     id: "jwt",

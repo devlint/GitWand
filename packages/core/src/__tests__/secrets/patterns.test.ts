@@ -93,6 +93,17 @@ describe("v3.5.0 — BUILT_IN_PATTERNS catalog", () => {
     },
   ];
 
+  it("private_key_header matches every private key header, and no public one", () => {
+    const re = new RegExp(BUILT_IN_PATTERNS.find((p) => p.id === "private_key_header")!.regex);
+    for (const label of ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "DSA PRIVATE KEY",
+      "OPENSSH PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "PGP PRIVATE KEY BLOCK"]) {
+      expect(re.test(`-----BEGIN ${label}-----`), label).toBe(true);
+    }
+    for (const label of ["PUBLIC KEY", "RSA PUBLIC KEY", "PGP PUBLIC KEY BLOCK", "PGP MESSAGE"]) {
+      expect(re.test(`-----BEGIN ${label}-----`), label).toBe(false);
+    }
+  });
+
   it("covers every case id against the catalog", () => {
     const ids = new Set(BUILT_IN_PATTERNS.map((p) => p.id));
     for (const c of cases) {
