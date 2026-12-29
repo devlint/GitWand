@@ -8,7 +8,7 @@ import { homeModel } from "../homeItems";
 import { NO_GITHUB_ORIGIN, type PolledRepoPrs } from "../prReads";
 import { createPrFeedSink } from "../prFeedSink";
 import type { Task, TaskGroup } from "../useTasks";
-import { createWorkspacePrs, needsHomeRefresh, WORKSPACE_PR_POLL_MS, type WorkspacePrsDeps } from "../useWorkspacePrs";
+import { createWorkspacePrs, needsHomeRefresh, READ_SOON_MS, WORKSPACE_PR_POLL_MS, type WorkspacePrsDeps } from "../useWorkspacePrs";
 
 const NOW = 1_000_000;
 
@@ -729,5 +729,53 @@ describe("needsHomeRefresh", () => {
     expect(needsHomeRefresh(null, NOW)).toBe(true);
     expect(needsHomeRefresh(NOW, NOW + 59_999)).toBe(false);
     expect(needsHomeRefresh(NOW, NOW + 60_000)).toBe(true);
+  });
+});
+
+describe("readSoon", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("several calls make one read, counted from the last", async () => {
+    const { deps, store } = setup();
+    store.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deps.poll).toHaveBeenCalledTimes(1);
+    store.readSoon();
+    await vi.advanceTimersByTimeAsync(READ_SOON_MS - 1);
+    store.readSoon();
+    await vi.advanceTimersByTimeAsync(READ_SOON_MS - 1);
+    expect(deps.poll).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(deps.poll).toHaveBeenCalledTimes(2);
+    store.stop();
+  });
+
+  it("a read already running is followed by another: it may have missed the change", async () => {
+    const first = deferred<PolledRepoPrs[]>();
+    const poll = vi.fn<WorkspacePrsDeps["poll"]>(async () => [polledRepo([pr(1)])]);
+    poll.mockImplementationOnce(() => first.promise);
+    const { store } = setup({ poll });
+    store.start();
+    store.readSoon();
+    await vi.advanceTimersByTimeAsync(READ_SOON_MS);
+    expect(poll).toHaveBeenCalledTimes(1);
+    first.resolve([polledRepo([pr(1)])]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(poll).toHaveBeenCalledTimes(2);
+    store.stop();
+  });
+
+  it("nothing after stop, nor before start", async () => {
+    const { deps, store } = setup();
+    store.readSoon();
+    await vi.advanceTimersByTimeAsync(READ_SOON_MS);
+    expect(deps.poll).not.toHaveBeenCalled();
+    store.start();
+    await vi.advanceTimersByTimeAsync(0);
+    store.readSoon();
+    store.stop();
+    await vi.advanceTimersByTimeAsync(READ_SOON_MS);
+    expect(deps.poll).toHaveBeenCalledTimes(1);
   });
 });

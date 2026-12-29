@@ -22,7 +22,7 @@ const base: Task = {
 
 let app: App | null = null;
 let host: HTMLElement;
-function render(prMerged: { number: number; url: string } | null, task: Task = base) {
+function render(hint: { number: number; url: string } | null, task: Task = base) {
   host = document.createElement("div");
   document.body.appendChild(host);
   const events: Array<[string, ...unknown[]]> = [];
@@ -33,7 +33,7 @@ function render(prMerged: { number: number; url: string } | null, task: Task = b
         selected: false,
         summary,
         now: 0,
-        prMerged,
+        pr: hint && { ...hint, forge: "github", state: "merged", ci: null, case: null },
         onArchive: () => events.push(["archive"]),
         onDismissPr: (n: number) => events.push(["dismiss", n]),
       } as never),

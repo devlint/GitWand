@@ -16,6 +16,9 @@ import { mergePrReads, type PolledRepoPrs, type PrRepoRead } from "./prReads";
 
 export const WORKSPACE_PR_POLL_MS = 60_000; // mirrors useLaunchpadPoller's POLL_INTERVAL
 
+/** GitHub registers a push's checks a few seconds after it. */
+export const READ_SOON_MS = 10_000;
+
 export type PrReadState = "reading" | "ready";
 
 export interface WorkspacePrsDeps {
@@ -44,6 +47,8 @@ export interface WorkspacePrs {
   refresh(): Promise<void>;
   /** A task was made from a PR: a read that takes the task list from now on (one already running may). */
   taskCreated(): void;
+  /** A pull request just changed: one read in READ_SOON_MS, counted from the last call. */
+  readSoon(): void;
   /**
    * Reads once at once, then every WORKSPACE_PR_POLL_MS, and whenever a
    * repository is opened or gets its first task, or the network is back.
@@ -80,6 +85,7 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
   // The task repositories the last read asked with; null while a read runs that has not taken them yet.
   let askedTasks: ReadonlySet<string> | null = new Set();
   let timer: ReturnType<typeof setInterval> | null = null;
+  let soon: ReturnType<typeof setTimeout> | null = null;
   let inFlight: Promise<void> | null = null;
   // Bumped by stop(): a read started before it writes nothing.
   let generation = 0;
@@ -184,6 +190,15 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     readAgain();
   }
 
+  function readSoon(): void {
+    if (timer === null) return;
+    if (soon !== null) clearTimeout(soon);
+    soon = setTimeout(() => {
+      soon = null;
+      readAgain();
+    }, READ_SOON_MS);
+  }
+
   /** The open repositories changed (`before`, `now`: their paths). */
   function onOpenChanged(now: string[], before: string[]): void {
     const open = new Set(now);
@@ -232,6 +247,8 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
   function stop(): void {
     if (timer !== null) clearInterval(timer);
     timer = null;
+    if (soon !== null) clearTimeout(soon);
+    soon = null;
     for (const off of unwatch) off();
     unwatch = [];
     again = false;
@@ -239,5 +256,5 @@ export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
     inFlight = null;
   }
 
-  return { prs, repos, me: readonly(me), state: readonly(state), lastReadAt: readonly(lastReadAt), refresh, taskCreated: readForTasks, start, stop };
+  return { prs, repos, me: readonly(me), state: readonly(state), lastReadAt: readonly(lastReadAt), refresh, taskCreated: readForTasks, readSoon, start, stop };
 }

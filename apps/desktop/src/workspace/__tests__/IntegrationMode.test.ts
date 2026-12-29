@@ -225,8 +225,11 @@ let runActivityFake: null | { origin: Ref<RunOrigin | null>; asked: string[] } =
 let confirmAnswer: boolean | null = null;
 const confirmAsked: Array<{ title: string; message: string }> = [];
 
+/** How often the mode said the PR moved: apart from `emitted`, which lists what the user asked. */
+let prMoved = 0;
 async function mount(over: Partial<typeof hostProps> = {}) {
   emitted = [];
+  prMoved = 0;
   hostProps = reactive({ shown: true, agentState: null, ...over }) as typeof hostProps;
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -245,6 +248,7 @@ async function mount(over: Partial<typeof hostProps> = {}) {
           "onShow-files": () => emitted.push(["show-files"]),
           "onOpen-in-editor": (p: string) => emitted.push(["open-in-editor", p]),
           onArchive: () => emitted.push(["archive"]),
+          "onPr-moved": () => prMoved++,
         }),
     }),
   );
@@ -1021,6 +1025,15 @@ describe("IntegrationMode — the PR follows the local HEAD", () => {
     await setState(snapshot({ status: GIT_STATUS as never }, { headOid: "h2" }));
     expect(vi.mocked(ghBranchPr).mock.calls.length).toBeGreaterThan(before);
     expect(button(tw("integration.archive"))).toBeUndefined();
+  });
+
+  it("the first read is not news; one that differs says the PR moved, once", async () => {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "merged" ? (MERGED as never) : null));
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    expect(prMoved).toBe(0);
+    await setState(snapshot({ status: GIT_STATUS as never }, { headOid: "h2" }));
+    expect(prMoved).toBe(1);
   });
 
   it("a local HEAD change while hidden reads nothing; shown again, the PR is read against the new head", async () => {

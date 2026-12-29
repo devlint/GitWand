@@ -115,6 +115,13 @@ const SLICE4: Array<[fg: string, bg: string, min: number, under?: string]> = [
   ["--ws-danger-text", "--ws-danger-bg", TEXT, "--ws-perm-bg"],
 ];
 const AGENT_LINES = ["--ws-agent-claude", "--ws-agent-codex", "--ws-agent-opencode", "--ws-agent-antigravity", "--ws-agent-vibe", "--ws-agent-shell"];
+// A sidebar row's pull request chip, on the ground and on the selected row: its number and its checks' mark.
+for (const under of ["--ws-ground", "--ws-sel-bg"]) {
+  SLICE4.push(["--ws-text-secondary", "--ws-seg-count-bg", TEXT, under], ["--ws-pr-text", "--ws-pr-chip-bg", TEXT, under], ["--ws-text-muted", under, TEXT]);
+  for (const mark of ["--ws-danger-text", "--ws-waiting-text", "--ws-pr-text"]) {
+    SLICE4.push([mark, "--ws-seg-count-bg", GRAPHIC, under], [mark, under, GRAPHIC]);
+  }
+}
 for (const v of AGENT_LINES) SLICE4.push([v, "--ws-inset", GRAPHIC], [v, "--ws-panel", GRAPHIC]);
 const LIGHT_ONLY_4: typeof SLICE4 = [["--ws-term-thumb", "--ws-inset", GRAPHIC]];
 

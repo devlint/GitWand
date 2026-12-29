@@ -47,6 +47,7 @@ import { useNetworkStatus } from "../composables/useNetworkStatus";
 import { osNotify } from "../composables/useOsNotification";
 import { createPrFeedSink } from "./prFeedSink";
 import { createWorkspacePrs, needsHomeRefresh } from "./useWorkspacePrs";
+import { rowPr, type RowPr } from "./rowPr";
 import { homeModel as composeHome, type TaskItem } from "./homeItems";
 import { createHomeOpen } from "./homeOpen";
 import { loadSettings, refreshSettings, useSettings } from "../composables/useSettings";
@@ -2174,6 +2175,25 @@ const workspacePrs = createWorkspacePrs({
 // Once the repositories are listed: one read, which knows their tasks.
 onMounted(() => void listedOnce.then(() => bodyGone || workspacePrs.start()));
 onBeforeUnmount(() => workspacePrs.stop());
+// Integration pushed, opened, marked ready or merged: the rows follow before the next tick.
+const offRowPrChanged = onPrChanged(() => workspacePrs.readSoon());
+onBeforeUnmount(offRowPrChanged);
+/** A sidebar row's pull request, from what the home reads. */
+function rowPrOf(task: Task, group: TaskGroup): RowPr | null {
+  const read = { prs: workspacePrs.prs.value, me: workspacePrs.me.value, ready: !isOffline.value && workspacePrs.state.value === "ready" };
+  return rowPr(task, group, read, mergedPrs.hintFor(task));
+}
+const prFailed = computed(() => new Set(workspacePrs.repos.value.filter((r) => !r.ok).map((r) => r.repoPath)));
+/**
+ * "Show pull request": the task and its pull request view. In the browser on
+ * another forge (the view reads GitHub only), and where the view cannot show.
+ */
+function showRowPr(task: Task, repoPath: string, pr: RowPr): void {
+  tasks.select(task.path, { repoPath });
+  const room = treeWidth.widthFor(splitWidth.value) > 0;
+  if (pr.forge === "github" && room && task.error === null && !taskBlocked(task.path)) setPaneView(task.path, "pr");
+  else void openExternalUrl(pr.url);
+}
 
 // ─── Bots: started by a failing CI on a task's PR, beside the runs they start (D13) ──
 // A Bot's run waiting on a permission card waits for a person: nothing answers it (B5).
@@ -2477,7 +2497,8 @@ useWorkspaceMenu({
       :encounters="taskMeetings.encounters.value"
       :archive-failed="archiver.failed.value"
       :archive-busy="archiver.busy.value"
-      :pr-hint="mergedPrs.hintFor"
+      :pr-of="rowPrOf"
+      :pr-failed="prFailed"
       @toggle-waiting-first="waitingFirst.toggle"
       @requests="perm.toggle"
       @activity="toggleActivity"
@@ -2491,6 +2512,7 @@ useWorkspaceMenu({
       @classic="backToClassic"
       @rename="(task, name) => tasks.rename(task, name)"
       @archive="(task) => void thenFocusHome(archiver.archive(task))"
+      @show-pr="showRowPr"
       @dismiss-pr="(task, n) => tasks.dismissPr(task, n)"
       @run-action="runActionFromRow"
       @restore="archiver.restore"
@@ -2775,6 +2797,7 @@ useWorkspaceMenu({
           :encounters="taskMeetings.encounters.value.get(path) ?? null"
           :take-focus="openedFocusAsk === path"
           @focused="openedFocusAsk = null"
+          @pr-moved="workspacePrs.readSoon()"
           @show-files="setMode(path, 'files')"
           @show-task="(other: string) => void showMetTask(other)"
           @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
