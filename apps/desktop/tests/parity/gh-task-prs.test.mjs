@@ -48,7 +48,7 @@ async function both(cwd, branches, extra = {}) {
       ...extra,
     });
   const files = ["rust", "node"].map((side) => join(root, `${side}.jsonl`));
-  const probe = runProbe("gh-task-prs", { cwd, branches }, env(files[0]), { inherit: false });
+  const probe = runProbe("command-parity", { command: "gh_task_prs", args: { cwd, branches } }, env(files[0]), { inherit: false });
   dev = await startDevServer({ env: { ...env(files[1]), GITWAND_GH_BIN: gh }, inherit: false });
   const res = await dev.fetch("/api/gh-task-prs", {
     method: "POST",

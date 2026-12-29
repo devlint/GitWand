@@ -217,14 +217,6 @@ pub fn gh_my_prs_parity(
     commands::gh::gh_my_prs_inner(repos, task_repos)
 }
 
-/// Parity entry point for the read of the tasks' pull requests by branch.
-pub fn gh_task_prs_parity(
-    cwd: String,
-    branches: Vec<String>,
-) -> Result<Vec<commands::gh::TaskBranchPr>, String> {
-    commands::gh::gh_task_prs_inner(RepoDir::parse(&cwd)?.as_str(), branches)
-}
-
 /// Bench entry point — calls the libgit2 fast path *in isolation*, so the
 /// bench can measure it directly without the CLI fallback masking the
 /// numbers. NOT used for parity testing — the libgit2 output may diverge
@@ -1098,6 +1090,10 @@ pub fn command_parity(
             parity_arg(&args, "taskRepos")?,
         )
         .and_then(parity_json),
+        "gh_task_prs" => {
+            commands::gh::gh_task_prs_inner(dir("cwd")?.as_str(), parity_arg(&args, "branches")?)
+                .and_then(parity_json)
+        }
         "workspace_read" => {
             tauri::async_runtime::block_on(commands::workspace::workspace_read(dir("path")?))
                 .and_then(parity_json)

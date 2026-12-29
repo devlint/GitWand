@@ -403,6 +403,27 @@ Windows and Linux. Spike before slice 2: points spent per tick, read with
   for the 10-minute hint: slice 2 puts both on one read.
 - Not verified: a real forge (the browser QA used faked answers), Tauri, a screen reader.
 
+## As built: slice 2 (2026-12-29)
+
+- `gh_task_prs` answers every candidate, at most the 5 latest open or merged pull requests of each
+  branch, with `head_ref_oid` and `merged_at`; the frontend picks, since it knows each task's HEAD.
+  Closed ones are not asked for. An answer that lacks a branch is an error, never "no pull request".
+- Merged pull requests stay out of the store's `prs` (open ones only) and are kept apart
+  (`mergedOf`). So the home and the diff needed no new rule: a merge is one "closed", and nothing
+  that is merged can come back as "new". One that merged between the poll and this read leaves at once.
+- `prsOfTask` puts the one at the task's HEAD first, even a fork's, then the repository's own.
+- The merged hint reads the store and keeps the last read that worked. The 10-minute loop runs only
+  where the branches were never read (no `gh`), and waits for the store's first read.
+- When the read by branch of a repository fails, its header says so and the next tick asks
+  `gh_my_prs` for your own pull requests there, as slice 1 did. Otherwise that list is not read.
+- Labels, assignees and comments are not asked for: a task's row uses none, and each costs points.
+  With the reviewers added, the query costs 1 point for a few branches, 2 for 20 and 6 for 50 (the
+  spike's 1 / 1 / 3 had no reviewers). Four tasks a repository stay at 1: the 12 points a tick hold.
+- Your own pull requests on branches without a task are now known only among the 10 most recent.
+- A task that changes branch waits for the next tick (a minute at most) unless the poll has its
+  pull request.
+- Not verified: a GHES host, Tauri.
+
 ## Spike RATE: measured 2026-12-29
 
 `gh` 2.103.3 on `devlint/GitWand` (no open pull request that day). The `rate_limit` counter lags by
