@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { joinTaskPath, pathKey, samePath } from "../paths";
+import { joinTaskPath, pathKey, samePath, shortenPath } from "../paths";
 
 describe("samePath", () => {
   it("backslashes and forward slashes are the same separator", () => {
@@ -49,5 +49,20 @@ describe("pathKey", () => {
   it("one key exactly for the paths samePath holds for", () => {
     const paths = ["C:\\repo\\wt", "c:/Repo/WT/", "/Users/a/Repo", "/users/a/repo", "/Users/a/Repo/", "C:/Repo", "/c/repo", "/"];
     for (const a of paths) for (const b of paths) expect(pathKey(a) === pathKey(b)).toBe(samePath(a, b));
+  });
+});
+
+describe("shortenPath", () => {
+  it("a short path is unchanged", () => {
+    expect(shortenPath("/Users/a/repo")).toBe("/Users/a/repo");
+  });
+  it("keeps the first two folders and the last three", () => {
+    expect(shortenPath("/private/tmp/claude-501/s/841604617050/scratchpad/qa/meet")).toBe("/private/tmp/…/scratchpad/qa/meet");
+    expect(shortenPath("C:\\Users\\someone\\Documents\\Projects\\Clients\\meet\\wt")).toBe("C:\\Users\\…\\Clients\\meet\\wt");
+    expect(shortenPath("\\\\server\\share\\someone\\Documents\\Projects\\Clients\\meet")).toBe("\\\\server\\share\\…\\Projects\\Clients\\meet");
+  });
+  it("long but with nothing to leave out: unchanged", () => {
+    const p = "/a-very-long-folder-name-here/another-long-folder-name/repo";
+    expect(shortenPath(p)).toBe(p);
   });
 });

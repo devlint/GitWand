@@ -2393,6 +2393,20 @@ async function focusOpened(): Promise<void> {
   if (selectedMode.value !== "session") openedFocusAsk.value = path;
   else if (!selectedHasTabs.value) document.querySelector<HTMLElement>(".ws-launcher [data-launch]")?.focus();
 }
+/**
+ * A row of the sidebar. Chosen with the keyboard, a task with nothing running gives the
+ * focus to "Start a shell": a second Enter starts it. Chosen with the mouse, or with a
+ * session, the focus stays on the row.
+ */
+async function selectFromSidebar(path: string, repoPath: string, keyboard?: boolean): Promise<void> {
+  tasks.select(path, { repoPath });
+  const row = document.activeElement;
+  if (!keyboard || !row?.classList.contains("ws-row")) return;
+  await nextTick();
+  await nextTick();
+  if (document.activeElement !== row || selectedPath.value !== path || shellDialogOpen()) return;
+  if (sessionShown.value && !selectedHasTabs.value) document.querySelector<HTMLElement>('.ws-launcher [data-launch="shell"]')?.focus();
+}
 /** From Integration's list of tasks: the line that had the focus goes with its view. */
 async function showMetTask(path: string): Promise<void> {
   await selectTaskAt(path, "integration");
@@ -2511,7 +2525,7 @@ useWorkspaceMenu({
       @toggle-waiting-first="waitingFirst.toggle"
       @requests="perm.toggle"
       @activity="toggleActivity"
-      @select="(path, repoPath) => tasks.select(path, { repoPath })"
+      @select="selectFromSidebar"
       @new-task="newTask.open"
       @close-repo="(path) => void thenFocusHome(closeRepo(path))"
       @open-repo="openRepo"
@@ -2689,7 +2703,7 @@ useWorkspaceMenu({
               <template #detail><p class="ws-centre__blockedpath">{{ selectedBlocked.repoPath }}</p></template>
               <RepoBlockAction class="btn ws-btn--primary" :path="selectedBlocked.repoPath" :state="selectedBlocked.blocked" @open="openBlocked(selectedBlocked.repoPath)" @retry="retryBlocked(selectedBlocked.repoPath)" />
             </WorkspaceEmpty>
-            <TaskLauncher v-else class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" />
+            <TaskLauncher v-else class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" @new-task="newTask.open(selected.repoPath)" />
             <SessionStatusBar
               v-if="barShown"
               class="ws-launch__bar"
@@ -3197,7 +3211,7 @@ useWorkspaceMenu({
   gap: 14px;
   padding: 20px 24px 16px;
   background: radial-gradient(600px 120px at 10% 0%, var(--ws-halo-header), transparent);
-  border-bottom: none;
+  border-bottom: 1px solid var(--ws-line);
 }
 .ws-centre__agent {
   flex: none;
@@ -3272,9 +3286,8 @@ useWorkspaceMenu({
 }
 .ws-mode--current,
 .ws-mode--current:hover {
-  background: var(--ws-accent);
-  color: var(--ws-on-accent);
-  box-shadow: var(--ws-glow);
+  background: var(--ws-accent-soft);
+  color: var(--ws-text);
   font-weight: var(--font-weight-semibold);
 }
 .ws-mode__count {
@@ -3284,10 +3297,6 @@ useWorkspaceMenu({
   border-radius: 5px;
   background: var(--ws-waiting-counter-bg);
   color: var(--ws-waiting-counter-text);
-}
-.ws-mode--current .ws-mode__count {
-  background: var(--ws-mode-count-on-bg);
-  color: var(--ws-on-accent);
 }
 .ws-mode__sr {
   position: absolute;

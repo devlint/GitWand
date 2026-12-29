@@ -79,7 +79,6 @@
   /* Slice 4: centre header, mode path, tabs, terminal frame, permission card. */
   --ws-track: #0c0c12;
   --ws-chevron: #6e6e88;
-  --ws-mode-count-on-bg: #4c1d95;
   --ws-radius-frame: 12px;
   --ws-frame-gap: 8px;
   --ws-term-fg: #d4d4e4;
@@ -128,6 +127,9 @@
   --ws-rail-icon-hover: #ececf6;
   --ws-rail-tile-hover: #1c1c27;
   --ws-popover-shadow: 0 16px 40px #00000080;
+  /* The empty session's cards. */
+  --ws-card: #1c1c27;
+  --ws-card-hover: #242432;
 }
 
 [data-theme="light"] .ws-root,
@@ -230,6 +232,8 @@
   --ws-rail-icon-hover: #1d1b2e;
   --ws-rail-tile-hover: #f3f1fa;
   --ws-popover-shadow: 0 16px 40px #4c1d9524;
+  --ws-card: #f7f6fb;
+  --ws-card-hover: #eeecf6;
 }
 
 /*

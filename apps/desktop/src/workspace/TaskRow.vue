@@ -39,7 +39,8 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  select: [];
+  /** `true` when chosen with the keyboard (a click with no pointer). */
+  select: [keyboard?: true];
   /** The new name; null clears it (an empty field). */
   rename: [name: string | null];
   archive: [];
@@ -332,7 +333,7 @@ function onRenameKey(e: KeyboardEvent) {
       :data-path="task.path"
       :aria-current="selected ? 'true' : undefined"
       v-tooltip="rowTooltip"
-      @click="emit('select')"
+      @click="$event.detail === 0 ? emit('select', true) : emit('select')"
     >
       <span class="ws-row__l1">
         <span v-if="task.error" class="ws-row__warn" aria-hidden="true">

@@ -101,10 +101,10 @@ describe("WorkspaceBody — centre header", () => {
     expect(r).toMatch(/font-weight:\s*700;/);
   });
 
-  it("paints the halo and drops the divider", () => {
+  it("paints the halo over a thin divider", () => {
     const r = ruleOf(".ws-centre__head");
     expect(r).toMatch(/radial-gradient\([^;]*var\(--ws-halo-header\)/);
-    for (const m of r.matchAll(/border-bottom:\s*([^;]*);/g)) expect(m[1].trim()).toBe("none");
+    expect(r).toMatch(/border-bottom:\s*1px solid var\(--ws-line\);/);
   });
 
   it("sizes the tile 26px with the small radius", () => {

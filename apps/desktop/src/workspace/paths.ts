@@ -47,3 +47,19 @@ export function joinTaskPath(base: string, rel: string): string {
   const win = root.includes("\\") && !root.includes("/");
   return `${root}${win ? "\\" : "/"}${win ? rel.replace(/\//g, "\\") : rel}`;
 }
+
+/**
+ * A long path shortened in its middle, for display only: the first two folders and
+ * the last three stay (`/private/tmp/…/scratchpad/qa/meet`). Unchanged when it is
+ * short, or when nothing between them is left out.
+ */
+export function shortenPath(p: string, max = 44): string {
+  if (p.length <= max) return p;
+  const sep = p.includes("/") ? "/" : "\\";
+  const parts = p.split(sep);
+  // "" before a leading separator; a share (`\\server`) starts with two.
+  const lead = /^[\\/]{2}/.test(p) ? 2 : p.startsWith(sep) ? 1 : 0;
+  const from = lead + 2;
+  if (parts.length - from <= 3) return p;
+  return [...parts.slice(0, from), "…", ...parts.slice(-3)].join(sep);
+}

@@ -142,7 +142,7 @@ describe("WorkspaceBody — mode path", () => {
     expect(modes).toContain("border-radius: 11px");
     const current = style.match(/\n\.ws-mode--current,\n\.ws-mode--current:hover \{([^}]*)\}/);
     expect(current).not.toBeNull();
-    for (const v of ["var(--ws-accent)", "var(--ws-glow)", "var(--ws-on-accent)"]) expect(current![1]).toContain(v);
+    for (const v of ["background: var(--ws-accent-soft)", "color: var(--ws-text)", "font-weight: var(--font-weight-semibold)"]) expect(current![1]).toContain(v);
     expect(ruleOf(".ws-mode")).toContain("border-radius: var(--ws-radius-btn)");
     expect(style).not.toContain("--radius-pill");
     expect(style).not.toContain("9999px");

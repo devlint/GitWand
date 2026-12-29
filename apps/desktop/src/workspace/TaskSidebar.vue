@@ -67,7 +67,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   /** `repoPath`: the group the row is in (a worktree two repositories list has a row in each). */
-  select: [path: string, repoPath: string];
+  select: [path: string, repoPath: string, keyboard?: true];
   /** The Home row. */
   home: [];
   "new-task": [repoPath: string];
@@ -291,7 +291,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
               :meeting="meetings?.get(task.path) ?? null"
               :encounters="encounters?.get(task.path) ?? null"
               :pr="prOf?.(task, group) ?? null"
-              @select="emit('select', task.path, group.repoPath)"
+              @select="(k) => (k ? emit('select', task.path, group.repoPath, k) : emit('select', task.path, group.repoPath))"
               @rename="(name) => emit('rename', task, name)"
               @archive="emit('archive', task)"
               @run-action="emit('run-action', task)"
