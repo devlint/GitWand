@@ -476,6 +476,7 @@ export default defineConfig({
           text: 'Blog',
           items: [
             { text: 'All articles', link: '/blog/' },
+            { text: 'A secret committed by mistake', link: '/blog/secret-committed-by-mistake' },
             { text: 'Undoing a merge or a rebase', link: '/blog/undo-merge-or-rebase' },
             { text: 'Merge tools compared', link: '/blog/merge-tools-compared' },
             { text: 'Git on Windows: line endings & co.', link: '/blog/git-on-windows-line-endings' },

@@ -72,6 +72,28 @@ describe("parity: scan-secrets", () => {
     });
   });
 
+  it("private key headers: every kind is found on both engines, public ones are not", async () => {
+    const cwd = mkTempRepo("gw-secrets-keys-");
+    const labels = [
+      "PRIVATE KEY",
+      "DSA PRIVATE KEY",
+      "ENCRYPTED PRIVATE KEY",
+      "PGP PRIVATE KEY BLOCK",
+      "PUBLIC KEY",
+      "PGP PUBLIC KEY BLOCK",
+    ];
+    stageFile(cwd, "keys.txt", labels.map((l) => `-----BEGIN ${l}-----\n`).join(""));
+
+    const { rust } = await assertParity(dev, {
+      command: "scan-secrets",
+      args: { cwd, config: BASE_CONFIG },
+      httpPath: "/api/scan-secrets",
+      method: "POST",
+      body: { cwd, config: BASE_CONFIG },
+    });
+    expect(rust.map((f) => f.line)).toEqual([1, 2, 3, 4]);
+  });
+
   // git ends `+++ b/<name>` with a tab when the name holds a space; the
   // finding's file is the name itself on both sides, under hostile config.
   it("names a file holding a space and a non-ASCII char exactly, whatever the patch config", async () => {

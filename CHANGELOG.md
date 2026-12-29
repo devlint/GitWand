@@ -104,6 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The secrets scanner sees every private key header.** PGP (`PGP PRIVATE KEY BLOCK`), encrypted (`ENCRYPTED PRIVATE KEY`) and DSA keys were not reported, in the app and in `gitwand scan` (3.5.0 to 3.15.6).
+- **The secrets pre-commit hook no longer announces secrets when no scan ran.** Without the GitWand CLI in the project or installed globally, it blocked every commit with "potential secrets in staged changes" (3.5.0 to 3.15.6). It still blocks, but says that the scan could not run and how to install the CLI. A hook that is already installed keeps the old text: remove it and install it again from Settings → Hooks.
 - **A project keeps its commit identity in every worktree.** The identity chosen for a repository was kept under the path it was opened by: a commit made in a linked worktree, a task's included, or through another spelling of the path, silently used the default identity. A repository and its worktrees now share one choice. Choices already made are taken over the first time the project is used; when a repository and one of its worktrees had different ones, the repository's wins.
 - **A `.gitwandrc` that cannot be read is an error**, not an empty file: Settings says so and does not save over it.
 - **A background agent never works without a tab after a reload.** One that was starting while the window reloaded either gets its tab in the new page, or is stopped before it receives its prompt.
