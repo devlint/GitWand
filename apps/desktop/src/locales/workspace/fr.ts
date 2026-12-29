@@ -283,6 +283,8 @@ const dict: Record<WorkspaceKey, string> = {
   filesCommitDiscardAll: "Tout abandonner",
   filesCommitSummary: "Résumé",
   filesCommitDescription: "Description",
+  filesCommitAs: "Commit au nom de {0} <{1}>",
+  filesCommitNobody: "Git n’a ni nom ni e-mail ici : il refusera le commit",
   filesCommitButton: "Commiter",
   filesCommitButtonOne: "Commiter 1 fichier",
   filesCommitButtonOther: "Commiter {0} fichiers",

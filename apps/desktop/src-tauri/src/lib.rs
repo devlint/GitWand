@@ -978,6 +978,18 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::ops::git_submodule_list(dir("cwd")?))
                 .and_then(parity_json)
         }
+        "repo_identity_key" => {
+            tauri::async_runtime::block_on(commands::identity::repo_identity_key(dir("cwd")?))
+                .and_then(parity_json)
+        }
+        "git_committer_ident" => {
+            tauri::async_runtime::block_on(commands::identity::git_committer_ident(
+                dir("cwd")?,
+                parity_opt(&args, "identityName"),
+                parity_opt(&args, "identityEmail"),
+            ))
+            .and_then(parity_json)
+        }
         "git_get_user" => tauri::async_runtime::block_on(commands::ops::git_get_user(dir("cwd")?))
             .and_then(parity_json),
         "git_autocomplete" => tauri::async_runtime::block_on(commands::ops::git_autocomplete(
@@ -2059,6 +2071,8 @@ pub fn run() {
             commands::task_changes::task_changes,
             commands::task_changes::task_file_diff,
             commands::task_changes::git_ahead_behind,
+            commands::identity::git_committer_ident,
+            commands::identity::repo_identity_key,
             commands::merge_prediction::predict_merge,
             commands::run_actions::run_actions_list,
             commands::run_actions::run_bots_list,

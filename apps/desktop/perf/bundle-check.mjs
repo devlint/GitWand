@@ -280,7 +280,10 @@ const BUDGETS = {
   // bytes, same authorisation.
   // 2026-12-23: 1062, what stops a custom automation (1 string of en.ts, 1 command);
   // measured at 1,087,118 bytes, same authorisation.
-  main_max_kb: 1062,
+  // 2026-12-29: 1063, one commit identity per repository, its worktrees included
+  // (useIdentity and two backend wrappers, all used by the classic commit);
+  // measured, same authorisation.
+  main_max_kb: 1063,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -509,7 +512,9 @@ const BUDGETS = {
   // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
   // 2026-12-28: 5918, the same between two tasks, its list in Integration and its
   // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
-  total_max_kb: 5918,
+  // 2026-12-29: 5920, the 1 KB of main above, who commits in Files and its strings
+  // in 5 languages; measured, same authorisation.
+  total_max_kb: 5920,
 };
 
 if (!safeStatDir(DIST)) {

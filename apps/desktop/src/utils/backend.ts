@@ -1067,6 +1067,32 @@ export async function gitUnstagePatch(cwd: string, patch: string): Promise<void>
 // ─── Git commit ───────────────────────────────────────────────
 
 /**
+ * Which project `cwd` belongs to: `key` is the same for each of its worktrees
+ * and for every spelling of its path. Rejects for a folder without a main
+ * worktree (bare repository, no repository).
+ */
+export async function repoIdentityKey(cwd: string): Promise<{ key: string; mainRoot: string }> {
+  if (isTauri()) return tauriInvoke<{ key: string; mainRoot: string }>("repo_identity_key", { cwd });
+  return devPost("/api/repo-identity-key", { cwd }, "Failed to find the repository");
+}
+
+/**
+ * Who git would name as the committer of the next commit, `identity` applied;
+ * null when it has nobody to name and would refuse the commit.
+ */
+export async function gitCommitterIdent(
+  cwd: string,
+  identity: { name: string; email: string } | null,
+): Promise<{ name: string; email: string } | null> {
+  const identityName = identity?.name ?? null;
+  const identityEmail = identity?.email ?? null;
+  if (isTauri()) {
+    return tauriInvoke<{ name: string; email: string } | null>("git_committer_ident", { cwd, identityName, identityEmail });
+  }
+  return devPost("/api/git-committer-ident", { cwd, identityName, identityEmail }, "Failed to read who commits");
+}
+
+/**
  * Commit staged changes; returns the short hash. When `identity` is given
  * (see `commitIdentityFor`), it is injected as `-c user.name=… -c
  * user.email=…` — plus `user.signingkey` when set — for this commit only:

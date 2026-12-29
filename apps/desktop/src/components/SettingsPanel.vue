@@ -1553,9 +1553,9 @@ function onDefaultIdentityChange(e: Event) {
   syncIdentityFields();
 }
 
-function onProjectIdentityChange(e: Event) {
+async function onProjectIdentityChange(e: Event) {
   if (!props.cwd) return;
-  setProjectIdentity(props.cwd, (e.target as HTMLSelectElement).value || null);
+  await setProjectIdentity(props.cwd, (e.target as HTMLSelectElement).value || null);
   syncIdentityFields();
 }
 
