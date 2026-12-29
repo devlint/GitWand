@@ -9,10 +9,12 @@ import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef } from 
 import AgentIcon from "../components/AgentIcon.vue";
 import { useI18n } from "../composables/useI18n";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
+import { forgeDisplayName } from "../utils/forgeNames";
 import { waitingMinutes, type AgentType, type SessionSummary } from "./taskSummary";
 import type { Task } from "./useTasks";
 import { encountersText, meetingText, type TaskMeeting } from "./taskMeeting";
 import { rowFilesToDecide, type TaskEncounters } from "./taskPairs";
+import { rowPrText, type RowPr } from "./rowPr";
 import { formatStatCount, showsStat, type TaskStat } from "./taskStats";
 import { branchUnderName, taskTitle } from "./taskLabel";
 import { taskNodeLook } from "./taskNode";
@@ -24,8 +26,8 @@ const props = defineProps<{
   summary: SessionSummary;
   /** The clock the waiting minutes are read against. */
   now: number;
-  /** The task's branch has a merged pull request (and its number was not dismissed). */
-  prMerged?: { number: number; url: string } | null;
+  /** The task's pull request, as far as it is known. */
+  pr?: RowPr | null;
   /** Unread activity feed entries of this task (the mark shows above 0, never on the selected row). */
   feedUnread?: number;
   /** The task's lines added / removed; nothing is shown while unknown, truncated or 0/0. */
@@ -43,6 +45,8 @@ const emit = defineEmits<{
   archive: [];
   /** Opens the Actions picker for this task. */
   runAction: [];
+  /** Shows the pull request: in the pane on GitHub, else in the browser. */
+  showPr: [];
   /** Hides the merged-PR hint for this PR number. */
   dismissPr: [number: number];
 }>();
@@ -62,6 +66,14 @@ const stat = computed(() => {
   };
 });
 const toDecide = computed(() => rowFilesToDecide(props.meeting, props.encounters));
+const merged = computed(() => (props.pr?.state === "merged" ? props.pr : null));
+const prText = computed(() => (props.pr ? rowPrText(props.pr) : ""));
+/** The menu's entry: the pull request view reads GitHub only. */
+const prEntry = computed(() => {
+  const pr = props.pr;
+  if (!pr) return "";
+  return pr.forge === "github" ? tw("row.prShow", pr.number) : tw("row.prOpenOn", pr.number, forgeDisplayName(pr.forge) ?? "Web");
+});
 /** One sentence per source: the target, then each task. */
 const meetingLines = computed(() => [meetingText(props.meeting), ...encountersText(props.encounters)].filter(Boolean));
 /** An agent's name as the "+" menu says it: read with its icon by assistive tech. */
@@ -109,7 +121,7 @@ const waiting = computed(() => {
   };
 });
 /** The state node's colour and fill; a live status wins over the merged-PR hint. */
-const nodeLook = computed(() => taskNodeLook(props.summary.status, !!props.prMerged));
+const nodeLook = computed(() => taskNodeLook(props.summary.status, merged.value !== null));
 /** Line 2 after the branch: agents, status, minutes waited. */
 const subtitle = computed(() =>
   rowSubtitle({
@@ -128,6 +140,8 @@ const subtitle = computed(() =>
 const spokenSessions = computed(() => {
   const items = props.summary.agents.map((a) => AGENT_NAMES[a]());
   if (stat.value) items.unshift(stat.value.spoken);
+  // A merged one is said by its strip, below the row.
+  if (!merged.value && prText.value) items.unshift(prText.value);
   items.push(...meetingLines.value);
   if (waiting.value) items.push(twJoin([waiting.value.text, waiting.value.minutes]));
   else if (props.summary.status) items.push(tw(STATUS_LABEL_KEY[props.summary.status]));
@@ -234,6 +248,11 @@ function chooseRunAction() {
   emit("runAction");
 }
 
+function chooseShowPr() {
+  closeMenu(true);
+  emit("showPr");
+}
+
 function chooseArchive() {
   closeMenu(true);
   emit("archive");
@@ -322,7 +341,12 @@ function onRenameKey(e: KeyboardEvent) {
           </svg>
         </span>
         <span class="ws-row__label">{{ label }}</span>
-        <span v-if="prMerged" class="ws-row__chip" aria-hidden="true" v-tooltip="tw('row.prMerged', prMerged.number)">{{ tw("row.prChip", prMerged.number) }}</span>
+        <span v-if="pr" class="ws-row__chip" :data-state="pr.state" aria-hidden="true" v-tooltip="prText">{{ tw("row.prChip", pr.number) }}<svg v-if="pr.ci" class="ws-row__ci" :data-ci="pr.ci" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+            <path v-if="pr.ci === 'failing'" d="M5 5l14 14M19 5L5 19" />
+            <circle v-else-if="pr.ci === 'running'" cx="12" cy="12" r="8" />
+            <path v-else d="M4 13l5 5L20 6" />
+          </svg>
+        </span>
         <span v-if="toDecide > 0" class="ws-row__meeting" aria-hidden="true" v-tooltip="meetingLines.join('\n')">
           <!-- Two lines that cannot join. -->
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
@@ -379,6 +403,11 @@ function onRenameKey(e: KeyboardEvent) {
           {{ tw("row.rename") }}
         </button>
       </li>
+      <li v-if="pr" role="none">
+        <button type="button" role="menuitem" tabindex="-1" class="btn btn--ghost btn--sm ws-row__item" data-action="show-pr" @click="chooseShowPr">
+          {{ prEntry }}
+        </button>
+      </li>
       <li v-if="canArchive" role="none">
         <button type="button" role="menuitem" tabindex="-1" class="btn btn--ghost btn--sm ws-row__item" data-action="run-action" @click="chooseRunAction">
           {{ tw("action.menuItem") }}
@@ -390,12 +419,12 @@ function onRenameKey(e: KeyboardEvent) {
         </button>
       </li>
     </ul>
-    <div v-if="prMerged && !renaming" class="ws-row__pr" role="group" :aria-label="tw('row.prMerged', prMerged.number)">
-      <span class="ws-row__pr-text">{{ tw("row.prMerged", prMerged.number) }}</span>
+    <div v-if="merged && !renaming" class="ws-row__pr" role="group" :aria-label="prText">
+      <span class="ws-row__pr-text">{{ prText }}</span>
       <button v-if="canArchive" type="button" class="btn ws-btn--secondary ws-btn--sm" data-action="pr-archive" @click="emit('archive')">
         {{ tw("row.archive") }}
       </button>
-      <button type="button" class="btn ws-btn--link ws-btn--sm" data-action="pr-dismiss" @click="emit('dismissPr', prMerged.number)">
+      <button type="button" class="btn ws-btn--link ws-btn--sm" data-action="pr-dismiss" @click="emit('dismissPr', merged.number)">
         {{ tw("row.prDismiss") }}
       </button>
     </div>
@@ -553,14 +582,38 @@ function onRenameKey(e: KeyboardEvent) {
 .ws-row__branch {
   font-family: var(--font-mono);
 }
-/* The merged pull request's number. */
+/* The pull request's number and, by a shape and a colour, the state of its checks. */
 .ws-row__chip {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 2px 7px;
   border-radius: 6px;
   font-size: 10.5px;
   font-weight: 600;
+  background: var(--ws-seg-count-bg);
+  color: var(--ws-text-secondary);
+}
+.ws-row__chip[data-state="draft"] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--ws-seg-count-bg);
+  color: var(--ws-text-muted);
+}
+.ws-row__chip[data-state="merged"] {
   background: var(--ws-pr-chip-bg);
+  color: var(--ws-pr-text);
+}
+.ws-row__ci {
+  flex: none;
+}
+.ws-row__ci[data-ci="failing"] {
+  color: var(--ws-danger-text);
+}
+.ws-row__ci[data-ci="running"] {
+  color: var(--ws-waiting-text);
+}
+.ws-row__ci[data-ci="passing"] {
   color: var(--ws-pr-text);
 }
 /* The files that will need a decision, against the target or another task. */
@@ -582,18 +635,32 @@ function onRenameKey(e: KeyboardEvent) {
   display: inline-flex;
   gap: 4px;
 }
-/* Except beside the mark above, where both would leave nothing of the name: the
-   removed lines wrap out of sight first, whole, so no number is ever cut. */
-.ws-row__label:has(~ .ws-row__meeting) {
-  min-width: 8ch;
+/* Except beside one of the marks above, where both would leave nothing of the
+   name: the removed lines, then the added ones, wrap out of sight first, whole,
+   so no number is ever cut; only then does the name give way. */
+.ws-row__label:has(~ :is(.ws-row__chip, .ws-row__meeting)) {
+  flex-basis: 8ch;
+  min-width: 3ch;
 }
-.ws-row__meeting ~ .ws-row__stat {
-  flex: 0 1 auto;
+.ws-row__l1 > :is(.ws-row__chip, .ws-row__meeting) ~ .ws-row__stat {
+  flex: 0 1000 auto;
   min-width: 0;
   flex-wrap: wrap;
   justify-content: flex-end;
   height: 1lh;
   overflow: hidden;
+}
+/* Around the default width the live count goes, for the name; narrower, the
+   agents' icons too: line 2 names them already. */
+@container ws-rows (max-width: 300px) {
+  .ws-row__chip ~ .ws-row__live {
+    display: none;
+  }
+}
+@container ws-rows (max-width: 235px) {
+  .ws-row__chip ~ .ws-row__agent {
+    display: none;
+  }
 }
 .ws-row__add,
 .ws-row__del {

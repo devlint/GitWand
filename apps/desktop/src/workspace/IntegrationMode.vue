@@ -53,7 +53,7 @@ import { useGatedWatcher } from "./useGatedWatcher";
 import { useIntegrationState } from "./useIntegrationState";
 import { ASK_MEETING_KEY, meetingFileText, type MeetingFile } from "./taskMeeting";
 import type { TaskEncounters } from "./taskPairs";
-import { createPrStanding } from "./usePrStanding";
+import { createPrStanding, standingMark } from "./usePrStanding";
 import { branchPublished } from "./pushStanding";
 import { notifyPrChanged } from "./prPaneSignal";
 import { AGENT_SEND_KEY } from "./agentSend";
@@ -93,6 +93,8 @@ const emit = defineEmits<{
   "show-task": [path: string];
   /** The PR is merged and the user asked to archive the task. */
   archive: [];
+  /** What is read of the PR differs from the last read (opened, merged, its checks). */
+  "pr-moved": [];
   /** `takeFocus` is settled: the focus was taken, or somebody else has it. */
   focused: [];
 }>();
@@ -413,6 +415,18 @@ watch(shown, (on) => {
 
 // ── Steps 2 and 3: push, the PR, merge (what a click does is the flow's).
 const standing = pr.standing;
+// The first answer about a branch is not news: the rows read it on their own clock.
+let lastMark: string | null = null;
+watch(() => props.branch, () => (lastMark = null), { flush: "sync" });
+watch(
+  () => standingMark(standing.value),
+  (mark) => {
+    if (mark === null) return;
+    if (lastMark !== null && mark !== lastMark) emit("pr-moved");
+    lastMark = mark;
+  },
+  { immediate: true },
+);
 // A merged PR is not polled: a new local commit must read it again (it is no longer
 // the task's), or "merged / Archive" would stay until a focus event. The first read of
 // the state counts too (undefined to a head, or to null): the standing waits for it.

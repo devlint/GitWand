@@ -41,7 +41,7 @@ interface At {
   repoName: string;
 }
 
-type TaskPrCase = "review" | "ci" | "changes" | "conflicts" | "merge";
+export type TaskPrCase = "review" | "ci" | "changes" | "conflicts" | "merge";
 
 export type TaskItem =
   | (At & { kind: "permission"; key: string; request: PendingRequest; at: number })

@@ -70,7 +70,7 @@ describe("TaskRow on the trunk", () => {
   });
 
   it("merged PR without a live status: merged, hollow, and the #N chip with its tooltip text", () => {
-    render(none, { prMerged: { number: 12, url: "u" } });
+    render(none, { pr: { number: 12, url: "u", forge: "github", state: "merged", ci: null, case: null } });
     expect(node().dataset.tone).toBe("merged");
     expect(node().classList.contains("ws-row__node--filled")).toBe(false);
     const chip = host.querySelector<HTMLElement>(".ws-row__chip")!;

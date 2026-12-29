@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
-import { ciRollup, createPrStanding, PR_IDLE_INTERVAL_MS } from "../usePrStanding";
+import { ciRollup, createPrStanding, PR_IDLE_INTERVAL_MS, standingMark, type PrStanding } from "../usePrStanding";
 import type { CICheck } from "../../utils/backend-pr";
 
 const check = (conclusion: string, state = "COMPLETED"): CICheck => ({ name: "c", state, conclusion, detailsUrl: "" });
@@ -576,5 +576,23 @@ describe("usePrStanding", () => {
     s.shown.value = true;
     await flush();
     expect(s.branchPr).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("standingMark", () => {
+  const open = (over: object = {}): PrStanding =>
+    ({ kind: "pr", number: 7, url: "u", base: "main", headOid: "abc", state: "open", ci: { kind: "running", running: 2, passing: 0 }, merge: null, ...over }) as PrStanding;
+
+  it("moves with the PR, its state and the kind of its checks, not with their count", () => {
+    expect(standingMark(open({ ci: { kind: "running", running: 1, passing: 1 } }))).toBe(standingMark(open()));
+    const marks = [standingMark({ kind: "none", previous: null }), ...[{}, { number: 8 }, { state: "draft" }, { state: "merged" }, { ci: { kind: "passing", passing: 2 } }].map((o) => standingMark(open(o)))];
+    expect(new Set(marks).size).toBe(marks.length);
+  });
+
+  it("unknown says nothing; a merged PR needs no checks", () => {
+    expect(standingMark({ kind: "loading" })).toBeNull();
+    expect(standingMark({ kind: "unavailable" })).toBeNull();
+    expect(standingMark(open({ ci: null }))).toBeNull();
+    expect(standingMark(open({ state: "merged", ci: null }))).toBe("7 merged");
   });
 });

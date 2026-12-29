@@ -87,6 +87,17 @@ export type PrStanding =
       merge: MergeFacts | null;
     };
 
+/**
+ * What a sidebar row would say differently: the PR, where it is, how its checks
+ * stand. Null while unknown (being read, or checks not read yet).
+ */
+export function standingMark(s: PrStanding): string | null {
+  if (s.kind === "none") return "none";
+  if (s.kind !== "pr") return null;
+  if (s.state === "merged" || s.state === "closed") return `${s.number} ${s.state}`;
+  return s.ci && `${s.number} ${s.state} ${s.ci.kind}`;
+}
+
 export function createPrStanding(deps: {
   repoPath(): string;
   branch(): string;

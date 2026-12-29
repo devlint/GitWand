@@ -13,6 +13,7 @@ import { repoAvatarHue, repoInitials } from "./repoAvatar";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { orderWaitingFirst, type SessionSummary } from "./taskSummary";
 import { useCollapsedRepos } from "./useCollapsedRepos";
+import type { RowPr } from "./rowPr";
 import type { TaskMeeting } from "./taskMeeting";
 import type { TaskEncounters } from "./taskPairs";
 import type { TaskStat } from "./taskStats";
@@ -56,8 +57,10 @@ const props = defineProps<{
   encounters?: ReadonlyMap<string, TaskEncounters>;
   /** Archived ids whose restore failed (Forget only). */
   archiveFailed?: ReadonlySet<string>;
-  /** The merged-PR hint of a task (null for none). */
-  prHint?: (task: Task) => { number: number; url: string } | null;
+  /** What is known of a task's pull request (null for nothing). */
+  prOf?: (task: Task, group: TaskGroup) => RowPr | null;
+  /** Repositories whose pull requests could not be read. */
+  prFailed?: ReadonlySet<string>;
   /** Archived ids being restored or forgotten. */
   archiveBusy?: ReadonlySet<string>;
 }>();
@@ -84,6 +87,7 @@ const emit = defineEmits<{
   rename: [task: Task, name: string | null];
   archive: [task: Task];
   "run-action": [task: Task];
+  "show-pr": [task: Task, repoPath: string, pr: RowPr];
   dismissPr: [task: Task, number: number];
   restore: [group: TaskGroup, archived: ArchivedTask];
   forget: [group: TaskGroup, archived: ArchivedTask];
@@ -126,6 +130,11 @@ function waitingCount(group: TaskGroup): number {
     const status = props.summaries[t.path]?.status;
     return status === "blocked" || status === "yourTurn";
   }).length;
+}
+
+function onShowPr(task: Task, group: TaskGroup): void {
+  const pr = props.prOf?.(task, group);
+  if (pr) emit("show-pr", task, group.repoPath, pr);
 }
 
 function groupId(index: number): string {
@@ -216,6 +225,12 @@ function ordered(tasks: TaskGroup["tasks"]) {
               aria-hidden="true"
             >{{ repoInitials(group.name) }}</span>
             <span class="ws-group__name">{{ group.name }}</span>
+            <span v-if="prFailed?.has(group.repoPath)" class="ws-group__prs" role="img" :aria-label="tw('home.prsFailed', group.name)" v-tooltip="tw('home.prsFailed', group.name)">
+              <!-- A pull request, struck out. -->
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="6" cy="6" r="2.6" /><circle cx="6" cy="18" r="2.6" /><circle cx="18" cy="18" r="2.6" /><path d="M6 8.6v6.8M12 6h3a3 3 0 0 1 3 3v6.4M3 21 21 3" />
+              </svg>
+            </span>
             <template v-if="collapsed.has(group.repoPath) && !loading.includes(group.repoPath)">
               <span
                 v-if="waitingCount(group) > 0"
@@ -275,11 +290,12 @@ function ordered(tasks: TaskGroup["tasks"]) {
               :stat="stats?.get(task.path) ?? null"
               :meeting="meetings?.get(task.path) ?? null"
               :encounters="encounters?.get(task.path) ?? null"
+              :pr="prOf?.(task, group) ?? null"
               @select="emit('select', task.path, group.repoPath)"
               @rename="(name) => emit('rename', task, name)"
-              :pr-merged="prHint?.(task) ?? null"
               @archive="emit('archive', task)"
               @run-action="emit('run-action', task)"
+              @show-pr="onShowPr(task, group)"
               @dismiss-pr="(n) => emit('dismissPr', task, n)"
             />
           </li>
@@ -446,6 +462,8 @@ function ordered(tasks: TaskGroup["tasks"]) {
   box-shadow: 0 0 0 2px var(--ws-ground);
 }
 .ws-sidebar__groups {
+  /* What a row shows depends on it (TaskRow). */
+  container: ws-rows / inline-size;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -496,6 +514,12 @@ function ordered(tasks: TaskGroup["tasks"]) {
 .ws-group__blocked {
   display: inline-flex;
   margin-left: auto;
+  color: var(--ws-waiting-text);
+}
+/* Its pull requests could not be read. */
+.ws-group__prs {
+  flex: none;
+  display: inline-flex;
   color: var(--ws-waiting-text);
 }
 .ws-group__count,

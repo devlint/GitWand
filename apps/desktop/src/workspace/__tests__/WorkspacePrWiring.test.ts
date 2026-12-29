@@ -8,6 +8,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const h = vi.hoisted(() => ({
   rows: [] as unknown[],
+  forge: "gitlab",
+  fail: false,
+  polls: 0,
   stores: [] as import("../useWorkspacePrs").WorkspacePrs[],
 }));
 
@@ -24,8 +27,19 @@ vi.mock("../../utils/backend-agent", async (importOriginal) =>
 // Not GitHub: the targeted read stays out of it.
 vi.mock("../../composables/forge/useForge", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../composables/forge/useForge")>()),
-  forgeForRepo: vi.fn(async () => ({ name: "gitlab", listPRs: async () => h.rows })),
+  forgeForRepo: vi.fn(async () => ({
+    name: h.forge,
+    listPRs: async () => {
+      h.polls++;
+      if (h.fail) throw new Error("no network");
+      return h.rows;
+    },
+  })),
   isForgeConnected: () => true,
+}));
+vi.mock("../../utils/backend-my-prs", () => ({
+  ghMyPrs: async (repos: string[]) =>
+    repos.map((repoPath) => ({ repoPath, authored: [], reviewRequested: [], assigned: [], detailed: false, error: "gh is not logged in" })),
 }));
 vi.mock("../useWorkspacePrs", async (importOriginal) => {
   const real = await importOriginal<typeof import("../useWorkspacePrs")>();
@@ -39,7 +53,11 @@ vi.mock("../useWorkspacePrs", async (importOriginal) => {
   };
 });
 
-import { mountShell, useShellHarness } from "./workspaceShellHarness";
+import { container, mountShell, row, settle, useShellHarness, X } from "./workspaceShellHarness";
+import { notifyPrChanged } from "../prPaneSignal";
+import { __resetPaneViewsForTests, paneView } from "../usePaneView";
+import { READ_SOON_MS } from "../useWorkspacePrs";
+import { useTasks } from "../useTasks";
 import { __resetActivityFeedForTests, useActivityFeed } from "../activityFeed";
 import { _resetPinsForTesting, LAUNCHPAD_PINS_STORAGE_KEY } from "../../composables/useLaunchpadPins";
 import { useLogs } from "../../composables/useLogs";
@@ -65,6 +83,9 @@ beforeEach(() => {
   level = settings.value.notificationLevel;
   h.rows = [pr(1)];
   h.stores.length = 0;
+  h.forge = "gitlab";
+  h.fail = false;
+  __resetPaneViewsForTests();
   __resetActivityFeedForTests();
   _resetPinsForTesting();
   useLogs().clear();
@@ -124,5 +145,90 @@ describe("WorkspaceShell — PR store wiring", () => {
     await store.refresh();
     expect(fed()).toEqual([3]);
     expect(logged()).toHaveLength(1);
+  });
+});
+
+describe("WorkspaceShell — pull requests on the rows", () => {
+  const url = "https://x/pr/7";
+  const mine = (checksRollup: string) => ({ ...pr(7), url, branch: "task/fix", checksRollup });
+  const chip = () => row(X)!.querySelector<HTMLElement>(".ws-row__chip");
+  const marks = () => container.querySelectorAll(".ws-group__prs").length;
+  /** Mounted on /r1, the PR of X read. */
+  async function mounted() {
+    await mountShell();
+    useTasks().select("/r1");
+    await h.stores[0]!.refresh();
+    await settle();
+  }
+  const browser = () => vi.spyOn(window, "open").mockReturnValue(null);
+  async function showPr() {
+    row(X)!.parentElement!.querySelector<HTMLElement>(".ws-row__more")!.click();
+    await settle();
+    container.querySelector<HTMLElement>('[data-action="show-pr"]')!.click();
+    await settle();
+  }
+
+  it("a row that is not selected follows its checks at each read, and a failed read is said once", async () => {
+    h.rows = [mine("PENDING")];
+    await mounted();
+    expect(row(X)!.classList.contains("ws-row--selected")).toBe(false);
+    expect(chip()!.querySelector("svg")!.dataset.ci).toBe("running");
+    h.rows = [mine("FAILURE")];
+    await h.stores[0]!.refresh();
+    await settle();
+    expect(chip()!.querySelector("svg")!.dataset.ci).toBe("failing");
+    expect(marks()).toBe(0);
+    h.fail = true;
+    await h.stores[0]!.refresh();
+    await settle();
+    expect(chip()).toBeNull();
+    expect(marks()).toBe(1);
+  });
+
+  it("only the read of yours failed: the rows keep what the poll brought, under the mark", async () => {
+    h.forge = "github";
+    h.rows = [mine("SUCCESS")];
+    await mounted();
+    expect(chip()!.querySelector("svg")!.dataset.ci).toBe("passing");
+    expect(marks()).toBe(1);
+  });
+
+  it("several signals from Integration make one read", async () => {
+    h.rows = [mine("")];
+    await mounted();
+    vi.useFakeTimers();
+    try {
+      const before = h.polls;
+      notifyPrChanged(X);
+      notifyPrChanged(X);
+      await vi.advanceTimersByTimeAsync(READ_SOON_MS);
+      expect(h.polls).toBe(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the menu selects the task and opens the pull request view", async () => {
+    h.forge = "github";
+    h.rows = [mine("")];
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("ws-centre") ? 1200 : 320;
+    });
+    await mounted();
+    const opened = browser();
+    await showPr();
+    expect(useTasks().selected.value?.path).toBe(X);
+    expect(paneView(X)).toBe("pr");
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it("on another forge the menu opens the browser", async () => {
+    h.rows = [mine("")];
+    await mounted();
+    const opened = browser();
+    await showPr();
+    expect(useTasks().selected.value?.path).toBe(X);
+    expect(paneView(X)).toBeNull();
+    expect(opened.mock.calls[0]![0]).toBe(url);
   });
 });

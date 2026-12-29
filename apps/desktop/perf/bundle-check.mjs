@@ -514,7 +514,9 @@ const BUDGETS = {
   // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
   // 2026-12-29: 5920, the 1 KB of main above, who commits in Files and its strings
   // in 5 languages; measured, same authorisation.
-  total_max_kb: 5920,
+  // 2026-12-29: 5924, the pull request and its checks on the sidebar rows, and its
+  // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
+  total_max_kb: 5924,
 };
 
 if (!safeStatDir(DIST)) {
