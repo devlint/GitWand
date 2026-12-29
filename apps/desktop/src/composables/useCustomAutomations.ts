@@ -175,7 +175,7 @@ export function useCustomAutomations() {
       .replace("{trigger}", matchedFilePath)
       .replace("{file}", matchedFilePath);
     await gitStage(cwd, ["."]);
-    return { output, commitHash: await gitCommit(cwd, message, commitIdentityFor(cwd)) };
+    return { output, commitHash: await gitCommit(cwd, message, await commitIdentityFor(cwd)) };
   }
 
   return {

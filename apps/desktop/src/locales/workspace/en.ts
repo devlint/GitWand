@@ -290,6 +290,8 @@ const en = {
   filesCommitDiscardAll: "Discard all",
   filesCommitSummary: "Summary",
   filesCommitDescription: "Description",
+  filesCommitAs: "Commits as {0} <{1}>",
+  filesCommitNobody: "Git has no name and email here: it will refuse the commit",
   filesCommitButton: "Commit",
   filesCommitButtonOne: "Commit 1 file",
   filesCommitButtonOther: "Commit {0} files",

@@ -85,6 +85,17 @@ pub(crate) fn record_key(raw: &str, windows: bool) -> String {
     }
 }
 
+/// Which repository a main worktree is, for what the settings keep by
+/// repository: `root` comes canonical from `main_worktree_root`.
+pub(crate) fn repo_key(root: &Path) -> String {
+    let key = record_key(&root.to_string_lossy(), cfg!(windows));
+    if cfg!(windows) {
+        key.replace('\\', "/")
+    } else {
+        key
+    }
+}
+
 fn canonical(path: &Path) -> String {
     let p = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     record_key(&p.to_string_lossy(), cfg!(windows))

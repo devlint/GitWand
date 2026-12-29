@@ -171,14 +171,14 @@ describe("useIdentity (module-level functions)", () => {
     setActiveIdentity(id);
     removeIdentity(id);
     expect(findIdentity(id)).toBeUndefined();
-    expect(resolveIdentity()).toBeNull();
+    expect(await resolveIdentity()).toBeNull();
   });
 
   it("setActiveIdentity() changes the global active identity", async () => {
     const { addIdentity, setActiveIdentity, resolveIdentity } = await import("../useIdentity");
     const id = addIdentity({ label: "Personal", gitName: "Bob", gitEmail: "bob@home.com" });
     setActiveIdentity(id);
-    expect(resolveIdentity()?.label).toBe("Personal");
+    expect((await resolveIdentity())?.label).toBe("Personal");
   });
 
   it("setRepoIdentity() overrides identity for specific repo", async () => {
@@ -186,11 +186,11 @@ describe("useIdentity (module-level functions)", () => {
     const idWork = addIdentity({ label: "Work", gitName: "Alice", gitEmail: "alice@work.com" });
     const idHome = addIdentity({ label: "Personal", gitName: "Alice", gitEmail: "alice@home.com" });
     setActiveIdentity(idWork);
-    setRepoIdentity(CWD_B, idHome);
+    await setRepoIdentity(CWD_B, idHome);
     // CWD_B has override → resolves to Personal
-    expect(resolveIdentity(CWD_B)?.gitEmail).toBe("alice@home.com");
+    expect((await resolveIdentity(CWD_B))?.gitEmail).toBe("alice@home.com");
     // CWD_A has no override → resolves to global active (Work)
-    expect(resolveIdentity(CWD_A)?.gitEmail).toBe("alice@work.com");
+    expect((await resolveIdentity(CWD_A))?.gitEmail).toBe("alice@work.com");
   });
 
   it("commitIdentityFor() trims, carries the signing key, and follows the repo override", async () => {
@@ -198,23 +198,23 @@ describe("useIdentity (module-level functions)", () => {
     const idHome = addIdentity({ label: "Personal", gitName: "Alice", gitEmail: "alice@home.com" });
     const idWork = addIdentity({ label: "Work", gitName: "  Alice W ", gitEmail: " alice@work.com", gpgKey: " ABC123 " });
     setActiveIdentity(idHome);
-    setRepoIdentity(CWD_B, idWork);
-    expect(commitIdentityFor(CWD_B)).toEqual({ name: "Alice W", email: "alice@work.com", signingKey: "ABC123" });
-    expect(commitIdentityFor(CWD_A)).toEqual({ name: "Alice", email: "alice@home.com", signingKey: null });
+    await setRepoIdentity(CWD_B, idWork);
+    expect(await commitIdentityFor(CWD_B)).toEqual({ name: "Alice W", email: "alice@work.com", signingKey: "ABC123" });
+    expect(await commitIdentityFor(CWD_A)).toEqual({ name: "Alice", email: "alice@home.com", signingKey: null });
   });
 
   it("commitIdentityFor() is null without any identity (git config applies)", async () => {
     const { commitIdentityFor } = await import("../useIdentity");
-    expect(commitIdentityFor(CWD_A)).toBeNull();
+    expect(await commitIdentityFor(CWD_A)).toBeNull();
   });
 
   it("removeIdentity() also clears all repo overrides for that identity", async () => {
     const { addIdentity, setRepoIdentity, removeIdentity, resolveIdentity } = await import("../useIdentity");
     const id = addIdentity({ label: "Work", gitName: "Alice", gitEmail: "alice@work.com" });
-    setRepoIdentity(CWD_B, id);
+    await setRepoIdentity(CWD_B, id);
     removeIdentity(id);
     // Override for CWD_B should be cleared → resolves null
-    expect(resolveIdentity(CWD_B)).toBeNull();
+    expect(await resolveIdentity(CWD_B)).toBeNull();
   });
 
   it("repoIdentityId() returns the project's own choice, null when following the default", async () => {
@@ -222,24 +222,24 @@ describe("useIdentity (module-level functions)", () => {
     const idWork = addIdentity({ label: "Work", gitName: "Alice", gitEmail: "alice@work.com" });
     const idHome = addIdentity({ label: "Personal", gitName: "Alice", gitEmail: "alice@home.com" });
     setActiveIdentity(idWork);
-    setRepoIdentity(CWD_B, idHome);
-    expect(repoIdentityId(CWD_B)).toBe(idHome);
+    await setRepoIdentity(CWD_B, idHome);
+    expect(await repoIdentityId(CWD_B)).toBe(idHome);
     // CWD_A has no choice of its own, even though a global default exists.
-    expect(repoIdentityId(CWD_A)).toBeNull();
-    setRepoIdentity(CWD_B, null);
-    expect(repoIdentityId(CWD_B)).toBeNull();
+    expect(await repoIdentityId(CWD_A)).toBeNull();
+    await setRepoIdentity(CWD_B, null);
+    expect(await repoIdentityId(CWD_B)).toBeNull();
   });
 
   it("each project remembers its own identity independently", async () => {
     const { addIdentity, setRepoIdentity, resolveIdentity } = await import("../useIdentity");
     const idWork = addIdentity({ label: "Work", gitName: "Alice", gitEmail: "alice@work.com" });
     const idHome = addIdentity({ label: "Personal", gitName: "Alice", gitEmail: "alice@home.com" });
-    setRepoIdentity(CWD_A, idWork);
-    setRepoIdentity(CWD_B, idHome);
-    expect(resolveIdentity(CWD_A)?.id).toBe(idWork);
-    expect(resolveIdentity(CWD_B)?.id).toBe(idHome);
+    await setRepoIdentity(CWD_A, idWork);
+    await setRepoIdentity(CWD_B, idHome);
+    expect((await resolveIdentity(CWD_A))?.id).toBe(idWork);
+    expect((await resolveIdentity(CWD_B))?.id).toBe(idHome);
     // Trailing slash is the same project.
-    expect(resolveIdentity(`${CWD_A}/`)?.id).toBe(idWork);
+    expect((await resolveIdentity(`${CWD_A}/`))?.id).toBe(idWork);
   });
 });
 

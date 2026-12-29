@@ -1342,7 +1342,8 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
    * Commit staged changes with the current message.
    */
   async function commit(trailers = "") {
-    if (!folderPath.value || !canCommit.value) return;
+    const cwd = folderPath.value;
+    if (!cwd || !canCommit.value) return;
     isCommitting.value = true;
     try {
       const desc = commitDescription.value.trim();
@@ -1353,7 +1354,7 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
       // git trailer convention: one blank line before the trailer block.
       const trailerBlock = trailers.trim();
       if (trailerBlock) fullMessage += `\n\n${trailerBlock}`;
-      const hash = await gitCommit(folderPath.value, fullMessage, commitIdentityFor(folderPath.value));
+      const hash = await gitCommit(cwd, fullMessage, await commitIdentityFor(cwd));
       lastCommitHash.value = hash;
       commitSummary.value = "";
       commitDescription.value = getCommitSignatureDefault();

@@ -32,6 +32,7 @@ vi.mock("../../utils/backend", async (importOriginal) => ({
   gitUnstage: vi.fn(async () => {}),
   gitDiscard: vi.fn(async () => null),
   gitCommit: vi.fn(async () => "abc123"),
+  gitCommitterIdent: vi.fn(async () => ({ name: "Jo", email: "jo@work" })),
   gitExec: vi.fn(async (_cwd: string, args: string[]) => ({
     exitCode: 0,
     stdout: args[0] === "rev-parse" ? "h1\n" : "",
@@ -67,7 +68,7 @@ vi.mock("../../composables/useCommitMessage", async () => {
 });
 
 import TaskCommitPanel from "../TaskCommitPanel.vue";
-import { gitCommit, gitDiscard, gitExec, gitStage, gitUnstage, readGitwandrc, scanSecrets } from "../../utils/backend";
+import { gitCommit, gitCommitterIdent, gitDiscard, gitExec, gitStage, gitUnstage, readGitwandrc, scanSecrets } from "../../utils/backend";
 import { useLogs } from "../../composables/useLogs";
 import { resetTaskCommitDrafts } from "../useTaskCommit";
 import { useSettings } from "../../composables/useSettings";
@@ -827,5 +828,28 @@ describe("TaskCommitPanel look", () => {
       expect(css).not.toContain("--radius-pill");
       expect(css).not.toMatch(/border-radius:\s*(999|50%)/);
     });
+  });
+});
+
+describe("who commits", () => {
+  const line = () => q(".tcp__committer")?.textContent;
+
+  it("names the committer git would write, and reads it again when the window comes back", async () => {
+    await mount([e("a.ts", "staged")]);
+    expect(line()).toBe(tw("filesCommitAs", "Jo", "jo@work"));
+    vi.mocked(gitCommitterIdent).mockResolvedValueOnce({ name: "Release Bot", email: "bot@work" });
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(line()).toBe(tw("filesCommitAs", "Release Bot", "bot@work"));
+  });
+
+  it("says that git has nobody to name, and nothing when it could not be read", async () => {
+    vi.mocked(gitCommitterIdent).mockResolvedValueOnce(null);
+    await mount([e("a.ts", "staged")]);
+    expect(line()).toBe(tw("filesCommitNobody"));
+    vi.mocked(gitCommitterIdent).mockRejectedValueOnce(new Error("gone"));
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(line()).toBeUndefined();
   });
 });

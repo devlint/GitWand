@@ -283,6 +283,8 @@ const dict: Record<WorkspaceKey, string> = {
   filesCommitDiscardAll: "全部放弃",
   filesCommitSummary: "摘要",
   filesCommitDescription: "描述",
+  filesCommitAs: "提交者：{0} <{1}>",
+  filesCommitNobody: "Git 在此处没有姓名和邮箱：将拒绝提交",
   filesCommitButton: "提交",
   filesCommitButtonOne: "提交 1 个文件",
   filesCommitButtonOther: "提交 {0} 个文件",

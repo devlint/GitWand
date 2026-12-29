@@ -1,6 +1,6 @@
 # v4 — Per-project identity everywhere (design)
 
-Date: 2026-12-22. Branch: `v4`. Status: draft, not reviewed by the maintainer.
+Date: 2026-12-22. Branch: `v4`. Status: kept for 4.0 by the maintainer on 2026-12-28; slice 1 built on 2026-12-29.
 
 Source: `ROADMAP.md`, "v4.0.0 — The workspace", **Regroup**: "Per-project identity
 everywhere (from the #246 review) — the project's identity (`commitIdentityFor`) reaches
@@ -337,3 +337,17 @@ Decided already, not reopened: worktrees resolve to their main repository and th
 canonical (the roadmap line); the signing key travels with name and email (#246,
 `commitIdentityFor`'s comment); bookkeeping commits run with no hooks and no signing
 (`scratch.rs`, `merge_back.rs`).
+
+## Slice 1 as built (2026-12-29)
+
+- No cache of `cwd → key` and no `utils/repoKey.ts`: a commit asks git each time, so a
+  folder reused by another repository cannot commit under the previous one's identity.
+- A second read command, `git_committer_ident`, gives the line under the message: `gitExec`
+  does not allow `-c`, on purpose. It shows the committer; an `author.name` or
+  `GIT_AUTHOR_*` that differs is not shown.
+- The line is read-only: the choice is made in Settings → Git, which opens on the task's
+  repository.
+- An old key is deleted when it is read, even if the canonical one exists: a worktree's
+  former choice cannot come back once the project's is cleared.
+- Not covered: an override kept under a link to the repository, when only one of its
+  worktrees has been opened since the upgrade. It is taken over when the repository is.

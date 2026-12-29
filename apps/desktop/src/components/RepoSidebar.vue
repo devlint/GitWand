@@ -611,7 +611,7 @@ function manageIdentities() {
 
 /** The choice is remembered for this repo only; null = follow the global default. */
 function setIdentityFromMenu(id: string | null) {
-  if (props.cwd) setRepoOverride(props.cwd, id);
+  if (props.cwd) void setRepoOverride(props.cwd, id);
   identityMenuOpen.value = false;
 }
 

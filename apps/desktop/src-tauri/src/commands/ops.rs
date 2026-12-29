@@ -183,21 +183,12 @@ pub(crate) async fn git_commit(
     let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
     let mut cmd = git_cmd();
-    // Inject identity overrides before the `commit` sub-command so git sees
-    // them. The profile's signing key goes with them: the overridden email
-    // signed with the global key shows as Unverified on the forges.
-    let name = identity_name.as_deref().map(str::trim).unwrap_or("");
-    let email = identity_email.as_deref().map(str::trim).unwrap_or("");
-    if !name.is_empty() && !email.is_empty() {
-        cmd.arg("-c")
-            .arg(format!("user.name={}", name))
-            .arg("-c")
-            .arg(format!("user.email={}", email));
-        let key = identity_signing_key.as_deref().map(str::trim).unwrap_or("");
-        if !key.is_empty() {
-            cmd.arg("-c").arg(format!("user.signingkey={}", key));
-        }
-    }
+    // Before the subcommand, or git does not see them.
+    cmd.args(super::identity::identity_args(
+        identity_name.as_deref(),
+        identity_email.as_deref(),
+        identity_signing_key.as_deref(),
+    ));
     let output = cmd
         .args(["commit", "-m", &message])
         .current_dir(cwd.as_str())

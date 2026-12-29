@@ -251,7 +251,7 @@ export function useTaskCommit(
     const sentDescription = draft.description.value;
     try {
       const full = buildCommitMessage(sentSummary, sentDescription, trailers);
-      await gitCommit(cwd, full, commitIdentityFor(cwd));
+      await gitCommit(cwd, full, await commitIdentityFor(cwd));
     } catch (err) {
       // The draft stays: the user retries without retyping.
       deps.onError(message(err));

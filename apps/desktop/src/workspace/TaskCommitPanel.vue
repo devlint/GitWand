@@ -27,6 +27,7 @@ import { COMMIT_SIGNATURE } from "../utils/commitSignature";
 import { tw, twCount } from "../utils/workspaceStrings";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { commitBlocker, setTaskDraftMessage, useTaskCommit, type CommitBlocker } from "./useTaskCommit";
+import { useCommitter } from "./useCommitter";
 import { buildReviewFixPrompt } from "../utils/reviewFixPrompt";
 import type { ReviewFinding } from "../composables/usePrPreReview";
 import type { SecretFinding } from "@gitwand/core";
@@ -98,6 +99,8 @@ const stagedFingerprint = computed(() =>
     .sort()
     .join("\n"),
 );
+
+const committer = useCommitter(taskPath, stagedFingerprint);
 
 const BLOCKER_KEY: Record<Exclude<CommitBlocker, null>, WorkspaceKey> = {
   nothingStaged: "filesCommitBlockedNothingStaged",
@@ -481,6 +484,9 @@ const reviewBadgeTooltip = computed(() => {
           :readonly="taskCommit.committing.value"
           @keydown="onMessageKeydown"
         />
+        <p v-if="committer" class="tcp__committer" :title="committer.email ? `${committer.name} <${committer.email}>` : undefined">{{
+          committer.email ? tw("filesCommitAs", committer.name, committer.email) : tw("filesCommitNobody")
+        }}</p>
         <p
           v-if="shownNotice"
           class="tcp__notice"
@@ -623,6 +629,7 @@ const reviewBadgeTooltip = computed(() => {
 .tcp__summary::placeholder, .tcp__description::placeholder { color: var(--ws-text-muted); opacity: 1; }
 .tcp__description { resize: vertical; min-height: 48px; }
 .tcp__summary[readonly], .tcp__description[readonly] { opacity: 0.6; }
+.tcp__committer { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ws-text-muted); }
 .tcp__notice { margin: 0; color: var(--ws-text-muted); }
 .tcp__notice--error { color: var(--ws-danger-text); }
 .tcp__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }

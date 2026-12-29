@@ -219,6 +219,8 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   git_file_log: { route: "/api/git-file-log" },
   git_file_log_pickaxe: { route: "/api/git-file-log-pickaxe" },
   git_file_log_range: { route: "/api/git-file-log-range" },
+  git_committer_ident: { route: "/api/git-committer-ident" },
+  repo_identity_key: { route: "/api/repo-identity-key" },
   git_get_user: { route: "/api/git-get-user" },
   git_hook_create: { route: "/api/git-hook-create" },
   git_hook_delete: { route: "/api/git-hook-delete" },

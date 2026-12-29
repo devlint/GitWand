@@ -137,6 +137,7 @@ export const DOMAINS = {
     rustModules: [
       // The registry of opened repositories and its native dialogs.
       "commands/repo_registry.rs",
+      "commands/identity.rs",
       "commands/secrets.rs",
       // Time Machine, including the v4 restore points (snapshot_capture_turn,
       // snapshot_compare, snapshot_compare_many): filed as a whole module.
@@ -158,6 +159,7 @@ export const DOMAINS = {
       "git_branches",
       "git_clone",
       "git_commit",
+      "git_committer_ident",
       "git_commit_submodule_changes",
       "git_create_branch",
       "git_delete_branch",
@@ -173,6 +175,8 @@ export const DOMAINS = {
       "git_push",
       "git_push_branch",
       "git_remote_info",
+      // Which project a folder belongs to, whatever the worktree or the spelling.
+      "repo_identity_key",
       "git_remote_is_address",
       "git_rename_branch",
       "git_shortlog",
@@ -820,6 +824,8 @@ export const DOMAINS = {
       "workspace/useBranchFreshness.ts",
       "workspace/useTaskChanges.ts",
       "workspace/useTaskCommit.ts",
+      // The line under its message: who the commit will be by.
+      "workspace/useCommitter.ts",
       "workspace/TaskCommitPanel.vue",
       "workspace/useTaskMode.ts",
       // The split pane beside a task: its view (Git Tree or pull request) per task, and the tree's width.

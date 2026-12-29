@@ -20,6 +20,7 @@ import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devListRunActions, devListRunBots, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
 import { leftoverConflictMarkers } from "./dev-conflict-markers.mjs";
+import { committerIdent, identityArgs, repoIdentityKey } from "./dev-identity.mjs";
 import { devTrustStatus, devTrustSet, gitwandrcText, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devForgetNamedWorktree } from "./dev-worktree-forget.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
@@ -6298,6 +6299,26 @@ async function handleRequest(req, res) {
       }
     }
 
+    // POST /api/repo-identity-key  { cwd } — mirrors repo_identity_key
+    if (url.pathname === "/api/repo-identity-key" && req.method === "POST") {
+      try {
+        const { cwd } = await readBody(req);
+        return jsonResponse(req, res, repoIdentityKey(cwd));
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.stderr?.toString().trim() || err.message }, 500);
+      }
+    }
+
+    // POST /api/git-committer-ident  { cwd, identityName?, identityEmail? } — mirrors git_committer_ident
+    if (url.pathname === "/api/git-committer-ident" && req.method === "POST") {
+      try {
+        const { cwd, identityName, identityEmail } = await readBody(req);
+        return jsonResponse(req, res, committerIdent(cwd, identityName, identityEmail));
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.message }, 500);
+      }
+    }
+
     // GET /api/git-get-user?cwd=<path>
     if (url.pathname === "/api/git-get-user" && req.method === "GET") {
       const cwd = url.searchParams.get("cwd");
@@ -6596,15 +6617,7 @@ async function handleRequest(req, res) {
       if (!cwd || !message) return jsonResponse(req, res, { error: "Missing cwd or message" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        // Mirrors git_commit (ops.rs): a per-commit identity override, only
-        // when both name and email are present.
-        const name = (identityName ?? "").trim();
-        const email = (identityEmail ?? "").trim();
-        const key = (identitySigningKey ?? "").trim();
-        const identityArgs = name && email
-          ? ["-c", `user.name=${name}`, "-c", `user.email=${email}`, ...(key ? ["-c", `user.signingkey=${key}`] : [])]
-          : [];
-        execFileSync("git", [...identityArgs, "commit", "-m", message], {
+        execFileSync("git", [...identityArgs(identityName, identityEmail, identitySigningKey), "commit", "-m", message], {
           cwd: resolvedCwd,
           encoding: "utf-8",
         });
