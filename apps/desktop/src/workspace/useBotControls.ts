@@ -1,6 +1,6 @@
 /**
  * useBotControls.ts: the Bots section of the Action picker and the dialog that
- * turns a Bot on (D3, D4).
+ * turns a Bot on (D3, D4), and the form that creates a Bot file.
  *
  * `load` lists the task's own `.gitwand/bots` and `.gitwand/actions` and joins
  * them (`buildBots`, keyed on the root the listing returned, R23). `askEnable`
@@ -11,15 +11,20 @@
  * `bots/<file>`, a repository Action under its file name) and write the enable
  * record. A Bot is therefore never on with a file nobody saw.
  *
+ * `askCreate` reads both folders again and offers the Actions a Bot can start;
+ * `answerCreate` writes one new file, never over an existing one. The Bot it
+ * makes is off, like any other: creating a file is not turning it on.
+ *
  * Loaded by lazy workspace code only: never import it from the main chunk.
  */
 import { shallowRef, type ShallowRef } from "vue";
 import type { WorkspaceKey } from "../locales/workspace/en";
-import type { RepoActionListing, runActionsList, runBotsList } from "../utils/backend-actions";
+import type { RepoActionListing, runActionsList, runBotCreate, runBotsList } from "../utils/backend-actions";
 import type { RunLevel } from "../utils/backend-runs";
 import { tw } from "../utils/workspaceStrings";
 import type { ActionTrust } from "./actionTrust";
 import { botTrustName, buildBots, type BotEntry } from "./botCatalog";
+import { botActionChoices, newBotFileName, newBotRefusal, newBotText, type BotActionChoice, type NewBot } from "./botNew";
 import type { BotStore } from "./botStore";
 import type { Task } from "./useTasks";
 
@@ -32,6 +37,8 @@ export interface BotListProps {
   busy: boolean;
   /** The files with an enable record, whatever their state: each can be turned off. */
   enabled: readonly string[];
+  /** The Bot file just created here, to say what comes next; null otherwise. */
+  created: string | null;
 }
 
 export interface BotListState extends BotListProps {
@@ -50,8 +57,19 @@ export interface EnableAsk {
   error: string | null;
 }
 
+/** The form that creates a Bot file. */
+export interface CreateAsk {
+  /** The Actions a Bot can start here; the first is preselected. */
+  choices: BotActionChoice[];
+  /** The Bot files of the worktree: the new one takes another name. */
+  taken: string[];
+  busy: boolean;
+  error: string | null;
+}
+
 export interface BotControlsDeps {
   list: typeof runBotsList;
+  create: typeof runBotCreate;
   listActions: typeof runActionsList;
   trust: ActionTrust;
   store: BotStore;
@@ -80,6 +98,7 @@ const CAN_ENABLE: ReadonlySet<BotEntry["state"]> = new Set(["off", "changed", "o
 export function createBotControls(deps: BotControlsDeps) {
   const state: ShallowRef<BotListState | null> = shallowRef(null);
   const enableAsk: ShallowRef<EnableAsk | null> = shallowRef(null);
+  const createAsk: ShallowRef<CreateAsk | null> = shallowRef(null);
   /** Bumped by load and close: an answer for an older list lands nowhere. */
   let gen = 0;
   let listings: Listings | null = null;
@@ -115,7 +134,8 @@ export function createBotControls(deps: BotControlsDeps) {
     listings = null;
     shown = null;
     enableAsk.value = null;
-    state.value = { task, repoRoot: null, entries: null, error: null, truncated: false, busy: false, enabled: [] };
+    createAsk.value = null;
+    state.value = { task, repoRoot: null, entries: null, error: null, truncated: false, busy: false, enabled: [], created: null };
     try {
       const l = await read(task);
       if (g === gen) show(l);
@@ -126,9 +146,9 @@ export function createBotControls(deps: BotControlsDeps) {
 
   async function askEnable(file: string): Promise<void> {
     const cur = state.value;
-    if (!cur || cur.busy || enableAsk.value) return;
+    if (!cur || cur.busy || enableAsk.value || createAsk.value) return;
     const g = gen;
-    patch({ busy: true });
+    patch({ busy: true, created: null });
     let entries: BotEntry[];
     try {
       const l = await read(cur.task);
@@ -225,11 +245,74 @@ export function createBotControls(deps: BotControlsDeps) {
     deps.onEnabled();
   }
 
+  function patchCreate(p: Partial<CreateAsk>): void {
+    if (createAsk.value) createAsk.value = { ...createAsk.value, ...p };
+  }
+  const takenOf = (l: Listings): string[] => l.bots.files.map((f) => f.name);
+
+  async function askCreate(): Promise<void> {
+    const cur = state.value;
+    if (!cur || cur.busy || enableAsk.value || createAsk.value) return;
+    const g = gen;
+    patch({ busy: true, created: null });
+    try {
+      const l = await read(cur.task);
+      if (g !== gen) return;
+      show(l);
+      createAsk.value = {
+        choices: botActionChoices({ listing: l.actions, trust: deps.trust, builtinText: deps.builtinText }),
+        taken: takenOf(l), busy: false, error: null,
+      };
+    } catch (e) {
+      if (g === gen) patch({ error: message(e) });
+    } finally {
+      if (g === gen) patch({ busy: false });
+    }
+  }
+
+  async function answerCreate(draft: NewBot | null): Promise<void> {
+    const ask = createAsk.value;
+    const cur = state.value;
+    // A write in flight is not cancelled: its answer closes the form.
+    if (!ask || ask.busy) return;
+    if (draft === null || !cur) {
+      createAsk.value = null;
+      return;
+    }
+    if (newBotRefusal(draft, ask.choices) !== null) return;
+    const g = gen;
+    const file = newBotFileName(draft, ask.taken);
+    patchCreate({ busy: true, error: null });
+    let made: boolean;
+    try {
+      made = await deps.create(cur.task.path, file, newBotText(draft));
+    } catch (e) {
+      if (g === gen) patchCreate({ busy: false, error: tw("bot.createFailed", message(e)) });
+      return;
+    }
+    if (g !== gen) return;
+    try {
+      const l = await read(cur.task);
+      if (g !== gen) return;
+      show(l);
+      // Made by someone else since the form opened: the name it shows changes with `taken`.
+      if (!made) patchCreate({ busy: false, taken: [...takenOf(l), file], error: tw("bot.createExists", file) });
+    } catch (e) {
+      if (g !== gen) return;
+      if (!made) patchCreate({ busy: false, taken: [...ask.taken, file], error: tw("bot.createExists", file) });
+      else patch({ error: message(e) });
+    }
+    if (!made) return;
+    createAsk.value = null;
+    patch({ created: file });
+  }
+
   /** Removes the enable record. The engine reads the store at every pass: nothing to kick. */
   function disable(file: string): void {
     const cur = state.value;
     if (!cur || cur.busy || !cur.repoRoot || !listings) return;
     deps.store.disable(cur.repoRoot, file);
+    patch({ created: null });
     show(listings);
   }
 
@@ -238,10 +321,11 @@ export function createBotControls(deps: BotControlsDeps) {
     listings = null;
     shown = null;
     enableAsk.value = null;
+    createAsk.value = null;
     state.value = null;
   }
 
-  return { state, enableAsk, load, askEnable, answerEnable, disable, close };
+  return { state, enableAsk, createAsk, load, askEnable, answerEnable, askCreate, answerCreate, disable, close };
 }
 
 export type BotControls = ReturnType<typeof createBotControls>;

@@ -1,8 +1,9 @@
 //! Actions: a task worktree's saved run instructions, the `.gitwand/actions/*.md`
-//! files. This module only reads them (never follows a link, bounded size and
-//! count); what a run does with the text is the frontend's business.
+//! files, and its Bots, `.gitwand/bots/*.md`. This module reads them (never
+//! follows a link, bounded size and count) and creates a Bot file (never over an
+//! existing one); what a run does with the text is the frontend's business.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 
 use serde::Serialize;
@@ -245,6 +246,58 @@ fn list_gitwand_dir_at(cwd: &Path, d: &GitwandDir) -> Result<RepoActionListing, 
         files,
         truncated,
     })
+}
+
+/// Creates one new Bot file. `Ok(false)`: a file of that name exists, untouched.
+/// The folders are checked as the listing checks them (never through a link) and
+/// made when missing; the open is exclusive, so it neither overwrites nor
+/// follows a link at the file's own name.
+pub(crate) fn create_bot_at(cwd: &Path, name: &str, text: &str) -> Result<bool, String> {
+    if !valid_action_file_name(name) {
+        return Err("A Bot file name uses letters, digits, - and _, and ends in .md.".to_string());
+    }
+    if text.len() as u64 > MAX_ACTION_BYTES {
+        return Err("A Bot file is at most 32 KiB.".to_string());
+    }
+    for (rel, is_leaf) in [(".gitwand", false), (BOTS_DIR, true)] {
+        let path = cwd.join(rel);
+        if !folder_state(&path, rel, is_leaf, &BOTS)? {
+            std::fs::create_dir(&path).map_err(|e| format!("Cannot create {rel}: {e}"))?;
+        }
+    }
+    let dir = safe_repo_path(&cwd.to_string_lossy(), BOTS_DIR)?;
+    let path = dir.join(name);
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(format!("Cannot create {BOTS_DIR}/{name}: {e}")),
+    };
+    if let Err(e) = file.write_all(text.as_bytes()) {
+        drop(file);
+        // Ours, made just above: a half-written Bot is not left behind.
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("Cannot write {BOTS_DIR}/{name}: {e}"));
+    }
+    Ok(true)
+}
+
+/// Creates `.gitwand/bots/<name>` in a task's worktree; false when it exists.
+#[tauri::command]
+pub(crate) async fn run_bot_create(
+    task_path: RepoDir,
+    name: String,
+    text: String,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cwd = super::agent_runs::run_cwd(task_path.as_str())?;
+        create_bot_at(&cwd, &name, &text)
+    })
+    .await
+    .map_err(|e| format!("run_bot_create failed: {e}"))?
 }
 
 /// The `.gitwand/actions/*.md` files of a task's worktree.
@@ -705,6 +758,56 @@ mod tests {
         let l = list_bots_at(&r.task).unwrap();
         assert_eq!(l.files.len(), 50);
         assert!(l.truncated);
+    }
+
+    #[test]
+    fn create_bot_makes_the_folders_and_never_overwrites() {
+        let r = repo("bot-create");
+        assert!(create_bot_at(&r.task, "fix-ci.md", "one\n").unwrap());
+        assert!(!create_bot_at(&r.task, "fix-ci.md", "two\n").unwrap());
+        let l = list_bots_at(&r.task).unwrap();
+        assert_eq!(l.files.len(), 1);
+        assert_eq!(l.files[0].text.as_deref(), Some("one\n"));
+    }
+
+    #[test]
+    fn create_bot_refuses_bad_names_and_big_texts() {
+        let r = repo("bot-create-bad");
+        for n in ["../x.md", "a/b.md", ".md", "x.txt", "a b.md", ""] {
+            assert!(create_bot_at(&r.task, n, "x").is_err(), "{n}");
+        }
+        assert!(create_bot_at(&r.task, "big.md", &"a".repeat(32769)).is_err());
+        assert!(!r.task.join(".gitwand").exists());
+    }
+
+    #[test]
+    fn create_bot_refuses_the_main_checkout() {
+        let r = repo("bot-create-main");
+        let err = tauri::async_runtime::block_on(run_bot_create(
+            RepoDir::opened_for_test(&r.main),
+            "x.md".into(),
+            "x".into(),
+        ))
+        .unwrap_err();
+        assert!(err.contains("not in the main checkout"), "{err}");
+        assert!(!r.main.join(".gitwand").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_bot_never_writes_through_a_link() {
+        use std::os::unix::fs::symlink;
+        let r = repo("bot-create-link");
+        fs::create_dir_all(r.task.join("docs")).unwrap();
+        // The folder is a link.
+        fs::create_dir_all(r.task.join(".gitwand")).unwrap();
+        symlink("../docs", r.task.join(BOTS_DIR)).unwrap();
+        assert_eq!(create_bot_at(&r.task, "x.md", "x").unwrap_err(), BOTS.link);
+        fs::remove_file(r.task.join(BOTS_DIR)).unwrap();
+        // The file is a dangling link: it exists, and its target is not made.
+        symlink(r.task.join("docs/target.md"), bots(&r).join("x.md")).unwrap();
+        assert!(!create_bot_at(&r.task, "x.md", "x").unwrap());
+        assert_eq!(fs::read_dir(r.task.join("docs")).unwrap().count(), 0);
     }
 
     #[test]

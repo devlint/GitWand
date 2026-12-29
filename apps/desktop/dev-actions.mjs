@@ -1,11 +1,12 @@
 // v4 Actions — dev-server mirror of `src-tauri/src/commands/run_actions.rs`.
 //
-// The `.gitwand/actions/*.md` files of a task's worktree: read only, never
-// through a link, bounded in size and count. Kept in its own module so the
+// The `.gitwand/actions/*.md` and `.gitwand/bots/*.md` files of a task's worktree:
+// read, never through a link, bounded in size and count; and a new Bot file,
+// created and never written over. Kept in its own module so the
 // parity test can import it without starting the dev-server.
 
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const ACTIONS_DIR = ".gitwand/actions";
@@ -147,6 +148,45 @@ export function devListRunActions(cwd, deps) {
 /** The listing of a task worktree's `.gitwand/bots`. */
 export function devListRunBots(cwd, deps) {
   return devListGitwandDir(cwd, BOTS_DIR, deps);
+}
+
+/**
+ * Creates `.gitwand/bots/<name>` (`create_bot_at`): false when a file of that name
+ * exists, which is left as it is. Never through a link, never over a file.
+ */
+export function devCreateBot(cwd, name, text, { safeRepoPath }) {
+  if (typeof name !== "string" || !validActionFileName(name)) {
+    throw new Error("A Bot file name uses letters, digits, - and _, and ends in .md.");
+  }
+  if (typeof text !== "string") throw new Error("text must be a string");
+  if (Buffer.byteLength(text) > MAX_ACTION_BYTES) throw new Error("A Bot file is at most 32 KiB.");
+  for (const [rel, isLeaf] of [[".gitwand", false], [BOTS_DIR, true]]) {
+    const path = join(cwd, rel);
+    if (folderState(path, rel, BOTS_DIR, isLeaf)) continue;
+    try {
+      mkdirSync(path);
+    } catch (e) {
+      throw new Error(`Cannot create ${rel}: ${e.message}`);
+    }
+  }
+  const path = join(safeRepoPath(cwd, BOTS_DIR), name);
+  let fd;
+  try {
+    fd = openSync(path, "wx");
+  } catch (e) {
+    if (e.code === "EEXIST") return false;
+    throw new Error(`Cannot create ${BOTS_DIR}/${name}: ${e.message}`);
+  }
+  try {
+    writeFileSync(fd, text);
+  } catch (e) {
+    // Ours, made just above: a half-written Bot is not left behind.
+    try { unlinkSync(path); } catch { /* the write error is the one to tell */ }
+    throw new Error(`Cannot write ${BOTS_DIR}/${name}: ${e.message}`);
+  } finally {
+    closeSync(fd);
+  }
+  return true;
 }
 
 /** What `gh_job_log_tail` returns (the last 64 KiB). */

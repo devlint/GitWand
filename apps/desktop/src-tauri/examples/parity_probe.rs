@@ -44,13 +44,13 @@ use gitwand_desktop_lib::{
     git_status_parity, git_submodule_branches_parity, gl_disable_auto_merge_parity,
     gl_enable_auto_merge_parity, job_log_tail_cut_parity, list_repo_dir_parity,
     predict_merge_parity, preview_cherry_pick_parity, preview_merge_parity, preview_rebase_parity,
-    read_commit_template_parity, read_file_parity, run_actions_list_parity, run_bots_list_parity,
-    runs_parity, scan_secrets_parity, seed_opened_repos_parity, snapshot_capture_turn_parity,
-    snapshot_compare_many_parity, snapshot_compare_parity, snapshot_create_parity,
-    snapshot_list_parity, snapshot_prune_parity, snapshot_restore_parity, task_changes_parity,
-    task_file_diff_parity, tasks_mutation_parity, tasks_sync_parity, terminal_parity,
-    worktree_agent_lock_parity, worktree_guard_parity, worktree_merge_back_check_parity,
-    worktree_resolve_base_parity,
+    read_commit_template_parity, read_file_parity, run_actions_list_parity, run_bot_create_parity,
+    run_bots_list_parity, runs_parity, scan_secrets_parity, seed_opened_repos_parity,
+    snapshot_capture_turn_parity, snapshot_compare_many_parity, snapshot_compare_parity,
+    snapshot_create_parity, snapshot_list_parity, snapshot_prune_parity, snapshot_restore_parity,
+    task_changes_parity, task_file_diff_parity, tasks_mutation_parity, tasks_sync_parity,
+    terminal_parity, worktree_agent_lock_parity, worktree_guard_parity,
+    worktree_merge_back_check_parity, worktree_resolve_base_parity,
 };
 use serde_json::{json, Value};
 use std::io::{self, Read};
@@ -508,6 +508,14 @@ fn main() -> ExitCode {
                 Err(code) => return code,
             };
             to_json(run_bots_list_parity(task_path))
+        }
+        "run-bot-create" => {
+            let (task_path, name, text) =
+                match (must_str("taskPath"), must_str("name"), must_str("text")) {
+                    (Ok(p), Ok(n), Ok(t)) => (p, n, t),
+                    (Err(code), _, _) | (_, Err(code), _) | (_, _, Err(code)) => return code,
+                };
+            to_json(run_bot_create_parity(task_path, name, text))
         }
         "git-ahead-behind" => {
             let cwd = match must_str("cwd") {

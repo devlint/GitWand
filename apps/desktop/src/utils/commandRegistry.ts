@@ -391,6 +391,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   repo_registry_list: { route: "/api/repo-registry" },
   run_agent_info: { route: "/api/run-agent-info" },
   run_actions_list: { route: "/api/run-actions-list" },
+  run_bot_create: { route: "/api/run-bot-create" },
   run_bots_list: { route: "/api/run-bots-list" },
   run_send: { route: "/api/run-send" },
   run_start: { route: "/api/run-start" },

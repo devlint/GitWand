@@ -30,8 +30,8 @@ async function mount(over: Record<string, unknown> = {}) {
     defineComponent({
       render: () =>
         h(BotList, {
-          entries: [], error: null, truncated: false, busy: false, enabled: [], ...over,
-          onEnable: rec("enable"), onDisable: rec("disable"),
+          entries: [], error: null, truncated: false, busy: false, enabled: [], created: null, ...over,
+          onEnable: rec("enable"), onDisable: rec("disable"), onCreate: rec("create"),
         }),
     }),
   );
@@ -52,6 +52,24 @@ describe("BotList", () => {
     expect(root().querySelector("h3")!.textContent).toBe(en["bot.section"]);
     expect(root().textContent).toContain(en["bot.sectionHint"]);
     expect(root().textContent).toContain(en["bot.none"]);
+  });
+
+  it("offers Create a Bot once the list is read, whole, and says what comes next after one is made", async () => {
+    const create = () => root().querySelector<HTMLButtonElement>("[data-bot-create]");
+    const ev = await mount();
+    create()!.click();
+    expect(ev.create).toHaveLength(1);
+    for (const over of [{ entries: null }, { error: "boom" }, { truncated: true }]) {
+      app!.unmount();
+      await mount(over);
+      expect(create()).toBeNull();
+    }
+    app!.unmount();
+    await mount({ busy: true });
+    expect(create()!.disabled).toBe(true);
+    app!.unmount();
+    await mount({ entries: [bot("new.md")], created: "new.md" });
+    expect(root().querySelector("[role=status]")!.textContent).toContain(".gitwand/bots/new.md");
   });
 
   it("shows a loading line, the list error and the truncation", async () => {

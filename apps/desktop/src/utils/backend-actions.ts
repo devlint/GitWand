@@ -1,4 +1,4 @@
-// backend-actions.ts — v4 Actions: IPC wrapper for run_actions_list, the .gitwand/actions/*.md of a task.
+// backend-actions.ts — v4 Actions: IPC wrapper for the .gitwand/actions and .gitwand/bots files of a task.
 // Imported only by the lazy workspace code, never re-exported from backend.ts (main-chunk budget).
 
 import { isTauri, tauriInvoke, devFetch, DEV_SERVER, IPC_TIMEOUT } from "./backend-core";
@@ -40,6 +40,20 @@ export async function runBotsList(taskPath: string): Promise<RepoActionListing> 
   const error = data && typeof data === "object" && "error" in data ? (data as { error?: unknown }).error : null;
   if (!res.ok || error) throw new Error(typeof error === "string" && error ? error : `run bots list failed: ${res.status}`);
   return data as RepoActionListing;
+}
+
+/** Creates `.gitwand/bots/<name>` in a task's worktree. False: a file of that name exists, and is left as it is. */
+export async function runBotCreate(taskPath: string, name: string, text: string): Promise<boolean> {
+  if (isTauri()) return tauriInvoke<boolean>("run_bot_create", { taskPath, name, text });
+  const res = await devFetch(`${DEV_SERVER}/api/run-bot-create`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ taskPath, name, text }),
+  });
+  const data: unknown = await res.json().catch(() => null);
+  const error = data && typeof data === "object" && "error" in data ? (data as { error?: unknown }).error : null;
+  if (!res.ok || error) throw new Error(typeof error === "string" && error ? error : `run bot create failed: ${res.status}`);
+  return data === true;
 }
 
 /** The end of a GitHub Actions job log. */

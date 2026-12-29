@@ -85,6 +85,37 @@ describe("runBotsList", () => {
   });
 });
 
+describe("runBotCreate", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    devFetch.mockReset();
+    tauriInvoke.mockReset();
+    tauri = false;
+  });
+  const args = { taskPath: "/wt", name: "a.md", text: "t" };
+
+  it("dev: POSTs the file and answers whether it was made", async () => {
+    const { runBotCreate } = await import("../backend-actions");
+    for (const made of [true, false]) {
+      devFetch.mockResolvedValueOnce(okRes(made));
+      await expect(runBotCreate("/wt", "a.md", "t")).resolves.toBe(made);
+    }
+    const [url, init] = devFetch.mock.calls[0];
+    expect(url).toBe("http://localhost:3001/api/run-bot-create");
+    expect(JSON.parse(init.body)).toEqual(args);
+    devFetch.mockResolvedValueOnce(errRes(400, { error: "The .gitwand/bots path is not a folder." }));
+    await expect(runBotCreate("/wt", "a.md", "t")).rejects.toThrow("The .gitwand/bots path is not a folder.");
+  });
+
+  it("tauri: invokes run_bot_create", async () => {
+    tauri = true;
+    tauriInvoke.mockResolvedValue(true);
+    const { runBotCreate } = await import("../backend-actions");
+    await expect(runBotCreate("/wt", "a.md", "t")).resolves.toBe(true);
+    expect(tauriInvoke).toHaveBeenCalledWith("run_bot_create", args);
+  });
+});
+
 describe("ghJobLogTail", () => {
   beforeEach(() => {
     vi.resetModules();

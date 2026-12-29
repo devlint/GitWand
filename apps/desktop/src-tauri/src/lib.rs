@@ -1451,6 +1451,12 @@ pub fn command_parity(
             tauri::async_runtime::block_on(commands::run_actions::run_bots_list(dir("taskPath")?))
                 .and_then(parity_json)
         }
+        "run_bot_create" => tauri::async_runtime::block_on(commands::run_actions::run_bot_create(
+            dir("taskPath")?,
+            s("name")?,
+            s("text")?,
+        ))
+        .and_then(parity_json),
         "run_start" => tauri::async_runtime::block_on(commands::agent_runs::run_start(
             page::Page::of("parity"),
             dir("taskPath")?,
@@ -2124,6 +2130,7 @@ pub fn run() {
             commands::merge_prediction::predict_merge,
             commands::run_actions::run_actions_list,
             commands::run_actions::run_bots_list,
+            commands::run_actions::run_bot_create,
             commands::worktree_trust::worktree_hooks_trust,
             commands::worktree_trust::worktree_hooks_trust_set,
             commands::read::preview_merge,
@@ -3144,6 +3151,19 @@ pub fn run_bots_list_parity(task_path: String) -> Result<serde_json::Value, Stri
         RepoDir::parse(&task_path)?,
     ))?;
     serde_json::to_value(listing).map_err(|e| format!("serialize failure: {e}"))
+}
+
+/// Parity entry point for `run_bot_create`.
+pub fn run_bot_create_parity(
+    task_path: String,
+    name: String,
+    text: String,
+) -> Result<bool, String> {
+    tauri::async_runtime::block_on(commands::run_actions::run_bot_create(
+        RepoDir::parse(&task_path)?,
+        name,
+        text,
+    ))
 }
 
 /// Parity entry point for `task_file_diff`.

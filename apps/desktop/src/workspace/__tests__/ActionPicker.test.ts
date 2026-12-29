@@ -42,7 +42,7 @@ async function mount(over: Record<string, unknown> = {}) {
           task, catalog: catalog([]), listError: null, truncated: false, refusal: null, busy: false, ...over,
           onRun: rec("run"), onTrust: rec("trust"), onNew: rec("new"), onEdit: rec("edit"),
           onDelete: rec("delete"), onBlank: rec("blank"), onCancel: rec("cancel"),
-          onEnableBot: rec("enableBot"), onDisableBot: rec("disableBot"),
+          onEnableBot: rec("enableBot"), onDisableBot: rec("disableBot"), onCreateBot: rec("createBot"),
         }),
     }),
   );
@@ -242,11 +242,13 @@ describe("ActionPicker", () => {
       file: "b.md", hash: "h", text: "t", name: "B", description: null, on: "ci-failed" as const, actionKey: "fix-ci",
       perDay: 3, action: null, actionId: "builtin:fix-ci", state: "off" as const, level: null, error: null, runsToday: 0, blockedVariable: null,
     };
-    const ev = await mount({ bots: { entries: [entry], error: null, truncated: false, busy: false, enabled: [] } });
+    const ev = await mount({ bots: { entries: [entry], error: null, truncated: false, busy: false, enabled: [], created: null } });
     const heads = [...root().querySelectorAll("h3")].map((h) => h.textContent);
     expect(heads).toEqual([en["action.sectionRepo"], en["action.sectionMine"], en["action.sectionBuiltin"], en["bot.section"]]);
     root().querySelector<HTMLButtonElement>("[data-bot-enable]")!.click();
     expect(ev.enableBot).toEqual([["b.md"]]);
+    root().querySelector<HTMLButtonElement>("[data-bot-create]")!.click();
+    expect(ev.createBot).toHaveLength(1);
   });
 
   it("without bots, no Bots section", async () => {

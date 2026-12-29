@@ -1,16 +1,31 @@
 <script setup lang="ts">
 /**
  * The Bots section of the Action picker (D3): each Bot of the task's worktree with its
- * trigger, state and today's runs, and Turn on… / Change… / Turn off. It only chooses:
- * the parent turns Bots on and off. Every file text (names, errors) is shown as text.
+ * trigger, state and today's runs, and Turn on… / Change… / Turn off, and Create a Bot….
+ * It only chooses: the parent creates Bots and turns them on and off. Every file text (names, errors) is shown as text.
  */
+import { nextTick, ref, watch } from "vue";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
 import { botErrorText, botFilePath, type BotEntry } from "./botCatalog";
 import type { BotListProps } from "./useBotControls";
 
 const props = defineProps<BotListProps>();
-const emit = defineEmits<{ enable: [file: string]; disable: [file: string] }>();
+const emit = defineEmits<{ enable: [file: string]; disable: [file: string]; create: [] }>();
+
+const root = ref<HTMLElement | null>(null);
+// The new Bot's own Turn on… takes the focus, after the form gave it back to its opener.
+watch(
+  () => props.created,
+  async (file) => {
+    if (file === null) return;
+    await nextTick();
+    const row = [...(root.value?.querySelectorAll<HTMLElement>("[data-bot]") ?? [])].find((r) => r.dataset.bot === file);
+    row?.querySelector<HTMLElement>("[data-bot-enable]")?.focus();
+    // The line saying what comes next sits under the list: shown too, not cut by the footer.
+    root.value?.querySelector(".ws-bots__created")?.scrollIntoView?.({ block: "nearest" });
+  },
+);
 
 const TRIGGER_KEYS: Record<NonNullable<BotEntry["on"]>, WorkspaceKey> = {
   "ci-failed": "bot.trigger.ciFailed",
@@ -49,7 +64,7 @@ const canDisable = (e: BotEntry) => props.enabled.includes(e.file);
 </script>
 
 <template>
-  <section class="ws-picker__section ws-bots">
+  <section ref="root" class="ws-picker__section ws-bots">
     <h3 class="ws-bots__head">{{ tw("bot.section") }}</h3>
     <p class="ws-bots__note">{{ tw("bot.sectionHint") }}</p>
     <p v-if="error" class="ws-bots__warn">{{ tw("bot.listError", error) }}</p>
@@ -108,6 +123,11 @@ const canDisable = (e: BotEntry) => props.enabled.includes(e.file);
           </div>
         </li>
       </ul>
+      <p v-if="created" class="ws-bots__note ws-bots__created" role="status">{{ tw("bot.created", botFilePath(created)) }}</p>
+      <!-- Past the listing's cap a new Bot might not show: no button then. -->
+      <button v-if="!truncated" type="button" class="bm-btn bm-btn--ghost ws-bots__create" data-bot-create :disabled="busy" @click="emit('create')">
+        {{ tw("bot.create") }}
+      </button>
     </template>
   </section>
 </template>
@@ -188,6 +208,13 @@ const canDisable = (e: BotEntry) => props.enabled.includes(e.file);
 }
 .ws-bots__error {
   color: var(--ws-danger-text);
+}
+.ws-bots__created {
+  margin-top: 6px;
+  color: var(--color-text);
+}
+.ws-bots__create {
+  margin-top: 8px;
 }
 .ws-bots__acts {
   display: flex;

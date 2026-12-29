@@ -18,7 +18,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
-import { devListRunActions, devListRunBots, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
+import { devListRunActions, devCreateBot, devListRunBots, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
 import { leftoverConflictMarkers } from "./dev-conflict-markers.mjs";
 import { authorOfHead, commitFixup, committerIdent, identityArgs, rebaseAutosquash, repoIdentityKey } from "./dev-identity.mjs";
 import { devTrustStatus, devTrustSet, gitwandrcText, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
@@ -13516,6 +13516,18 @@ async function handleRequest(req, res) {
     }
     if (url.pathname === "/api/run-bots-list" && req.method === "GET") {
       return serveRunDirListing(req, res, url, devListRunBots);
+    }
+    // POST /api/run-bot-create { taskPath, name, text } → true, or false when the file exists (run_bot_create).
+    if (url.pathname === "/api/run-bot-create" && req.method === "POST") {
+      const body = await readBody(req);
+      const dir = openedDir(req, res, body.taskPath);
+      if (!dir) return;
+      try {
+        if (!devIsLinkedWorktree(dir.path)) throw new Error(OWN_WORKTREE_SENTENCE);
+        return jsonResponse(req, res, devCreateBot(dir.path, body.name, body.text, { safeRepoPath }));
+      } catch (e) {
+        return jsonResponse(req, res, { error: e.message }, 400);
+      }
     }
     // POST /api/run-start { taskPath, agent, prompt, level, maxTurns, maxBudgetUsd, resume } → { id }.
     // The prompt is in the body, never in a URL, and goes to the child's stdin.

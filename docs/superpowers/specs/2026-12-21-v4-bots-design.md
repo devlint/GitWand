@@ -132,6 +132,17 @@ In Integration, on the residual (files GitWand's engine left after an update), a
 - All strings in `locales/workspace/<code>.ts` (5 languages).
 - The Help pane gets a "Bots" topic: the trigger that exists, that Bots are off by default, the daily limit, that they never push, and that they only react while GitWand is open.
 
+## Creating a Bot (added 2026-12-29)
+
+Until then a Bot file was written by hand only, and an empty list did not say how to begin.
+
+- "Create a Bot…" in the Bots section opens a form: name, Action, runs a day. The trigger is `ci-failed`, the only one supported.
+- The file name comes from the name (no accents, `-2`, `-3`… past the names taken) and is shown before the write.
+- Offered Actions: repository and built-in ones a Bot can start. Left out: personal Actions, files in error, `{prComments}` (P1, consent) and `{conflictedFiles}` (a failing CI leaves none).
+- `run_bot_create` creates one new file in the task's worktree: exclusive open, never over a file, never through a link. No commit is made.
+- Creating is not turning on: the Bot is off, nothing is trusted, and the enable dialog still shows both texts.
+- Not included: editing or deleting a Bot from GitWand, and the note under the header.
+
 ## Left to the builder
 
 - The push-block mechanism (above), and its tests per agent.

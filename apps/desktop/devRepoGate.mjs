@@ -47,6 +47,7 @@ export const EXEMPT_FOLDERS = new Map([
   ["/api/run-start taskPath", TASK],
   ["/api/run-actions-list taskPath", TASK],
   ["/api/run-bots-list taskPath", TASK],
+  ["/api/run-bot-create taskPath", TASK],
   ["/api/workspace-read path", WORKSPACE],
   ["/api/list-dir path", "folder names only, for the picker that stands in for the native one"],
   // Beside a `cwd`.

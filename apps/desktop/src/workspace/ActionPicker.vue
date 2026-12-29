@@ -36,6 +36,7 @@ const emit = defineEmits<{
   cancel: [];
   "enable-bot": [file: string];
   "disable-bot": [file: string];
+  "create-bot": [];
 }>();
 
 const { t } = useI18n();
@@ -145,8 +146,10 @@ function levelLabel(e: CatalogEntry): string | null {
           :truncated="bots.truncated"
           :busy="bots.busy || busy"
           :enabled="bots.enabled"
+          :created="bots.created"
           @enable="(f) => emit('enable-bot', f)"
           @disable="(f) => emit('disable-bot', f)"
+          @create="emit('create-bot')"
         />
       </template>
       <p v-if="refusal" class="ws-picker__error" role="alert">{{ refusal }}</p>
