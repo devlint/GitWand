@@ -1,6 +1,6 @@
 # v4 — PR number and CI state on every sidebar row (design)
 
-Date: 2026-12-22. Branch: `v4`. Status: **draft, not reviewed by the maintainer.**
+Date: 2026-12-22. Branch: `v4`. Status: **decided 2026-12-28; slice 1 built 2026-12-29 (see "As built"), slices 2 and 3 not built.**
 
 Source: `ROADMAP.md`, v4.0.0, "Follow-ups of this design pass (planned, decided 2026-12-14,
 data option C, second half)": "PR number and CI state on every sidebar row: `gh` polling
@@ -383,3 +383,22 @@ Windows and Linux. Spike before slice 2: points spent per tick, read with
   item on the home.
 - ROADMAP's line for this item says "`gh` polling across every task": after the home
   slice no per-task polling is needed; the line should point to this spec once reviewed.
+
+## As built: slice 1 (2026-12-29)
+
+- The home's join is `prsOfTask` (a list, not `prOfTask`): the row takes its first, the one the
+  home's quiet line names. `rowPr.ts` holds the join, the mark and the words.
+- An open pull request comes before the merged hint, except a fork's: that one joins by branch
+  name only, while the hint is for the task's own HEAD.
+- D4: beside the chip, +/− wraps out of sight first, then the name shrinks (3 characters at
+  least). The live count goes below 300 px of sidebar and the agents' icons below 235 px: line 2
+  names the agents. Container query on the sidebar's list.
+- D6: the mark follows the store's per-repository read, as the home's line does, offline too.
+- D8: `readSoon()` in the store: 10 s counted from the last call, and a read already running is
+  followed by another (it may have missed the change). Integration says `pr-moved` when its
+  standing differs from the last known one, never on its first read.
+- D9: on GitHub, where the pane has no room or the folder cannot be read, the entry opens the
+  browser instead of nothing.
+- After a merge made in GitWand the open chip goes within seconds, but the merged one still waits
+  for the 10-minute hint: slice 2 puts both on one read.
+- Not verified: a real forge (the browser QA used faked answers), Tauri, a screen reader.

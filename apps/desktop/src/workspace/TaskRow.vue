@@ -635,18 +635,32 @@ function onRenameKey(e: KeyboardEvent) {
   display: inline-flex;
   gap: 4px;
 }
-/* Except beside one of the marks above, where both would leave nothing of the name: the
-   removed lines wrap out of sight first, whole, so no number is ever cut. */
+/* Except beside one of the marks above, where both would leave nothing of the
+   name: the removed lines, then the added ones, wrap out of sight first, whole,
+   so no number is ever cut; only then does the name give way. */
 .ws-row__label:has(~ :is(.ws-row__chip, .ws-row__meeting)) {
-  min-width: 8ch;
+  flex-basis: 8ch;
+  min-width: 3ch;
 }
 .ws-row__l1 > :is(.ws-row__chip, .ws-row__meeting) ~ .ws-row__stat {
-  flex: 0 1 auto;
+  flex: 0 1000 auto;
   min-width: 0;
   flex-wrap: wrap;
   justify-content: flex-end;
   height: 1lh;
   overflow: hidden;
+}
+/* Around the default width the live count goes, for the name; narrower, the
+   agents' icons too: line 2 names them already. */
+@container ws-rows (max-width: 300px) {
+  .ws-row__chip ~ .ws-row__live {
+    display: none;
+  }
+}
+@container ws-rows (max-width: 235px) {
+  .ws-row__chip ~ .ws-row__agent {
+    display: none;
+  }
 }
 .ws-row__add,
 .ws-row__del {

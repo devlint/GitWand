@@ -462,6 +462,8 @@ function ordered(tasks: TaskGroup["tasks"]) {
   box-shadow: 0 0 0 2px var(--ws-ground);
 }
 .ws-sidebar__groups {
+  /* What a row shows depends on it (TaskRow). */
+  container: ws-rows / inline-size;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
