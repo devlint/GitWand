@@ -12,6 +12,7 @@
  */
 
 import { repoNotOpenedPath, wordRefusal } from "./repoRefusal";
+import type { OnTerminalExit } from "./terminalEvents";
 
 export const DEV_SERVER = "http://localhost:3001";
 
@@ -207,7 +208,7 @@ export async function devTerminalAttach(
 export function devPtyStream(
   route: string,
   params: URLSearchParams,
-  onExit: ((code: number | null) => void) | undefined,
+  onExit: OnTerminalExit | undefined,
   onOutput: (chunk: string) => void,
   onReplay?: (data: string) => void,
 ): Promise<number> {
@@ -227,7 +228,9 @@ export function devPtyStream(
       } else if (typeof payload?.chunk === "string") {
         onOutput(payload.chunk);
       } else if (payload?.eof) {
-        onExit?.(typeof payload.code === "number" ? payload.code : null);
+        const code = typeof payload.code === "number" ? payload.code : null;
+        if (typeof payload.timedOutAfter === "number") onExit?.(code, payload.timedOutAfter);
+        else onExit?.(code);
         // Fix 5 — Explicitly close the EventSource when the shell exits so that
         // the browser's built-in auto-reconnect logic does not fire and spawn an
         // untracked shell process by hitting /api/terminal-open again.

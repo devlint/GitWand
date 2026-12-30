@@ -2725,6 +2725,27 @@ async function devPtyEnd(entry) {
   }
 }
 
+/** Ends a terminal's session but keeps its entry, so its exit reaches the stream: mirrors `terminal_stop`. */
+async function devPtyStop(id, entry) {
+  entry.stopped = true;
+  // SIGHUP, then SIGKILL for a program that ignores it (Rust's grace period).
+  await devPtyEnd(entry);
+  setTimeout(() => {
+    if (devPtys.get(id) === entry) try { entry.proc.kill(process.platform === "win32" ? undefined : "SIGKILL"); } catch (_) {}
+  }, 500).unref();
+}
+
+/** Stops the session if it still runs after `secs`; its exit then says so. Mirrors `limit_session`. */
+function devPtyLimit(id, secs) {
+  const entry = devPtys.get(id);
+  if (!entry) return;
+  setTimeout(() => {
+    if (devPtys.get(id) !== entry || entry.stopped) return;
+    entry.timedOutAfter = secs;
+    void devPtyStop(id, entry);
+  }, secs * 1000).unref();
+}
+
 /** Whether this Codex has `--no-daemon`; throws when it cannot be asked. */
 /** `held`: an unanswered check refuses the tab; with nothing held, it starts as before. */
 function codexHasNoDaemon(program, held) {
@@ -2753,10 +2774,10 @@ function devPtyTrack(id, proc, { cwd, shown, kind, cols, rows }, req, res) {
     const code = entry.stopped ? null : exitCode ?? null;
     const sink = liveSink(entry.sink);
     if (sink) {
-      devPtySend(sink, { eof: true, code });
+      devPtySend(sink, { eof: true, code, timedOutAfter: entry.timedOutAfter });
     } else if (tracked) {
       const { shown: c, kind: k, cols: w, rows: h, buffer } = entry;
-      devEndedPtys.set(id, { shown: c, kind: k, cols: w, rows: h, buffer, code, endedAt: Date.now() });
+      devEndedPtys.set(id, { shown: c, kind: k, cols: w, rows: h, buffer, code, timedOutAfter: entry.timedOutAfter, endedAt: Date.now() });
       devPruneEndedPtys();
     }
     // Its permission requests can no longer be answered in its terminal.
@@ -13468,6 +13489,7 @@ async function handleRequest(req, res) {
       }
       res.write(`data: ${JSON.stringify({ id })}\n\n`);
       devPtyTrack(id, proc, { cwd: spec.cwd, shown: url.searchParams.get("path"), kind: "command", cols, rows }, req, res);
+      if (spec.limit) devPtyLimit(id, spec.limit);
       return;
     }
     if (url.pathname === "/api/terminal-write" && req.method === "POST") {
@@ -13518,12 +13540,7 @@ async function handleRequest(req, res) {
       const entry = devPtys.get(id);
       if (entry?.proc.run) return jsonResponse(req, res, { error: "a run is stopped through run_stop" }, 409);
       if (entry) {
-        entry.stopped = true;
-        // SIGHUP, then SIGKILL for an agent that ignores it (Rust's grace period).
-        await devPtyEnd(entry);
-        setTimeout(() => {
-          if (devPtys.get(id) === entry) try { entry.proc.kill(process.platform === "win32" ? undefined : "SIGKILL"); } catch (_) {}
-        }, 500).unref();
+        await devPtyStop(id, entry);
       }
       return jsonResponse(req, res, { ok: true });
     }
@@ -13559,7 +13576,7 @@ async function handleRequest(req, res) {
       }
       devEndedPtys.delete(id);
       if (ended.buffer.text) devPtySend(res, { replay: replayData(ended.buffer) });
-      devPtySend(res, { eof: true, code: ended.code });
+      devPtySend(res, { eof: true, code: ended.code, timedOutAfter: ended.timedOutAfter });
       res.end();
       return;
     }

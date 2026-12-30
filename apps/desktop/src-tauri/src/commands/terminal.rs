@@ -422,6 +422,10 @@ pub enum TerminalEvent {
     },
     Exit {
         code: Option<i32>,
+        /// GitWand stopped the session after this many seconds, its limit
+        /// (`limit_session`).
+        #[serde(rename = "timedOutAfter", skip_serializing_if = "Option::is_none")]
+        timed_out_after: Option<u64>,
     },
 }
 
@@ -438,7 +442,7 @@ pub(crate) fn split_sink(
     let mut on_exit = Some(on_exit);
     Box::new(move |event| match event {
         TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => on_chunk(data),
-        TerminalEvent::Exit { code } => {
+        TerminalEvent::Exit { code, .. } => {
             if let Some(f) = on_exit.take() {
                 f(code);
             }
@@ -757,6 +761,18 @@ struct SessionOutput {
     sink: Option<EventSink>,
     /// Set once the session ended (`Some(code)`).
     exit: Option<Option<i32>>,
+    /// The limit, in seconds, it was stopped for passing.
+    limit_passed: Option<u64>,
+}
+
+impl SessionOutput {
+    /// It may have ended by itself just as its limit passed: then it has a code.
+    fn timed_out_after(&self) -> Option<u64> {
+        match self.exit {
+            Some(None) => self.limit_passed,
+            _ => None,
+        }
+    }
 }
 
 /// A session as the pages see it. It lives from the spawn until its exit
@@ -870,18 +886,28 @@ fn deliver_chunk(record: &SessionRecord, data: String) {
 /// The session ended. Under the output lock, so an attach either comes
 /// before (its sink gets the exit here) or after (it finds `exit` set). With
 /// no sink to take it, a record GitWand did not close waits in `ended`.
+/// Once: the end of a session past its limit is not waited for
+/// (`limit_session`), and may still come.
 fn deliver_exit(id: u64, record: &Arc<SessionRecord>, code: Option<i32>) {
+    let mut out = record.output();
+    if out.exit.is_some() {
+        return;
+    }
     #[cfg(test)]
     exit_deliveries::count(id);
-    let mut out = record.output();
     out.exit = Some(code);
+    let timed_out_after = out.timed_out_after();
     out.buffer.compact();
     let mut registry = lock_registry();
     let registered = registry.records.contains_key(&id);
     if let Some(mut sink) = out.sink.take() {
         // Gone from the list before the exit is seen.
         registry.remove(id);
-        if sink(TerminalEvent::Exit { code }) || !registered {
+        if sink(TerminalEvent::Exit {
+            code,
+            timed_out_after,
+        }) || !registered
+        {
             return;
         }
         registry.records.insert(id, Arc::clone(record));
@@ -938,8 +964,12 @@ pub(crate) fn attach_session(id: u64, mut sink: EventSink) -> Result<(), String>
         return Err("output channel closed".to_string());
     }
     if let Some(code) = out.exit {
+        let timed_out_after = out.timed_out_after();
         lock_registry().remove(id);
-        let _ = sink(TerminalEvent::Exit { code });
+        let _ = sink(TerminalEvent::Exit {
+            code,
+            timed_out_after,
+        });
     } else {
         out.sink = Some(sink);
     }
@@ -1235,6 +1265,7 @@ pub(crate) fn spawn_session_for(
             buffer: ReplayBuffer::default(),
             sink: Some(sink),
             exit: None,
+            limit_passed: None,
         }),
     });
     let handle = SessionHandle {
@@ -1815,6 +1846,7 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
             buffer: ReplayBuffer::default(),
             sink: Some(sink),
             exit: None,
+            limit_passed: None,
         }),
     });
     let handle = SessionHandle {
@@ -2068,6 +2100,45 @@ async fn stop_keeping_record(id: u64, pty: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// How long a session past its limit has to end once it is stopped.
+const STOP_WAIT: Duration = Duration::from_secs(2);
+
+/// Stops session `id` as `terminal_stop` does if it still runs after `limit`.
+/// Here and not in the page, which may be reloaded or gone. Its exit then says
+/// so, and always comes: a process that left the session may hold the terminal
+/// open for ever.
+pub(crate) fn limit_session(id: u64, limit: Duration) -> Result<(), String> {
+    let watch = move || {
+        let start = Instant::now();
+        while let Some(left) = limit.checked_sub(start.elapsed()) {
+            std::thread::sleep(left.min(Duration::from_millis(500)));
+            if session_is_live(id) != Some(true) {
+                return;
+            }
+        }
+        // Closed meanwhile: nobody waits for it.
+        let Some(record) = find_record(id) else {
+            return;
+        };
+        record.output().limit_passed = Some(limit.as_secs());
+        if let Err(e) = tauri::async_runtime::block_on(stop_keeping_record(id, true)) {
+            eprintln!("[terminal] session past its limit not stopped: {e}");
+        }
+        let stopped = Instant::now();
+        while record.output().exit.is_none() {
+            if stopped.elapsed() > STOP_WAIT {
+                return deliver_stop(id);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    std::thread::Builder::new()
+        .name("session-limit".into())
+        .spawn(watch)
+        .map(|_| ())
+        .map_err(|e| format!("cannot limit the session: {e}"))
+}
+
 /// Parity probe entry (`parity-probe terminal`): the buffer rule, the ended
 /// list rule and a detach/list/attach round trip, for comparison with
 /// `dev-terminal-sessions.mjs`.
@@ -2092,6 +2163,10 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
         "resume-args" => {
             let text = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default();
             resume_args(text("agent"), text("resume")).map(|a| json!(a))
+        }
+        "teardown-limit" => {
+            let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            Ok(json!(crate::worktree::hooks::teardown_limit(text).as_secs()))
         }
         "escapes" => {
             let kind = args
@@ -3009,7 +3084,7 @@ pub(crate) mod tests {
         let events = events.lock().unwrap();
         let (last, chunks) = events.split_last().unwrap();
         assert!(
-            matches!(last, TerminalEvent::Exit { code: Some(4) }),
+            matches!(last, TerminalEvent::Exit { code: Some(4), .. }),
             "{last:?}"
         );
         assert!(chunks
@@ -3038,6 +3113,7 @@ pub(crate) mod tests {
                 buffer: ReplayBuffer::default(),
                 sink: Some(Box::new(|_| true)),
                 exit: None,
+                limit_passed: None,
             }),
         })
     }
@@ -3345,6 +3421,7 @@ pub(crate) mod tests {
                     buffer: ReplayBuffer::default(),
                     sink: None,
                     exit: None,
+                    limit_passed: None,
                 }),
             };
             registry.records.insert(id, Arc::new(agent));
@@ -3627,7 +3704,7 @@ pub(crate) mod tests {
         wait_exit(&rx);
         let events = events.lock().unwrap();
         match &events[..] {
-            [TerminalEvent::Replay { data }, TerminalEvent::Exit { code: Some(0) }] => {
+            [TerminalEvent::Replay { data }, TerminalEvent::Exit { code: Some(0), .. }] => {
                 assert!(
                     data.trim_end().ends_with("DONE"),
                     "{:?}",
@@ -3697,7 +3774,7 @@ pub(crate) mod tests {
         attach_session(id, sink).unwrap();
         let events = events.lock().unwrap().clone();
         match &events[..] {
-            [TerminalEvent::Replay { data }, TerminalEvent::Exit { code: Some(5) }] => {
+            [TerminalEvent::Replay { data }, TerminalEvent::Exit { code: Some(5), .. }] => {
                 assert!(data.starts_with("out"), "{data:?}");
             }
             other => panic!("{other:?}"),
@@ -3854,6 +3931,7 @@ pub(crate) mod tests {
                 buffer: ReplayBuffer::default(),
                 sink: None,
                 exit: Some(Some(0)),
+                limit_passed: None,
             }),
         })
     }
@@ -4065,7 +4143,7 @@ pub(crate) mod tests {
             let left = deadline.saturating_duration_since(Instant::now());
             match rx.recv_timeout(left).expect("no exit") {
                 TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => chunks.push(data),
-                TerminalEvent::Exit { code } => return (chunks, code),
+                TerminalEvent::Exit { code, .. } => return (chunks, code),
             }
         }
     }
@@ -4269,6 +4347,66 @@ pub(crate) mod tests {
         tauri::async_runtime::block_on(stop_session(id)).unwrap();
         let (_, code) = chunks_until_exit(&rx);
         assert_eq!(code, None);
+    }
+
+    /// The exit of a session, and what it says of a limit.
+    fn exit_of(rx: &std::sync::mpsc::Receiver<TerminalEvent>) -> (Option<i32>, Option<u64>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if let TerminalEvent::Exit {
+                code,
+                timed_out_after,
+            } = rx.recv_timeout(left).expect("no exit")
+            {
+                return (code, timed_out_after);
+            }
+        }
+    }
+
+    #[test]
+    fn a_session_past_its_limit_is_stopped_and_says_so() {
+        let dir = scratch_dir("pty-limit");
+        let start = |script: &str| {
+            let (sink, _, rx) = collecting_sink();
+            let id = spawn_session(spec(&dir, sh(script), HashMap::new()), sink).unwrap();
+            (id, rx)
+        };
+        let (slow, slow_rx) = start("sleep 300 & echo $!; wait");
+        let child = grandchild_pid(&slow_rx);
+        limit_session(slow, Duration::from_secs(1)).unwrap();
+        // One that ends in time keeps its code.
+        let (quick, quick_rx) = start("sleep 0.2; exit 3");
+        limit_session(quick, Duration::from_secs(1)).unwrap();
+        // One no page listens to any more says it to the next.
+        let (alone, _rx) = start("sleep 300");
+        detach(alone);
+        limit_session(alone, Duration::from_secs(1)).unwrap();
+
+        assert_eq!(exit_of(&quick_rx), (Some(3), None));
+        assert_eq!(exit_of(&slow_rx), (None, Some(1)));
+        assert!(wait_gone(child), "what the hook started must die with it");
+        assert_eq!(wait_ended(alone).exit_code, None);
+        let (sink, _, rx) = collecting_sink();
+        attach_session(alone, sink).unwrap();
+        assert_eq!(exit_of(&rx), (None, Some(1)));
+        // Stopped by hand, it is not a limit.
+        let (stopped, rx) = start("sleep 300");
+        limit_session(stopped, Duration::from_secs(60)).unwrap();
+        tauri::async_runtime::block_on(terminal_stop(stopped)).unwrap();
+        assert_eq!(exit_of(&rx), (None, None));
+    }
+
+    #[test]
+    fn an_exit_is_delivered_once() {
+        let record = live_record();
+        let id = next_session_id();
+        lock_registry().records.insert(id, Arc::clone(&record));
+        record.output().limit_passed = Some(5);
+        deliver_exit(id, &record, None);
+        deliver_exit(id, &record, Some(0));
+        assert_eq!(exit_deliveries::of(id), 1);
+        assert_eq!(record.output().exit, Some(None));
     }
 
     #[test]
@@ -4669,7 +4807,7 @@ mod per_turn_tests {
                         return out;
                     }
                 }
-                TerminalEvent::Exit { code } => panic!("unexpected exit {code:?}: {out:?}"),
+                TerminalEvent::Exit { code, .. } => panic!("unexpected exit {code:?}: {out:?}"),
             }
         }
     }
@@ -4829,7 +4967,7 @@ mod per_turn_tests {
         let dir = scratch_dir("pt-nothread");
         let (id, rx) = start(&dir, "exit 3", None, "", quick_turn);
         match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
-            TerminalEvent::Exit { code } => assert_eq!(code, Some(3)),
+            TerminalEvent::Exit { code, .. } => assert_eq!(code, Some(3)),
             e => panic!("{e:?}"),
         }
         assert_eq!(exit_deliveries::of(id), 1);
@@ -4929,7 +5067,7 @@ mod per_turn_tests {
         std::thread::sleep(Duration::from_millis(100));
         stop(id);
         match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            TerminalEvent::Exit { code } => assert_eq!(code, None),
+            TerminalEvent::Exit { code, .. } => assert_eq!(code, None),
             e => panic!("{e:?}"),
         }
         assert_eq!(exit_deliveries::of(id), 1);
@@ -4945,7 +5083,7 @@ mod per_turn_tests {
         let (busy, busy_rx) = start(&dir, "sleep 60", None, "", quick_turn);
         stop_among(|id| id == idle || id == busy);
         for (id, rx) in [(idle, idle_rx), (busy, busy_rx)] {
-            let exit = |e| matches!(e, TerminalEvent::Exit { code: None });
+            let exit = |e| matches!(e, TerminalEvent::Exit { code: None, .. });
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
                 let left = deadline.saturating_duration_since(Instant::now());
@@ -5105,7 +5243,7 @@ mod driver_seam_tests {
                         return out;
                     }
                 }
-                TerminalEvent::Exit { code } => {
+                TerminalEvent::Exit { code, .. } => {
                     out.push(format!("EXIT {code:?}"));
                     return out;
                 }

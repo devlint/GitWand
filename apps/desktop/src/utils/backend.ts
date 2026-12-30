@@ -22,7 +22,7 @@
 
 // ─── Infrastructure (shared with sub-modules via backend-core.ts) ────────────
 import type { Update } from "@tauri-apps/plugin-updater";
-import { dispatchTerminalEvent, type TerminalEvent } from "./terminalEvents";
+import { dispatchTerminalEvent, type OnTerminalExit, type TerminalEvent } from "./terminalEvents";
 import { isTauri, tauriInvoke, devFetch, devGet, DEV_SERVER, IPC_TIMEOUT, devTerminalOpen, devTerminalAttach, devPtyStream, devWatchRepoOpen, devWatchRepoClose, devGitClone, devGitFetch } from './backend-core';
 export { isTauri };
 // ─── Cross-module type imports for workspace helpers ─────────────────────────
@@ -4534,7 +4534,7 @@ export async function worktreeCreate(
  */
 async function terminalChannel(
   onOutput: (chunk: string) => void,
-  onExit?: (code: number | null) => void,
+  onExit?: OnTerminalExit,
   onReplay?: (data: string) => void,
 ) {
   const { Channel } = await import("@tauri-apps/api/core");
@@ -4553,7 +4553,7 @@ export async function worktreeRunHook(
   path: string,
   hook: "setup" | "teardown",
   hash: string,
-  opts: { cols: number; rows: number; onExit?: (code: number | null) => void },
+  opts: { cols: number; rows: number; onExit?: OnTerminalExit },
   onOutput: (chunk: string) => void,
 ): Promise<number> {
   if (isTauri()) {

@@ -2147,7 +2147,7 @@ mod driver_tests {
                         return out;
                     }
                 }
-                Ok(TerminalEvent::Exit { code }) => {
+                Ok(TerminalEvent::Exit { code, .. }) => {
                     panic!("exit {code:?} before {needle:?}: {out:?}")
                 }
                 Err(_) => panic!("no {needle:?} in {out:?}"),

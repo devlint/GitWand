@@ -9,8 +9,8 @@
  *             terminal tabs, stop its processes and snapshot it
  *             (`worktree_remove_prepare`); survivors stop here, with Retry
  *             and Stop all;
- *           → teardown in a read-only terminal tab; a non-zero exit stops
- *             here, with Retry teardown, Open the log and Remove anyway;
+ *           → teardown in a read-only terminal tab; a non-zero exit, or the
+ *             backend stopping it past its limit, stops here, with Retry teardown, Open the log and Remove anyway;
  *           → `worktree_remove` (git worktree remove, branch, record).
  *
  * One instance per removal dialog. Opening a terminal tab and closing the
@@ -60,6 +60,8 @@ export interface RemovalState {
   guard: WorktreeGuard | null;
   survivors: ProcessInfo[];
   teardownCode: number | null;
+  /** The limit, in seconds, the teardown was stopped for passing. */
+  teardownTimedOut: number | null;
   /** The teardown tab, for "Open the log". */
   tabId: number | null;
   /** The user chose "Skip hooks this time": teardown did not run. */
@@ -81,7 +83,7 @@ export interface WorktreeRemovalDeps {
     path: string,
     name: string,
     hash: string,
-  ) => Promise<{ code: number | null; tabId: number }>;
+  ) => Promise<{ code: number | null; tabId: number; timedOutAfter?: number }>;
   /** Closes the terminal tabs open in the worktree (spec §8 step 4). */
   disposeTabs: (path: string) => Promise<void>;
   /**
@@ -111,6 +113,7 @@ const fresh = (): RemovalState => ({
   guard: null,
   survivors: [],
   teardownCode: null,
+  teardownTimedOut: null,
   tabId: null,
   skippedHooks: false,
   error: null,
@@ -205,9 +208,9 @@ export function createWorktreeRemoval(deps: WorktreeRemovalDeps): WorktreeRemova
   async function teardown() {
     const r = req!;
     if (hash) {
-      patch({ phase: "teardown", teardownCode: null });
-      const { code, tabId } = await deps.runTeardown(r.repoPath, r.cwd, r.path, r.name, hash);
-      patch({ teardownCode: code, tabId });
+      patch({ phase: "teardown", teardownCode: null, teardownTimedOut: null });
+      const { code, tabId, timedOutAfter } = await deps.runTeardown(r.repoPath, r.cwd, r.path, r.name, hash);
+      patch({ teardownCode: code, teardownTimedOut: timedOutAfter ?? null, tabId });
       if (code !== 0) {
         patch({ phase: "teardown-failed" });
         return;

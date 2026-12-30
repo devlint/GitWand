@@ -8,6 +8,7 @@ import {
   type TerminalSessionInfo,
 } from "../utils/backend";
 import { isUnderPath } from "../utils/paths";
+import type { OnTerminalExit } from "../utils/terminalEvents";
 import { AGENT_KINDS, buildRecord, writeRecord } from "../utils/terminalTabRecord";
 import type { AgentStatus, StatusSource } from "../utils/agentStatus";
 
@@ -58,7 +59,7 @@ export function defaultTabTitle(type: TerminalTabType): string {
  */
 export type TabSpawner = (
   onChunk: (chunk: string) => void,
-  onExit: (code: number | null) => void,
+  onExit: OnTerminalExit,
 ) => Promise<number>;
 
 export interface OpenTabOptions {
@@ -76,7 +77,7 @@ export interface OpenTabOptions {
   agent?: AgentType;
   spawn?: TabSpawner;
   /** Called once, when the session ends; the tab is then marked dead. */
-  onExit?: (code: number | null) => void;
+  onExit?: OnTerminalExit;
 }
 
 export interface TerminalTab {
@@ -510,9 +511,9 @@ export function useTerminalSessions() {
       if (isOffScreen(scope, tab.id)) tab.hasUnread = true;
       onChunk(tab.id, chunk);
     };
-    const onExit = (code: number | null) => {
+    const onExit: OnTerminalExit = (code, timedOutAfter) => {
       endLive(scope, tab, code);
-      opts?.onExit?.(code);
+      opts?.onExit?.(code, timedOutAfter);
     };
     spawnedAt.set(tab, Date.now());
     try {

@@ -147,7 +147,8 @@ function reasonText(r: string): string {
       <p v-else-if="st.phase === 'teardown'" class="wrd-muted">{{ t("worktree.teardownRunning") }}</p>
 
       <template v-else-if="st.phase === 'teardown-failed'">
-        <p class="wrd-warn">
+        <p v-if="st.teardownTimedOut !== null" class="wrd-warn">{{ t("worktree.teardownTimedOutKept", st.teardownTimedOut) }}</p>
+        <p v-else class="wrd-warn">
           {{ st.teardownCode === null ? t("worktree.teardownStoppedKept") : t("worktree.teardownFailedKept", st.teardownCode) }}
         </p>
         <p v-if="anywayAsked" class="wrd-warn">{{ t("worktree.removeAnywayConfirm") }}</p>
