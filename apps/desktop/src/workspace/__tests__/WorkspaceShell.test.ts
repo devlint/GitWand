@@ -665,7 +665,7 @@ describe("WorkspaceShell", () => {
     await mountShell();
     await launchShell();
     const storedBefore = localStorage.getItem("gitwand-settings");
-    container.querySelector<HTMLElement>(".ws-sidebar__classic")!.click();
+    container.querySelector<HTMLElement>('[data-interface="classic"]')!.click();
     await settle();
     const dialog = document.querySelector<HTMLElement>("[role=alertdialog]");
     expect(dialog).not.toBeNull();
@@ -681,7 +681,7 @@ describe("WorkspaceShell", () => {
 
   it("back to classic with no live session switches at once", async () => {
     await mountShell();
-    container.querySelector<HTMLElement>(".ws-sidebar__classic")!.click();
+    container.querySelector<HTMLElement>('[data-interface="classic"]')!.click();
     await settle();
     expect(document.querySelector("[role=alertdialog]")).toBeNull();
     expect(switchInterface).toHaveBeenCalledWith(false, "workspace");

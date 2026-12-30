@@ -4,7 +4,7 @@ import { holdsUnsaved, unsavedNow } from "./unsavedWork";
 import { leaveLabel, leaveWarning, loadWorkspaceStrings, tw } from "./workspaceStrings";
 
 /**
- * The classic header's "V4 beta" button. Like Settings › Preview, switching
+ * The classic header's toggle. Like Settings › Interface, switching
  * reloads the window, which closes every terminal session and drops what
  * is not saved: with none of that it switches at once, otherwise it returns the
  * question to ask (the caller shows it, then calls `confirmHeaderSwitch`).

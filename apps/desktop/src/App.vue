@@ -2141,7 +2141,7 @@ function openLogsTab() {
 // ─── Help panel ─────────────────────────────────────────
 const showHelp = ref(false);
 
-// Header "V4 beta": switch to the GitWand 4 workspace. The helper is lazy (it
+// Header toggle: switch to the GitWand 4 workspace. The helper is lazy (it
 // pulls the workspace strings); it switches at once, or returns the question
 // to ask when terminal sessions or unsaved file tabs would be lost.
 type HeaderSwitchQuestion = import("./utils/headerInterfaceSwitch").HeaderSwitchQuestion;
@@ -5094,7 +5094,7 @@ onUnmounted(() => {
     <AiTaskCloseModal v-if="aiTaskClose" :branch="aiTaskClose.branch" :mode="aiTaskClose.mode" :busy="aiTaskCloseBusy"
       :error="aiTaskCloseError" @cancel="onAiTaskCancel" @delete="onAiTaskDelete" @merge-back="onAiTaskMergeBack" />
 
-    <!-- Header "V4 beta": what the switch to the workspace would close. -->
+    <!-- Header toggle: what the switch to the workspace would close. -->
     <BaseModal v-if="tryWorkspaceQuestion" :title="tryWorkspaceQuestion.title" size="sm" role="alertdialog"
       @close="tryWorkspaceQuestion = null">
       <p class="ptc-desc">{{ tryWorkspaceQuestion.message }}</p>

@@ -284,7 +284,9 @@ const BUDGETS = {
   // (useIdentity and two backend wrappers, all used by the classic commit);
   // measured, same authorisation.
   // 2026-12-30: 1064, the limit a teardown was stopped for passing
-  main_max_kb: 1064,
+  // 2026-12-30: 1065, the "Classic | Workspace" toggle of the classic header (the launch
+  // screen itself is lazy); measured, same authorisation.
+  main_max_kb: 1065,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -534,7 +536,9 @@ const BUDGETS = {
   // 5 languages (lazy; main unchanged); measured, same authorisation.
   // 2026-12-30: 6017, the silence of a working agent, what got past the guardrails and their
   // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
-  total_max_kb: 6017,
+  // 2026-12-30: 6032, the launch screen of GitWand 4 and its strings in 5 languages (lazy);
+  // measured, same authorisation.
+  total_max_kb: 6032,
 };
 
 if (!safeStatDir(DIST)) {

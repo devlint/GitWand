@@ -637,7 +637,7 @@ describe("WorkspaceShell — Session | Files modes", () => {
       useFileExplorer().tabsFor(path).push({ id: 9002, path: "a.txt", content: "mine", originalContent: "a" } as FileTab);
     afterEach(() => useFileExplorer().disposeRepo(X));
     const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
-    const classicBtn = () => container.querySelector<HTMLButtonElement>(".ws-sidebar__classic")!;
+    const classicBtn = () => container.querySelector<HTMLButtonElement>('[data-interface="classic"]')!;
 
     it("back_to_classic_with_unsaved_tabs_asks_first", async () => {
       await mountShell();
@@ -862,7 +862,7 @@ describe("WorkspaceShell — Session | Files modes", () => {
       expect(dialog()?.textContent).toContain("src/a.ts");
       // Any later question answers the warning "no".
       await useTerminalSessions().openTab("/r1", "/r1", () => {}, { type: "shell" });
-      container.querySelector<HTMLButtonElement>(".ws-sidebar__classic")!.click();
+      container.querySelector<HTMLButtonElement>('[data-interface="classic"]')!.click();
       await settle();
       expect(dialog()?.textContent).toContain(tw("preview.sessionsWarningOne"));
       expect(container.querySelector(".ws-error")?.textContent).toContain("src/a.ts");
@@ -871,7 +871,7 @@ describe("WorkspaceShell — Session | Files modes", () => {
     it("a question already open when the task leaves keeps its place, and the paths go to the error line", async () => {
       await inFiles();
       await useTerminalSessions().openTab("/r1", "/r1", () => {}, { type: "shell" });
-      container.querySelector<HTMLButtonElement>(".ws-sidebar__classic")!.click();
+      container.querySelector<HTMLButtonElement>('[data-interface="classic"]')!.click();
       await settle();
       expect(dialog()?.textContent).toContain(tw("preview.sessionsWarningOne"));
       seedUnsaved(X, ["src/a.ts"]);

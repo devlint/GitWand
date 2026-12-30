@@ -1,7 +1,7 @@
 import { loadSettings } from "../composables/useSettings";
 
 /**
- * Which interface `main.ts` mounts: the workspace only when the preview
+ * Which interface `main.ts` mounts: the workspace only when its
  * setting is exactly `true`; anything else is the classic one. No try here:
  * `loadSettings` never throws (unreadable or invalid storage gives the
  * defaults), and this function is in the main chunk, where every byte counts.

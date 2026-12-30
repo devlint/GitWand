@@ -4,6 +4,7 @@
  * the footer actions. Presentational: every action goes up as an event.
  */
 import ArchivedSection from "./ArchivedSection.vue";
+import InterfaceToggle from "../components/InterfaceToggle.vue";
 import HeaderLogo from "../components/header/HeaderLogo.vue";
 import RepoNotOpenedRow from "./RepoNotOpenedRow.vue";
 import TaskRow from "./TaskRow.vue";
@@ -372,18 +373,8 @@ function ordered(tasks: TaskGroup["tasks"]) {
             <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
           </svg>
         </button>
-        <button
-          type="button"
-          class="btn btn--icon ws-sidebar__tile ws-sidebar__classic"
-          :aria-label="tw('backToClassic')"
-          v-tooltip="tw('backToClassic')"
-          @click="emit('classic')"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="15 18 9 12 15 6" />
-          </svg>
-        </button>
       </div>
+      <InterfaceToggle mode="workspace" @pick="emit('classic')" />
     </footer>
   </nav>
 </template>
@@ -650,8 +641,5 @@ function ordered(tasks: TaskGroup["tasks"]) {
 .ws-sidebar__waiting[aria-pressed="true"] {
   background: var(--ws-accent-soft);
   color: var(--ws-link);
-}
-.ws-sidebar__classic {
-  margin-left: auto;
 }
 </style>
