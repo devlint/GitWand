@@ -1207,6 +1207,9 @@ describe("parity: processes, worktrees and snapshots", () => {
 
   it("accept a worktree an agent just made beside the repository, with no question", async () => {
     const repo = initRepo(at("agent/repo"));
+    // The snapshot below writes a commit: the machine may have no identity.
+    git(repo, "config", "user.name", "Test");
+    git(repo, "config", "user.email", "test@example.com");
     await withOpened([repo], async (dev, probe) => {
       git(repo, "worktree", "add", "-q", "../x");
       const wt = at("agent/x");

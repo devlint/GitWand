@@ -322,7 +322,8 @@ pub(crate) async fn run_bots_list(task_path: RepoDir) -> Result<RepoActionListin
     .map_err(|e| format!("run_bots_list failed: {e}"))?
 }
 
-#[cfg(test)]
+// On Unix only, like the test repository it borrows from `agent_runs`.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::commands::agent_runs::tests::commands::{repo, Repo};

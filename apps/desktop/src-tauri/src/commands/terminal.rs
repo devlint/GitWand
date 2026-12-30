@@ -1261,7 +1261,7 @@ pub(crate) fn spawn_session_for(
     }
     #[cfg(windows)]
     let job = leader.and_then(|pid| match job::Job::assign(pid) {
-        Ok(j) => Some(j),
+        Ok(j) => Some(Arc::new(j)),
         Err(e) => {
             eprintln!("[terminal] Job Object not set up, closing kills the leader only: {e}");
             None

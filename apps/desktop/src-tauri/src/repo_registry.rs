@@ -180,15 +180,17 @@ pub fn is_broad(root: &Path, home: Option<&Path>) -> bool {
         return false;
     };
     let home = canonical(home);
-    let mut spellings = vec![home.clone()];
     // The volume that holds the user's files on macOS shows them here again.
     #[cfg(target_os = "macos")]
-    if let Ok(below) = home.strip_prefix("/") {
-        spellings.push(Path::new("/System/Volumes/Data").join(below));
-    }
+    let again = home
+        .strip_prefix("/")
+        .ok()
+        .map(|below| Path::new("/System/Volumes/Data").join(below));
+    #[cfg(not(target_os = "macos"))]
+    let again: Option<PathBuf> = None;
     // A path that is not UTF-8 has no key: compared as it is.
     let form = |p: &Path| key(p).unwrap_or_else(|| p.to_path_buf());
-    spellings.iter().any(|home| {
+    std::iter::once(&home).chain(&again).any(|home| {
         form(home).starts_with(form(&root)) || home.ancestors().any(|a| same_folder(a, &root))
     })
 }

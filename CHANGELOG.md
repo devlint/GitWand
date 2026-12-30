@@ -159,6 +159,7 @@ GitWand has two interfaces: the **Workspace**, organised by task, and the **clas
 - **A `.gitwandrc` GitWand does not use is said.** One that is a link out of the repository, that git does not track in a home-level repository, or that cannot be read gives no setup, teardown or worktree settings: a sentence says so when a worktree is created and before it is removed.
 - **A repair of the worktrees never takes over another repository's worktree** that now stands where an old one was.
 - **The Git path of Settings must be a git.** It could name any program, which then ran in place of git. GitWand now takes only the full path of a file named `git` that answers as git does; with any other, it says so and uses the default git. An executable made to look like git still passes.
+- **Two libraries that speak to the Linux keyring are patched** (`zbus` 5.19.2 and `zvariant` 5.15.2, RUSTSEC-2026-0740 and RUSTSEC-2026-0741): another program could cut GitWand off from the keyring, or use up its memory.
 
 ## [3.15.6] - 2026-12-24
 
