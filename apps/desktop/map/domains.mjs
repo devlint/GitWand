@@ -849,6 +849,7 @@ export const DOMAINS = {
       // What an agent says of itself (model, conversation id), and Interrupt / Stop on its session.
       "workspace/agentFacts.ts",
       "workspace/sessionControl.ts",
+      "workspace/silence.ts",
       "workspace/sessionRecords.ts",
       "workspace/useSessionRecords.ts",
       // What the workspace provides to the PR view: the threads' text, the failure line.

@@ -103,6 +103,7 @@ import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "./s
 import SessionStatusBar from "./SessionStatusBar.vue";
 import { agentFactsOf } from "./agentFacts";
 import { interruptLabel, stopLabel, taskControls, useSessionControl } from "./sessionControl";
+import { useSilence } from "./silence";
 import { useSessionRecords } from "./useSessionRecords";
 import type { SessionRecord } from "./sessionRecords";
 import { terminalStop } from "../utils/backend-agent";
@@ -640,6 +641,7 @@ const control = useSessionControl({
   agentName: agentNameOfTab,
   report: reportError,
 });
+const silence = useSilence(() => taskPaths.value.flatMap(tabsOf));
 const selectedControls = computed(() => control.controlsOf(selectedTab.value));
 /** The agent sessions that ended and can be continued, offered above the terminal. */
 const agentSessions = useSessionRecords({
@@ -2628,6 +2630,7 @@ useWorkspaceMenu({
       @show-pr="showRowPr"
       @dismiss-pr="(task, n) => tasks.dismissPr(task, n)"
       :controls-of="(task) => taskControls(tabsOf(task.path))"
+      :silence-of="(task) => silence.longest(tabsOf(task.path))"
       @run-action="runActionFromRow"
       @interrupt-agents="(task) => void control.interrupt(tabsOf(task.path))"
       @stop-agents="(task) => void control.stop(tabsOf(task.path))"
@@ -2881,6 +2884,7 @@ useWorkspaceMenu({
             v-if="selectedHasTabs && barShown"
             :chips="selectedChips"
             :controls="selectedControls"
+            :silent="silence.of(selectedTab)"
             @interrupt="selectedTab && control.interrupt([selectedTab])"
             @stop="selectedTab && control.stop([selectedTab])"
             :restore-opens="railState.disabledReason === null"

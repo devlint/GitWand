@@ -109,6 +109,8 @@ const dict: Record<WorkspaceKey, string> = {
   "status.stopped": "Parado por você",
   "statusBar.label": "Status da sessão",
   "statusBar.model": "Modelo:",
+  "statusBar.silent": "Sem saída há {0} min",
+  "statusBar.silentTip": "Normalmente este agente redesenha o terminal continuamente enquanto trabalha.",
   "control.interrupt": "Interromper o turno",
   "control.stop": "Parar o agente",
   "control.stopping": "Parando…",

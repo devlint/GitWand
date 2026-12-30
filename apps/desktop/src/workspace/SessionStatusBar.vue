@@ -17,6 +17,7 @@
  * tooltip directive links as its description while shown, on hover or focus).
  * `guard`, when the task's guardrails hold something or refused something, is a button
  * that opens them.
+ * `silent`: how many minutes the working agent has shown nothing, once that is unusual.
  * The chips' aria-label and tooltip are one and the same text, so a screen reader
  * reads the state once (the directive skips a tooltip equal to the name).
  */
@@ -32,12 +33,13 @@ import type { StatusChips } from "./sessionChrome";
 import type { SessionControls } from "./sessionControl";
 import type { FreshnessView } from "./useBranchFreshness";
 
-const props = withDefaults(defineProps<{ chips: StatusChips | null; restoreOpens?: boolean; freshness?: FreshnessView | null; uncommitted?: number | null; controls?: SessionControls | null; guard?: { text: string; label: string } | null }>(), {
+const props = withDefaults(defineProps<{ chips: StatusChips | null; restoreOpens?: boolean; freshness?: FreshnessView | null; uncommitted?: number | null; controls?: SessionControls | null; guard?: { text: string; label: string } | null; silent?: number | null }>(), {
   restoreOpens: true,
   freshness: null,
   uncommitted: null,
   controls: null,
   guard: null,
+  silent: null,
 });
 const restoreLabel = (n: number) => twCount(n, "statusBar.restoreOne", "statusBar.restoreOther");
 const restoreCount = (n: number) => twCount(n, "statusBar.restoreCountOne", "statusBar.restoreCountOther");
@@ -200,6 +202,7 @@ function onPush(anyway: boolean) {
       <span v-if="chips.agent.status" class="ws-statusbar__status"><span aria-hidden="true">·</span> {{ chips.agent.status }}</span>
       <span v-if="chips.agent.model" class="ws-statusbar__model" v-tooltip="chips.agent.model"><span class="ws-statusbar__sr">{{ tw("statusBar.model") }}</span> {{ chips.agent.model }}</span>
     </span>
+    <span v-if="silent !== null" class="ws-statusbar__chip ws-statusbar__silent" v-tooltip="tw('statusBar.silentTip')">{{ tw("statusBar.silent", silent) }}</span>
     <span v-if="controls?.interrupt || controls?.stop" class="ws-statusbar__controls">
       <button
         v-if="controls.interrupt"
@@ -395,6 +398,9 @@ function onPush(anyway: boolean) {
   white-space: nowrap;
   font-family: var(--font-mono);
   color: var(--ws-text-muted);
+}
+.ws-statusbar__silent {
+  color: var(--ws-waiting-text);
 }
 .ws-statusbar__controls {
   display: inline-flex;

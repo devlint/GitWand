@@ -116,6 +116,8 @@ const en = {
   "status.stopped": "Stopped by you",
   "statusBar.label": "Session status",
   "statusBar.model": "Model:",
+  "statusBar.silent": "No output for {0} min",
+  "statusBar.silentTip": "This agent normally keeps redrawing its terminal while it works.",
   "control.interrupt": "Interrupt the turn",
   "control.stop": "Stop the agent",
   "control.stopping": "Stopping…",

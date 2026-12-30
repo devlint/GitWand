@@ -109,6 +109,8 @@ const dict: Record<WorkspaceKey, string> = {
   "status.stopped": "已由您停止",
   "statusBar.label": "会话状态",
   "statusBar.model": "模型：",
+  "statusBar.silent": "已有 {0} 分钟没有输出",
+  "statusBar.silentTip": "该代理工作时通常会持续刷新终端。",
   "control.interrupt": "中断本轮",
   "control.stop": "停止智能体",
   "control.stopping": "正在停止…",

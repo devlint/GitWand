@@ -62,6 +62,8 @@ const props = defineProps<{
   prOf?: (task: Task, group: TaskGroup) => RowPr | null;
   /** How many of a task's agents can be interrupted and stopped now. */
   controlsOf?: (task: Task) => TaskControls;
+  /** Minutes its working agent has shown nothing, once that is unusual. */
+  silenceOf?: (task: Task) => number | null;
   /** Repositories whose pull requests could not be read. */
   prFailed?: ReadonlySet<string>;
   /** Archived ids being restored or forgotten. */
@@ -300,6 +302,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
               @rename="(name) => emit('rename', task, name)"
               @archive="emit('archive', task)"
               :controls="controlsOf?.(task) ?? null"
+              :silent="silenceOf?.(task) ?? null"
               @run-action="emit('run-action', task)"
               @interrupt-agents="emit('interrupt-agents', task)"
               @stop-agents="emit('stop-agents', task)"
