@@ -402,8 +402,6 @@ button:focus-visible,
 }
 .btn--success:hover:not(:disabled) { filter: brightness(1.08); }
 
-.btn--pill { border-radius: var(--radius-pill); padding-inline: var(--space-6); }
-
 .btn--icon {
   width: 32px;
   height: 32px;
@@ -423,7 +421,6 @@ button:focus-visible,
    the base background with a hairline, it stays visible on a tinted row. */
 .btn--xs.btn--secondary { background: var(--color-bg); box-shadow: inset 0 0 0 1px var(--color-border-strong); }
 .btn--xs.btn--secondary:hover:not(:disabled) { background: var(--color-bg-hover); }
-.btn--lg { padding: var(--space-5) var(--space-7); font-size: var(--font-size-lg); }
 
 /*
  * AI CTA — single source of truth for every AI action in the app.
@@ -492,25 +489,13 @@ button:focus-visible,
   opacity: 0.55;
   cursor: not-allowed;
 }
-/* Icon-only variant — keeps the pill shape but sized for a single glyph. */
+/* Icon-only variant, sized for a single glyph. */
 .btn.btn--ai.btn--icon {
   width: 30px;
   height: 30px;
   min-height: 30px;
   padding: 0;
 }
-/* Solid variant for hero CTAs (e.g. stash composer primary IA action). */
-.btn.btn--ai.btn--ai-solid {
-  color: var(--color-ai-text);
-  background: linear-gradient(135deg, var(--color-ai) 0%, var(--color-ai-hover) 100%) padding-box,
-    linear-gradient(135deg, var(--color-ai) 0%, #c084fc 50%, var(--color-ai) 100%) border-box;
-  box-shadow: 0 2px 14px -2px var(--color-ai-soft);
-}
-.btn.btn--ai.btn--ai-solid:hover:not(:disabled) {
-  filter: brightness(1.08);
-  color: var(--color-ai-text);
-}
-
 /*
  * AI split button — one gradient frame shared by its segments (main button,
  * "ctx", template chevron). The frame is the wrapper's background; the 1px

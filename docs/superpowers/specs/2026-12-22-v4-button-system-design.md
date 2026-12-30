@@ -1,7 +1,7 @@
 # v4 — One button system (design)
 
-Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: **draft, not reviewed by the
-maintainer.**
+Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: **slice 0 kept for 4.0 by
+the maintainer (2026-12-28) and built 2026-12-30; the rest is a draft, after 4.0.**
 
 Source: `ROADMAP.md`, "v4.0.0 — The workspace", **Regroup**: "Design: one button system
 (2026-11-24, from the v3.14 GitHub QA)", and, where it touches buttons, "One surface per
@@ -374,6 +374,11 @@ today and is not taken on here.
    variants; define nothing new. Computed diff empty everywhere. To land early: every other
    spec of this day adds workspace components (panes, strips, dialogs), and from this slice
    on a new local button class in any of them fails the test.
+   _As built (2026-12-30)._ `scripts/button-inventory.mjs` finds the 144 definitions in 61
+   files of `fa48edbe` again (985 `<button>`, not 986); `v4` now has 142 in 61 files and 1011
+   `<button>`. The allowlist has four parts: `classes`, `restyles` (each rule on `.btn` or
+   `.bm-btn` outside its home, by selector), `prefixed`, `pills`. The two scripts this draft
+   mentions were not found again; this one replaces them.
 1. **Vocabulary in the workspace.** Skin selectors (D2), `btn--link` in classic,
    `btn--icon.btn--sm`; `RunView`'s `ws-runview__btn` and `FilesMode`'s segment (D7);
    `BotList` off `.bm-btn` (D4); the 34 workspace buttons with no button class audited

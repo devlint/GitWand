@@ -15,6 +15,10 @@ src/
 └── main.ts             # Entry point
 ```
 
+## UI — Un seul système de boutons
+
+Un bouton prend `.btn` et un niveau (`assets/main.css` ; `ws-btn--*` dans `workspace/`), ou `.bm-btn` dans le pied d'un `BaseModal`. Pas de nouvelle classe locale (`.xxx-btn`), pas de règle sur `.btn` ou `.bm-btn` ailleurs que là où ils sont définis : `buttonSystem.test.ts` les refuse. L'existant est dans `buttonSystem.allow.json`, qui ne fait que raccourcir.
+
 ## UI — Forme des boutons
 
 Ne **jamais** créer de bouton totalement arrondi (pilule / `border-radius: var(--radius-pill)` / `border-radius: 9999px`). Tous les boutons doivent être des carrés arrondis : utiliser `--radius-sm`, `--radius-md` ou `--radius-lg`.
