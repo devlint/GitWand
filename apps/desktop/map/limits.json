@@ -1,0 +1,363 @@
+{
+  "lines": {
+    "dev-runs.mjs": 1700,
+    "dev-server.mjs": 14300,
+    "dev-stack-service.mjs": 1800,
+    "src-tauri/src/commands/ai.rs": 3000,
+    "src-tauri/src/commands/azure.rs": 2400,
+    "src-tauri/src/commands/bitbucket.rs": 1700,
+    "src-tauri/src/commands/gh.rs": 4000,
+    "src-tauri/src/commands/github_api.rs": 3200,
+    "src-tauri/src/commands/gitlab.rs": 2400,
+    "src-tauri/src/commands/ops.rs": 5900,
+    "src-tauri/src/commands/read.rs": 3400,
+    "src-tauri/src/commands/terminal.rs": 3000,
+    "src-tauri/src/git/parse.rs": 1700,
+    "src-tauri/src/git/snapshot.rs": 1900,
+    "src-tauri/src/lib.rs": 2800,
+    "src-tauri/src/repo_registry.rs": 2000,
+    "src/App.vue": 6400,
+    "src/components/CommitGraph.vue": 3500,
+    "src/components/DashboardView.vue": 2700,
+    "src/components/DiffViewer.vue": 1900,
+    "src/components/LaunchpadView.vue": 2200,
+    "src/components/MergeEditor.vue": 2500,
+    "src/components/PrCreateView.vue": 1900,
+    "src/components/PrDetailView.vue": 3700,
+    "src/components/PrInlineDiff.vue": 1700,
+    "src/components/RepoSidebar.vue": 3800,
+    "src/components/SettingsPanel.vue": 5500,
+    "src/components/header/BranchSelector.vue": 1800,
+    "src/composables/useGitRepo.ts": 2300,
+    "src/composables/usePrPanel.ts": 2400,
+    "src/utils/backend-pr.ts": 1700,
+    "src/utils/backend.ts": 5800,
+    "src/workspace/WorkspaceBody.vue": 3600
+  },
+  "imports": {
+    "ai > diff": [
+      "composables/useCommitReview.ts"
+    ],
+    "ai > repository": [
+      "components/AiContextButton.vue",
+      "components/SettingsMcpTab.vue",
+      "composables/useAiExtraContext.ts",
+      "composables/useCommitPipeline.ts"
+    ],
+    "ai > settings": [
+      "composables/aiTemplateDefaults.ts",
+      "composables/useAiExtraContext.ts",
+      "composables/useAiTemplates.ts",
+      "composables/useCommitPipeline.ts",
+      "composables/useCommitReview.ts"
+    ],
+    "ai > shell": [
+      "components/AiTemplateMenu.vue"
+    ],
+    "ai > terminal": [
+      "components/CommitReviewModal.vue"
+    ],
+    "diff > ai": [
+      "components/DiffViewer.vue",
+      "composables/useCombinedSummary.ts"
+    ],
+    "diff > forges": [
+      "components/CommitDiffViewer.vue"
+    ],
+    "diff > history": [
+      "components/CombinedDiffView.vue",
+      "utils/combinedError.ts"
+    ],
+    "diff > repository": [
+      "components/DiffViewer.vue",
+      "components/FileExplorerPanel.vue",
+      "composables/useLazyRepoTree.ts",
+      "composables/useTreeScopeRoot.ts"
+    ],
+    "diff > settings": [
+      "components/FileExplorerPanel.vue"
+    ],
+    "diff > shell": [
+      "components/DiffViewer.vue"
+    ],
+    "forges > ai": [
+      "components/PrCreateView.vue",
+      "components/PrDetailView.vue",
+      "components/PrInlineDiff.vue",
+      "components/PrIntelligencePanel.vue",
+      "composables/usePrCache.ts",
+      "composables/usePrDescription.ts",
+      "composables/usePrHunkCritique.ts",
+      "composables/usePrReviewNav.ts",
+      "composables/useReviewIntelligence.ts"
+    ],
+    "forges > diff": [
+      "components/PrCommentThread.vue",
+      "components/PrDetailView.vue",
+      "components/PrInlineDiff.vue",
+      "components/PullRequestPanel.vue",
+      "composables/usePrDescription.ts",
+      "composables/usePrPanel.ts"
+    ],
+    "forges > merge": [
+      "components/CreateIssueModal.vue",
+      "composables/useCreateIssue.ts"
+    ],
+    "forges > repository": [
+      "components/ForkModal.vue",
+      "components/PrCommentThread.vue",
+      "components/PrDetailView.vue",
+      "components/PrInlineDiff.vue",
+      "components/PrReviewModal.vue",
+      "composables/forge/useForge.ts",
+      "composables/useCreateIssue.ts",
+      "composables/useIssuePanel.ts",
+      "composables/usePrDescription.ts",
+      "composables/usePrPanel.ts",
+      "utils/backend-my-prs.ts",
+      "utils/issueRefs.ts"
+    ],
+    "forges > settings": [
+      "components/LaunchpadView.vue",
+      "components/PrDetailView.vue",
+      "composables/useLaunchpadScope.ts",
+      "composables/usePrActivityNotifications.ts",
+      "composables/useReviewIntelligence.ts"
+    ],
+    "forges > shell": [
+      "components/LaunchpadView.vue",
+      "components/PrListSidebar.vue",
+      "composables/usePrActivityNotifications.ts"
+    ],
+    "history > ai": [
+      "components/CommitGraph.vue",
+      "components/CommitLog.vue",
+      "components/FileHistoryViewer.vue",
+      "components/RebaseEditor.vue",
+      "components/ReleaseNotesModal.vue",
+      "components/TagsPanel.vue",
+      "composables/useBlameContext.ts",
+      "composables/useCommitActions.ts",
+      "composables/useCommitSearch.ts",
+      "composables/useReleaseNotes.ts",
+      "composables/useSquashSuggestion.ts",
+      "composables/useTagSuggestion.ts"
+    ],
+    "history > diff": [
+      "components/CommitGraph.vue",
+      "components/FileHistoryViewer.vue",
+      "components/SplitCommitModal.vue",
+      "composables/useFileHistoryCombine.ts",
+      "composables/useInteractiveRebase.ts",
+      "composables/useReleaseNotes.ts",
+      "composables/useSplitCommit.ts",
+      "composables/useTagSuggestion.ts"
+    ],
+    "history > forges": [
+      "components/CommitGraph.vue",
+      "composables/useBranchPrSearch.ts",
+      "composables/useCommitActions.ts"
+    ],
+    "history > repository": [
+      "components/CommitGraph.vue",
+      "components/EditCommitOverlay.vue",
+      "components/RebaseEditor.vue",
+      "components/SplitCommitModal.vue",
+      "components/TagsPanel.vue",
+      "composables/releaseNotesState.ts",
+      "composables/useBisectStart.ts",
+      "composables/useCommitActions.ts"
+    ],
+    "history > settings": [
+      "components/CherryPickPanel.vue",
+      "components/FileHistoryViewer.vue",
+      "components/RebaseEditor.vue",
+      "components/ReleaseNotesModal.vue",
+      "composables/releaseNotesState.ts",
+      "composables/useCommitActions.ts",
+      "composables/useReleaseNotes.ts"
+    ],
+    "history > shell": [
+      "components/CommitLog.vue"
+    ],
+    "merge > ai": [
+      "components/MergeEditor.vue",
+      "components/MergePreviewPanel.vue",
+      "composables/useAiHunkQueue.ts",
+      "composables/useGitWand.ts",
+      "composables/useHunkExplanation.ts",
+      "composables/useMergeRisk.ts"
+    ],
+    "merge > diff": [
+      "components/MergeEditor.vue"
+    ],
+    "merge > forges": [
+      "components/MergeEditor.vue",
+      "utils/resolutionReport.ts"
+    ],
+    "merge > repository": [
+      "composables/useGitWand.ts"
+    ],
+    "merge > settings": [
+      "composables/useConflictHistory.ts",
+      "composables/useGitWand.ts",
+      "composables/useSupportPrompt.ts"
+    ],
+    "merge > shell": [
+      "composables/useGitWand.ts"
+    ],
+    "repository > ai": [
+      "components/BranchNameField.vue",
+      "components/DashboardView.vue",
+      "components/RepoSidebar.vue",
+      "components/StashManager.vue",
+      "components/header/BranchSelector.vue",
+      "composables/useAbsorb.ts",
+      "composables/useAiPromptPresets.ts",
+      "composables/useBranchName.ts",
+      "composables/useCommitMessage.ts",
+      "composables/useSnapshotLabels.ts",
+      "composables/useStashMessage.ts"
+    ],
+    "repository > diff": [
+      "composables/useProjectSessions.ts"
+    ],
+    "repository > forges": [
+      "components/DashboardView.vue",
+      "components/RepoSidebar.vue",
+      "components/StackBanner.vue",
+      "components/header/BranchSelector.vue",
+      "composables/useStacks.ts"
+    ],
+    "repository > history": [
+      "components/DashboardView.vue",
+      "components/header/BranchSelector.vue"
+    ],
+    "repository > merge": [
+      "components/RestackDialog.vue",
+      "components/header/BranchSelector.vue",
+      "composables/useRestackHost.ts",
+      "composables/useStacks.ts",
+      "composables/useStacksFlow.ts"
+    ],
+    "repository > settings": [
+      "components/DashboardView.vue",
+      "components/RepoSidebar.vue",
+      "components/RestackDialog.vue",
+      "components/TimeMachinePanel.vue",
+      "components/header/BranchSelector.vue",
+      "composables/useAiPromptPresets.ts",
+      "composables/useArchivedBranches.ts",
+      "composables/useBranchUpdatePrompt.ts",
+      "composables/useCommitTemplates.ts",
+      "composables/useGitRepo.ts",
+      "composables/useIdentity.ts",
+      "composables/usePinnedBranches.ts",
+      "composables/useSecretsScanner.ts",
+      "composables/useStacks.ts"
+    ],
+    "repository > shell": [
+      "components/RepoSidebar.vue",
+      "components/header/BranchSelector.vue",
+      "composables/useProjectSessions.ts",
+      "composables/useRepoAdmission.ts",
+      "composables/useRepoScreen.ts",
+      "composables/useSubmoduleTabs.ts",
+      "utils/devReadmit.ts",
+      "utils/enabledBots.ts"
+    ],
+    "repository > terminal": [
+      "components/OpenedReposList.vue",
+      "components/OpenedReposSection.vue",
+      "composables/useOpenedRepos.ts",
+      "composables/useProjectSessions.ts",
+      "composables/useRepoScreen.ts"
+    ],
+    "repository > worktrees": [
+      "components/header/BranchSelector.vue"
+    ],
+    "settings > ai": [
+      "components/SettingsPanel.vue",
+      "composables/useSettings.ts"
+    ],
+    "settings > diff": [
+      "components/SettingsPanel.vue",
+      "composables/useSettings.ts"
+    ],
+    "settings > forges": [
+      "components/SettingsPanel.vue"
+    ],
+    "settings > merge": [
+      "components/AutomationsPanel.vue",
+      "components/SettingsPanel.vue"
+    ],
+    "settings > repository": [
+      "components/AutomationsPanel.vue",
+      "components/HooksPanel.vue",
+      "components/SettingsPanel.vue",
+      "composables/useSettings.ts"
+    ],
+    "settings > shell": [
+      "components/SettingsPanel.vue"
+    ],
+    "shared > ai": [
+      "utils/backend.ts"
+    ],
+    "shared > diff": [
+      "components/BaseModal.vue"
+    ],
+    "shared > forges": [
+      "composables/useSafeHtml.ts",
+      "utils/backend.ts"
+    ],
+    "shared > repository": [
+      "utils/backend-core.ts",
+      "utils/backend.ts"
+    ],
+    "shared > settings": [
+      "components/Avatar.vue",
+      "composables/useRemoteImages.ts",
+      "composables/useSafeHtml.ts"
+    ],
+    "shared > shell": [
+      "utils/backend.ts",
+      "utils/networkGuard.ts"
+    ],
+    "shared > terminal": [
+      "utils/backend-core.ts",
+      "utils/backend.ts"
+    ],
+    "terminal > ai": [
+      "components/terminal/TerminalSurface.vue"
+    ],
+    "terminal > settings": [
+      "components/TerminalPanel.vue",
+      "components/terminal/TerminalSurface.vue",
+      "composables/terminalOutput.ts"
+    ],
+    "terminal > shell": [
+      "components/terminal/TerminalSurface.vue",
+      "composables/useAgentStatus.ts"
+    ],
+    "terminal > worktrees": [
+      "composables/useAgentStatus.ts"
+    ],
+    "worktrees > merge": [
+      "components/MergeBackDialog.vue",
+      "composables/useWorktreeMergeBack.ts"
+    ],
+    "worktrees > settings": [
+      "components/MergeBackDialog.vue",
+      "composables/useScratchWorktree.ts"
+    ],
+    "worktrees > shell": [
+      "components/WorktreeManager.vue",
+      "composables/useWorktreeCreation.ts",
+      "utils/worktreeDirConsent.ts"
+    ],
+    "worktrees > terminal": [
+      "utils/backend-agent.ts",
+      "utils/backend-runs.ts"
+    ]
+  }
+}

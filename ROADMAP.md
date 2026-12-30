@@ -488,7 +488,7 @@ _Spec for this whole block, draft: `docs/superpowers/specs/2026-12-22-v4-interna
 - **Structured errors** — a command returns a typed error (kind, what was computed, what is missing), not a sentence; same discipline as the structured refusals of principle 6.
 - **One place that spawns processes** — every child process gets a timeout and a kill of its whole tree, as #314 did case by case for the model-listing commands.
 - **The largest files** — `App.vue` (6,362 lines on 2026-12-22) is replaced by the new shell rather than split; `SettingsPanel.vue` (5,301) is cut by domain, and settings get one declaration instead of the two that AGENTS.md asks to keep in sync.
-- **Guards, so it does not grow back** — a lint rule forbids imports across domains except through a domain's interface; a size ceiling per file; the bundle check extended to one budget per lazy chunk.
+- **Guards, so it does not grow back** — a lint rule forbids imports across domains except through a domain's interface; a size ceiling per file; the bundle check extended to one budget per lazy chunk. **Built 2026-12-30 (S0, `v4-size-limits`):** a ceiling per file that only comes down, 1,500 lines for a new one, and no new import across domains (`apps/desktop/map/limits.json`). **Left:** the imports of the workspace's files, once the map files them by domain (a maintainer's decision); the budgets per chunk.
 
 **Remove (breaking)**
 
