@@ -47,6 +47,8 @@ export function useGuardrails(o: {
   const saving = ref(false);
   const events = ref<GuardEvents>({ sessions: [], refusals: [] });
   let seq = 0;
+  /** The task a save is in flight for: its answer brings the new state. */
+  let savingPath: string | null = null;
   let stopped = false;
   let lastSeen: number | null = null;
   let polling = false;
@@ -68,17 +70,21 @@ export function useGuardrails(o: {
 
   function reload(): void {
     const path = o.selectedPath.value;
-    if (path !== null && !saving.value) void show(api.get(path));
+    if (path !== null && savingPath !== path) void show(api.get(path));
   }
 
   async function save(call: (path: string) => Promise<Guardrails>): Promise<void> {
     const path = o.selectedPath.value;
     if (path === null || saving.value) return;
     saving.value = true;
+    savingPath = path;
     try {
       await show(call(path));
     } finally {
       saving.value = false;
+      savingPath = null;
+      // Left and come back to meanwhile: the answer was dropped.
+      if (data.value === null && error.value === null) reload();
     }
   }
 
@@ -132,7 +138,7 @@ export function useGuardrails(o: {
     refusals: computed(() => events.value.refusals.filter((r) => here(r.cwd)).reverse()),
     stale: computed(() => {
       const now = data.value?.rules;
-      return !!now && events.value.sessions.some((s) => here(s.cwd) && !sameRules(s.rules, now));
+      return !!now && o.anyLive() && events.value.sessions.some((s) => here(s.cwd) && !sameRules(s.rules, now));
     }),
     reload() {
       reload();

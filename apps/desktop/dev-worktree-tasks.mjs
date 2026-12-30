@@ -596,12 +596,6 @@ export function devTasksForgetActiveAt(common, path) {
   });
 }
 
-/** The id of the active task at `path`, or null. Mirror of `tasks::active_id_at`. */
-export function devTasksActiveIdAt(common, path) {
-  const k = key(displayPath(devResolveTaskPath(path)));
-  return devTasksLoad(common).find((e) => e.state === "active" && key(e.path) === k)?.id ?? null;
-}
-
 /** Drops the archived entries that hold `snapshotId`. */
 export function devTasksForgetSnapshot(common, snapshotId) {
   mutate(common, (tasks) => {

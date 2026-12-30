@@ -11,7 +11,7 @@
  *    value so ours come last and win. Any `git push` the run or its children
  *    start then fails before any network access; commits, hooks and fetches
  *    are untouched, and nothing is written in the repository.
- * 2. The `git` shim: a directory written under the temp directory
+ * 2. The `git` shim: a directory written under the folder it is given
  *    (`gitwand-push-block-<uid>/<hash>/`: `git`, a POSIX `sh` script,
  *    `git.cmd` for cmd and PowerShell, `params`, the block's own entries,
  *    `cmds`, the real git's own commands from `git --list-cmds=main,others`
@@ -303,7 +303,7 @@ export const SHIM_BROKEN_SENTENCE = "GitWand's git wrapper could not read its se
 const SHIM_PARENT_PREFIX = "gitwand-push-block-";
 
 /** Bumped when the shim text changes, so a new text gets a new directory. */
-const SHIM_FORMAT = "gitwand-push-shim-8";
+const SHIM_FORMAT = "gitwand-push-shim-9";
 
 /** What the shim prints when the real git it runs finds the shim again. */
 export const SHIM_LOOP_SENTENCE = "GitWand's git wrapper found itself instead of git, so this session cannot use git.";
@@ -357,7 +357,10 @@ const SHIM_NO_COMMAND = ["--version", "-v", "--help", "-h", "--html-path", "--ma
 const PUSH_COMMANDS = ["push", "send-pack", "http-push"];
 
 /** Commands refused by name when commits are held (not `merge`, `pull`, `rebase`). */
-const COMMIT_COMMANDS = ["commit", "commit-tree", "cherry-pick", "revert", "am"];
+const COMMIT_COMMANDS = ["commit", "commit-tree", "cherry-pick", "revert", "am", "history", "replay", "fast-import"];
+
+/** Those that leave an operation without committing, alone after the command: not refused. */
+const COMMIT_UNDO = ["cherry-pick", "revert", "am"];
 
 /** `[rule, its commands]` for each rule that holds. */
 const refusedBy = (guard) => [...(guard.push ? [["push", PUSH_COMMANDS]] : []), ...(guard.commit ? [["commit", COMMIT_COMMANDS]] : [])];
@@ -477,6 +480,19 @@ export function shimFiles(realGit, dir, params, cmds, mirror, guard = GUARD_RUN)
     "\t\t;;",
     "\tesac",
     "done",
+    ...(guard.commit
+      ? [
+          "gw_prev=",
+          "gw_last=",
+          'for arg in "$@"; do',
+          "\tgw_prev=$gw_last",
+          "\tgw_last=$arg",
+          "done",
+          '[ "$gw_prev" != "$sub" ] || case "$sub $gw_last" in',
+          `${COMMIT_UNDO.flatMap((c) => [`"${c} --abort"`, `"${c} --quit"`]).join(" | ")}) sub= ;;`,
+          "esac",
+        ]
+      : []),
     "case $sub in",
     `'' | ${noCommand}) ;;`,
     ...refusedBy(guard).map(([rule, commands]) => `${commands.join(" | ")}) gw_refuse ${rule} "$sub" ${shQuote(guardSentence(guard, rule))} ;;`),

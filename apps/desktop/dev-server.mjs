@@ -13662,7 +13662,7 @@ async function handleRequest(req, res) {
         // OpenCode keeps the Anthropic keys (a provider credential for it).
         runBaseEnv = agent === "opencode" ? withoutHookEnv(process.env) : claudeSpawnEnv;
         id = devPtyNextId++;
-        runEnv = devGuardRun(runBaseEnv, id, cwd, { git: GIT });
+        runEnv = devGuardRun(runBaseEnv, id, cwd, { git: GIT, shown: body.taskPath });
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -13671,7 +13671,7 @@ async function handleRequest(req, res) {
       // A new process: the folder may have been forgotten since the last one.
       const turnEnv = () => {
         repoRegistry.requireOpened(cwd);
-        return devGuardRun(runBaseEnv, id, cwd, { git: GIT });
+        return devGuardRun(runBaseEnv, id, cwd, { git: GIT, shown: body.taskPath });
       };
       try {
         if (agent === "opencode") {

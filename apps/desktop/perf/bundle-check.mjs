@@ -526,7 +526,9 @@ const BUDGETS = {
   // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
   // 2026-12-30: 5970, Continue on an agent session that ended, and its strings in 5 languages
   // (lazy; main unchanged); measured, same authorisation.
-  total_max_kb: 5970,
+  // 2026-12-30: 6001, guardrails per task: the pane, its help topic and their strings in 5
+  // languages (lazy; main unchanged); measured, same authorisation.
+  total_max_kb: 6001,
 };
 
 if (!safeStatDir(DIST)) {

@@ -5,8 +5,9 @@
 //! whatever its task says.
 //!
 //! The rules live in `{data_local_dir}/gitwand/guardrails.json`, written only
-//! here, keyed by the repository's common git dir and the task's id: not in
-//! the repository, which an agent writes in. A task without rules of its own
+//! here, not in the repository, which an agent writes in. They are keyed by
+//! an id kept in the task's git dir, so that a task moved, or whose repository
+//! was renamed, keeps its rules. A task without rules of its own
 //! follows `defaults`, and with none either, nothing is held. A file that is
 //! damaged, or that a newer GitWand wrote, is an error for every reader: an
 //! agent does not start rather than start without its rules.
@@ -81,9 +82,18 @@ struct Store {
     version: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     defaults: Option<Rules>,
-    /// Common git dir → task id → rules.
+    /// By the id in the task's git dir ([`read_id`]).
     #[serde(default)]
-    tasks: BTreeMap<String, BTreeMap<String, Rules>>,
+    tasks: BTreeMap<String, Entry>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Entry {
+    rules: Rules,
+    /// Where the task was when they were set: tells the tasks that are gone
+    /// when there are too many.
+    git_dir: String,
 }
 
 /// Serializes read-modify-write of the file within this process.
@@ -123,13 +133,48 @@ fn read_store(path: &Path) -> Result<Store, String> {
     serde_json::from_value(raw).map_err(|_| fail("it is damaged".to_string()))
 }
 
-/// The task `cwd` is: its repository's key, and its id in the registry
-/// (`None`: the registry does not list this folder yet).
-fn task_of(cwd: &Path) -> Result<(PathBuf, String, Option<String>), String> {
-    let common = crate::worktree::record::common_dir(cwd)?;
-    let real = common.canonicalize().unwrap_or_else(|_| common.clone());
-    let id = crate::worktree::tasks::active_id_at(&common, cwd)?;
-    Ok((common, crate::worktree::record::repo_key(&real), id))
+/// The git dir of the checkout `cwd`, its own for a linked worktree. It moves
+/// with its repository, stays through `git worktree move`, and goes with the
+/// worktree.
+fn git_dir(cwd: &Path) -> Result<PathBuf, String> {
+    let out = crate::git::git_cmd()
+        .args(["rev-parse", "--path-format=absolute", "--git-dir"])
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(PathBuf::from(
+        String::from_utf8_lossy(&out.stdout).trim().to_string(),
+    ))
+}
+
+fn id_file(git_dir: &Path) -> PathBuf {
+    git_dir.join("gitwand").join("guardrails-id")
+}
+
+/// The id a task's rules are kept under, from its git dir: `None` when it
+/// never had any. One that cannot be read is an error, not "no rules".
+fn read_id(git_dir: &Path) -> Result<Option<String>, String> {
+    let file = id_file(git_dir);
+    let fail = || {
+        format!(
+            "GitWand could not read which guardrails this task has ({}). No agent starts in it until this file is repaired or removed.",
+            file.display()
+        )
+    };
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(fail()),
+    };
+    let id = text.trim();
+    if id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        Ok(Some(id.to_string()))
+    } else {
+        Err(fail())
+    }
 }
 
 /// The rules of the task `cwd`, and whether they are its own.
@@ -138,8 +183,7 @@ fn rules_at(cwd: &Path, store: &Store) -> Result<(Rules, bool), String> {
     if store.defaults.is_none() && store.tasks.is_empty() {
         return Ok((Rules::default(), false));
     }
-    let (_, key, id) = task_of(cwd)?;
-    let own = id.and_then(|id| store.tasks.get(&key)?.get(&id).copied());
+    let own = read_id(&git_dir(cwd)?)?.and_then(|id| Some(store.tasks.get(&id)?.rules));
     Ok((own.or(store.defaults).unwrap_or_default(), own.is_some()))
 }
 
@@ -168,21 +212,34 @@ fn set_at(cwd: &Path, rules: Option<Rules>, path: &Path) -> Result<Guardrails, S
     {
         let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut store = read_store(path)?;
-        let (common, key, id) = task_of(cwd)?;
-        let id = id.ok_or("GitWand does not list this folder as a task yet. Try again.")?;
-        // Tasks that left the registry take their rules with them.
-        let known: Vec<String> = crate::worktree::tasks::load(&common)?
-            .into_iter()
-            .map(|t| t.id)
-            .collect();
-        let of_repo = store.tasks.entry(key).or_default();
-        of_repo.retain(|id, _| known.contains(id));
+        let git_dir = git_dir(cwd)?;
+        let id = read_id(&git_dir)?;
         match rules {
-            Some(r) => of_repo.insert(id, r),
-            None => of_repo.remove(&id),
-        };
-        store.tasks.retain(|_, t| !t.is_empty());
-        if store.tasks.values().map(BTreeMap::len).sum::<usize>() > MAX_ENTRIES {
+            None => {
+                if let Some(id) = id {
+                    store.tasks.remove(&id);
+                }
+            }
+            Some(rules) => {
+                let id = match id {
+                    Some(id) => id,
+                    None => {
+                        let id = uuid::Uuid::new_v4().simple().to_string();
+                        let file = id_file(&git_dir);
+                        std::fs::create_dir_all(file.parent().unwrap_or(&git_dir))
+                            .and_then(|()| std::fs::write(&file, &id))
+                            .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+                        id
+                    }
+                };
+                let git_dir = git_dir.to_string_lossy().into_owned();
+                store.tasks.insert(id, Entry { rules, git_dir });
+                if store.tasks.len() > MAX_ENTRIES {
+                    store.tasks.retain(|_, t| Path::new(&t.git_dir).is_dir());
+                }
+            }
+        }
+        if store.tasks.len() > MAX_ENTRIES {
             return Err(format!(
                 "Too many tasks have guardrails of their own ({MAX_ENTRIES} at most)."
             ));
@@ -237,6 +294,8 @@ struct Guarded {
     log: Option<PathBuf>,
     read: u64,
     since: Instant,
+    /// The terminal has known it: unknown again, it was closed.
+    seen: bool,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -322,6 +381,7 @@ fn watch_session(id: u64, cwd: &str, rules: Rules, logs: bool) -> Result<Option<
             log: log.clone(),
             read: 0,
             since: Instant::now(),
+            seen: false,
         });
         s.rules = rules;
     });
@@ -329,24 +389,26 @@ fn watch_session(id: u64, cwd: &str, rules: Rules, logs: bool) -> Result<Option<
 }
 
 /// Puts the task's guardrails on a run's turn: never a push, and no commit
-/// when the task holds them.
+/// when the task holds them. `shown`: `cwd` as the page spelled it.
 pub(crate) fn guard_run(
     cmd: &mut std::process::Command,
     id: u64,
     cwd: &Path,
+    shown: &str,
 ) -> Result<(), String> {
-    guard_run_with(cmd, id, cwd, &store_path())
+    guard_run_with(cmd, id, cwd, shown, &store_path())
 }
 
 fn guard_run_with(
     cmd: &mut std::process::Command,
     id: u64,
     cwd: &Path,
+    shown: &str,
     store: &Path,
 ) -> Result<(), String> {
     let (rules, _) = rules_at(cwd, &read_store(store)?)?;
     super::run_push_block::apply_guard(cmd, cwd, rules.run_guard())?;
-    if let Some(log) = watch_session(id, &cwd.to_string_lossy(), rules, true)? {
+    if let Some(log) = watch_session(id, shown, rules, true)? {
         cmd.env(GUARD_LOG_ENV, log);
     }
     Ok(())
@@ -384,8 +446,8 @@ pub(crate) fn tab_env(
     path: Option<&std::ffi::OsStr>,
 ) -> Result<Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>, String> {
     let guard = rules.tab_guard();
-    let log = watch_session(id, shown, rules, guard.is_some())?;
     let Some(guard) = guard else {
+        watch_session(id, shown, rules, false)?;
         return Ok(Vec::new());
     };
     // `apply_guard` reads and writes a `Command`; the PTY takes its own kind.
@@ -394,7 +456,8 @@ pub(crate) fn tab_env(
         cmd.env("PATH", p);
     }
     super::run_push_block::apply_guard(&mut cmd, cwd, guard)?;
-    if let Some(log) = log {
+    // Only now: a tab that is refused is no session.
+    if let Some(log) = watch_session(id, shown, rules, true)? {
         cmd.env(GUARD_LOG_ENV, log);
     }
     Ok(cmd
@@ -456,7 +519,9 @@ impl Watch {
     fn drain(&mut self, live: impl Fn(u64) -> Option<bool>, now: u64) -> GuardEvents {
         let mut ended = Vec::new();
         for (id, s) in &mut self.sessions {
-            let over = !live(*id).unwrap_or(s.since.elapsed() < STARTING);
+            let known = live(*id);
+            let over = !known.unwrap_or(!s.seen && s.since.elapsed() < STARTING);
+            s.seen |= known.is_some();
             if let Some(log) = &s.log {
                 let (lines, read) = read_new(log, s.read);
                 s.read = read;
@@ -583,7 +648,6 @@ mod tests {
             r.git(&["config", "user.name", "T"]);
             r.git(&["config", "user.email", "t@example.com"]);
             r.git(&["commit", "-q", "--allow-empty", "-m", "first"]);
-            r.sync();
             r
         }
         fn cwd(&self) -> PathBuf {
@@ -596,11 +660,6 @@ mod tests {
                 .output()
                 .unwrap();
             assert!(o.status.success(), "{args:?}");
-        }
-        fn sync(&self) {
-            let common = crate::worktree::record::common_dir(&self.cwd()).unwrap();
-            crate::worktree::tasks::sync(&common, &[self.cwd().to_string_lossy().into_owned()])
-                .unwrap();
         }
     }
 
@@ -656,21 +715,57 @@ mod tests {
             assert!(set_at(&r.cwd(), Some(NOTHING), &r.store).is_err(), "{text}");
             assert_eq!(std::fs::read_to_string(&r.store).unwrap(), text);
             let mut cmd = std::process::Command::new("git");
-            assert!(guard_run_with(&mut cmd, u64::MAX, &r.cwd(), &r.store).is_err());
+            assert!(guard_run_with(&mut cmd, u64::MAX, &r.cwd(), "/a", &r.store).is_err());
         }
     }
 
     #[test]
-    fn rules_of_tasks_that_are_gone_are_dropped() {
+    fn a_task_keeps_its_rules_when_it_or_its_repository_moves() {
+        let r = Repo::new();
+        r.git(&["worktree", "add", "-q", "../wt"]);
+        let own = |cwd: &Path| {
+            let g = get_at(cwd, &r.store).unwrap();
+            (g.rules, g.own)
+        };
+        set_at(&r.root.join("wt"), Some(NO_COMMIT), &r.store).unwrap();
+        assert_eq!(own(&r.cwd()), (Rules::default(), false));
+        r.git(&["worktree", "move", "../wt", "../wt2"]);
+        assert_eq!(own(&r.root.join("wt2")), (NO_COMMIT, true));
+        set_at(&r.cwd(), Some(NOTHING), &r.store).unwrap();
+        std::fs::rename(r.cwd(), r.root.join("renamed")).unwrap();
+        assert_eq!(own(&r.root.join("renamed")), (NOTHING, true));
+        // Another task at the place of one that is gone has none of its rules.
+        std::fs::rename(r.root.join("renamed"), r.cwd()).unwrap();
+        r.git(&["worktree", "repair", "../wt2"]);
+        r.git(&["worktree", "remove", "../wt2"]);
+        r.git(&["worktree", "add", "-q", "--detach", "../wt2"]);
+        assert_eq!(own(&r.root.join("wt2")), (Rules::default(), false));
+    }
+
+    #[test]
+    fn a_damaged_id_is_an_error_not_no_rules() {
         let r = Repo::new();
         set_at(&r.cwd(), Some(NOTHING), &r.store).unwrap();
+        std::fs::write(id_file(&git_dir(&r.cwd()).unwrap()), "x").unwrap();
+        assert!(get_at(&r.cwd(), &r.store).is_err());
+    }
+
+    #[test]
+    fn the_tasks_that_are_gone_make_room() {
+        let r = Repo::new();
         let mut store = read_store(&r.store).unwrap();
-        let of_repo = store.tasks.values_mut().next().unwrap();
-        of_repo.insert("gone".to_string(), NOTHING);
+        for n in 0..MAX_ENTRIES {
+            store.tasks.insert(
+                format!("{n:032x}"),
+                Entry {
+                    rules: NOTHING,
+                    git_dir: "/nowhere/at/all".into(),
+                },
+            );
+        }
         super::super::worktree_trust::save_store(&r.store, &store).unwrap();
         set_at(&r.cwd(), Some(NO_COMMIT), &r.store).unwrap();
-        let store = read_store(&r.store).unwrap();
-        assert_eq!(store.tasks.values().next().unwrap().len(), 1);
+        assert_eq!(read_store(&r.store).unwrap().tasks.len(), 1);
     }
 
     #[test]
@@ -725,6 +820,8 @@ mod tests {
             &["commit", "--allow-empty", "-m", "x"][..],
             &["-C", ".", "cherry-pick", "HEAD"],
             &["-c", "alias.x=commit", "x"],
+            &["history", "reword", "HEAD"],
+            &["cherry-pick", "HEAD", "--quit", "HEAD"],
         ] {
             let o = run(args);
             assert!(!o.status.success(), "{args:?}");
@@ -733,6 +830,8 @@ mod tests {
                 "{args:?}"
             );
         }
+        // Leaving a cherry-pick commits nothing: git itself answers.
+        assert!(run(&["cherry-pick", "--quit"]).status.success());
         // Pushes are the agent's here: the wrapper lets git answer.
         let o = run(&["push"]);
         assert!(!String::from_utf8_lossy(&o.stderr).contains("GitWand"));
@@ -752,14 +851,16 @@ mod tests {
             [
                 ("commit", "commit"),
                 ("commit", "cherry-pick"),
-                ("other", "")
+                ("other", ""),
+                ("commit", "history"),
+                ("commit", "cherry-pick")
             ]
         );
         assert_eq!(e.refusals[0].cwd, "/shown");
         assert_eq!(e.sessions.len(), 1);
         // Read once; kept in the list; the log goes with the session.
         let e = w.drain(|_| Some(false), 8);
-        assert_eq!(e.refusals.len(), 3);
+        assert_eq!(e.refusals.len(), 5);
         assert!(!log.exists());
         assert!(w.drain(|_| None, 9).sessions.is_empty());
     }
@@ -780,6 +881,7 @@ mod tests {
                 log: Some(log),
                 read: 0,
                 since: Instant::now(),
+                seen: false,
             },
         );
         let e = w.drain(|_| Some(false), 1);

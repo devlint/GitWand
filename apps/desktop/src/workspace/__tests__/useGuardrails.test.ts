@@ -64,6 +64,24 @@ describe("useGuardrails", () => {
     expect(g.saving.value).toBe(false);
   });
 
+  it("a task selected during a save is read, and so is the one saved when come back to", async () => {
+    start();
+    await settle();
+    let done!: (g: Guardrails) => void;
+    api.set.mockImplementationOnce(() => new Promise((r) => (done = r)));
+    void g.set(NO_COMMIT);
+    selectedPath.value = "/b";
+    await settle();
+    expect(api.get).toHaveBeenLastCalledWith("/b");
+    expect(g.data.value).not.toBeNull();
+    selectedPath.value = "/a";
+    await settle();
+    done(answer(NO_COMMIT, true));
+    await settle();
+    expect(api.get).toHaveBeenLastCalledWith("/a");
+    expect(g.data.value).not.toBeNull();
+  });
+
   it("keeps an entry for an open task only when there is a default to differ from", async () => {
     start();
     await settle();
@@ -117,6 +135,8 @@ describe("useGuardrails", () => {
     events = { sessions: [{ id: 1, cwd: "/a", rules: NO_COMMIT }], refusals: [] };
     start();
     await settle();
+    expect(g.stale.value).toBe(false);
+    live.value = true;
     expect(g.stale.value).toBe(true);
     selectedPath.value = "/b";
     await settle();

@@ -139,9 +139,11 @@ An automatic allow is the same shape (`GuardAllowed`), in the same list.
 
 Where it departs from the text around it, this section holds.
 
-- **Rules**: `{push, commit}`, each `agent` or `blocked`. A task without rules of its own follows the personal default live; it is not copied when the task is created. Entries of tasks gone from the registry are dropped at the next change; 500 entries at most.
+- **Rules**: `{push, commit}`, each `agent` or `blocked`. A task without rules of its own follows the personal default live; it is not copied when the task is created. The rules are keyed by an id in the task's own git dir (`gitwand/guardrails-id`), not by its path or its id in the task list: they survive a moved worktree and a renamed repository. An id that cannot be read starts no agent. A task archived then restored is a new worktree, without rules of its own. 500 entries at most; past that, those of tasks that are gone make room.
 - **Start**: `terminal_open` takes `guarded: bool`, true from the workspace; the tab's folder is the task. The classic interface sends nothing.
 - **Refusals are read, not pushed**: each session's wrapper adds a line to its own file (`GITWAND_GUARD_LOG`); the page asks `guardrails_events` every 5 s while an agent is live. The last 50 per folder, in memory.
+- **Commands held as commits**: `commit`, `commit-tree`, `cherry-pick`, `revert`, `am`, `history`, `replay`, `fast-import`. `cherry-pick`, `revert` and `am` with `--abort` or `--quit` alone pass (not through `git.cmd`).
+- **The wrapper's files** are in GitWand's data folder: the system empties the temp folder while a tab may be open. The refusal log stays in temp, where a sandboxed agent may write.
 - **Runs**: push always held; commit held too when the task holds it.
 - **Fail closed**: a store that is damaged or newer refuses every agent tab and run (`guardrails-refused: …`, shown as is, not as a missing CLI).
 - **While something is held**, git aliases and options the wrapper does not know are refused: either could hide a commit. A rebase step that starts `git commit` itself (reword) is refused as well.
@@ -151,7 +153,7 @@ Where it departs from the text around it, this section holds.
 | Agent | Push held | Commit held |
 |---|---|---|
 | Claude Code, Codex, OpenCode | yes | yes |
-| Vibe | yes (git's own settings) | **no**: it uses the system's git |
+| Vibe | yes (git's own settings; refusals are not listed) | **no**: it uses the system's git |
 | Antigravity | not checked | not checked |
 
 - **Windows**: only the first git of a command is held, not one git starts itself. Not tried there.

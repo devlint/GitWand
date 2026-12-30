@@ -436,11 +436,26 @@ pub(crate) fn apply_guard(cmd: &mut Command, cwd: &Path, guard: Guard) -> Result
     };
     apply_push_shim(
         cmd,
-        &std::env::temp_dir(),
+        &shim_home()?,
         &crate::git::git_binary(),
         &entries,
         guard,
     )
+}
+
+/// Where the shims are: GitWand's own data, not the temp folder, which the
+/// system empties of files unused for a few days while a tab may still be open.
+/// Without its files, a session would find the system's git.
+fn shim_home() -> Result<PathBuf, String> {
+    #[cfg(test)]
+    return Ok(std::env::temp_dir());
+    #[cfg(not(test))]
+    {
+        let store = super::guardrails::store_path();
+        let home = store.parent().ok_or(SHIM_UNWRITABLE_SENTENCE)?;
+        std::fs::create_dir_all(home).map_err(|_| SHIM_UNWRITABLE_SENTENCE)?;
+        Ok(home.to_path_buf())
+    }
 }
 
 // ── The `git` shim (second layer) ──────────────────────────────────────────
@@ -477,11 +492,13 @@ pub(crate) const SHIM_UNWRITABLE_SENTENCE: &str =
 pub(crate) const SHIM_BROKEN_SENTENCE: &str =
     "GitWand's git wrapper could not read its settings, so this session cannot use git.";
 
-/// The shim directories live in `<temp>/<prefix><uid or user name>/`.
+/// The shim directories live in `<GitWand's data>/<prefix><uid or user name>/`,
+/// the refusal logs in the folder of that name in the temp folder, where a
+/// sandboxed agent may write.
 const SHIM_PARENT_PREFIX: &str = "gitwand-push-block-";
 
 /// Bumped when the shim text changes, so a new text gets a new directory.
-const SHIM_FORMAT: &str = "gitwand-push-shim-8";
+const SHIM_FORMAT: &str = "gitwand-push-shim-9";
 
 /// What the shim prints when the real git it runs finds the shim again.
 pub(crate) const SHIM_LOOP_SENTENCE: &str =
@@ -560,7 +577,20 @@ const PUSH_COMMANDS: [&str; 3] = ["push", "send-pack", "http-push"];
 /// Commands refused by name when commits are held. `merge`, `pull` and
 /// `rebase` are not: they integrate commits that exist. A step of theirs that
 /// starts `git commit` itself (a reworded commit) is refused.
-const COMMIT_COMMANDS: [&str; 5] = ["commit", "commit-tree", "cherry-pick", "revert", "am"];
+const COMMIT_COMMANDS: [&str; 8] = [
+    "commit",
+    "commit-tree",
+    "cherry-pick",
+    "revert",
+    "am",
+    "history",
+    "replay",
+    "fast-import",
+];
+
+/// Of them, those that leave an operation without committing anything, alone
+/// after the command: not refused (`sh` wrapper only).
+const COMMIT_UNDO: [&str; 3] = ["cherry-pick", "revert", "am"];
 
 /// One entry of the exec-path mirror: a symlink to `target`, or the refusing
 /// stub ([`mirror_stub`]).
@@ -733,6 +763,26 @@ pub(crate) fn shim_files(
             )
         })
         .collect();
+    let undo = if guard.commit {
+        let each: Vec<String> = COMMIT_UNDO
+            .iter()
+            .flat_map(|c| [format!("\"{c} --abort\""), format!("\"{c} --quit\"")])
+            .collect();
+        format!(
+            "gw_prev=\n\
+gw_last=\n\
+for arg in \"$@\"; do\n\
+\tgw_prev=$gw_last\n\
+\tgw_last=$arg\n\
+done\n\
+[ \"$gw_prev\" != \"$sub\" ] || case \"$sub $gw_last\" in\n\
+{}) sub= ;;\n\
+esac\n",
+            each.join(" | ")
+        )
+    } else {
+        String::new()
+    };
     let settings = if guard.push {
         format!(
             "IFS= read -r gw_params < {} || {{\n\
@@ -770,7 +820,7 @@ for arg in \"$@\"; do\n\
 \t\t;;\n\
 \tesac\n\
 done\n\
-case $sub in\n\
+{undo}case $sub in\n\
 '' | {no_command}) ;;\n\
 {refused}-*) gw_refuse other '' {other} ;;\n\
 *)\n\

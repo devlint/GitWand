@@ -1100,7 +1100,7 @@ pub(crate) fn spawn_session_for(
                         &["--help"],
                         &["--no-daemon"],
                     )
-                    .ok_or("GitWand could not check this Codex (`codex --help` failed), so it cannot hold its guardrails.")?;
+                    .ok_or_else(|| guard_refused("GitWand could not check this Codex (`codex --help` failed), so it cannot hold its guardrails.".to_string()))?;
                 cmd.args(super::guardrails::agent_guard_args(agent, flag));
             }
             cmd
@@ -1432,9 +1432,10 @@ fn launch_turn(
     mut cmd: std::process::Command,
     id: u64,
     cwd: &std::path::Path,
+    shown: &str,
 ) -> Result<Launched, String> {
     use std::process::Stdio;
-    super::guardrails::guard_run(&mut cmd, id, cwd)?;
+    super::guardrails::guard_run(&mut cmd, id, cwd, shown)?;
     cmd.current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1790,7 +1791,12 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
         stdin,
         stdout,
         stderr,
-    } = launch_turn(cmd, id, &cwd)?;
+    } = launch_turn(
+        cmd,
+        id,
+        &cwd,
+        shown.as_deref().unwrap_or(&cwd.to_string_lossy()),
+    )?;
     let per_turn = turns.is_some();
     let (kept, owned) = match stdin_mode {
         StdinMode::KeepOpen => (stdin, None),
@@ -1934,7 +1940,7 @@ pub(crate) fn start_next_turn(id: u64, echo: String, prompt: String) -> Result<(
         stdin,
         stdout,
         stderr,
-    } = match launch_turn(cmd, id, &cwd) {
+    } = match launch_turn(cmd, id, &cwd, &record.cwd) {
         Ok(l) => l,
         Err(e) => {
             release_turn(id);

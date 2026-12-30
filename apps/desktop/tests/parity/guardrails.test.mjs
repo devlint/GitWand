@@ -5,13 +5,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { __resetGuardWatchForTests, agentGuardArgs, devGuardEvents, devGuardRun, devGuardTab, devGuardrailsGet, devGuardrailsSet, devGuardrailsSetDefaults, parseGuardLine } from "../../dev-guardrails.mjs";
 import { COMMIT_REFUSAL_SENTENCE, mirrorKey, mirrorPlan, mirrorStub, pushBlockEntries, shimCmds, shimDirName, shimFiles, shimParams } from "../../dev-push-block.mjs";
-import { devTasksSyncRegistry } from "../../dev-worktree-tasks.mjs";
 import { runProbe } from "./probe.mjs";
 
 const probe = (action, args) => runProbe("runs", { action: `guard-${action}`, ...args });
@@ -32,7 +31,6 @@ beforeEach(() => {
   git("config", "user.name", "T");
   git("config", "user.email", "t@example.com");
   git("commit", "-q", "--allow-empty", "-m", "first");
-  devTasksSyncRegistry(join(repo, ".git"), [repo]);
   __resetGuardWatchForTests();
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -58,7 +56,7 @@ describe("guardrails: the store", () => {
 
   it("a file that cannot be read is the same error, and stays as it is", () => {
     mkdirSync(join(root, "store"));
-    for (const text of ["{", "{}", "[]", '{"version":2}', '{"version":1,"x":1}', '{"version":1,"tasks":{"a":{"b":{"push":"no","commit":"agent"}}}}']) {
+    for (const text of ["{", "{}", "[]", '{"version":2}', '{"version":1,"x":1}', '{"version":1,"tasks":{"a":{"rules":{"push":"no","commit":"agent"},"gitDir":"/a"}}}']) {
       writeFileSync(store, text);
       const r = probe("get", { cwd: repo, store });
       expect(r.ok, text).toBe(false);
@@ -67,6 +65,24 @@ describe("guardrails: the store", () => {
       expect(() => devGuardRun(process.env, 1, repo, { git: "git", path: store })).toThrow(r.error);
       expect(readFileSync(store, "utf8")).toBe(text);
     }
+  });
+
+  it("both sides find a task's rules after it, or its repository, moved", () => {
+    const wt = (n) => join(root, n);
+    git("worktree", "add", "-q", "../wt");
+    devGuardrailsSet(wt("wt"), RULES.noCommit, store);
+    git("worktree", "move", "../wt", "../wt2");
+    expect(probe("set", { cwd: repo, store, rules: RULES.both }).ok).toBe(true);
+    renameSync(repo, wt("renamed"));
+    spawnSync("git", ["worktree", "repair", "../wt2"], { cwd: wt("renamed") });
+    for (const [cwd, rules] of [[wt("wt2"), RULES.noCommit], [wt("renamed"), RULES.both]]) {
+      expect(devGuardrailsGet(cwd, store)).toEqual({ rules, own: true, defaults: null });
+      expect(probe("get", { cwd, store }).value).toEqual({ rules, own: true, defaults: null });
+    }
+    writeFileSync(join(wt("renamed"), ".git", "gitwand", "guardrails-id"), "x");
+    const r = probe("get", { cwd: wt("renamed"), store });
+    expect(r.ok).toBe(false);
+    expect(() => devGuardrailsGet(wt("renamed"), store)).toThrow(r.error);
   });
 
   it("refuses rules it does not know", () => {
@@ -123,6 +139,8 @@ describe("guardrails: the git wrapper", () => {
     // A child of git finds the wrapper too.
     expect(sh("git rebase --exec 'git commit --allow-empty -m y' --root").status).not.toBe(0);
     expect(sh("git push").status).toBe(1);
+    // Leaving a cherry-pick commits nothing: git answers.
+    expect(sh("git cherry-pick --quit").status).toBe(0);
     expect(git("log", "--format=%s")).toBe("first");
     const seen = devGuardEvents(() => true).refusals.map((r) => `${r.sessionId} ${r.rule} ${r.command}`);
     expect(seen).toEqual(["7 commit commit", "7 commit commit", "7 push push"]);
@@ -137,7 +155,7 @@ describe("guardrails: the git wrapper", () => {
   });
 
   it("the block of a tab that may push leaves git's push settings alone", () => {
-    const env = devGuardTab({ PATH: process.env.PATH }, 9, repo, repo, RULES.noCommit, { git: "git" });
+    const env = devGuardTab({ PATH: process.env.PATH }, 9, repo, repo, RULES.noCommit, { git: "git", path: store });
     expect(env.GIT_CONFIG_PARAMETERS).toBeUndefined();
     expect(readdirSync(env.PATH.split(":")[0])).toContain("git");
   });

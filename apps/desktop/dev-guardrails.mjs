@@ -2,13 +2,12 @@
 // task lets its agents do with git. Same store file, same rules, same
 // sentences, held to the Rust side by `tests/parity/guardrails.test.mjs`.
 
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { GUARD_LOG_ENV, GUARD_RUN, devApplyPushBlock, shimParent } from "./dev-push-block.mjs";
-import { devCommonDir } from "./dev-worktree-service.mjs";
-import { devTasksActiveIdAt, devTasksLoad } from "./dev-worktree-tasks.mjs";
 import { devTrustStorePath } from "./dev-worktree-trust.mjs";
 
 const VERSION = 1;
@@ -55,7 +54,7 @@ function readStore(path) {
     onlyKeys(raw, ["version", "defaults", "tasks"]) &&
     (raw.defaults == null || isRules(raw.defaults)) &&
     isObject(tasks) &&
-    Object.values(tasks).every((t) => isObject(t) && Object.values(t).every(isRules));
+    Object.values(tasks).every((t) => isObject(t) && onlyKeys(t, ["rules", "gitDir"]) && isRules(t.rules) && typeof t.gitDir === "string");
   if (!ok) throw fail("it is damaged");
   return { version: VERSION, ...(raw.defaults ? { defaults: raw.defaults } : {}), tasks };
 }
@@ -72,24 +71,35 @@ function saveStore(path, store) {
   }
 }
 
-function taskOf(cwd) {
-  const common = devCommonDir(cwd);
-  let key = common;
-  try {
-    key = realpathSync.native(common);
-  } catch {
-    // as spelled
-  }
-  if (process.platform === "win32") key = key.toLowerCase().replaceAll("\\", "/");
-  return { common, key, id: devTasksActiveIdAt(common, cwd) };
+/** The git dir of the checkout `cwd`, its own for a linked worktree: it follows a move. */
+function gitDirOf(cwd) {
+  const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-dir"], { cwd, encoding: "utf8" });
+  if (r.error) throw new Error(`cannot run git: ${r.error.message}`);
+  if (r.status !== 0) throw new Error(r.stderr.trim());
+  return r.stdout.trim();
 }
 
-const ownOf = (store, key, id) => (id && Object.hasOwn(store.tasks, key) && Object.hasOwn(store.tasks[key], id) ? store.tasks[key][id] : null);
+const idFile = (gitDir) => join(gitDir, "gitwand", "guardrails-id");
+
+/** Mirror of `read_id`: null when the task never had rules; unreadable is an error. */
+function readId(gitDir) {
+  const file = idFile(gitDir);
+  const fail = () => new Error(`GitWand could not read which guardrails this task has (${file}). No agent starts in it until this file is repaired or removed.`);
+  let id;
+  try {
+    id = readFileSync(file, "utf8").trim();
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw fail();
+  }
+  if (!/^[0-9a-f]{32}$/.test(id)) throw fail();
+  return id;
+}
 
 function rulesAt(cwd, store) {
   if (!store.defaults && Object.keys(store.tasks).length === 0) return { rules: { ...OPEN }, own: false };
-  const { key, id } = taskOf(cwd);
-  const own = ownOf(store, key, id);
+  const id = readId(gitDirOf(cwd));
+  const own = id && Object.hasOwn(store.tasks, id) ? store.tasks[id].rules : null;
   return { rules: own ?? store.defaults ?? { ...OPEN }, own: own !== null };
 }
 
@@ -101,17 +111,20 @@ export function devGuardrailsGet(cwd, path = devGuardrailsPath()) {
 export function devGuardrailsSet(cwd, rules, path = devGuardrailsPath()) {
   const next = checkedRules(rules);
   const store = readStore(path);
-  const { common, key, id } = taskOf(cwd);
-  if (!id) throw new Error("GitWand does not list this folder as a task yet. Try again.");
-  const known = new Set(devTasksLoad(common).map((t) => t.id));
-  const ofRepo = Object.fromEntries(Object.entries(store.tasks[key] ?? {}).filter(([k]) => known.has(k)));
-  if (next) ofRepo[id] = next;
-  else delete ofRepo[id];
-  store.tasks[key] = ofRepo;
-  store.tasks = Object.fromEntries(Object.entries(store.tasks).filter(([, t]) => Object.keys(t).length > 0));
-  if (Object.values(store.tasks).reduce((n, t) => n + Object.keys(t).length, 0) > MAX_ENTRIES) {
-    throw new Error(`Too many tasks have guardrails of their own (${MAX_ENTRIES} at most).`);
-  }
+  const gitDir = gitDirOf(cwd);
+  let id = readId(gitDir);
+  if (next) {
+    if (!id) {
+      id = randomUUID().replaceAll("-", "");
+      mkdirSync(dirname(idFile(gitDir)), { recursive: true });
+      writeFileSync(idFile(gitDir), id);
+    }
+    store.tasks[id] = { rules: next, gitDir };
+    if (Object.keys(store.tasks).length > MAX_ENTRIES) {
+      store.tasks = Object.fromEntries(Object.entries(store.tasks).filter(([, t]) => existsSync(t.gitDir)));
+    }
+  } else if (id) delete store.tasks[id];
+  if (Object.keys(store.tasks).length > MAX_ENTRIES) throw new Error(`Too many tasks have guardrails of their own (${MAX_ENTRIES} at most).`);
   saveStore(path, store);
   return devGuardrailsGet(cwd, path);
 }
@@ -150,29 +163,38 @@ function newLog(id) {
 }
 
 function watchSession(id, cwd, rules, logs) {
-  const s = watch.sessions.get(id) ?? { cwd, rules, log: null, read: 0, since: Date.now() };
+  const s = watch.sessions.get(id) ?? { cwd, rules, log: null, read: 0, since: Date.now(), seen: false };
   s.rules = rules;
   if (logs && !s.log) s.log = newLog(id);
   watch.sessions.set(id, s);
   return s.log;
 }
 
+/** Where the wrappers are: beside the store, not in the temp folder (`shim_home`). */
+function shimHome(path) {
+  mkdirSync(dirname(path), { recursive: true });
+  return dirname(path);
+}
+
 /** The environment of a run's turn: never a push, no commit when the task holds them. */
-export function devGuardRun(env, id, cwd, { git, path = devGuardrailsPath() } = {}) {
+export function devGuardRun(env, id, cwd, { shown = cwd, git, path = devGuardrailsPath() } = {}) {
   const { rules } = rulesAt(cwd, readStore(path));
-  const out = devApplyPushBlock(env, cwd, { git, guard: { ...GUARD_RUN, commit: rules.commit === "blocked" } });
-  out[GUARD_LOG_ENV] = watchSession(id, cwd, rules, true);
+  const out = devApplyPushBlock(env, cwd, { git, temp: shimHome(path), guard: { ...GUARD_RUN, commit: rules.commit === "blocked" } });
+  out[GUARD_LOG_ENV] = watchSession(id, shown, rules, true);
   return out;
 }
 
 export const devTabRules = (cwd, path = devGuardrailsPath()) => rulesAt(cwd, readStore(path)).rules;
 
 /** The environment of an agent tab; `env` itself when nothing is held. */
-export function devGuardTab(env, id, cwd, shown, rules, { git } = {}) {
-  const log = watchSession(id, shown, rules, holdsAnything(rules));
-  if (!holdsAnything(rules)) return env;
-  const out = devApplyPushBlock(env, cwd, { git, guard: { push: rules.push === "blocked", commit: rules.commit === "blocked", tab: true } });
-  out[GUARD_LOG_ENV] = log;
+export function devGuardTab(env, id, cwd, shown, rules, { git, path = devGuardrailsPath() } = {}) {
+  if (!holdsAnything(rules)) {
+    watchSession(id, shown, rules, false);
+    return env;
+  }
+  const out = devApplyPushBlock(env, cwd, { git, temp: shimHome(path), guard: { push: rules.push === "blocked", commit: rules.commit === "blocked", tab: true } });
+  // Only now: a tab that is refused is no session.
+  out[GUARD_LOG_ENV] = watchSession(id, shown, rules, true);
   return out;
 }
 
@@ -212,7 +234,9 @@ function readNew(log, from) {
 /** Mirror of `Watch::drain`; `live(id)`: true, false (ended) or null (not known). */
 export function devGuardEvents(live, now = Date.now()) {
   for (const [id, s] of watch.sessions) {
-    const over = !(live(id) ?? now - s.since < STARTING_MS);
+    const known = live(id);
+    const over = !(known ?? (!s.seen && now - s.since < STARTING_MS));
+    if (known !== null) s.seen = true;
     if (s.log) {
       const { lines, read } = readNew(s.log, s.read);
       s.read = read;
