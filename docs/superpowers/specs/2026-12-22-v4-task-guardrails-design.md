@@ -1,6 +1,6 @@
 # v4 Guardrails per task — design
 
-_2026-12-22. Branch `v4` (read at `fa48edbe`). Status: **draft, not reviewed by the maintainer**._
+_2026-12-22. Branch `v4` (read at `fa48edbe`). Status: **decisions taken by the maintainer on 2026-12-28 (`2026-12-22-v4-specs-decisions.md`); spike GR-1 done 2026-12-30; slice 1 in progress**._
 _Roadmap: v4.0.0, "Supervise and control agents" — "**Guardrails per task** — what this agent may do without asking: paths it may touch, commands allowed, whether it may commit, whether it may push. Never auto-allow by default; a refusal is structured (principle 6)", and the neighbouring "**Control at the Git boundary first** — … push held until validated, protected branches". Also the instrument list ("guardrails … panels opened beside the task") and the third slice's "left for later: guardrails per task (rules that answer for you)"._
 
 ## Why
@@ -55,6 +55,25 @@ A guardrail is a standing answer of the user for one task. The work of this spec
 - **Trust precedents**: `worktree_trust.rs` (hooks read from the **main** worktree, trust in `{data_local_dir}/gitwand/hook-trust.json`, outside any repository), `actionTrust.ts` (localStorage, by content hash). The task registry is `$GIT_COMMON_DIR/gitwand/tasks.json` (`worktree/tasks.rs`), which an agent working in the worktree can write.
 - **Gates on GitWand's own actions**: the commit panel's review and secrets scan (`useTaskCommit.ts`, `TaskCommitPanel.vue`), Integration's refusals (`integrationRefusal.ts` `Refusal`, `useIntegrationFlow.ts` `pushRefused`), `PROTECTED_TRUNKS` (`composables/useForcePush.ts`: `main`, `master`, force-push only). An agent's own `git commit` passes none of them.
 - **Surfaces**: `toolRail.ts` `RailView` (`tree | pr | restore | help`) and `usePaneView.ts` for a view beside the task; `activityFeed.ts` `FeedKind`; `SessionStatusBar.vue`; `ChangesList.vue` / `useTaskChanges.ts` for the files a task changed; `useAgentLock.ts` (worktree lock while an agent runs — untouched here).
+
+### Spike GR-1 (2026-12-30, macOS, interactive tabs)
+
+The real CLIs, each driven in a PTY with isolated settings and a local fake model that asks for one shell command. The command ran `git push` and `git commit` and wrote a line beside the shim.
+
+| Tab | Env entries reach the tool shell | Shim is the `git` it finds | `git push` | Writes beside the shim | `GITWAND_SESSION` |
+|---|---|---|---|---|---|
+| Claude Code 2.1.358 | yes | yes | refused by the shim | yes | its own |
+| OpenCode 2.4.4, background service or `--standalone` | yes | yes | refused by the shim | yes | its own |
+| Codex 0.180.0 as launched today | **no** | no | **went through** | n/a | **another tab's** |
+| Codex `--no-daemon` | yes | no: a login shell rebuilds `PATH` | refused by the env layer | n/a | its own |
+| Codex `--no-daemon -c allow_login_shell=false` | yes | yes | refused by the shim | yes (`workspace-write`) | its own |
+| Vibe 3.2.9 | yes | **no**: it rebuilds `PATH`, and ignores `SHELL` | refused by the env layer | n/a | its own |
+| Antigravity | not checked: it asks to save a trust decision for the folder | | | | |
+
+- Codex runs its tools in a server shared by its tabs, with the environment of the tab that started it. A guarded Codex tab must have its own (`--no-daemon`) and no login shell; a guarded tab must not start the shared one either, or its block would reach other tabs.
+- Vibe: a push is held, a commit is not. The pane says so.
+- A `~/.zshenv` that puts another `git` first on `PATH` hides the shim from any agent: the env layer still holds a push.
+- One shim directory per content is enough: `GITWAND_SESSION` reaches the shim wherever the shim is reached, so a refusal can name its session.
 
 ### Decisions
 
