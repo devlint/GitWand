@@ -1589,7 +1589,7 @@ dependencies = [
 
 [[package]]
 name = "gitwand-desktop"
-version = "3.15.6"
+version = "4.0.0"
 dependencies = [
  "apple-native-keyring-store",
  "base64 0.22.1",
