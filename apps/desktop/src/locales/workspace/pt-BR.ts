@@ -123,6 +123,7 @@ const dict: Record<WorkspaceKey, string> = {
   "control.stopTitle": "Parar {0}?",
   "control.stopManyTitle": "Parar {0} agentes?",
   "control.stopResumable": "O processo dele termina; a aba e os arquivos ficam. Para continuar a conversa depois, execute isto na pasta da tarefa: {0}",
+  "control.goesOn": "{0} não tinha terminado o turno quando foi parado e talvez ainda esteja trabalhando em segundo plano. Abra-o de novo nesta pasta para verificar.",
   "control.resumeWith": "Para continuar esta conversa, execute isto na pasta da tarefa: {0}",
   "control.stopLost": "O processo dele termina; a aba e os arquivos ficam. O GitWand não poderá continuar esta conversa.",
   "control.stopManyMessage": "Os processos deles terminam; as abas e os arquivos ficam. O GitWand não poderá continuar as conversas deles.",

@@ -3,7 +3,7 @@ import { effectScope, reactive, type EffectScope } from "vue";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
 import { __resetAgentFactsForTests, agentFactsOf, noteAgentFacts } from "../agentFacts";
 import {
-  canStop, interruptState, NO_REACTION_MS, STOP_WAIT_MS, taskControls, useSessionControl, type SessionControlDeps,
+  canStop, interruptState, KEY_GAP_MS, NO_REACTION_MS, STOP_WAIT_MS, taskControls, useSessionControl, type SessionControlDeps,
 } from "../sessionControl";
 
 let nextId = 1;
@@ -38,12 +38,13 @@ afterEach(() => {
 });
 
 describe("what each tab can have", () => {
-  it("interrupt: Claude Code only, by its status", () => {
+  it("interrupt: the agents whose key was checked, by their status", () => {
     expect(interruptState(tab())).toBe("ready");
     expect(interruptState(tab({ status: "yourTurn" }))).toBe("idle");
     expect(interruptState(tab({ status: "unknown" }))).toBe("idle");
     expect(interruptState(tab({ status: "blocked" }))).toBe("blocked");
-    for (const type of ["codex", "opencode", "vibe", "antigravity"] as const) expect(interruptState(tab({ type }))).toBeNull();
+    for (const type of ["codex", "opencode", "vibe"] as const) expect(interruptState(tab({ type }))).toBe("ready");
+    expect(interruptState(tab({ type: "antigravity" }))).toBeNull();
     expect(interruptState(tab({ type: "run", agentSeen: "claude" }))).toBeNull();
     expect(interruptState(tab({ alive: false }))).toBeNull();
     // Still spawning: no session to write to.
@@ -59,7 +60,7 @@ describe("what each tab can have", () => {
   });
 
   it("a task counts what can be done now", () => {
-    expect(taskControls([tab(), tab({ status: "idle" }), tab({ type: "codex" }), tab({ type: "shell" }), tab({ alive: false })])).toEqual({
+    expect(taskControls([tab(), tab({ status: "idle" }), tab({ type: "antigravity" }), tab({ type: "shell" }), tab({ alive: false })])).toEqual({
       interrupt: 1,
       stop: 3,
     });
@@ -74,8 +75,26 @@ describe("interrupt", () => {
   });
 
   it("sends nothing to an agent that is not working", async () => {
-    await control.interrupt([tab({ status: "blocked" }), tab({ status: "idle" }), tab({ type: "codex" })]);
+    await control.interrupt([tab({ status: "blocked" }), tab({ status: "idle" }), tab({ type: "antigravity" })]);
     expect(deps.write).not.toHaveBeenCalled();
+  });
+
+  it("OpenCode takes a second Esc, sent only while the turn still runs", async () => {
+    const t = tab({ type: "opencode" });
+    const done = control.interrupt([t]);
+    await vi.advanceTimersByTimeAsync(KEY_GAP_MS - 1);
+    expect(deps.write).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect(deps.write.mock.calls).toEqual([[t.sessionId, "\x1b"], [t.sessionId, "\x1b"]]);
+
+    const over = tab({ type: "opencode" });
+    const second = control.interrupt([over]);
+    await vi.advanceTimersByTimeAsync(10);
+    over.status = "idle";
+    await second;
+    await vi.advanceTimersByTimeAsync(KEY_GAP_MS);
+    expect(deps.write).toHaveBeenCalledTimes(3);
   });
 
   it("says so when the agent does not react, until it does, and never sends again by itself", async () => {
@@ -148,9 +167,26 @@ describe("stop", () => {
 
   it("an idle agent, or one with no known key, is stopped with no key sent", async () => {
     await control.stop([tab({ status: "idle" })]);
-    await control.stop([tab({ type: "codex" })]);
+    await control.stop([tab({ type: "antigravity" })]);
     expect(deps.write).not.toHaveBeenCalled();
     expect(deps.stopTerminal).toHaveBeenCalledTimes(2);
+  });
+
+  it("Codex and OpenCode run on without their terminal: stopped mid-turn, the bar says so", async () => {
+    const line = async (type: TerminalTab["type"], reacts: boolean) => {
+      const t = tab({ type });
+      const done = control.stop([t]);
+      await vi.advanceTimersByTimeAsync(10);
+      if (reacts) t.status = "idle";
+      await vi.advanceTimersByTimeAsync(STOP_WAIT_MS + KEY_GAP_MS);
+      await done;
+      t.alive = false;
+      return control.controlsOf(t)?.line ?? "";
+    };
+    expect(await line("codex", false)).toContain("may still be working");
+    expect(await line("opencode", false)).toContain("may still be working");
+    expect(await line("codex", true)).toBe("");
+    expect(await line("vibe", false)).toBe("");
   });
 
   it("the question gives the command that continues a known conversation, else says it is lost", async () => {
@@ -177,7 +213,7 @@ describe("stop", () => {
 
   it("several agents: one question, all stopped, shells left alone", async () => {
     const shell = tab({ type: "shell" });
-    await control.stop([tab({ status: "idle" }), tab({ type: "codex" }), shell]);
+    await control.stop([tab({ status: "idle" }), tab({ type: "antigravity" }), shell]);
     expect(deps.confirm).toHaveBeenCalledTimes(1);
     expect(deps.confirm.mock.calls[0][0].title).toContain("2");
     expect(deps.stopTerminal).toHaveBeenCalledTimes(2);

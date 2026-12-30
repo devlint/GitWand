@@ -123,6 +123,7 @@ const dict: Record<WorkspaceKey, string> = {
   "control.stopTitle": "停止 {0}？",
   "control.stopManyTitle": "停止 {0} 个智能体？",
   "control.stopResumable": "它的进程会结束，标签页和文件会保留。之后要继续这段对话，请在任务文件夹中运行：{0}",
+  "control.goesOn": "{0} 在停止前没有结束当前轮次，可能仍在后台工作。请在此文件夹中重新打开它进行确认。",
   "control.resumeWith": "要继续这段对话，请在任务文件夹中运行：{0}",
   "control.stopLost": "它的进程会结束，标签页和文件会保留。GitWand 将无法继续这段对话。",
   "control.stopManyMessage": "它们的进程会结束，标签页和文件会保留。GitWand 将无法继续它们的对话。",

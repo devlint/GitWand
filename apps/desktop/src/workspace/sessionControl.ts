@@ -10,11 +10,28 @@ import { agentFactsOf } from "./agentFacts";
 import { tabAgent } from "./sessionChrome";
 import type { ConfirmOptions } from "./useConfirmDialog";
 
+const ESC = "\x1b";
 /**
- * The key that ends the turn in progress. Only the agents it was checked for:
- * the others get no Interrupt. Never Ctrl+C, which quits some on a second press.
+ * The keys that end the turn in progress, checked on the real CLIs (2026-12-30:
+ * Codex 0.180, Vibe 3.2.9, OpenCode 2.4.4, whose first Esc only asks for a
+ * second). An agent not listed was not checked and gets no Interrupt. Never
+ * Ctrl+C, which quits some on a second press.
  */
-const INTERRUPT_KEY: Partial<Record<AgentType, string>> = { claude: "\x1b" };
+const INTERRUPT_KEYS: Partial<Record<AgentType, readonly string[]>> = {
+  claude: [ESC],
+  codex: [ESC],
+  vibe: [ESC],
+  opencode: [ESC, ESC],
+};
+/** Between two keys: OpenCode takes a second Esc this close as the confirmation. */
+export const KEY_GAP_MS = 150;
+
+/**
+ * Agents whose turn runs in a server shared by their terminals (Codex's
+ * app-server daemon, OpenCode's service): ending the terminal does not end the
+ * turn, only interrupting it does.
+ */
+const OUTLIVES_TERMINAL: ReadonlySet<AgentType> = new Set<AgentType>(["codex", "opencode"]);
 
 /** How long the agent has to leave its turn before the interface says it did not react. */
 export const NO_REACTION_MS = 5000;
@@ -24,13 +41,13 @@ export const STOP_WAIT_MS = 2000;
 /** Whether the turn can be interrupted now; null when this tab has no Interrupt at all. */
 export type InterruptState = "ready" | "idle" | "blocked";
 
-function interruptKey(tab: TerminalTab): string | null {
+function interruptKeys(tab: TerminalTab): readonly string[] | null {
   const agent = tab.type === "run" || tab.type === "setup" ? null : tabAgent(tab);
-  return (agent && INTERRUPT_KEY[agent]) ?? null;
+  return (agent && INTERRUPT_KEYS[agent]) ?? null;
 }
 
 export function interruptState(tab: TerminalTab): InterruptState | null {
-  if (!tab.alive || tab.sessionId < 0 || interruptKey(tab) === null) return null;
+  if (!tab.alive || tab.sessionId < 0 || interruptKeys(tab) === null) return null;
   return tab.status === "working" ? "ready" : tab.status === "blocked" ? "blocked" : "idle";
 }
 
@@ -44,7 +61,7 @@ export interface SessionControls {
   /** `why`: the reason it cannot run now, "" when it can. */
   interrupt: { why: string } | null;
   stop: { busy: boolean } | null;
-  /** One sentence under the bar: the agent did not react, or how to continue one that was stopped. */
+  /** One sentence under the bar: the agent did not react, how to continue one that was stopped, or that it may still be working. */
   line: string;
 }
 
@@ -98,13 +115,27 @@ export function useSessionControl(deps: SessionControlDeps) {
   const watched = new Map<TerminalTab, () => void>();
   const unresponsive = shallowReactive(new Set<TerminalTab>());
   const stopping = shallowReactive(new Set<TerminalTab>());
-  /** The tabs the user stopped, each with the command that continues its conversation (null when unknown). */
-  const stopped = shallowReactive(new WeakMap<TerminalTab, string | null>());
+  /**
+   * The tabs the user stopped: the command that continues the conversation (null
+   * when unknown), and whether the turn may go on without its terminal.
+   */
+  const stopped = shallowReactive(new WeakMap<TerminalTab, { resume: string | null; goesOn: boolean }>());
 
-  /** Sends the key once, then watches whether the turn ends. */
+  /** The agent's keys, once; a later one only while the turn still runs. */
+  async function sendKeys(tab: TerminalTab, keys: readonly string[]): Promise<void> {
+    for (const [i, key] of keys.entries()) {
+      if (i > 0) {
+        await turnOver(tab, KEY_GAP_MS);
+        if (!tab.alive || tab.status !== "working") return;
+      }
+      await deps.write(tab.sessionId, key);
+    }
+  }
+
+  /** Sends the keys once, then watches whether the turn ends. */
   async function interruptOne(tab: TerminalTab): Promise<void> {
-    const key = interruptKey(tab);
-    if (key === null || interruptState(tab) !== "ready" || stopping.has(tab)) return;
+    const keys = interruptKeys(tab);
+    if (keys === null || interruptState(tab) !== "ready" || stopping.has(tab)) return;
     // Asked again before the answer is known: the first key is on its way.
     if (watched.has(tab) && !unresponsive.has(tab)) return;
     watched.get(tab)?.();
@@ -119,7 +150,7 @@ export function useSessionControl(deps: SessionControlDeps) {
     watched.set(tab, end);
     off = watch(() => tab.alive && tab.status === "working", (working) => void (working || end()), { flush: "sync" });
     try {
-      await deps.write(tab.sessionId, key);
+      await sendKeys(tab, keys);
     } catch (err) {
       end();
       if (tab.alive) deps.report(messageOf(err));
@@ -138,16 +169,18 @@ export function useSessionControl(deps: SessionControlDeps) {
         await deps.stopRun(tab);
         return;
       }
-      const key = interruptKey(tab);
-      if (key !== null && tab.status === "working") {
+      const keys = interruptKeys(tab);
+      if (keys !== null && tab.status === "working") {
         // Best effort: an agent that cannot be interrupted is stopped all the same.
-        await deps.write(tab.sessionId, key).catch(() => {});
+        await sendKeys(tab, keys).catch(() => {});
         await turnOver(tab, STOP_WAIT_MS);
       }
       if (!tab.alive) return;
       // Before the call: the exit can arrive before its answer, and the agent
       // may announce its session's end, which forgets the conversation's id.
-      stopped.set(tab, resumeCommand(tab));
+      const agent = tabAgent(tab);
+      const midTurn = tab.status === "working" || tab.status === "blocked";
+      stopped.set(tab, { resume: resumeCommand(tab), goesOn: midTurn && agent !== null && OUTLIVES_TERMINAL.has(agent) });
       await deps.stopTerminal(tab.sessionId);
     } catch (err) {
       stopped.delete(tab);
@@ -186,8 +219,9 @@ export function useSessionControl(deps: SessionControlDeps) {
 
   function controlsOf(tab: TerminalTab | null): SessionControls | null {
     if (!tab) return null;
-    const resume = tab.alive ? null : stopped.get(tab);
-    if (resume) return { interrupt: null, stop: null, line: tw("control.resumeWith", resume) };
+    const end = tab.alive ? undefined : stopped.get(tab);
+    if (end?.goesOn) return { interrupt: null, stop: null, line: tw("control.goesOn", deps.agentName(tab)) };
+    if (end?.resume) return { interrupt: null, stop: null, line: tw("control.resumeWith", end.resume) };
     const state = interruptState(tab);
     const stop = canStop(tab);
     if (state === null && !stop) return null;
