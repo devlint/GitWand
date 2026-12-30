@@ -92,6 +92,14 @@ export function checkAgentSessionId(agent, id) {
   checkResumeId(id);
 }
 
+/**
+ * How many Esc end the turn of an agent that runs it in a server shared by its
+ * terminals, before its terminal is closed: mirrors `terminal::escapes_to_end_turn`.
+ */
+export function escapesToEndTurn(kind) {
+  return { codex: 1, opencode: 2 }[kind] ?? 0;
+}
+
 /** The arguments that continue an agent's conversation in a terminal: mirrors `terminal::resume_args`. */
 export function terminalResumeArgs(agent, resume) {
   const byId = { claude: "--resume", opencode: "--session" }[agent];

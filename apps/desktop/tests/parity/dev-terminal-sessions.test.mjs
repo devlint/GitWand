@@ -7,7 +7,7 @@
  * Run: `pnpm --filter @gitwand/desktop test:parity`
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
@@ -31,8 +31,15 @@ describe.skipIf(!posix)("dev-server terminal sessions", () => {
   const streams = [];
 
   beforeAll(async () => {
-    dev = await startDevServer();
     dir = realpathSync(mkdtempSync(join(tmpdir(), "gw-term-sessions-")));
+    // Fake agents: they write each byte they read to `<name>.got`.
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    for (const name of ["codex", "opencode", "vibe"]) {
+      const script = `#!/bin/sh\nstty raw -echo; echo ready\nwhile c=$(head -c 1 | od -An -tx1) && [ -n "$c" ]; do echo $c >> "${dir}/${name}.got"; done\n`;
+      writeFileSync(join(bin, name), script, { mode: 0o755 });
+    }
+    dev = await startDevServer({ env: { PATH: `${bin}:${process.env.PATH}` } });
   });
 
   afterAll(async () => {
@@ -172,6 +179,27 @@ describe.skipIf(!posix)("dev-server terminal sessions", () => {
     expect(ended.exitCode).toBeNull();
     // An id already gone is not an error.
     expect(await post("/api/terminal-stop", { id: 999999 })).toEqual({ ok: true });
+  });
+
+  it("closing or stopping an agent whose turn would go on interrupts it first", async () => {
+    for (const [agent, escapes] of [["codex", 1], ["opencode", 2], ["vibe", 0]]) {
+      for (const way of ["terminal-close", "terminal-stop"]) {
+        rmSync(join(dir, `${agent}.got`), { force: true });
+        const s = sse(`/api/terminal-open?cwd=${encodeURIComponent(dir)}&agent=${agent}&cols=80&rows=24`);
+        const { id } = await until(() => s.events[0], "id");
+        await until(() => output(s.events).includes("ready"), `${agent} ready`);
+        await post(`/api/${way}`, { id });
+        await until(async () => !(await listed(id))?.alive, `${agent} ended`);
+        const got = existsSync(join(dir, `${agent}.got`)) ? readFileSync(join(dir, `${agent}.got`), "utf8") : "";
+        expect(got.split("\n").filter((l) => l.trim() === "1b").length, `${agent} ${way}`).toBe(escapes);
+      }
+    }
+  });
+
+  it("refuses to continue a conversation by an id it cannot check", async () => {
+    const res = await dev.fetch(`/api/terminal-open?cwd=${encodeURIComponent(dir)}&agent=opencode&resume=--yolo`);
+    expect(res.status).toBe(400);
+    await res.body?.cancel();
   });
 
   it("gives the stream to the last page that attaches", async () => {

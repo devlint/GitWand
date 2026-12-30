@@ -26,7 +26,7 @@ import { devForgetNamedWorktree } from "./dev-worktree-forget.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
 import { devApplyPushBlock } from "./dev-push-block.mjs";
-import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OPENCODE_SERVE_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, helpHasFlag, opencodePluginRefusal, parseOpencodeMajor, spawnServeRun, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, terminalResumeArgs, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
+import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OPENCODE_SERVE_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, helpHasFlag, opencodePluginRefusal, parseOpencodeMajor, spawnServeRun, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, escapesToEndTurn, terminalResumeArgs, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
@@ -2695,7 +2695,7 @@ function devPtyArmIdle(id, entry) {
   entry.idleTimer = setTimeout(() => {
     if (devPtys.get(id) !== entry || entry.sink) return;
     devPtys.delete(id);
-    try { entry.proc.kill(); } catch (_) {}
+    void devPtyEnd(entry);
   }, DETACHED_IDLE_MS);
   entry.idleTimer.unref?.();
 }
@@ -2709,6 +2709,22 @@ function devPtyArmIdle(id, entry) {
  * `cwd` is the real folder, `shown` the one the page sent: `/api/terminal-list`
  * answers that one, for the page to compare with its own paths.
  */
+/** Ends a turn that would outlive its terminal, then the terminal: mirrors `end_shared_turns`. */
+async function devPtyEnd(entry) {
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const escapes = entry.proc.run ? 0 : escapesToEndTurn(entry.kind);
+  try {
+    for (let i = 0; i < escapes; i++) {
+      if (i > 0) await pause(150);
+      entry.proc.write("\x1b");
+    }
+    if (escapes > 0) await pause(250);
+    entry.proc.kill();
+  } catch {
+    // Already gone.
+  }
+}
+
 function devPtyTrack(id, proc, { cwd, shown, kind, cols, rows }, req, res) {
   const entry = { proc, cwd, shown, kind, cols, rows, buffer: { text: "", bytes: 0 }, sink: null, idleTimer: null };
   devPtys.set(id, entry);
@@ -13447,8 +13463,8 @@ async function handleRequest(req, res) {
       const entry = devPtys.get(id);
       if (entry) {
         clearTimeout(entry.idleTimer);
-        try { entry.proc.kill(); } catch (_) {}
         devPtys.delete(id);
+        await devPtyEnd(entry);
       }
       // An ended session nobody attached to: closing it forgets it.
       devEndedPtys.delete(id);
@@ -13462,7 +13478,7 @@ async function handleRequest(req, res) {
       if (entry) {
         entry.stopped = true;
         // SIGHUP, then SIGKILL for an agent that ignores it (Rust's grace period).
-        try { entry.proc.kill(); } catch (_) {}
+        await devPtyEnd(entry);
         setTimeout(() => {
           if (devPtys.get(id) === entry) try { entry.proc.kill(process.platform === "win32" ? undefined : "SIGKILL"); } catch (_) {}
         }, 500).unref();

@@ -15,7 +15,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pruneEnded, replayData, replayPush } from "../../dev-terminal-sessions.mjs";
-import { terminalResumeArgs } from "../../dev-runs.mjs";
+import { escapesToEndTurn, terminalResumeArgs } from "../../dev-runs.mjs";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
 
@@ -138,6 +138,12 @@ describe("terminal ended list: Rust vs dev", () => {
       const ended = ages.map((age, i) => [i, now - age * 1000]);
       expect([...drop].sort((a, b) => a - b)).toEqual([...pruneEnded(ended, now)].sort((a, b) => a - b));
     });
+  }
+});
+
+it("the Esc sent before an agent's terminal is closed: Rust vs dev", () => {
+  for (const kind of ["claude", "codex", "opencode", "vibe", "antigravity", "shell", "command"]) {
+    expect(probe({ action: "escapes", kind }), kind).toBe(escapesToEndTurn(kind));
   }
 });
 
