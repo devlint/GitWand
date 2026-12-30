@@ -21,8 +21,9 @@ describe("toolRail", () => {
     expect(v).toEqual(["stash", "tags", "worktrees", "submodules", "issue"]);
   });
 
-  it("four views in the upper group, Help last, with their icons", () => {
-    expect(RAIL_VIEWS).toEqual(["tree", "pr", "restore", "help"]);
+  it("the task's views in the upper group, Help last, with their icons", () => {
+    expect(RAIL_VIEWS).toEqual(["tree", "pr", "restore", "guardrails", "help"]);
+    expect(RAIL_VIEW_ICON.guardrails).toBe("guardrails");
     expect(RAIL_VIEW_ICON.help).toBe("help");
     expect(RAIL_VIEW_ICON.restore).toBe("restore");
     expect(RAIL_VIEW_ICON.tree).toBe("tree");

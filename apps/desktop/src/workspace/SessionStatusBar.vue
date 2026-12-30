@@ -15,11 +15,14 @@
  * for the last clicked action's refusal or failure. A refused or busy
  * button stays focusable (`aria-disabled`), its reason in its tooltip (which the
  * tooltip directive links as its description while shown, on hover or focus).
+ * `guard`, when the task's guardrails hold something or refused something, is a button
+ * that opens them.
  * The chips' aria-label and tooltip are one and the same text, so a screen reader
  * reads the state once (the directive skips a tooltip equal to the name).
  */
 import { computed } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
+import ToolIcon from "../components/icons/ToolIcon.vue";
 import { useI18n } from "../composables/useI18n";
 import { tw, twCount } from "../utils/workspaceStrings";
 import type { WorkspaceKey } from "../locales/workspace/en";
@@ -29,15 +32,16 @@ import type { StatusChips } from "./sessionChrome";
 import type { SessionControls } from "./sessionControl";
 import type { FreshnessView } from "./useBranchFreshness";
 
-const props = withDefaults(defineProps<{ chips: StatusChips | null; restoreOpens?: boolean; freshness?: FreshnessView | null; uncommitted?: number | null; controls?: SessionControls | null }>(), {
+const props = withDefaults(defineProps<{ chips: StatusChips | null; restoreOpens?: boolean; freshness?: FreshnessView | null; uncommitted?: number | null; controls?: SessionControls | null; guard?: { text: string; label: string } | null }>(), {
   restoreOpens: true,
   freshness: null,
   uncommitted: null,
   controls: null,
+  guard: null,
 });
 const restoreLabel = (n: number) => twCount(n, "statusBar.restoreOne", "statusBar.restoreOther");
 const restoreCount = (n: number) => twCount(n, "statusBar.restoreCountOne", "statusBar.restoreCountOther");
-const emit = defineEmits<{ restore: []; refresh: []; pull: [anyway: boolean]; push: [anyway: boolean]; openIntegration: []; interrupt: []; stop: [] }>();
+const emit = defineEmits<{ restore: []; refresh: []; pull: [anyway: boolean]; push: [anyway: boolean]; openIntegration: []; interrupt: []; stop: []; guardrails: [] }>();
 
 const { locale } = useI18n();
 function timeOf(at: number): string {
@@ -255,7 +259,18 @@ function onPush(anyway: boolean) {
         <span v-if="filesText" class="ws-statusbar__files">{{ filesText }}</span>
       </span>
     </template>
-    <span v-if="freshness || (chips && chips.restorePoints !== null)" class="ws-statusbar__end">
+    <span v-if="freshness || guard || (chips && chips.restorePoints !== null)" class="ws-statusbar__end">
+      <button
+        v-if="guard && restoreOpens"
+        type="button"
+        class="ws-statusbar__chip ws-statusbar__restore ws-statusbar__guard"
+        :aria-label="guard.label"
+        v-tooltip="guard.label"
+        @click="emit('guardrails')"
+      >
+        <ToolIcon name="guardrails" :size="14" />
+        <span aria-hidden="true">{{ guard.text }}</span>
+      </button>
       <template v-if="freshness">
         <button
           v-if="freshness.target"

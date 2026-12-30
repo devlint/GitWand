@@ -14,7 +14,7 @@ import type { TaskMode } from "./useTaskMode";
 
 /** The views the palette toggles: Help has one entry per topic instead of a toggle (D5). */
 export type PaletteView = Exclude<RailView, "help">;
-export const PALETTE_VIEWS = ["tree", "pr", "restore"] as const satisfies readonly PaletteView[];
+export const PALETTE_VIEWS = ["tree", "pr", "restore", "guardrails"] as const satisfies readonly PaletteView[];
 
 export type WsPaletteId = `view:${PaletteView}` | `help:${HelpTopicId}` | `rail:${RailAction}` | "mode:session" | "mode:files" | "mode:integration"
   | "agent:interrupt" | "agent:stop"
@@ -78,6 +78,8 @@ export interface WsPaletteTargets {
   togglePr(): void;
   /** Shows or hides the task's restore points beside it. */
   toggleRestore(): void;
+  /** Shows or hides the task's guardrails beside it. */
+  toggleGuardrails(): void;
   mode(mode: TaskMode): void;
   /** Ends the turn of the selected task's working agents. */
   interruptAgents(): void;
@@ -114,6 +116,7 @@ export function routeWorkspacePaletteAction(id: string, t: WsPaletteTargets): vo
     case "view:tree": t.toggleTree(); break;
     case "view:pr": t.togglePr(); break;
     case "view:restore": t.toggleRestore(); break;
+    case "view:guardrails": t.toggleGuardrails(); break;
     case "agent:interrupt": t.interruptAgents(); break;
     case "agent:stop": t.stopAgents(); break;
     case "home": t.home(); break;

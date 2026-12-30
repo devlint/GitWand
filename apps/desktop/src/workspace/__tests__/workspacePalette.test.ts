@@ -34,7 +34,7 @@ describe("workspacePaletteActions", () => {
   });
 
   it("routeWorkspacePaletteAction(\"view:restore\") calls toggleRestore", () => {
-    const t = { rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), interruptAgents: vi.fn(), stopAgents: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(), settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(), home: vi.fn() };
+    const t = { rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), toggleGuardrails: vi.fn(), mode: vi.fn(), interruptAgents: vi.fn(), stopAgents: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(), settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(), home: vi.fn() };
     routeWorkspacePaletteAction("view:restore", t);
     expect(t.toggleRestore).toHaveBeenCalledTimes(1);
     expect(t.togglePr).not.toHaveBeenCalled();
@@ -47,7 +47,7 @@ describe("workspacePaletteActions", () => {
     expect(ids({ interrupt: 0, stop: 1 })).toEqual(["agent:stop"]);
     expect(ids({ interrupt: 1, stop: 1 })).toEqual(["agent:interrupt", "agent:stop"]);
     expect(ids({ interrupt: 1, stop: 1 }, false)).toEqual([]);
-    const t = { rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), interruptAgents: vi.fn(), stopAgents: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(), settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(), home: vi.fn() };
+    const t = { rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), toggleGuardrails: vi.fn(), mode: vi.fn(), interruptAgents: vi.fn(), stopAgents: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(), settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(), home: vi.fn() };
     routeWorkspacePaletteAction("agent:interrupt", t);
     routeWorkspacePaletteAction("agent:stop", t);
     expect(t.interruptAgents).toHaveBeenCalledTimes(1);
@@ -62,7 +62,7 @@ describe("workspacePaletteActions", () => {
   });
 
   it("rail actions next, with their icons", () => {
-    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label }).slice(4);
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label }).slice(5);
     expect(list.slice(0, 6).map((a) => a.id)).toEqual([
       "rail:stash", "rail:tags", "rail:worktrees", "rail:submodules", "rail:issue", "rail:release-notes",
     ]);
@@ -71,19 +71,19 @@ describe("workspacePaletteActions", () => {
     expect(list.slice(6).map((a) => a.id)).toEqual([
       "mode:session", "mode:files", "mode:integration",
       "new-task", "open-repo", "settings", "back-to-classic", "toggle-theme",
-      "help:welcome", "help:background-runs", "help:actions", "help:bots",
+      "help:welcome", "help:background-runs", "help:actions", "help:bots", "help:guardrails",
     ]);
   });
 
   it("help entries last, one per topic, with the help icon", () => {
     const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
-    expect(list.slice(-4).map((a) => a.id)).toEqual(["help:welcome", "help:background-runs", "help:actions", "help:bots"]);
+    expect(list.slice(-5).map((a) => a.id)).toEqual(["help:welcome", "help:background-runs", "help:actions", "help:bots", "help:guardrails"]);
     for (const a of list.slice(-3)) expect(a).toEqual({ id: a.id, label: `L:${a.id}`, icon: "help" });
   });
 
   it("help entries listed on an unreadable task, absent without a task", () => {
     const broken = workspacePaletteActions({ rail: { ...ready, disabledReason: "unreadable" }, hasTask: true, hasRepo: true, label });
-    expect(broken.filter((a) => a.id.startsWith("help:"))).toHaveLength(4);
+    expect(broken.filter((a) => a.id.startsWith("help:"))).toHaveLength(5);
     const none = workspacePaletteActions({ rail: { ...ready, disabledReason: "no task" }, hasTask: false, hasRepo: true, label });
     expect(none.some((a) => a.id.startsWith("help:"))).toBe(false);
   });
@@ -136,7 +136,7 @@ describe("workspacePaletteActions", () => {
 
   it("every entry has an icon", () => {
     const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
-    expect(list).toHaveLength(22);
+    expect(list).toHaveLength(24);
     for (const a of list) {
       expect(a.icon, a.id).toBeDefined();
       expect(TOOL_ICONS[a.icon!], a.id).toBeDefined();
@@ -146,8 +146,14 @@ describe("workspacePaletteActions", () => {
 });
 
 describe("routeWorkspacePaletteAction", () => {
+  it("view:guardrails shows or hides the guardrails", () => {
+    const t = targets();
+    routeWorkspacePaletteAction("view:guardrails", t);
+    expect(t.toggleGuardrails).toHaveBeenCalledTimes(1);
+  });
+
   const targets = () => ({
-    rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), interruptAgents: vi.fn(), stopAgents: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(),
+    rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), toggleGuardrails: vi.fn(), mode: vi.fn(), interruptAgents: vi.fn(), stopAgents: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(),
     settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(), home: vi.fn(),
   });
 

@@ -132,6 +132,7 @@ const TYPES: &[(&str, &str)] = &[
         "CommitIdentity",
         "a name, an email and a key id, given to git with `-c`",
     ),
+    ("Rules", "whether a task's agents may push, and may commit"),
     ("CreateIssueInput", "its repo is a forge's owner/repo"),
     ("GitwandIssueInput", "a title and a body"),
     ("MergedParentHint", "a branch, a PR number and commits"),

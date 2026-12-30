@@ -11,7 +11,7 @@
  *    value so ours come last and win. Any `git push` the run or its children
  *    start then fails before any network access; commits, hooks and fetches
  *    are untouched, and nothing is written in the repository.
- * 2. The `git` shim: a directory written under the temp directory
+ * 2. The `git` shim: a directory written under the folder it is given
  *    (`gitwand-push-block-<uid>/<hash>/`: `git`, a POSIX `sh` script,
  *    `git.cmd` for cmd and PowerShell, `params`, the block's own entries,
  *    `cmds`, the real git's own commands from `git --list-cmds=main,others`
@@ -75,10 +75,10 @@ import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 export const PUSH_BLOCK_BASE = "url.gitwand-push-blocked:///";
 
 export const OLD_GIT_PUSHURL_SENTENCE =
-  "A remote of this repository has its own push URL: background runs then need Git 2.46 or later, which GitWand uses to stop a run from pushing.";
+  "A remote of this repository has its own push URL: blocking its pushes needs Git 2.46 or later.";
 
 export const CONFIG_UNREADABLE_SENTENCE =
-  "GitWand could not read this repository's Git configuration, so it cannot stop a run from pushing.";
+  "GitWand could not read this repository's Git configuration, so it cannot hold this session's git commands.";
 
 /** An empty `remote.<name>.pushurl` clears the list (git `remote.c`, 2.46.0). */
 const PUSHURL_RESET_MIN = [2, 46];
@@ -246,9 +246,11 @@ const atLeast = (v, min) => v != null && (v[0] > min[0] || (v[0] === min[0] && v
  * its own push URL, and a git below 2.46 or of unknown version).
  * `version` (`[maj, min]` or null) overrides asking `git`. Then the shim layer
  * (`applyPushShim`, under `temp`): `NO_GIT_SENTENCE` or
- * `SHIM_UNWRITABLE_SENTENCE` when it cannot be put.
+ * `SHIM_UNWRITABLE_SENTENCE` when it cannot be put. `guard`: what is held
+ * (`GUARD_RUN`); without `push`, the shim layer only. Mirror of `apply_guard`.
  */
-export function devApplyPushBlock(baseEnv, cwd, { git = "git", version, temp = tmpdir() } = {}) {
+export function devApplyPushBlock(baseEnv, cwd, { git = "git", version, temp = tmpdir(), guard = GUARD_RUN } = {}) {
+  if (!guard.push) return applyPushShim({ ...baseEnv }, temp, git, [], guard);
   const inherited = inheritedConfig(baseEnv);
   const remotes = devRemotesWithPushurl(cwd, baseEnv, inherited, { git });
   if (remotes.length) {
@@ -265,7 +267,7 @@ export function devApplyPushBlock(baseEnv, cwd, { git = "git", version, temp = t
   }
   const entries = pushBlockEntries(remotes);
   out.GIT_CONFIG_PARAMETERS = pushBlockEnv(inherited.params, entries)[0][1];
-  return applyPushShim(out, temp, git, entries);
+  return applyPushShim(out, temp, git, entries, guard);
 }
 
 // ── The `git` shim (second layer) ───────────────────────────────────────────
@@ -273,26 +275,41 @@ export function devApplyPushBlock(baseEnv, cwd, { git = "git", version, temp = t
 /** What the shim prints when it refuses a push. */
 export const SHIM_REFUSAL_SENTENCE = "GitWand blocks pushes from background runs: this run cannot push. Leave the push to the person.";
 
+/** What the shim prints when it refuses a push in an agent tab. */
+export const PUSH_REFUSAL_SENTENCE = "GitWand guardrail: this task does not push. Leave the push to the person.";
+
+/** What the shim prints when it refuses a command that commits. */
+export const COMMIT_REFUSAL_SENTENCE = "GitWand guardrail: this task does not commit. Leave the changes uncommitted: the person commits.";
+
+/** What the shim prints for an alias, or an option it cannot read past. */
+export const OTHER_REFUSAL_SENTENCE = "GitWand guardrail: git runs only its own commands in this session, not an alias or an option GitWand does not know.";
+
+/** The file a session's shim adds `<rule>\t<command>` to when it refuses. */
+export const GUARD_LOG_ENV = "GITWAND_GUARD_LOG";
+
+/** What every background run gets: `{push, commit, tab}`, mirror of `Guard`. */
+export const GUARD_RUN = Object.freeze({ push: true, commit: false, tab: false });
+
 /** The turn is refused: no real git to put behind the shim. */
-export const NO_GIT_SENTENCE = "GitWand could not find the git program, so it cannot stop a run from pushing.";
+export const NO_GIT_SENTENCE = "GitWand could not find the git program, so it cannot hold this session's git commands.";
 
 /** The turn is refused: the shim directory could not be prepared. */
-export const SHIM_UNWRITABLE_SENTENCE = "GitWand could not write the git wrapper that stops a run from pushing.";
+export const SHIM_UNWRITABLE_SENTENCE = "GitWand could not write the git wrapper that holds this session's git commands.";
 
 /** What the shim prints when its `params` file cannot be read. */
-export const SHIM_BROKEN_SENTENCE = "GitWand's git wrapper could not read its settings, so this run cannot use git.";
+export const SHIM_BROKEN_SENTENCE = "GitWand's git wrapper could not read its settings, so this session cannot use git.";
 
 /** The shim directories live in `<temp>/<prefix><uid or user name>/`. */
 const SHIM_PARENT_PREFIX = "gitwand-push-block-";
 
 /** Bumped when the shim text changes, so a new text gets a new directory. */
-const SHIM_FORMAT = "gitwand-push-shim-7";
+const SHIM_FORMAT = "gitwand-push-shim-9";
 
 /** What the shim prints when the real git it runs finds the shim again. */
-export const SHIM_LOOP_SENTENCE = "GitWand's git wrapper found itself instead of git, so this run cannot use git.";
+export const SHIM_LOOP_SENTENCE = "GitWand's git wrapper found itself instead of git, so this session cannot use git.";
 
 /** The turn is refused: the real git could not list its own commands. */
-export const SHIM_NO_LIST_SENTENCE = "GitWand could not list the commands of this git, so it cannot stop a run from pushing.";
+export const SHIM_NO_LIST_SENTENCE = "GitWand could not list the commands of this git, so it cannot hold this session's git commands.";
 
 /** How many shims deep a git call may go before the shim stops. */
 const SHIM_MAX_DEPTH = 8;
@@ -333,32 +350,63 @@ const SHIM_FLAGS = [
 const SHIM_NO_COMMAND = ["--version", "-v", "--help", "-h", "--html-path", "--man-path", "--info-path", "--list-cmds=*"];
 
 /**
- * Commands refused by name (`*` is any text), and left out of `cmds`: those
- * that push. The remote helpers stay: git runs them through `git` to fetch,
- * and they push only through `git send-pack`.
+ * Commands refused by name when pushes are held, and left out of `cmds`. The
+ * remote helpers stay: git runs them through `git` to fetch, and they push
+ * only through `git send-pack`.
  */
-const SHIM_REFUSED_COMMANDS = ["push", "send-pack", "http-push"];
+const PUSH_COMMANDS = ["push", "send-pack", "http-push"];
 
-/** The exec-path entries the mirror replaces with a refusing stub. */
-export const MIRROR_REFUSED = ["git-push", "git-send-pack", "git-http-push"];
+/** Commands refused by name when commits are held (not `merge`, `pull`, `rebase`). */
+const COMMIT_COMMANDS = ["commit", "commit-tree", "cherry-pick", "revert", "am", "history", "replay", "fast-import"];
+
+/** Those that leave an operation without committing, alone after the command: not refused. */
+const COMMIT_UNDO = ["cherry-pick", "revert", "am"];
+
+/** `[rule, its commands]` for each rule that holds. */
+const refusedBy = (guard) => [...(guard.push ? [["push", PUSH_COMMANDS]] : []), ...(guard.commit ? [["commit", COMMIT_COMMANDS]] : [])];
+
+/** The rule that refuses the git command `name`, or null. */
+const guardRefuses = (guard, name) => refusedBy(guard).find(([, commands]) => commands.includes(name))?.[0] ?? null;
+
+/** What the agent reads when `rule` refuses it (`other`: an alias or an unknown option). */
+function guardSentence(guard, rule) {
+  if (rule === "commit") return COMMIT_REFUSAL_SENTENCE;
+  if (rule === "push") return guard.tab ? PUSH_REFUSAL_SENTENCE : SHIM_REFUSAL_SENTENCE;
+  return guard.tab || !guard.push ? OTHER_REFUSAL_SENTENCE : SHIM_REFUSAL_SENTENCE;
+}
+
+/** The `sh` lines that refuse: the log's line (`$1` rule, `$2` command), then the sentence `$3`. */
+const SH_REFUSE = [
+  "gw_refuse() {",
+  '\tif [ -n "${GITWAND_GUARD_LOG:-}" ]; then',
+  "\t\t{ printf '%s\\t%s\\n' \"$1\" \"$2\" >>\"$GITWAND_GUARD_LOG\"; } 2>/dev/null",
+  "\tfi",
+  "\tprintf '%s\\n' \"$3\" >&2",
+  "\texit 1",
+  "}",
+];
 
 /**
  * The exec-path mirror for the real git's exec path `execPath`, whose entries
  * are `names`: `[name, "link", target]` per entry, except `git`, a link to the
  * shim `shimGit` (there even when the exec path has none), and
- * `MIRROR_REFUSED`, `[name, "refuse", ""]`. Sorted by name (code units, as
+ * the commands `guard` refuses, `[name, "refuse", ""]`. Sorted by name (code units, as
  * Rust sorts bytes for these ASCII names).
  */
-export function mirrorPlan(execPath, names, shimGit) {
+export function mirrorPlan(execPath, names, shimGit, guard = GUARD_RUN) {
   const set = new Set(names.filter((n) => n && n !== "." && n !== ".." && !/[/\\]/.test(n)));
   set.add("git");
   return [...set]
     .sort((a, b) => (Buffer.from(a) < Buffer.from(b) ? -1 : Buffer.from(a) > Buffer.from(b) ? 1 : 0))
-    .map((n) => (n === "git" ? [n, "link", shimGit] : MIRROR_REFUSED.includes(n) ? [n, "refuse", ""] : [n, "link", `${execPath}/${n}`]));
+    .map((n) => (n === "git" ? [n, "link", shimGit] : (n.startsWith("git-") && guardRefuses(guard, n.slice(4))) ? [n, "refuse", ""] : [n, "link", `${execPath}/${n}`]));
 }
 
-/** The refusing stub of the mirror (`git-push` called by its dashed name). */
-export const mirrorStub = () => `#!/bin/sh\nprintf '%s\\n' ${shQuote(SHIM_REFUSAL_SENTENCE)} >&2\nexit 1\n`;
+/** The refusing stub of the mirror for `name` (`git-push` called by its dashed name). */
+export function mirrorStub(name = "git-push", guard = GUARD_RUN) {
+  const command = name.replace(/^git-/, "");
+  const rule = guardRefuses(guard, command) ?? "other";
+  return ["#!/bin/sh", ...SH_REFUSE, `gw_refuse ${rule} ${command} ${shQuote(guardSentence(guard, rule))}`, ""].join("\n");
+}
 
 /** What the mirror adds to the shim directory's hash (empty without one). */
 export function mirrorKey(execPath, names) {
@@ -369,17 +417,15 @@ export function mirrorKey(execPath, names) {
 /** A single-quoted `sh` word. */
 const shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
 
-const isRefusedCommand = (name) => SHIM_REFUSED_COMMANDS.some((r) => (r.endsWith("*") ? name.startsWith(r.slice(0, -1)) : name === r));
-
 /**
  * The `cmds` file from the real git's `--list-cmds` output: each name made of
  * `A-Z a-z 0-9 . _ -`, not refused, once, in order, one per line.
  */
-export function shimCmds(listOutput) {
+export function shimCmds(listOutput, guard = GUARD_RUN) {
   const seen = [];
   for (const raw of String(listOutput).split("\n")) {
     const name = raw.trim();
-    if (/^[A-Za-z0-9._-]+$/.test(name) && !isRefusedCommand(name) && !seen.includes(name)) seen.push(name);
+    if (/^[A-Za-z0-9._-]+$/.test(name) && !guardRefuses(guard, name) && !seen.includes(name)) seen.push(name);
   }
   return seen.map((n) => `${n}\n`).join("");
 }
@@ -394,9 +440,9 @@ export function shimParams(entries) {
   return `${pushBlockEnv(null, entries)[0][1]}\n`;
 }
 
-/** The shim directory's name: a hash of the real git, the entries, the commands and the mirror (`mirrorKey`). */
-export function shimDirName(realGit, params, cmds, mirror) {
-  return createHash("sha256").update(`${SHIM_FORMAT}\0${realGit}\0${params}\0${cmds}\0${mirror}`, "utf8").digest("hex").slice(0, 32);
+/** The shim directory's name: a hash of the real git, the entries, the commands, the mirror (`mirrorKey`) and what `guard` holds. */
+export function shimDirName(realGit, params, cmds, mirror, guard = GUARD_RUN) {
+  return createHash("sha256").update(`${SHIM_FORMAT}\0${realGit}\0${params}\0${cmds}\0${mirror}\0${guard.push} ${guard.commit} ${guard.tab}`, "utf8").digest("hex").slice(0, 32);
 }
 
 
@@ -406,21 +452,17 @@ export function shimDirName(realGit, params, cmds, mirror) {
  * cmd): `{ git, gitCmd, params, cmds }`. With `mirror`, the `sh` shim runs
  * the real git with `GIT_EXEC_PATH` set to the mirror, `dir` + `/exec`.
  */
-export function shimFiles(realGit, dir, params, cmds, mirror) {
+export function shimFiles(realGit, dir, params, cmds, mirror, guard = GUARD_RUN) {
   const withArg = SHIM_OPTS_WITH_ARG.join(" | ");
   const flags = [...SHIM_OPTS_EQ.map((o) => `${o}*`), ...SHIM_FLAGS].join(" | ");
   const noCommand = SHIM_NO_COMMAND.join(" | ");
-  const refused = SHIM_REFUSED_COMMANDS.join(" | ");
+  const other = shQuote(guardSentence(guard, "other"));
   const git = [
     "#!/bin/sh",
-    "# Written by GitWand: the push block of a background run. git runs only its",
+    "# Written by GitWand: what this session may do with git. git runs only its",
     "# own commands, listed in cmds when GitWand wrote this file (an alias never",
-    "# runs), never push, send-pack, http-push or a remote helper, and always with",
-    "# the block's settings added.",
-    "gw_refuse() {",
-    `\tprintf '%s\\n' ${shQuote(SHIM_REFUSAL_SENTENCE)} >&2`,
-    "\texit 1",
-    "}",
+    "# runs), and never those refused by name below.",
+    ...SH_REFUSE,
     "skip=",
     "sub=",
     'for arg in "$@"; do',
@@ -429,7 +471,7 @@ export function shimFiles(realGit, dir, params, cmds, mirror) {
     "\t\tcontinue",
     "\tfi",
     "\tcase $arg in",
-    "\t--exec-path=*) gw_refuse ;;",
+    `\t--exec-path=*) gw_refuse other '' ${other} ;;`,
     `\t${withArg}) skip=1 ;;`,
     `\t${flags}) ;;`,
     "\t*)",
@@ -438,9 +480,23 @@ export function shimFiles(realGit, dir, params, cmds, mirror) {
     "\t\t;;",
     "\tesac",
     "done",
+    ...(guard.commit
+      ? [
+          "gw_prev=",
+          "gw_last=",
+          'for arg in "$@"; do',
+          "\tgw_prev=$gw_last",
+          "\tgw_last=$arg",
+          "done",
+          '[ "$gw_prev" != "$sub" ] || case "$sub $gw_last" in',
+          `${COMMIT_UNDO.flatMap((c) => [`"${c} --abort"`, `"${c} --quit"`]).join(" | ")}) sub= ;;`,
+          "esac",
+        ]
+      : []),
     "case $sub in",
     `'' | ${noCommand}) ;;`,
-    `${refused} | -*) gw_refuse ;;`,
+    ...refusedBy(guard).map(([rule, commands]) => `${commands.join(" | ")}) gw_refuse ${rule} "$sub" ${shQuote(guardSentence(guard, rule))} ;;`),
+    `-*) gw_refuse other '' ${other} ;;`,
     "*)",
     "\tgw_ok=",
     "\twhile IFS= read -r gw_c; do",
@@ -449,7 +505,7 @@ export function shimFiles(realGit, dir, params, cmds, mirror) {
     "\t\t\tbreak",
     "\t\tfi",
     `\tdone < ${shQuote(`${dir}/cmds`)}`,
-    '\t[ -n "$gw_ok" ] || gw_refuse',
+    `\t[ -n "$gw_ok" ] || gw_refuse other '' ${other}`,
     "\t;;",
     "esac",
     "gw_depth=${GITWAND_PUSH_SHIM_DEPTH:-0}",
@@ -463,22 +519,26 @@ export function shimFiles(realGit, dir, params, cmds, mirror) {
     "fi",
     "GITWAND_PUSH_SHIM_DEPTH=$((gw_depth + 1))",
     "export GITWAND_PUSH_SHIM_DEPTH",
-    `IFS= read -r gw_params < ${shQuote(`${dir}/params`)} || {`,
-    `\tprintf '%s\\n' ${shQuote(SHIM_BROKEN_SENTENCE)} >&2`,
-    "\texit 1",
-    "}",
-    'GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$gw_params"',
-    "export GIT_CONFIG_PARAMETERS",
+    ...(guard.push
+      ? [
+          `IFS= read -r gw_params < ${shQuote(`${dir}/params`)} || {`,
+          `\tprintf '%s\\n' ${shQuote(SHIM_BROKEN_SENTENCE)} >&2`,
+          "\texit 1",
+          "}",
+          'GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$gw_params"',
+          "export GIT_CONFIG_PARAMETERS",
+        ]
+      : []),
     ...(mirror ? [`GIT_EXEC_PATH=${shQuote(`${dir}/exec`)}`, "export GIT_EXEC_PATH"] : []),
     `exec ${shQuote(realGit)} "$@"`,
     "",
   ].join("\n");
   const c = [
     "@echo off",
-    "rem Written by GitWand: the push block of a background run. git runs only its",
+    "rem Written by GitWand: what this session may do with git. git runs only its",
     "rem own commands, listed in cmds when GitWand wrote this file (an alias never",
-    "rem runs), never push, send-pack, http-push or a remote helper, and always with",
-    "rem the block's settings added. cmd splits an unquoted word at spaces, =, commas",
+    "rem runs), and never those refused by name below.",
+    "rem cmd splits an unquoted word at spaces, =, commas",
     "rem and semicolons: after an option that takes a value, a word that is not a",
     "rem command is taken as part of the value, the first command as the subcommand,",
     "rem and if none comes the call is refused; --exec-path followed by anything is",
@@ -503,12 +563,16 @@ export function shimFiles(realGit, dir, params, cmds, mirror) {
     } else c.push(`if "%gw_a%"=="${n}" goto run`);
   }
   c.push('if "%gw_a:~0,1%"=="-" goto refuse');
-  for (const r of SHIM_REFUSED_COMMANDS) {
-    if (r.endsWith("*")) {
-      const p = r.slice(0, -1);
-      c.push(`if /i "%gw_a:~0,${p.length}%"=="${p}" goto refuse`);
-    } else c.push(`if /i "%gw_a%"=="${r}" goto refuse`);
+  for (const [rule, commands] of refusedBy(guard)) {
+    for (const r of commands) c.push(`if /i "%gw_a%"=="${r}" goto refuse${rule}`);
   }
+  // The redirection comes first: a digit before `>>` would be a handle.
+  const refuse = (label, rule, command) => [
+    `:refuse${label}`,
+    `if defined GITWAND_GUARD_LOG >>"%GITWAND_GUARD_LOG%" echo ${rule}\t${command}`,
+    `echo ${guardSentence(guard, rule)} 1>&2`,
+    "exit /b 1",
+  ];
   c.push(
     'set "gw_ok="',
     `for /f "usebackq delims=" %%c in ("${cmdPath(dir)}\\cmds") do if "%%c"=="%gw_a%" set "gw_ok=1"`,
@@ -533,26 +597,29 @@ export function shimFiles(realGit, dir, params, cmds, mirror) {
     ":flag",
     "shift",
     "goto scan",
-    ":refuse",
-    `echo ${SHIM_REFUSAL_SENTENCE} 1>&2`,
-    "exit /b 1",
+    ...refuse("", "other", ""),
+    ...refusedBy(guard).flatMap(([rule]) => refuse(rule, rule, "%gw_a%")),
     ":run",
     'set "gw_d=0"',
     'set /a "gw_d=GITWAND_PUSH_SHIM_DEPTH" 2>nul',
     `if %gw_d% GEQ ${SHIM_MAX_DEPTH} goto loop`,
     'set /a "GITWAND_PUSH_SHIM_DEPTH=gw_d+1"',
-    'set "gw_p="',
-    `for /f "usebackq delims=" %%p in ("${cmdPath(dir)}\\params") do set "gw_p=%%p"`,
-    "if defined gw_p goto params",
-    `echo ${SHIM_BROKEN_SENTENCE} 1>&2`,
-    "exit /b 1",
-    ":params",
-    "if defined GIT_CONFIG_PARAMETERS goto append",
-    'set "GIT_CONFIG_PARAMETERS=%gw_p%"',
-    "goto exec",
-    ":append",
-    'set "GIT_CONFIG_PARAMETERS=%GIT_CONFIG_PARAMETERS% %gw_p%"',
-    ":exec",
+    ...(guard.push
+      ? [
+          'set "gw_p="',
+          `for /f "usebackq delims=" %%p in ("${cmdPath(dir)}\\params") do set "gw_p=%%p"`,
+          "if defined gw_p goto params",
+          `echo ${SHIM_BROKEN_SENTENCE} 1>&2`,
+          "exit /b 1",
+          ":params",
+          "if defined GIT_CONFIG_PARAMETERS goto append",
+          'set "GIT_CONFIG_PARAMETERS=%gw_p%"',
+          "goto exec",
+          ":append",
+          'set "GIT_CONFIG_PARAMETERS=%GIT_CONFIG_PARAMETERS% %gw_p%"',
+          ":exec",
+        ]
+      : []),
     `"${cmdPath(realGit)}" %*`,
     "exit /b %ERRORLEVEL%",
     ":loop",
@@ -627,25 +694,31 @@ function writeAtomic(path, content, mode) {
   }
 }
 
+/** The parent of the shim directories, private: where a session's refusal log goes too. */
+export function shimParent(temp) {
+  const parent = join(temp, shimParentName());
+  privateDir(parent);
+  return parent;
+}
+
 /**
  * Writes the shim for `realGit`, `params` and `cmds` under
  * `<temp>/gitwand-push-block-<uid>/<hash>/` and returns that directory. The
  * same content is the same directory; no other directory is touched.
  */
-export function writeShim(temp, realGit, params, cmds, exec = null) {
+export function writeShim(temp, realGit, params, cmds, exec = null, guard = GUARD_RUN) {
   // `git.cmd` quotes both paths with `"`: one inside cannot be written.
   if (realGit.includes('"') || String(temp).includes('"')) throw unwritable();
-  const parent = join(temp, shimParentName());
-  privateDir(parent);
+  const parent = shimParent(temp);
   const key = exec ? mirrorKey(exec.path, exec.names) : "";
-  const dir = join(parent, shimDirName(realGit, params, cmds, key));
+  const dir = join(parent, shimDirName(realGit, params, cmds, key, guard));
   privateDir(dir);
-  const files = shimFiles(realGit, dir, params, cmds, exec !== null);
+  const files = shimFiles(realGit, dir, params, cmds, exec !== null, guard);
   writeAtomic(join(dir, "params"), files.params, 0o644);
   writeAtomic(join(dir, "cmds"), files.cmds, 0o644);
   writeAtomic(join(dir, "git.cmd"), files.gitCmd, 0o644);
   writeAtomic(join(dir, "git"), files.git, 0o755);
-  if (exec) writeMirror(join(dir, "exec"), mirrorPlan(exec.path, exec.names, join(dir, "git")));
+  if (exec) writeMirror(join(dir, "exec"), mirrorPlan(exec.path, exec.names, join(dir, "git"), guard), guard);
   return dir;
 }
 
@@ -654,13 +727,12 @@ export function writeShim(temp, realGit, params, cmds, exec = null) {
  * its target, or a stub already written, is kept; anything else is replaced
  * through a temp name and a rename.
  */
-function writeMirror(dir, plan) {
+function writeMirror(dir, plan, guard) {
   privateDir(dir);
-  const stub = mirrorStub();
   for (const [name, kind, target] of plan) {
     const path = join(dir, name);
     if (kind === "refuse") {
-      writeAtomic(path, stub, 0o755);
+      writeAtomic(path, mirrorStub(name, guard), 0o755);
       continue;
     }
     try {
@@ -732,13 +804,13 @@ function pathKey(env) {
  * on `path`), as the `cmds` file; throws `SHIM_NO_LIST_SENTENCE` when it
  * cannot list them (a git older than 2.18, say) or lists none.
  */
-function listCommands(real, path) {
+function listCommands(real, path, guard) {
   const env = { ...process.env };
   const key = pathKey(env) ?? "PATH";
   if (path != null) env[key] = path;
   delete env.GIT_EXEC_PATH;
   const r = spawnSync(real, [SHIM_LIST_CMDS], { env, encoding: "utf8" });
-  const cmds = r.status === 0 ? shimCmds(r.stdout ?? "") : "";
+  const cmds = r.status === 0 ? shimCmds(r.stdout ?? "", guard) : "";
   if (!cmds) throw new Error(SHIM_NO_LIST_SENTENCE);
   return cmds;
 }
@@ -769,15 +841,15 @@ function execListing(real, path) {
  * its directory first on `PATH` (`env`'s own, else this process's). Throws
  * `NO_GIT_SENTENCE`, `SHIM_NO_LIST_SENTENCE` or `SHIM_UNWRITABLE_SENTENCE`.
  */
-export function applyPushShim(env, temp, binary, entries) {
+export function applyPushShim(env, temp, binary, entries, guard = GUARD_RUN) {
   const key = pathKey(env);
   const path = key ? env[key] : process.env.PATH;
   const real = resolveRealGit(binary, path);
   if (real === null) throw new Error(NO_GIT_SENTENCE);
-  const cmds = listCommands(real, path);
+  const cmds = listCommands(real, path, guard);
   // The mirror needs symlinks: not on Windows (a git started by git finds the real git first there).
   const exec = isWindows ? null : execListing(real, path);
-  const dir = writeShim(temp, real, shimParams(entries), cmds, exec);
+  const dir = writeShim(temp, real, shimParams(entries), cmds, exec, guard);
   const out = { ...env };
   out[key ?? "PATH"] = path ? `${dir}${delimiter}${path}` : dir;
   return out;

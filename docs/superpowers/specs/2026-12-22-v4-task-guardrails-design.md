@@ -1,6 +1,6 @@
 # v4 Guardrails per task — design
 
-_2026-12-22. Branch `v4` (read at `fa48edbe`). Status: **draft, not reviewed by the maintainer**._
+_2026-12-22. Branch `v4` (read at `fa48edbe`). Status: **decisions taken by the maintainer on 2026-12-28 (`2026-12-22-v4-specs-decisions.md`); spike GR-1 done 2026-12-30; slice 1 in progress**._
 _Roadmap: v4.0.0, "Supervise and control agents" — "**Guardrails per task** — what this agent may do without asking: paths it may touch, commands allowed, whether it may commit, whether it may push. Never auto-allow by default; a refusal is structured (principle 6)", and the neighbouring "**Control at the Git boundary first** — … push held until validated, protected branches". Also the instrument list ("guardrails … panels opened beside the task") and the third slice's "left for later: guardrails per task (rules that answer for you)"._
 
 ## Why
@@ -55,6 +55,25 @@ A guardrail is a standing answer of the user for one task. The work of this spec
 - **Trust precedents**: `worktree_trust.rs` (hooks read from the **main** worktree, trust in `{data_local_dir}/gitwand/hook-trust.json`, outside any repository), `actionTrust.ts` (localStorage, by content hash). The task registry is `$GIT_COMMON_DIR/gitwand/tasks.json` (`worktree/tasks.rs`), which an agent working in the worktree can write.
 - **Gates on GitWand's own actions**: the commit panel's review and secrets scan (`useTaskCommit.ts`, `TaskCommitPanel.vue`), Integration's refusals (`integrationRefusal.ts` `Refusal`, `useIntegrationFlow.ts` `pushRefused`), `PROTECTED_TRUNKS` (`composables/useForcePush.ts`: `main`, `master`, force-push only). An agent's own `git commit` passes none of them.
 - **Surfaces**: `toolRail.ts` `RailView` (`tree | pr | restore | help`) and `usePaneView.ts` for a view beside the task; `activityFeed.ts` `FeedKind`; `SessionStatusBar.vue`; `ChangesList.vue` / `useTaskChanges.ts` for the files a task changed; `useAgentLock.ts` (worktree lock while an agent runs — untouched here).
+
+### Spike GR-1 (2026-12-30, macOS, interactive tabs)
+
+The real CLIs, each driven in a PTY with isolated settings and a local fake model that asks for one shell command. The command ran `git push` and `git commit` and wrote a line beside the shim.
+
+| Tab | Env entries reach the tool shell | Shim is the `git` it finds | `git push` | Writes beside the shim | `GITWAND_SESSION` |
+|---|---|---|---|---|---|
+| Claude Code 2.1.358 | yes | yes | refused by the shim | yes | its own |
+| OpenCode 2.4.4, background service or `--standalone` | yes | yes | refused by the shim | yes | its own |
+| Codex 0.180.0 as launched today | **no** | no | **went through** | n/a | **another tab's** |
+| Codex `--no-daemon` | yes | no: a login shell rebuilds `PATH` | refused by the env layer | n/a | its own |
+| Codex `--no-daemon -c allow_login_shell=false` | yes | yes | refused by the shim | yes (`workspace-write`) | its own |
+| Vibe 3.2.9 | yes | **no**: it rebuilds `PATH`, and ignores `SHELL` | refused by the env layer | n/a | its own |
+| Antigravity | not checked: it asks to save a trust decision for the folder | | | | |
+
+- Codex runs its tools in a server shared by its tabs, with the environment of the tab that started it. A guarded Codex tab must have its own (`--no-daemon`) and no login shell; a guarded tab must not start the shared one either, or its block would reach other tabs.
+- Vibe: a push is held, a commit is not. The pane says so.
+- A `~/.zshenv` that puts another `git` first on `PATH` hides the shim from any agent: the env layer still holds a push.
+- One shim directory per content is enough: `GITWAND_SESSION` reaches the shim wherever the shim is reached, so a refusal can name its session.
 
 ### Decisions
 
@@ -115,6 +134,30 @@ An automatic allow is the same shape (`GuardAllowed`), in the same list.
 - Commands (each with a typed wrapper in a new `utils/backend-guardrails.ts`, a `commandRegistry.ts` entry and a dev-server route in a new `dev-guardrails.mjs`): `guardrails_get` (`/api/guardrails-get`), `guardrails_set` (`/api/guardrails-set`), `guardrails_defaults_get` / `_set`, `guardrails_events` (`/api/guardrails-events`, the list since an id) and a `guard-event` emit. Dev-server routes named in this spec are needed until `2026-12-22-v4-internals-rebuild-design.md` (S7) switches the command's domain to the Rust bridge; a command added after that switch declares `bridge: true` in the registry instead of a Node route. Parity (`guardrails` action beside `run-push-block`): path and command matchers on a fixture table, `guard_plan` for every agent × kind × OS, the shim text with the commit refusal and a real `git commit` refused in a temp repository, the `PreToolUse` deny JSON, the new `hook_command("PreToolUse")` string.
 - Front (all lazy, workspace chunk): `workspace/guardrails.ts` (types, `guardSupport` table, summary sentence, validation), `workspace/useGuardrails.ts`, `workspace/GuardrailsPane.vue`, `workspace/guardFeed.ts`; edits to `toolRail.ts`, `usePaneView.ts`, `activityFeed.ts` (`guard-refused`, `guard-allowed`), `PermissionCard.vue` (the second control), `ChangesList.vue` (outside-paths mark), `SessionStatusBar.vue`, `RunLaunchForm.vue`, `helpTopics.ts` (a "Guardrails" topic). `map/domains.mjs`: new files and commands in the workspace domain that holds permissions, `FATES` for the pane.
 - Strings: `locales/workspace/<code>.ts`, 5 languages. The sentences sent to the agent stay English in Rust, like `DEFAULT_DENY`.
+
+### As built, slice 1 (2026-12-30, branch `v4-task-guardrails`)
+
+Where it departs from the text around it, this section holds.
+
+- **Rules**: `{push, commit}`, each `agent` or `blocked`. A task without rules of its own follows the personal default live; it is not copied when the task is created. The rules are keyed by an id in the task's own git dir (`gitwand/guardrails-id`), not by its path or its id in the task list: they survive a moved worktree and a renamed repository. An id that cannot be read starts no agent. A task archived then restored is a new worktree, without rules of its own. 500 entries at most; past that, those of tasks that are gone make room.
+- **Start**: `terminal_open` takes `guarded: bool`, true from the workspace; the tab's folder is the task. The classic interface sends nothing.
+- **Refusals are read, not pushed**: each session's wrapper adds a line to its own file (`GITWAND_GUARD_LOG`); the page asks `guardrails_events` every 5 s while an agent is live. The last 50 per folder, in memory.
+- **Commands held as commits**: `commit`, `commit-tree`, `cherry-pick`, `revert`, `am`, `history`, `replay`, `fast-import`. `cherry-pick`, `revert` and `am` with `--abort` or `--quit` alone pass (not through `git.cmd`).
+- **The wrapper's files** are in GitWand's data folder: the system empties the temp folder while a tab may be open. The refusal log stays in temp, where a sandboxed agent may write.
+- **Runs**: push always held; commit held too when the task holds it.
+- **Fail closed**: a store that is damaged or newer refuses every agent tab and run (`guardrails-refused: …`, shown as is, not as a missing CLI).
+- **While something is held**, git aliases and options the wrapper does not know are refused: either could hide a commit. A rebase step that starts `git commit` itself (reword) is refused as well.
+- **Codex**: every agent tab of the workspace gets `--no-daemon` (when its `--help` lists it), guarded or not; a guarded one also gets `-c allow_login_shell=false`. When `codex --help` does not answer, a guarded tab is refused and another starts as before.
+- **Support**, which corrects the table below:
+
+| Agent | Push held | Commit held |
+|---|---|---|
+| Claude Code, Codex, OpenCode | yes | yes |
+| Vibe | yes (git's own settings; refusals are not listed) | **no**: it uses the system's git |
+| Antigravity | not checked | not checked |
+
+- **Windows**: only the first git of a command is held, not one git starts itself. Not tried there.
+- **Why every Codex tab**: tabs that share the server run their commands with the first tab's `GITWAND_SESSION`. Tried on 0.180.0 with a fake local model, a shared server running beside: two `--no-daemon` tabs each kept their own, and hanging up mid-turn dropped the model's request in under 0.1 s, with no Esc before. Closing still sends Esc first, for an older Codex. Left out: a `codex` typed in a shell tab, and the classic interface.
 
 ## What differs by agent and by OS
 

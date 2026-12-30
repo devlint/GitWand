@@ -14,6 +14,11 @@ vi.mock("../../utils/backend-runs", () => ({
   }),
 }));
 
+let commit: "agent" | "blocked" = "agent";
+vi.mock("../../utils/backend-guardrails", () => ({
+  guardrailsGet: vi.fn(async () => ({ rules: { push: "agent", commit }, own: false, defaults: null })),
+}));
+
 import { runAgentInfo } from "../../utils/backend-runs";
 import RunLaunchForm from "../RunLaunchForm.vue";
 import formSource from "../RunLaunchForm.vue?raw";
@@ -59,6 +64,17 @@ async function type(el: HTMLInputElement | HTMLTextAreaElement, v: string) {
 const radio = (v: string) => dlg().querySelector<HTMLInputElement>(`input[type="radio"][value="${v}"]`)!;
 
 describe("RunLaunchForm", () => {
+  it("says the run cannot commit when the task holds commits", async () => {
+    await mount();
+    expect(dlg().querySelector(".ws-run__guard")).toBeNull();
+    app!.unmount();
+    document.body.innerHTML = "";
+    commit = "blocked";
+    await mount();
+    commit = "agent";
+    expect(dlg().querySelector(".ws-run__guard")!.textContent).toBe(tw("guard.runNoCommit"));
+  });
+
   it("checking the agent is a muted status line, not a red alert", async () => {
     let release: (v: RunAgentInfo) => void = () => {};
     vi.mocked(runAgentInfo).mockImplementationOnce(() => new Promise<RunAgentInfo>((r) => (release = r)));

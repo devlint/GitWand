@@ -11,6 +11,7 @@ import { defaultTabTitle } from "../composables/useTerminalSessions";
 import BaseModal from "../components/BaseModal.vue";
 import { useI18n } from "../composables/useI18n";
 import { useSettings } from "../composables/useSettings";
+import { guardrailsGet } from "../utils/backend-guardrails";
 import { runAgentInfo, type LoginKind, type RunAgentId, type RunAgentInfo } from "../utils/backend-runs";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
@@ -90,8 +91,13 @@ function pickAgent(agent: RunAgentId) {
   void loadInfo(agent);
 }
 
+/** The task holds commits: the run cannot commit either (a run never pushes, whatever the task says). */
+const noCommit = ref(false);
+
 onMounted(() => {
   input.value?.focus();
+  // Unreadable guardrails: the start itself is refused, and says why.
+  void guardrailsGet(props.task.path).then((g) => (noCommit.value = g.rules.commit === "blocked"), () => {});
   void loadInfo(form.agent);
 });
 
@@ -223,6 +229,7 @@ function onKey(e: KeyboardEvent) {
           </label>
         </div>
       </div>
+      <p v-if="noCommit" class="ws-run__note ws-run__guard">{{ tw(form.agent === "vibe" ? "guard.runNoCommitVibe" : "guard.runNoCommit") }}</p>
       <p v-if="noDollarKey" class="ws-run__note">{{ tw(noDollarKey) }}</p>
       <p v-if="loginLine" class="ws-run__note">{{ loginLine }}</p>
       <div v-if="caps.dollar && (!subscription || form.useBudget)" class="ws-run__field">

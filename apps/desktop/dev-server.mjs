@@ -25,7 +25,7 @@ import { devTrustStatus, devTrustSet, gitwandrcText, mainWorktreeRoot } from "./
 import { devForgetNamedWorktree } from "./dev-worktree-forget.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
-import { devApplyPushBlock } from "./dev-push-block.mjs";
+import { agentTabArgs, devGuardEvents, devGuardRun, devGuardTab, devGuardrailsGet, devGuardrailsSet, devGuardrailsSetDefaults, devTabRules, holdsAnything } from "./dev-guardrails.mjs";
 import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OPENCODE_SERVE_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, helpHasFlag, opencodePluginRefusal, parseOpencodeMajor, spawnServeRun, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, escapesToEndTurn, terminalResumeArgs, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
@@ -2723,6 +2723,16 @@ async function devPtyEnd(entry) {
   } catch {
     // Already gone.
   }
+}
+
+/** Whether this Codex has `--no-daemon`; throws when it cannot be asked. */
+/** `held`: an unanswered check refuses the tab; with nothing held, it starts as before. */
+function codexHasNoDaemon(program, held) {
+  const r = spawnSync(program, ["--help"], { encoding: "utf8", timeout: 10_000 });
+  const help = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  if ((r.error || !help) && !held) return false;
+  if (r.error || !help) throw new Error("GitWand could not check this Codex (`codex --help` failed), so it cannot hold its guardrails.");
+  return helpHasFlag(help, "--no-daemon");
 }
 
 function devPtyTrack(id, proc, { cwd, shown, kind, cols, rows }, req, res) {
@@ -11270,6 +11280,23 @@ async function handleRequest(req, res) {
       }
     }
 
+    // The guardrails of a task (see dev-guardrails.mjs, mirror of commands/guardrails.rs).
+    const guardrails = async (answer) => {
+      try {
+        const { cwd, rules } = await readBody(req);
+        const dir = openedDir(req, res, cwd);
+        if (dir) jsonResponse(req, res, answer(dir.path, rules ?? null));
+      } catch (err) {
+        jsonResponse(req, res, { error: err.message }, 500);
+      }
+    };
+    if (url.pathname === "/api/guardrails-get" && req.method === "POST") return guardrails((cwd) => devGuardrailsGet(cwd));
+    if (url.pathname === "/api/guardrails-set" && req.method === "POST") return guardrails((cwd, rules) => devGuardrailsSet(cwd, rules));
+    if (url.pathname === "/api/guardrails-set-defaults" && req.method === "POST") return guardrails((cwd, rules) => devGuardrailsSetDefaults(cwd, rules));
+    if (url.pathname === "/api/guardrails-events" && req.method === "GET") {
+      return jsonResponse(req, res, devGuardEvents((id) => (devPtys.has(id) ? true : devEndedPtys.has(id) ? false : null)));
+    }
+
     // POST /api/worktree-stop-processes  { cwd, path, killForeign } — best-effort
     // mirror of worktree_stop_processes (see dev-worktree-processes.mjs)
     if (url.pathname === "/api/worktree-stop-processes" && req.method === "POST") {
@@ -13373,6 +13400,21 @@ async function handleRequest(req, res) {
       const cols = Math.max(1, parseInt(url.searchParams.get("cols") || "80", 10));
       const rows = Math.max(1, parseInt(url.searchParams.get("rows") || "24", 10));
       const id = devPtyNextId++;
+      // An agent of a workspace task starts with the task's guardrails, or not at all.
+      let guardEnv = { ...claudeSpawnEnv, ...agentHookEnv(id) };
+      let guardArgs = [];
+      if (known && url.searchParams.get("guarded") === "1") {
+        try {
+          const rules = devTabRules(dir.path);
+          guardEnv = devGuardTab(guardEnv, id, dir.path, req.givenCwd, rules, { git: GIT });
+          if (agent === "codex") guardArgs = agentTabArgs(agent, codexHasNoDaemon(program, holdsAnything(rules)), holdsAnything(rules));
+        } catch (err) {
+          // In the stream: an EventSource cannot read the body of a refusal. Same prefix as `terminal.rs`.
+          res.writeHead(200, devSseHeaders(req));
+          res.end(`data: ${JSON.stringify({ error: `guardrails-refused: ${err.message}` })}\n\n`);
+          return;
+        }
+      }
       res.writeHead(200, devSseHeaders(req));
       res.write(`data: ${JSON.stringify({ id })}\n\n`);
       // Real PTY via node-pty — handles echo, backspace, CRLF conversion,
@@ -13382,8 +13424,8 @@ async function handleRequest(req, res) {
         // `claudeSpawnEnv` strips the API-key auth vars so secrets held by the
         // dev server don't leak into the terminal and `claude` uses its OAuth
         // session — same hygiene as the Rust backend's terminal_open.
-        const args = [...(agent === "claude" ? claudeLaunchArgs() : []), ...resumeArgs];
-        proc = nodePty.spawn(program, args, { name: "xterm-256color", cols, rows, cwd: dir.path, env: { ...claudeSpawnEnv, ...agentHookEnv(id) } });
+        const args = [...(agent === "claude" ? claudeLaunchArgs() : []), ...resumeArgs, ...guardArgs];
+        proc = nodePty.spawn(program, args, { name: "xterm-256color", cols, rows, cwd: dir.path, env: guardEnv });
       } catch (spawnErr) {
         res.write(`data: ${JSON.stringify({ error: String(spawnErr) })}\n\n`);
         res.end();
@@ -13579,7 +13621,7 @@ async function handleRequest(req, res) {
       const dir = openedDir(req, res, body.taskPath);
       if (!dir) return;
       const cwd = dir.path;
-      let level, limits, prompt, agent, vibeBin, opencodeBin, runEnv, runBaseEnv;
+      let id, level, limits, prompt, agent, vibeBin, opencodeBin, runEnv, runBaseEnv;
       try {
         agent = parseAgent(body.agent);
         if (agent === "codex") {
@@ -13621,17 +13663,17 @@ async function handleRequest(req, res) {
         // again (`turnEnv`), as Rust's launch_turn does on every spawn.
         // OpenCode keeps the Anthropic keys (a provider credential for it).
         runBaseEnv = agent === "opencode" ? withoutHookEnv(process.env) : claudeSpawnEnv;
-        runEnv = devApplyPushBlock(runBaseEnv, cwd, { git: GIT });
+        id = devPtyNextId++;
+        runEnv = devGuardRun(runBaseEnv, id, cwd, { git: GIT, shown: body.taskPath });
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
-      const id = devPtyNextId++;
       let proc;
       let vibeRunDir = null;
       // A new process: the folder may have been forgotten since the last one.
       const turnEnv = () => {
         repoRegistry.requireOpened(cwd);
-        return devApplyPushBlock(runBaseEnv, cwd, { git: GIT });
+        return devGuardRun(runBaseEnv, id, cwd, { git: GIT, shown: body.taskPath });
       };
       try {
         if (agent === "opencode") {

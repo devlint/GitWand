@@ -41,6 +41,8 @@ const DEFAULT_PROBE_PATH = join(
  */
 export const OPENED_FOR_TESTS = Object.freeze({
   GITWAND_DEV_OPEN_REPOS: realpathSync.native(tmpdir()),
+  // Never the user's own guardrails, nor git wrappers beside them.
+  GITWAND_DEV_GUARDRAILS: join(realpathSync.native(tmpdir()), "gitwand-dev-guardrails", "guardrails.json"),
 });
 
 /** Résout le chemin effectif du binaire probe (env override > default). */

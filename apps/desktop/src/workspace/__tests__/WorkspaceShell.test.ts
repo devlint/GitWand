@@ -1560,6 +1560,16 @@ describe("WorkspaceShell — review follow-ups", () => {
     expect(listCalls("/r2")).toBe(r2 + 1);
   });
 
+  it("an agent its guardrails refuse is not called a missing CLI", async () => {
+    await mountShell();
+    vi.mocked(terminalOpen).mockRejectedValue(new Error("guardrails-refused: the file is damaged"));
+    container.querySelector<HTMLElement>('.ws-launcher [data-launch="claude"]')!.click();
+    await settle();
+    await vi.waitFor(() => { paint(); expect(centre().querySelectorAll(".ws-error")).toHaveLength(1); }, { timeout: 5000 });
+    expect(vi.mocked(terminalOpen).mock.calls[0][1]).toMatchObject({ agent: "claude", guarded: true });
+    expect(centre().querySelector(".ws-error")!.textContent).toContain(tw("guard.notStarted", t("terminal.menuClaude"), "the file is damaged"));
+  });
+
   it("an agent that cannot start shows one error line, which can be dismissed", async () => {
     await mountShell();
     vi.mocked(terminalOpen).mockRejectedValue(new Error("spawn failed"));

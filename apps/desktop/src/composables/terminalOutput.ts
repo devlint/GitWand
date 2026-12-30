@@ -46,15 +46,19 @@ export function attachTerminal(tabId: number, sink: Sink): () => void {
   };
 }
 
-/** Opens a terminal tab listed under `scope`, its output routed by tab id. */
-export function openSession(scope: string, cwd: string, type?: TerminalTabType, resume?: string): Promise<TerminalTab> {
+/**
+ * Opens a terminal tab listed under `scope`, its output routed by tab id.
+ * `guarded` (the workspace): an agent starts with its task's guardrails.
+ */
+export function openSession(scope: string, cwd: string, type?: TerminalTabType, resume?: string, guarded = false): Promise<TerminalTab> {
   const sessions = useTerminalSessions();
   const shell = useSettings().settings.value.terminalShell || undefined;
   // `type` carries the agent identity; `shell` is always the user's shell.
-  const opts: { shell?: string; type?: TerminalTabType; resume?: string } = {};
+  const opts: { shell?: string; type?: TerminalTabType; resume?: string; guarded?: boolean } = {};
   if (type) opts.type = type;
   if (shell) opts.shell = shell;
   if (resume) opts.resume = resume;
+  if (type && guarded) opts.guarded = true;
   return sessions.openTab(
     scope,
     cwd,

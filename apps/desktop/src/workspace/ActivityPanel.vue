@@ -99,6 +99,7 @@ const FAMILY: Record<FeedKind, IconFamily> = {
   "pr-comment": "comment",
   "bot-started": "ended",
   "bot-skipped": "ended",
+  "guard-refused": "ended",
 };
 
 const root = ref<HTMLElement | null>(null);

@@ -5,7 +5,7 @@
  */
 import type { WorkspaceKey } from "../locales/workspace/en";
 
-export type HelpTopicId = "welcome" | "background-runs" | "actions" | "bots";
+export type HelpTopicId = "welcome" | "background-runs" | "actions" | "bots" | "guardrails";
 
 export interface HelpTopic {
   id: HelpTopicId;
@@ -83,6 +83,16 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
       "help.bots.note7",
     ],
     seeAlso: ["actions", "background-runs"],
+  },
+  {
+    id: "guardrails",
+    title: "help.guardrails.title",
+    blurb: "help.guardrails.blurb",
+    intro: ["help.guardrails.intro1", "help.guardrails.intro2"],
+    example: ["help.guardrails.example1"],
+    steps: ["help.guardrails.step1", "help.guardrails.step2", "help.guardrails.step3", "help.guardrails.step4"],
+    notes: ["help.guardrails.note1", "help.guardrails.note2", "help.guardrails.note3", "help.guardrails.note4", "help.guardrails.note5"],
+    seeAlso: ["background-runs", "welcome"],
   },
 ];
 

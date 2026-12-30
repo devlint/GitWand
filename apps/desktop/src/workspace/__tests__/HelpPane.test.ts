@@ -57,7 +57,7 @@ describe("HelpPane", () => {
     expect(host.querySelector("h2.ws-pane-head__title")!.textContent!.trim()).toBe(tw("rail.view.help"));
     expect(host.querySelector("nav.ws-help__list")!.getAttribute("aria-label")).toBe(tw("help.topics"));
     const rows = [...host.querySelectorAll<HTMLElement>(".ws-help__topic")];
-    expect(rows.map((b) => b.dataset.topic)).toEqual(["welcome", "background-runs", "actions", "bots"]);
+    expect(rows.map((b) => b.dataset.topic)).toEqual(["welcome", "background-runs", "actions", "bots", "guardrails"]);
     expect(rows[0].querySelector("strong")!.textContent).toBe(tw("help.welcome.title"));
     expect(rows[0].querySelector("span")!.textContent).toBe(tw("help.welcome.blurb"));
     // The name is the title alone and the blurb its description, so they are not read run together.
@@ -68,7 +68,7 @@ describe("HelpPane", () => {
       expect(desc.tagName).toBe("SPAN");
       expect(b.contains(name) && b.contains(desc)).toBe(true);
     }
-    expect(new Set(rows.map((b) => b.getAttribute("aria-labelledby"))).size).toBe(4);
+    expect(new Set(rows.map((b) => b.getAttribute("aria-labelledby"))).size).toBe(5);
     expect(host.querySelector(".ws-help__page")).toBeNull();
   });
 
