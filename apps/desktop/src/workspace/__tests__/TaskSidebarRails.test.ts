@@ -98,7 +98,6 @@ describe("TaskSidebar rails", () => {
       ["open", "openRepo", "open-repo"],
       ["waiting", "waitingFirst", "toggle-waiting-first"],
       ["settings", "settings", "settings"],
-      ["classic", "backToClassic", "classic"],
     ];
     for (const [cls, key, event] of cases) {
       const el = host.querySelector<HTMLButtonElement>(`.ws-sidebar__${cls}`)!;
@@ -107,6 +106,12 @@ describe("TaskSidebar rails", () => {
       expect(events[events.length - 1]).toEqual([event]);
     }
     expect(host.querySelector(".ws-sidebar__waiting")!.getAttribute("aria-pressed")).toBe("true");
+    const other = host.querySelector<HTMLButtonElement>('[data-interface="classic"]')!;
+    expect(other.getAttribute("aria-pressed")).toBe("false");
+    host.querySelector<HTMLButtonElement>('[data-interface="workspace"]')!.click(); // where we are: nothing
+    other.click();
+    expect(events[events.length - 1]).toEqual(["classic"]);
+    expect(events.filter(([e]) => e === "classic")).toHaveLength(1);
   });
 
   it("the New task tooltip falls back to the bare label with no repository", async () => {

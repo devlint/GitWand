@@ -541,7 +541,7 @@ describe("WorkspaceShell — Integration mode", () => {
     fakeIntegration.writing = { [X]: true };
     const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
     const ways: [string, () => void][] = [
-      ["classic", () => container.querySelector<HTMLElement>(".ws-sidebar__classic")!.click()],
+      ["classic", () => container.querySelector<HTMLElement>('[data-interface="classic"]')!.click()],
       ["reload", () => menu.actions!.reloadWindow()],
       ["archive", () => container.querySelector<HTMLElement>(`.im-stub[data-scope="${X}"] .im-stub__archive`)!.click()],
     ];

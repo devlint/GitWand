@@ -1,6 +1,7 @@
 import { loadSettings, saveSettings } from "../composables/useSettings";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
 import { terminalClose } from "./backend";
+import { noteLaunch } from "./launchChoice";
 import { reloadAgreed } from "./unsavedWork";
 import { trackUiSwitched, type UiSwitchFrom } from "./uiTelemetry";
 
@@ -32,6 +33,7 @@ export function onBeforeInterfaceSwitch(fn: () => Promise<void>): () => void {
  */
 export async function switchInterface(workspace: boolean, from: UiSwitchFrom): Promise<void> {
   saveSettings({ ...loadSettings(), workspacePreview: workspace });
+  noteLaunch("chosen");
   await trackUiSwitched(workspace ? "workspace" : "classic", from);
   await Promise.allSettled(
     [...beforeSwitch].map(

@@ -790,7 +790,14 @@ export const DOMAINS = {
       // switch is shown in Settings > General > Preview).
       "utils/interfaceSwitch.ts",
       "utils/interfaceSwitchAction.ts",
-      // The classic header's "V4 beta" button (lazy: App.vue imports it on click).
+      // GitWand 4's launch screen (lazy: main.ts, once) and what it left behind.
+      "launch/LaunchPreview.vue",
+      "launch/LaunchScreen.vue",
+      "launch/runLaunch.ts",
+      "utils/launchChoice.ts",
+      // "Classic | Workspace": the header, the workspace's sidebar, the launch screen.
+      "components/InterfaceToggle.vue",
+      // The classic header's side of that toggle (lazy: App.vue imports it on click).
       "utils/headerInterfaceSwitch.ts",
       // The GitWand 4 rollout telemetry: interface opened, switches (lazy).
       "utils/uiTelemetry.ts",
@@ -1381,6 +1388,9 @@ export const FATES = {
   "workspace/PrPane.vue": { fate: "keep", note: "The task's own pull request beside it, read and answered.", reviewed: false },
   "workspace/RepoNotOpenedRow.vue": { fate: "keep", note: "A repository whose folder GitWand may not use: why, and Open, in place of its tasks.", reviewed: false },
   "workspace/RestorePane.vue": { fate: "keep", note: "The task's restore points beside it: before each agent turn, go back, undo.", reviewed: false },
+  "components/InterfaceToggle.vue": { fate: "keep", note: "Classic | Workspace, wherever the interface is switched.", reviewed: false },
+  "launch/LaunchPreview.vue": { fate: "keep", note: "The launch screen's drawing of each interface.", reviewed: false },
+  "launch/LaunchScreen.vue": { fate: "keep", note: "GitWand 4's launch screen, shown once.", reviewed: false },
   "workspace/HomeView.vue": { fate: "keep", note: "The workspace home: Resume, For you, Running, Since your last visit, Quiet.", reviewed: false },
   "workspace/GuardrailsPane.vue": { fate: "keep", note: "What a task lets its agents do with git, and what was refused.", reviewed: false },
   "workspace/HelpPane.vue": { fate: "keep", note: "Help beside a task: the topic list and each topic's page.", reviewed: false },

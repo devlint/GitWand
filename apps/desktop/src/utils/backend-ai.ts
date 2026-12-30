@@ -669,12 +669,12 @@ export async function telemetrySetEnabled(enabled: boolean): Promise<void> {
  * `utils/uiTelemetry.ts`). Packaged app only: dev:web sends no telemetry.
  */
 export async function telemetryTrackUi(
-  event: "ui_opened" | "ui_switched",
+  event: "ui_opened" | "launch_choice" | "ui_switched",
   mode: "classic" | "workspace",
-  fromWhere?: "header" | "settings" | "workspace" | "crash",
+  fromWhere: "chosen" | "default" | "new" | "update" | "already" | "later" | "header" | "settings" | "workspace" | "crash",
 ): Promise<void> {
   if (!isTauri()) return;
-  await tauriInvoke<void>("telemetry_track_ui", { event, mode, fromWhere: fromWhere ?? null });
+  await tauriInvoke<void>("telemetry_track_ui", { event, mode, fromWhere });
 }
 
 // ─── Linux software-rendering fallback ────────────────────

@@ -1,8 +1,10 @@
 import { telemetryTrackUi } from "./backend-ai";
+import { interfaceChoice, type LaunchProfile } from "./launchChoice";
 
 /**
- * The GitWand 4 rollout events: which interface a window opens in, and every
- * switch between the two with the control it came from. Same anonymous
+ * The GitWand 4 rollout events: which interface a window opens in
+ * (picked by the person, or by default), the answer to the launch screen, and
+ * every switch between the two with the control it came from. Same anonymous
  * channel and opt-out as the launch event (`commands/telemetry.rs`, which
  * accepts only these values); nothing is sent outside the packaged app.
  *
@@ -10,7 +12,7 @@ import { telemetryTrackUi } from "./backend-ai";
  * lazy): it stays out of the main chunk.
  */
 export type UiMode = "classic" | "workspace";
-/** The header's "V4 beta" button, Settings › Preview, the workspace's way back, or its start-failure screen. */
+/** The header's toggle, Settings › Interface, the workspace's toggle, or its start-failure screen. */
 export type UiSwitchFrom = "header" | "settings" | "workspace" | "crash";
 
 /** Remembers, for the life of the window, the interface already reported: a plain reload (Cmd+R) is not a new opening. */
@@ -23,7 +25,12 @@ export async function trackUiOpened(mode: UiMode, storage: Pick<Storage, "getIte
   } catch {
     // No storage: report every load.
   }
-  await telemetryTrackUi("ui_opened", mode).catch(() => {});
+  await telemetryTrackUi("ui_opened", mode, interfaceChoice()).catch(() => {});
+}
+
+/** `later`: the choice was put off, the classic interface stays. */
+export async function trackLaunchChoice(mode: UiMode, who: LaunchProfile | "later"): Promise<void> {
+  await telemetryTrackUi("launch_choice", mode, who).catch(() => {});
 }
 
 export async function trackUiSwitched(to: UiMode, from: UiSwitchFrom): Promise<void> {

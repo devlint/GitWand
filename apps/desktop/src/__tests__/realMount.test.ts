@@ -54,6 +54,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.setItem("gitwand-open-tabs", JSON.stringify({ paths: [REPO], activePath: REPO }));
   localStorage.setItem("gitwand-locale", "en");
+  localStorage.setItem("gitwand-v4-launch", "chosen"); // the launch screen has its own test
   vi.stubGlobal("ResizeObserver", Observer);
   vi.stubGlobal("IntersectionObserver", Observer);
   vi.stubGlobal("EventSource", Stream);

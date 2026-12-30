@@ -75,9 +75,10 @@ pub(crate) async fn telemetry_set_enabled(enabled: bool) -> Result<(), String> {
 
 /// The properties of an interface event (GitWand 4 rollout), or why it is refused.
 ///
-/// Only two events and fixed values pass: what the webview sends is never
+/// Only three events and fixed values pass: what the webview sends is never
 /// forwarded as free text. `ui_opened` says which interface a window opened
-/// in; `ui_switched` which one the user switched to, and from which control.
+/// in, and whether the person had chosen it; `launch_choice` what was answered
+/// to the launch screen, and by whom; `ui_switched` which one the user switched to, and from which control.
 fn ui_event_props(
     event: &str,
     mode: &str,
@@ -87,16 +88,23 @@ fn ui_event_props(
         return Err(format!("unknown interface: {mode}"));
     }
     match (event, from_where) {
-        ("ui_opened", None) => Ok(serde_json::json!({ "mode": mode })),
+        ("ui_opened", Some(choice @ ("chosen" | "default"))) => {
+            Ok(serde_json::json!({ "mode": mode, "choice": choice }))
+        }
+        ("launch_choice", Some(who @ ("new" | "update" | "already" | "later"))) => {
+            Ok(serde_json::json!({ "mode": mode, "who": who }))
+        }
         ("ui_switched", Some(from @ ("header" | "settings" | "workspace" | "crash"))) => {
             Ok(serde_json::json!({ "mode": mode, "from_where": from }))
         }
-        ("ui_switched", _) => Err("ui_switched needs a known from_where".into()),
+        ("ui_opened" | "launch_choice" | "ui_switched", _) => {
+            Err(format!("{event} needs a known from_where"))
+        }
         _ => Err(format!("unknown telemetry event: {event}")),
     }
 }
 
-/// Sends an interface event (`ui_opened` / `ui_switched`), with the launch
+/// Sends an interface event (`ui_opened` / `launch_choice` / `ui_switched`), with the launch
 /// event's install id, under the same opt-out. A no-op in builds without the
 /// `telemetry` feature (dev, tests).
 #[tauri::command]
@@ -126,9 +134,16 @@ mod tests {
     #[test]
     fn ui_events_take_only_known_values() {
         assert_eq!(
-            ui_event_props("ui_opened", "workspace", None).unwrap(),
-            serde_json::json!({ "mode": "workspace" })
+            ui_event_props("ui_opened", "workspace", Some("default")).unwrap(),
+            serde_json::json!({ "mode": "workspace", "choice": "default" })
         );
+        for who in ["new", "update", "already", "later"] {
+            assert_eq!(
+                ui_event_props("launch_choice", "classic", Some(who)).unwrap(),
+                serde_json::json!({ "mode": "classic", "who": who })
+            );
+        }
+        assert!(ui_event_props("launch_choice", "classic", Some("chosen")).is_err());
         assert_eq!(
             ui_event_props("ui_switched", "classic", Some("header")).unwrap(),
             serde_json::json!({ "mode": "classic", "from_where": "header" })
@@ -136,8 +151,9 @@ mod tests {
         for from in ["settings", "workspace", "crash"] {
             assert!(ui_event_props("ui_switched", "workspace", Some(from)).is_ok());
         }
-        assert!(ui_event_props("ui_opened", "v5", None).is_err());
+        assert!(ui_event_props("ui_opened", "v5", Some("chosen")).is_err());
         assert!(ui_event_props("ui_opened", "classic", Some("header")).is_err());
+        assert!(ui_event_props("ui_opened", "classic", None).is_err());
         assert!(ui_event_props("ui_switched", "classic", None).is_err());
         assert!(ui_event_props("ui_switched", "classic", Some("/Users/me/repo")).is_err());
         assert!(ui_event_props("launch", "classic", None).is_err());

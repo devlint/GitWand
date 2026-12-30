@@ -22,6 +22,9 @@ const h = vi.hoisted(() => ({
   createdAtAsk: [] as number[],
   /** What the migration answers; the app does not wait for it. */
   migrated: Promise.resolve() as Promise<void>,
+  /** The launch screen: what it does when shown, and how many times it was. */
+  launch: async () => {},
+  launches: 0,
 }));
 
 vi.mock("../bootstrap", () => ({
@@ -67,6 +70,7 @@ async function startMain() {
     if (h.reportFails-- > 0) throw new Error("Failed to fetch dynamically imported module");
     return { useQuitReport: () => void h.reports.push(h.created.length) };
   });
+  vi.doMock("../launch/runLaunch", () => ({ runLaunch: () => (h.launches++, h.launch()) }));
   await import("../main");
 }
 
@@ -88,6 +92,9 @@ describe("main.ts root", () => {
     h.reportFails = 0;
     h.createdAtAsk.length = 0;
     h.migrated = Promise.resolve();
+    h.launch = async () => {};
+    h.launches = 0;
+    localStorage.setItem("gitwand-v4-launch", "chosen");
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => {
@@ -156,5 +163,32 @@ describe("main.ts root", () => {
   it("a new installation says so with an empty list", async () => {
     await runMain();
     expect(h.migrations).toEqual([[]]);
+  });
+
+  it("shows the launch screen first, once, and mounts what was chosen on it", async () => {
+    await runMain();
+    expect(h.launches).toBe(0); // answered before
+    h.created.length = 0;
+    h.migrations.length = 0;
+    localStorage.removeItem("gitwand-v4-launch");
+    let answer!: () => void;
+    h.launch = () => new Promise((r) => (answer = r));
+    h.mount.mockClear();
+    await startMain();
+    await vi.waitFor(() => expect(h.launches).toBe(1));
+    // Neither an interface nor the question about the folders behind it.
+    expect([h.created.length, h.migrations.length]).toEqual([0, 0]);
+    localStorage.setItem("gitwand-settings", JSON.stringify({ workspacePreview: true }));
+    answer();
+    await vi.waitFor(() => expect(h.mount).toHaveBeenCalled());
+    expect((h.created[0] as { name: string }).name).toBe("WorkspaceShellStub");
+    expect(h.migrations).toHaveLength(1);
+  });
+
+  it("a launch screen that fails does not keep the app from starting", async () => {
+    localStorage.removeItem("gitwand-v4-launch");
+    h.launch = () => Promise.reject(new Error("no chunk"));
+    const { App, root } = await runMain();
+    expect(root).toBe(App);
   });
 });
