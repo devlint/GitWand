@@ -388,6 +388,7 @@ mod tests {
             SpawnSpec {
                 cwd: r.linked.clone(),
                 shown: None,
+                identity: None,
                 kind: SpawnKind::Command {
                     command: "set -m; sleep 300 </dev/null >/dev/null 2>&1 & echo BG:$!".into(),
                     shell: Some("/bin/sh".into()),
@@ -432,6 +433,7 @@ mod tests {
             SpawnSpec {
                 cwd: r.linked.clone(),
                 shown: None,
+                identity: None,
                 kind: SpawnKind::Command {
                     command: "sleep 300 & sleep 300".into(),
                     shell: Some("/bin/sh".into()),

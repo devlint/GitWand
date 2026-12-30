@@ -270,6 +270,7 @@ pub(crate) fn hook_spec(
     Ok(SpawnSpec {
         cwd: PathBuf::from(&vars.path),
         shown: None,
+        identity: None,
         kind: SpawnKind::Command {
             command: expand(&command, &vars),
             shell,

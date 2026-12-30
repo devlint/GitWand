@@ -165,6 +165,7 @@ export async function devTerminalOpen(
     agent?: string;
     resume?: string;
     guarded?: boolean;
+    identity?: object | null;
     cols: number;
     rows: number;
     onExit?: (code: number | null) => void;
@@ -180,6 +181,7 @@ export async function devTerminalOpen(
   if (opts.agent) params.set("agent", opts.agent);
   if (opts.resume) params.set("resume", opts.resume);
   if (opts.guarded) params.set("guarded", "1");
+  if (opts.identity) params.set("identity", JSON.stringify(opts.identity));
   return devPtyStream("/api/terminal-open", params, opts.onExit, onOutput);
 }
 

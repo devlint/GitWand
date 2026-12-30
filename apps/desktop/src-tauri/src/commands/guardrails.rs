@@ -15,6 +15,7 @@
 //! What the wrapper refuses reaches GitWand through one file per session
 //! ([`GUARD_LOG_ENV`]), read when the page asks (`guardrails_events`).
 
+use super::identity::{identity_entries, CommitIdentity};
 use super::run_push_block::{shim_parent, Guard, GUARD_LOG_ENV};
 use crate::repo_registry::RepoDir;
 use serde::{Deserialize, Serialize};
@@ -389,14 +390,16 @@ fn watch_session(id: u64, cwd: &str, rules: Rules, logs: bool) -> Result<Option<
 }
 
 /// Puts the task's guardrails on a run's turn: never a push, and no commit
-/// when the task holds them. `shown`: `cwd` as the page spelled it.
+/// when the task holds them. `shown`: `cwd` as the page spelled it. `who`: the
+/// project's identity, which its commits are made with.
 pub(crate) fn guard_run(
     cmd: &mut std::process::Command,
     id: u64,
     cwd: &Path,
     shown: &str,
+    who: Option<&CommitIdentity>,
 ) -> Result<(), String> {
-    guard_run_with(cmd, id, cwd, shown, &store_path())
+    guard_run_with(cmd, id, cwd, shown, who, &store_path())
 }
 
 fn guard_run_with(
@@ -404,10 +407,11 @@ fn guard_run_with(
     id: u64,
     cwd: &Path,
     shown: &str,
+    who: Option<&CommitIdentity>,
     store: &Path,
 ) -> Result<(), String> {
     let (rules, _) = rules_at(cwd, &read_store(store)?)?;
-    super::run_push_block::apply_guard(cmd, cwd, rules.run_guard())?;
+    super::run_push_block::apply_guard(cmd, cwd, rules.run_guard(), &identity_entries(who)?)?;
     if let Some(log) = watch_session(id, shown, rules, true)? {
         cmd.env(GUARD_LOG_ENV, log);
     }
@@ -446,12 +450,14 @@ pub(crate) fn agent_tab_args(agent: &str, flag: bool, held: bool) -> Vec<&'stati
 }
 
 /// The variables an agent tab gets, set (`Some`) or removed (`None`), over
-/// `path`, the `PATH` it would have had. Empty when nothing is held.
+/// `path`, the `PATH` it would have had. Empty when nothing is held: a tab gets
+/// the project's identity (`who`) only with the wrapper.
 pub(crate) fn tab_env(
     id: u64,
     cwd: &Path,
     shown: &str,
     rules: Rules,
+    who: Option<&CommitIdentity>,
     path: Option<&std::ffi::OsStr>,
 ) -> Result<Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>, String> {
     let guard = rules.tab_guard();
@@ -464,7 +470,7 @@ pub(crate) fn tab_env(
     if let Some(p) = path {
         cmd.env("PATH", p);
     }
-    super::run_push_block::apply_guard(&mut cmd, cwd, guard)?;
+    super::run_push_block::apply_guard(&mut cmd, cwd, guard, &identity_entries(who)?)?;
     // Only now: a tab that is refused is no session.
     if let Some(log) = watch_session(id, shown, rules, true)? {
         cmd.env(GUARD_LOG_ENV, log);
@@ -725,7 +731,7 @@ mod tests {
             assert!(set_at(&r.cwd(), Some(NOTHING), &r.store).is_err(), "{text}");
             assert_eq!(std::fs::read_to_string(&r.store).unwrap(), text);
             let mut cmd = std::process::Command::new("git");
-            assert!(guard_run_with(&mut cmd, u64::MAX, &r.cwd(), "/a", &r.store).is_err());
+            assert!(guard_run_with(&mut cmd, u64::MAX, &r.cwd(), "/a", None, &r.store).is_err());
         }
     }
 
@@ -811,10 +817,40 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_tab_that_cannot_push_commits_as_the_project() {
+        let r = Repo::new();
+        let who = serde_json::json!({"name": "Jo", "email": "jo@x"});
+        let who: CommitIdentity = serde_json::from_value(who).unwrap();
+        let no_push = Rules {
+            push: Hold::Blocked,
+            ..Rules::default()
+        };
+        let by = |rules: Rules, id: u64| {
+            let env = tab_env(id, &r.cwd(), "/shown", rules, Some(&who), None).unwrap();
+            let mut c = std::process::Command::new("sh");
+            c.args([
+                "-c",
+                "unset GIT_CONFIG_PARAMETERS; git var GIT_COMMITTER_IDENT",
+            ])
+            .envs(env.iter().filter_map(|(k, v)| Some((k, v.as_ref()?))))
+            .current_dir(r.cwd());
+            String::from_utf8(c.output().unwrap().stdout).unwrap()
+        };
+        assert!(by(no_push, u64::MAX - 7).starts_with("Jo <jo@x>"));
+        // Nothing held, no wrapper: git's config names the committer.
+        assert!(!by(Rules::default(), u64::MAX - 8).starts_with("Jo"));
+        with_watch(|w| {
+            w.sessions.remove(&(u64::MAX - 7));
+            w.sessions.remove(&(u64::MAX - 8));
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_guarded_tab_cannot_commit_and_gitwand_reads_why() {
         let r = Repo::new();
         let id = u64::MAX - 1;
-        let env = tab_env(id, &r.cwd(), "/shown", NO_COMMIT, None).unwrap();
+        let env = tab_env(id, &r.cwd(), "/shown", NO_COMMIT, None, None).unwrap();
         let run = |args: &[&str]| {
             let mut c = std::process::Command::new("sh");
             c.args(["-c", "exec git \"$@\"", "sh"])

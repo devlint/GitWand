@@ -4,6 +4,7 @@
 // through terminal_list / terminal_attach / terminal_close like a terminal tab.
 
 import { isTauri, tauriInvoke, devFetch, devPtyStream, DEV_SERVER } from "./backend-core";
+import { commitIdentityFor } from "./backend";
 import { dispatchTerminalEvent, type TerminalEvent } from "./terminalEvents";
 
 export type RunLevel = "read" | "write";
@@ -67,6 +68,8 @@ export async function runStart(o: RunStartOptions, onOutput: (chunk: string) => 
     maxTurns: o.maxTurns,
     maxBudgetUsd: o.maxBudgetUsd,
     resume: o.resume,
+    // Its commits are the project's, on every turn.
+    identity: await commitIdentityFor(o.taskPath),
   };
   if (isTauri()) {
     const { Channel } = await import("@tauri-apps/api/core");

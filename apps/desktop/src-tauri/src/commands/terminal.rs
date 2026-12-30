@@ -12,6 +12,7 @@ use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::Serialize;
 use tauri::ipc::Channel;
 
+use super::identity::CommitIdentity;
 use crate::git::safe_repo_path;
 use crate::page::Page;
 use crate::repo_registry::RepoDir;
@@ -98,11 +99,14 @@ pub(crate) struct PerTurn {
     phase: Arc<Mutex<TurnPhase>>,
     /// Set from `PipeSpec::stdout_private`, for every later turn.
     stdout_private: bool,
+    /// Set from `PipeSpec::identity`, for every later turn.
+    identity: Option<CommitIdentity>,
 }
 
 impl PerTurn {
     pub(crate) fn new(thread_id: Option<String>, next: NextCommand, watch: NextWatch) -> Self {
         PerTurn {
+            identity: None,
             thread_id,
             next,
             watch,
@@ -393,6 +397,9 @@ pub(crate) struct SpawnSpec {
     /// `cwd` as the page spelled it, which `terminal_list` answers: the page
     /// compares it with its own paths. `None`: `cwd`.
     pub shown: Option<String>,
+    /// Who the commits of a guarded agent tab are by. Any other tab gets
+    /// nothing: git's config names its committer.
+    pub identity: Option<CommitIdentity>,
     pub kind: SpawnKind,
     /// Checked against `WORKTREE_ENV_ALLOWLIST`.
     pub env: HashMap<String, String>,
@@ -1205,8 +1212,15 @@ pub(crate) fn spawn_session_for(
         let path = cmd.get_env("PATH").map(std::ffi::OsStr::to_os_string);
         let shown = spec.shown.clone();
         let shown = shown.unwrap_or_else(|| spec.cwd.to_string_lossy().into_owned());
-        for (k, v) in super::guardrails::tab_env(id, &spec.cwd, &shown, rules, path.as_deref())
-            .map_err(guard_refused)?
+        for (k, v) in super::guardrails::tab_env(
+            id,
+            &spec.cwd,
+            &shown,
+            rules,
+            spec.identity.as_ref(),
+            path.as_deref(),
+        )
+        .map_err(guard_refused)?
         {
             match v {
                 Some(v) => cmd.env(k, v),
@@ -1387,6 +1401,8 @@ pub(crate) struct PipeSpec {
     pub cwd: PathBuf,
     /// As in `SpawnSpec`.
     pub shown: Option<String>,
+    /// Who the run's commits are by; `None`: whoever git's config names.
+    pub identity: Option<CommitIdentity>,
     pub kind: String,
     pub cmd: std::process::Command,
     /// Written on stdin at once, from its own thread.
@@ -1468,9 +1484,10 @@ fn launch_turn(
     id: u64,
     cwd: &std::path::Path,
     shown: &str,
+    who: Option<&CommitIdentity>,
 ) -> Result<Launched, String> {
     use std::process::Stdio;
-    super::guardrails::guard_run(&mut cmd, id, cwd, shown)?;
+    super::guardrails::guard_run(&mut cmd, id, cwd, shown, who)?;
     cmd.current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1802,6 +1819,7 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
         id,
         cwd,
         shown,
+        identity,
         kind,
         cmd,
         first_stdin,
@@ -1831,7 +1849,11 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
         id,
         &cwd,
         shown.as_deref().unwrap_or(&cwd.to_string_lossy()),
+        identity.as_ref(),
     )?;
+    if let Some(t) = turns.as_mut() {
+        t.identity = identity;
+    }
     let per_turn = turns.is_some();
     let (kept, owned) = match stdin_mode {
         StdinMode::KeepOpen => (stdin, None),
@@ -1920,7 +1942,7 @@ fn release_turn(id: u64) {
 pub(crate) fn start_next_turn(id: u64, echo: String, prompt: String) -> Result<(), String> {
     // Wait for the phase to be Idle, claiming it atomically.
     let deadline = Instant::now() + Duration::from_secs(3);
-    let (thread_id, next, watch, cwd, private) = loop {
+    let (thread_id, next, watch, cwd, private, identity) = loop {
         {
             let mut map = lock_sessions();
             let Some(h) = map.get_mut(&id) else {
@@ -1948,6 +1970,7 @@ pub(crate) fn start_next_turn(id: u64, echo: String, prompt: String) -> Result<(
                             Arc::clone(&t.watch),
                             cwd,
                             t.stdout_private,
+                            t.identity.clone(),
                         );
                     }
                 }
@@ -1976,7 +1999,7 @@ pub(crate) fn start_next_turn(id: u64, echo: String, prompt: String) -> Result<(
         stdin,
         stdout,
         stderr,
-    } = match launch_turn(cmd, id, &cwd, &record.cwd) {
+    } = match launch_turn(cmd, id, &cwd, &record.cwd, identity.as_ref()) {
         Ok(l) => l,
         Err(e) => {
             release_turn(id);
@@ -2208,6 +2231,7 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
                 SpawnSpec {
                     cwd: session_cwd(&cwd)?,
                     shown: Some(cwd.given().to_string()),
+                    identity: None,
                     kind: SpawnKind::Shell(Some("/bin/sh".to_string())),
                     env: HashMap::new(),
                     guarded: false,
@@ -2310,6 +2334,7 @@ pub(crate) fn terminal_open(
     agent: Option<String>,
     resume: Option<String>,
     guarded: bool,
+    identity: Option<CommitIdentity>,
     cols: u16,
     rows: u16,
     on_output: Channel<TerminalEvent>,
@@ -2326,6 +2351,7 @@ pub(crate) fn terminal_open(
         SpawnSpec {
             cwd: session_cwd(&cwd)?,
             shown: Some(cwd.given().to_string()),
+            identity,
             kind,
             env: HashMap::new(),
             guarded,
@@ -3012,6 +3038,7 @@ pub(crate) mod tests {
         SpawnSpec {
             cwd: cwd.to_path_buf(),
             shown: None,
+            identity: None,
             kind,
             env,
             guarded: false,
@@ -4122,6 +4149,7 @@ pub(crate) mod tests {
                 id,
                 cwd: dir.to_path_buf(),
                 shown: None,
+                identity: None,
                 kind: "run:test".into(),
                 cmd,
                 first_stdin: first.map(String::from),
@@ -4675,6 +4703,7 @@ mod pipe_windows_tests {
                 id,
                 cwd: dir,
                 shown: None,
+                identity: None,
                 kind: "run:test".into(),
                 cmd,
                 first_stdin: None,
@@ -4775,6 +4804,7 @@ mod per_turn_tests {
                 id,
                 cwd: dir.to_path_buf(),
                 shown: None,
+                identity: None,
                 kind: "run:test".into(),
                 cmd: sh(script),
                 first_stdin: first.map(String::from),
@@ -5276,6 +5306,7 @@ mod driver_seam_tests {
                 id,
                 cwd: dir.to_path_buf(),
                 shown: None,
+                identity: None,
                 kind: "run:test".into(),
                 cmd: sh(script),
                 first_stdin: None,
@@ -5360,6 +5391,7 @@ mod driver_seam_tests {
                 id,
                 cwd: dir.clone(),
                 shown: None,
+                identity: None,
                 kind: "run:test".into(),
                 cmd: sh("echo turn1-secret"),
                 first_stdin: None,
@@ -5437,6 +5469,7 @@ mod driver_seam_tests {
                 id,
                 cwd: dir.clone(),
                 shown: None,
+                identity: None,
                 kind: "run:test".into(),
                 cmd: sh("cat"),
                 first_stdin: None,

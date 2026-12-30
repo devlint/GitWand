@@ -19,8 +19,8 @@ pub(crate) struct RepoIdentityKey {
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub(crate) struct CommitterIdent {
-    name: String,
-    email: String,
+    pub(crate) name: String,
+    pub(crate) email: String,
 }
 
 /// The profile a command that writes a commit is run with.
@@ -32,13 +32,12 @@ pub(crate) struct CommitIdentity {
     signing_key: Option<String>,
 }
 
-/// The `-c` arguments that make a git command use a profile, to put before the
-/// subcommand. None unless both the name and the email are there. The signing
-/// key goes with them: the profile's email signed with the global key shows as
-/// Unverified on the forges.
-///
-/// Git forgets them when an operation stops, so its continue takes them again.
-pub(crate) fn identity_args(identity: Option<&CommitIdentity>) -> Result<Vec<String>, String> {
+/// The git settings of a profile. None unless both the name and the email are
+/// there. The signing key goes with them: the profile's email signed with the
+/// global key shows as Unverified on the forges.
+pub(crate) fn identity_entries(
+    identity: Option<&CommitIdentity>,
+) -> Result<Vec<(String, String)>, String> {
     let Some(identity) = identity else {
         return Ok(Vec::new());
     };
@@ -47,7 +46,7 @@ pub(crate) fn identity_args(identity: Option<&CommitIdentity>) -> Result<Vec<Str
         return Ok(Vec::new());
     }
     let key = identity.signing_key.as_deref().unwrap_or("").trim();
-    let mut args = Vec::new();
+    let mut entries = Vec::new();
     for (setting, value) in [
         ("user.name", name),
         ("user.email", email),
@@ -57,10 +56,21 @@ pub(crate) fn identity_args(identity: Option<&CommitIdentity>) -> Result<Vec<Str
             return Err(format!("invalid {setting} in the commit identity"));
         }
         if !value.is_empty() {
-            args.extend(["-c".to_string(), format!("{setting}={value}")]);
+            entries.push((setting.to_string(), value.to_string()));
         }
     }
-    Ok(args)
+    Ok(entries)
+}
+
+/// The `-c` arguments that make a git command use a profile, to put before the
+/// subcommand.
+///
+/// Git forgets them when an operation stops, so its continue takes them again.
+pub(crate) fn identity_args(identity: Option<&CommitIdentity>) -> Result<Vec<String>, String> {
+    Ok(identity_entries(identity)?
+        .into_iter()
+        .flat_map(|(setting, value)| ["-c".to_string(), format!("{setting}={value}")])
+        .collect())
 }
 
 fn key_of(cwd: &RepoDir) -> Result<RepoIdentityKey, String> {
@@ -81,7 +91,7 @@ fn parse_ident(line: &str) -> Option<CommitterIdent> {
     })
 }
 
-fn committer(
+pub(crate) fn committer(
     cwd: &RepoDir,
     identity: Option<&CommitIdentity>,
 ) -> Result<Option<CommitterIdent>, String> {

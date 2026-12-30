@@ -1025,6 +1025,23 @@ pub fn command_parity(
             commands::identity::git_committer_ident(dir("cwd")?, identity()?),
         )
         .and_then(parity_json),
+        "identity_commits" => tauri::async_runtime::block_on(
+            commands::identity_commits::identity_commits(dir("cwd")?, s("base")?, identity()?),
+        )
+        .and_then(parity_json),
+        "identity_rewrite" => {
+            tauri::async_runtime::block_on(commands::identity_commits::identity_rewrite(
+                dir("cwd")?,
+                s("base")?,
+                s("head")?,
+                identity()?,
+            ))
+            .and_then(parity_json)
+        }
+        "identity_use_in_repo" => tauri::async_runtime::block_on(
+            commands::identity_commits::identity_use_in_repo(dir("cwd")?, identity()?),
+        )
+        .map(parity_ok_marker),
         "git_get_user" => tauri::async_runtime::block_on(commands::ops::git_get_user(dir("cwd")?))
             .and_then(parity_json),
         "git_autocomplete" => tauri::async_runtime::block_on(commands::ops::git_autocomplete(
@@ -1467,6 +1484,7 @@ pub fn command_parity(
             5,
             None,
             None,
+            identity()?,
             tauri::ipc::Channel::new(|_| Ok(())),
         ))
         .and_then(parity_json),
@@ -1477,6 +1495,7 @@ pub fn command_parity(
             None,
             None,
             false,
+            identity()?,
             80,
             24,
             tauri::ipc::Channel::new(|_| Ok(())),
@@ -2134,6 +2153,9 @@ pub fn run() {
             commands::task_changes::task_file_diff,
             commands::task_changes::git_ahead_behind,
             commands::identity::git_committer_ident,
+            commands::identity_commits::identity_commits,
+            commands::identity_commits::identity_rewrite,
+            commands::identity_commits::identity_use_in_repo,
             commands::identity::repo_identity_key,
             commands::merge_prediction::predict_merge,
             commands::run_actions::run_actions_list,

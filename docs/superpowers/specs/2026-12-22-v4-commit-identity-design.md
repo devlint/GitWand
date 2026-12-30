@@ -1,6 +1,6 @@
 # v4 — Per-project identity everywhere (design)
 
-Date: 2026-12-22. Branch: `v4`. Status: kept for 4.0 by the maintainer on 2026-12-28; slice 1 built on 2026-12-29.
+Date: 2026-12-22. Branch: `v4`. Status: kept for 4.0 by the maintainer on 2026-12-28; slices 1 and 2 built on 2026-12-29, slice 3 on 2026-12-30.
 
 Source: `ROADMAP.md`, "v4.0.0 — The workspace", **Regroup**: "Per-project identity
 everywhere (from the #246 review) — the project's identity (`commitIdentityFor`) reaches
@@ -366,3 +366,27 @@ canonical (the roadmap line); the signing key travels with name and email (#246,
 - A `reword` goes on without an editor (parity test, both backends).
 - The registry test reads the Rust signatures both ways: a command that takes an identity
   must be marked, and a marked one must take it and be sent it.
+
+## Slice 3 as built (2026-12-30)
+
+- The identity's entries ride the push block: `push_block_layer` puts them in the
+  environment and in the shim's `params`, for every turn of a run. On Windows they stay in
+  the environment: cmd would read a name through its code page and its quoting.
+- An agent tab has them when its pushes are held. When only its commits are, it writes none.
+- **Not `rebase --no-ff`** (spike, git 2.54). It does re-commit with the new committer and
+  keeps the authors, but it drops the merges, and "Update from target" makes one;
+  `--rebase-merges` keeps them by merging again, so a conflict settled by hand would come
+  back. `identity_rewrite` makes each commit again with `git commit-tree` instead: same
+  tree, message, author and parents, signed when `commit.gpgsign` says so. Nothing is
+  merged, the files and the index are not touched, uncommitted changes can stay. The branch
+  moves at the end, in one `update-ref` from the head the question was about.
+- Only commits no remote has are counted or rewritten. The rewrite is refused on a branch
+  with a remote branch of its name (or that had one), during an operation, and while an
+  agent works.
+- The expected committer is the one git would write with the profile (`git var`), so a
+  repository's own `committer.email` is respected, not reported for ever.
+- **Use this identity in this repository** writes the common config: every worktree gets it.
+  A profile without a signing key leaves the repository's `user.signingkey` as it is.
+- Commands: `identity_commits`, `identity_rewrite`, `identity_use_in_repo`
+  (`commands/identity_commits.rs`, `dev-identity.mjs`).
+- Owed: the installed app, Windows, a signed rewrite with a real key.

@@ -637,6 +637,7 @@ export const DOMAINS = {
       "commands/merge_prediction.rs",
       "commands/run_actions.rs",
       "commands/scratch.rs",
+      "commands/identity_commits.rs",
       "commands/task_changes.rs",
       "commands/worktree.rs",
       "commands/worktree_processes.rs",
@@ -924,6 +925,7 @@ export const DOMAINS = {
       // Whether an AI provider is usable (release notes), live.
       "workspace/useAiAvailability.ts",
       "workspace/useIntegrationActions.ts",
+      "workspace/useIdentityFact.ts",
       "workspace/useIntegrationFlow.ts",
       "workspace/useIntegrationState.ts",
       // Integration mode (v4): lazy, mounted per task; update from target, its residual, PR and CI.

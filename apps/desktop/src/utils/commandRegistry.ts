@@ -39,7 +39,8 @@ export interface CommandRegistryEntry {
    */
   cliPathOnly?: string;
   /**
-   * The command writes a commit or a tag, or says who would: its wrapper sends
+   * The command writes a commit or a tag, says who would, or starts an agent
+   * that may: its wrapper sends
    * the project's identity and its Rust side takes it, or the commit would be
    * by whoever git's config names.
    */
@@ -233,6 +234,9 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   git_file_log_pickaxe: { route: "/api/git-file-log-pickaxe" },
   git_file_log_range: { route: "/api/git-file-log-range" },
   git_committer_ident: { route: "/api/git-committer-ident", identity: true },
+  identity_commits: { route: "/api/identity-commits", identity: true },
+  identity_rewrite: { route: "/api/identity-rewrite", identity: true },
+  identity_use_in_repo: { route: "/api/identity-use-in-repo", identity: true },
   repo_identity_key: { route: "/api/repo-identity-key" },
   git_get_user: { route: "/api/git-get-user" },
   git_hook_create: { route: "/api/git-hook-create" },
@@ -394,12 +398,12 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   run_bot_create: { route: "/api/run-bot-create" },
   run_bots_list: { route: "/api/run-bots-list" },
   run_send: { route: "/api/run-send" },
-  run_start: { route: "/api/run-start" },
+  run_start: { route: "/api/run-start", identity: true },
   run_stop: { route: "/api/run-stop" },
   terminal_attach: { route: "/api/terminal-attach" },
   terminal_close: { route: "/api/terminal-close" },
   terminal_list: { route: "/api/terminal-list" },
-  terminal_open: { route: "/api/terminal-open" },
+  terminal_open: { route: "/api/terminal-open", identity: true },
   terminal_resize: { route: "/api/terminal-resize" },
   terminal_stop: { route: "/api/terminal-stop" },
   terminal_write: { route: "/api/terminal-write" },

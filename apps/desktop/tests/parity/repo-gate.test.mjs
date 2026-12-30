@@ -228,6 +228,8 @@ const PATCH = "diff --git a/src/a.txt b/src/a.txt\n--- a/src/a.txt\n+++ b/src/a.
  * `sha` is a commit of the branch `side`.
  */
 const WRITES = {
+  identity_rewrite: (sha) => ({ base: "main", head: sha, identity: { name: "Jo", email: "jo@x" } }),
+  identity_use_in_repo: () => ({ identity: { name: "Jo", email: "jo@x" } }),
   git_stage: () => ({ path: "src/a.txt", paths: ["src/a.txt"] }),
   git_unstage: () => ({ path: "staged.txt", paths: ["staged.txt"] }),
   git_stage_patch: () => ({ patch: PATCH }),
@@ -554,6 +556,7 @@ const READS = {
   git_autocomplete: { args: () => ({ partial: "switch s" }) },
   repo_identity_key: { post: true },
   git_committer_ident: { post: true },
+  identity_commits: { post: true, args: () => ({ base: "main" }) },
   git_get_user: {},
   path_exists: { args: () => ({ rel: "src" }) },
   agent_session_list: {},
@@ -618,7 +621,7 @@ describe("a read in a repository nobody opened", () => {
     rmSync(join(box, "tools-ran"), { force: true });
   });
 
-  it("is every command of the plan's list", () => expect(Object.keys(READS)).toHaveLength(56));
+  it("is every command of the plan's list", () => expect(Object.keys(READS)).toHaveLength(57));
 
   it.each(Object.keys(READS))("%s is refused, and nothing changes or runs", async (command) => {
     const { args: argsOf = () => ({}), post: isPost, route = COMMAND_REGISTRY[command].route } = READS[command];
