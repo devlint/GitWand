@@ -1,0 +1,354 @@
+{
+  "classes": {
+    "App.vue": [
+      "me-memory-btn",
+      "switch-stash-ai-btn",
+      "tag-ai-btn"
+    ],
+    "assets/main.css": [
+      "aic-btn"
+    ],
+    "components/AgentSessionsPanel.vue": [
+      "ap-btn-sm"
+    ],
+    "components/AiContextButton.vue": [
+      "aic-btn"
+    ],
+    "components/AppDock.vue": [
+      "dock-btn"
+    ],
+    "components/AppHeader.vue": [
+      "header-action-btn",
+      "undo-entry-btn"
+    ],
+    "components/AutomationsPanel.vue": [
+      "aup-add-btn",
+      "aup-icon-btn"
+    ],
+    "components/BranchNameField.vue": [
+      "tag-ai-btn"
+    ],
+    "components/CherryPickPanel.vue": [
+      "btn-danger",
+      "btn-ghost",
+      "btn-primary",
+      "btn-sm"
+    ],
+    "components/CommandLogPanel.vue": [
+      "icon-btn"
+    ],
+    "components/CommitDiffViewer.vue": [
+      "cdv-issue-btn",
+      "cdv-mode-btn"
+    ],
+    "components/CommitGraph.vue": [
+      "cg-filter-btn",
+      "cg-filter-icon-btn"
+    ],
+    "components/CommitLog.vue": [
+      "commit-edit-btn"
+    ],
+    "components/CommitReviewModal.vue": [
+      "crm-btn-compact"
+    ],
+    "components/DiffViewer.vue": [
+      "diff-edit-btn",
+      "diff-history-btn",
+      "diff-mode-btn",
+      "diff-nav-btn",
+      "diff-stage-btn",
+      "hunk-edit-btn",
+      "hunk-stage-btn"
+    ],
+    "components/EmptyState.vue": [
+      "empty-btn",
+      "empty-btn-secondary"
+    ],
+    "components/FileEditorArea.vue": [
+      "fe__action-btn",
+      "fe__seg-btn"
+    ],
+    "components/FileHistoryViewer.vue": [
+      "fhv-blame-range-btn",
+      "fhv-combine-btn",
+      "fhv-compare-btn"
+    ],
+    "components/FolderPicker.vue": [
+      "fp-btn",
+      "fp-nav-btn"
+    ],
+    "components/HooksPanel.vue": [
+      "hp-btn-delete",
+      "hp-btn-sm"
+    ],
+    "components/ImageDiffViewer.vue": [
+      "idv-mode-btn"
+    ],
+    "components/IssueDetailView.vue": [
+      "issue-view__btn"
+    ],
+    "components/LaunchpadView.vue": [
+      "launchpad-view__filter-btn",
+      "launchpad-view__menu-btn"
+    ],
+    "components/LlmTracePanel.vue": [
+      "llm-trace__btn"
+    ],
+    "components/MergeEditor.vue": [
+      "me-accepted-btn",
+      "me-automation-btn",
+      "me-bulk-btn",
+      "me-memory-btn"
+    ],
+    "components/MergePreviewPanel.vue": [
+      "preview-apply__btn",
+      "preview-scratch-btn"
+    ],
+    "components/MergeSuccessModal.vue": [
+      "msm-cleanup-btn"
+    ],
+    "components/ModalCloseButton.vue": [
+      "modal-close-btn"
+    ],
+    "components/OpenedReposList.vue": [
+      "opened-repos__btn"
+    ],
+    "components/PrCommentThread.vue": [
+      "pct-action-btn",
+      "pct-apply-btn",
+      "pct-cancel-btn",
+      "pct-submit-btn"
+    ],
+    "components/PrCreateView.vue": [
+      "pcv-ai-btn",
+      "pcv-btn",
+      "pcv-tb-btn",
+      "pcv-tpl-btn"
+    ],
+    "components/PrDetailView.vue": [
+      "pdv-btn",
+      "pdv-edit-btn",
+      "pdv-empty-new-btn",
+      "pdv-request-reviewers-btn",
+      "pdv-review-btn",
+      "pdv-summary-btn",
+      "pdv-thread-btn"
+    ],
+    "components/PrInlineDiff.vue": [
+      "pid-cancel-btn",
+      "pid-issue-btn",
+      "pid-review-btn",
+      "pid-submit-btn",
+      "pid-suggest-btn"
+    ],
+    "components/PrIntelligencePanel.vue": [
+      "pi-action-btn"
+    ],
+    "components/PrListSidebar.vue": [
+      "pls-icon-btn",
+      "pls-new-btn",
+      "pls-uf-btn"
+    ],
+    "components/PrReactions.vue": [
+      "prt-add-btn",
+      "prt-picker-btn"
+    ],
+    "components/PullRequestPanel.vue": [
+      "eco-btn",
+      "pr-review-btn"
+    ],
+    "components/RebaseEditor.vue": [
+      "rb-back-btn",
+      "rb-item-btn"
+    ],
+    "components/RebaseProgressBanner.vue": [
+      "rpm-btn"
+    ],
+    "components/ReleaseNotesModal.vue": [
+      "rn-ai-btn"
+    ],
+    "components/RemoteImagesNotice.vue": [
+      "rin__btn"
+    ],
+    "components/RepoSidebar.vue": [
+      "action-group-btn",
+      "cc-scroll-btn",
+      "commit-ai-btn",
+      "commit-btn",
+      "commit-identity-btn",
+      "commit-review-btn",
+      "commit-template-btn",
+      "layout-toggle-btn"
+    ],
+    "components/ResolutionPreviewPanel.vue": [
+      "resolution-preview-panel__btn"
+    ],
+    "components/SecretsFindingsModal.vue": [
+      "sfm-btn-compact"
+    ],
+    "components/SettingsAccountsTab.vue": [
+      "sa-gh-btn",
+      "sa-ghost-btn",
+      "sa-link-btn",
+      "sa-primary-btn"
+    ],
+    "components/SettingsMcpTab.vue": [
+      "sm-clear-btn",
+      "sm-copy-btn",
+      "sm-input-action-btn",
+      "sm-install-btn",
+      "sm-refresh-btn",
+      "sm-uninstall-btn"
+    ],
+    "components/SettingsPanel.vue": [
+      "sp-auth-btn",
+      "sp-btn",
+      "sp-connect-btn",
+      "sp-connect-save-btn",
+      "sp-disconnect-btn",
+      "sp-dock-order-btn",
+      "sp-ghost-btn",
+      "sp-label-aside__btn",
+      "sp-llm-save-btn",
+      "sp-text-btn"
+    ],
+    "components/SplitCommitModal.vue": [
+      "scm-toolbar-btn"
+    ],
+    "components/StashManager.vue": [
+      "sm-btn",
+      "sm-btn-inline",
+      "sm-btn-sm",
+      "sm-btn-xs"
+    ],
+    "components/TagsPanel.vue": [
+      "tp-action-btn",
+      "tp-btn-sm"
+    ],
+    "components/TokenMergePanel.vue": [
+      "token-merge-panel__btn"
+    ],
+    "components/TrackedIgnoredNotice.vue": [
+      "tin__btn"
+    ],
+    "components/UndoToast.vue": [
+      "undo-toast__btn"
+    ],
+    "components/WorktreeManager.vue": [
+      "wt-footer-add-btn"
+    ],
+    "components/header/BranchSelector.vue": [
+      "branch-add-btn"
+    ],
+    "components/header/SearchTrigger.vue": [
+      "search-btn"
+    ],
+    "components/terminal/TerminalSurface.vue": [
+      "tp__search-btn"
+    ],
+    "workspace/FilesMode.vue": [
+      "fm__seg-btn"
+    ],
+    "workspace/RunView.vue": [
+      "ws-runview__btn"
+    ],
+    "workspace/workspaceFiles.css": [
+      "diff-history-btn",
+      "diff-mode-btn",
+      "diff-nav-btn",
+      "fe__action-btn",
+      "fe__seg-btn"
+    ],
+    "workspace/workspaceTheme.css": [
+      "fe__seg-btn",
+      "fm__seg-btn",
+      "modal-close-btn"
+    ]
+  },
+  "restyles": {
+    "components/AppHeader.vue": [
+      ".btn",
+      ".btn--disabled",
+      ".btn--icon",
+      ".btn--icon:disabled",
+      ".btn--icon:hover:not(:disabled)",
+      ".btn--primary",
+      ".btn--primary:hover:not(:disabled)",
+      ".btn--secondary",
+      ".btn--secondary:hover:not(:disabled)",
+      ".btn:active:not(:disabled)",
+      ".header-left :deep(.btn--sync)"
+    ],
+    "components/CherryPickPanel.vue": [
+      ".btn",
+      ".btn:disabled",
+      ".btn:hover"
+    ],
+    "components/DashboardView.vue": [
+      ".btn.btn--ai.panel-link-ai",
+      ".btn.btn--ai.panel-link-ai:hover:not(:disabled)"
+    ],
+    "components/MergeEditor.vue": [
+      ".btn--resolve",
+      ".btn--resolve:hover"
+    ],
+    "components/PrCreateView.vue": [
+      ".btn.btn--ai.pcv-ai-btn",
+      ".pcv-ai-split :deep(.btn.btn--ai.pcv-ai-chevron)",
+      ".pcv-ai-split > :deep(.btn.btn--ai)"
+    ],
+    "components/PrDetailView.vue": [
+      ".btn.btn--ai.pdv-desc-ai",
+      ".pdv-desc-ai-split :deep(.btn.btn--ai.pdv-desc-ai-chevron)",
+      ".pdv-desc-ai-split > :deep(.btn.btn--ai)"
+    ],
+    "components/ReleaseNotesModal.vue": [
+      ".btn.btn--ai.rn-ai-btn",
+      ".rn-split :deep(.btn.btn--ai.rn-split-chevron)",
+      ".rn-split > :deep(.btn.btn--ai)"
+    ],
+    "components/SettingsPanel.vue": [
+      ".sp-tier-footer .btn"
+    ],
+    "components/SupportPromptModal.vue": [
+      ".bm-btn.spm-coffee",
+      ".bm-btn.spm-coffee:hover:not(:disabled)"
+    ],
+    "components/WorktreeManager.vue": [
+      ".bm-btn--active"
+    ],
+    "components/header/BranchSelector.vue": [
+      ".bs-create-split > .bm-btn:not(:last-child)"
+    ],
+    "components/header/SyncSplitButton.vue": [
+      ".sync-split__primary--has-chevron.btn--sync-active"
+    ],
+    "workspace/SessionStatusBar.vue": [
+      ".btn.ws-btn--secondary.ws-statusbar__action[aria-disabled=\"true\"]"
+    ],
+    "workspace/ToolRail.vue": [
+      ".ws-rail__tile.btn--disabled",
+      ".ws-rail__tile.btn--disabled:hover",
+      ".ws-rail__tile:hover:not(.btn--disabled)",
+      ".ws-rail__tile[aria-pressed=\"true\"]:not(.btn--disabled)",
+      ".ws-rail__tile[aria-pressed=\"true\"]:not(.btn--disabled):hover"
+    ]
+  },
+  "prefixed": {
+    "components/header/BranchSelector.vue": [
+      ".bs-create-split > .bm-btn:not(:last-child)"
+    ]
+  },
+  "pills": {
+    "components/FolderPicker.vue": [
+      ".fp-btn",
+      ".fp-nav-btn"
+    ],
+    "components/StashManager.vue": [
+      ".sm-btn"
+    ],
+    "components/header/SearchTrigger.vue": [
+      ".search-btn"
+    ]
+  }
+}
