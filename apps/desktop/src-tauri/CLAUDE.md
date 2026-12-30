@@ -95,17 +95,16 @@ commentaire, mais n'en déclare aucune — le lock est utilisé par les commande
 2. Si elle prend un dossier, le déclarer `cwd: RepoDir` ; pour un fichier, `cwd.file()` / `cwd.file_to_write()` (voir `AGENTS.md`)
 3. L'enregistrer dans `.invoke_handler(tauri::generate_handler![...])` dans `run()`
 4. Ajouter le wrapper TypeScript typé dans `apps/desktop/src/utils/backend.ts`
-5. Si la commande spawne un process externe, vérifier les permissions dans `capabilities/`
+5. Depuis `apps/desktop`, lancer `node --experimental-strip-types scripts/ipc-permissions.mjs` : sans cela Tauri refuse la commande
 
 ---
 
 ## Plugins Tauri — Permissions
 
-Les permissions sont déclarées dans `capabilities/`. Toujours restreindre aux binaires nécessaires — ne jamais utiliser `shell:allow-execute` de façon globale.
+`capabilities/default.json` nomme ce que la page peut appeler : les domaines de `permissions/domains/` (générés, ne pas éditer) et chaque commande de plugin. Le plugin shell a été retiré ; un processus externe se lance depuis une commande Rust.
 
 | Plugin | Permissions |
 |--------|-------------|
-| `tauri-plugin-shell` | Permission explicite par commande autorisée |
 | `tauri-plugin-dialog` | `dialog:allow-open`, `dialog:allow-save` |
 | `tauri-plugin-global-shortcut` | `global-shortcut:allow-register` |
 | `tauri-plugin-updater` | `updater:allow-check`, `updater:allow-download-and-install` |

@@ -1904,7 +1904,6 @@ pub fn run() {
         // First: see there.
         .plugin(commands::quit_guard::cleanup_plugin())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -2494,7 +2493,7 @@ pub fn run() {
             tauri::WindowEvent::Destroyed => page::replaced(window.label()),
             _ => {}
         })
-        .build(tauri::generate_context!())
+        .build(app_context())
         .expect("error while running GitWand")
         .run(|_app, _event| {});
 }
@@ -2502,6 +2501,12 @@ pub fn run() {
 // `parse_wip_status` lives in `src/git/parse.rs`. Tests below import it via
 // `use super::*` + the glob `pub(crate) use crate::git::*;` re-export at the
 // top of this file.
+
+/// The configuration and the permissions built into the app. Apart from `run`
+/// so that a test reads the permissions the app really ships.
+fn app_context<R: tauri::Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
+}
 
 #[cfg(test)]
 mod tests {

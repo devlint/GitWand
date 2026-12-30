@@ -13,11 +13,12 @@ import { useSettings } from "./composables/useSettings";
 export function createGitWandApp(root: Component): App {
   // The Tauri webview ignores `target="_blank"`, so a bare external
   // `<a href="http…">` (Settings has some) opens nothing: one document-level
-  // handler hands every such primary, unmodified click to the OS opener.
+  // handler hands every such primary click to the OS opener. With Cmd, Ctrl or Shift
+  // too: there is no other tab or window to open it in.
   // App-lifetime: the root never unmounts, so it is never removed.
   if (isTauri()) {
     document.addEventListener("click", (e) => {
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (e.defaultPrevented || e.button !== 0 || e.altKey) return;
       onMarkdownLinkClick(e);
     });
   }

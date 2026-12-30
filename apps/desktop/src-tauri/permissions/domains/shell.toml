@@ -1,0 +1,14 @@
+# Generated from map/domains.mjs: do not edit. From apps/desktop:
+#   node --experimental-strip-types scripts/ipc-permissions.mjs
+
+[[permission]]
+identifier = "shell"
+description = "Shell"
+commands.allow = [
+  "app_menu_add_quit",
+  "check_remote_reachable",
+  "quit_confirm_update",
+  "quit_unsaved_set",
+  "quit_update_failed",
+  "quit_update_installing",
+]

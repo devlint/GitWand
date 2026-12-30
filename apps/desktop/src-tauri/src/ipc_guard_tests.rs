@@ -718,3 +718,58 @@ fn a_registered_command_without_a_function_is_a_problem() {
     let wrong = problems(&["gone".to_string()], &Commands::new(), &[]);
     assert!(wrong[0].contains("was not found"));
 }
+
+/// The permissions the app ships: every registered command is the main
+/// window's, and what nothing lists is refused.
+#[test]
+fn the_page_may_call_what_the_permissions_list_only() {
+    let mut context = crate::app_context::<tauri::test::MockRuntime>();
+    let authority = context.runtime_authority_mut();
+    let local = tauri::ipc::Origin::Local;
+    let remote = tauri::ipc::Origin::Remote {
+        url: "https://example.com".parse().unwrap(),
+    };
+    let allowed = |cmd: &str, window: &str, origin: &tauri::ipc::Origin| {
+        authority
+            .resolve_access(cmd, window, window, origin)
+            .is_some()
+    };
+
+    let commands = registered(include_str!("lib.rs"));
+    assert!(commands.len() > 300, "{}", commands.len());
+    for cmd in &commands {
+        assert!(allowed(cmd, "main", &local), "{cmd} is refused");
+        assert!(!allowed(cmd, "other", &local), "{cmd} in another window");
+        assert!(!allowed(cmd, "main", &remote), "{cmd} from a remote page");
+    }
+    assert!(!allowed("not_listed", "main", &local));
+
+    // What the page calls of the plugins, and what it no longer may.
+    for cmd in [
+        "plugin:event|listen",
+        "plugin:menu|new",
+        "plugin:resources|close",
+        "plugin:updater|check",
+        "plugin:updater|download",
+        "plugin:updater|install",
+        "plugin:process|restart",
+        "plugin:notification|notify",
+        "plugin:notification|request_permission",
+        "plugin:notification|is_permission_granted",
+        "plugin:clipboard-manager|read_text",
+        "plugin:clipboard-manager|write_text",
+    ] {
+        assert!(allowed(cmd, "main", &local), "{cmd} is refused");
+    }
+    for cmd in [
+        "plugin:shell|open",
+        "plugin:shell|execute",
+        "plugin:dialog|open",
+        "plugin:dialog|save",
+        "plugin:global-shortcut|register",
+        "plugin:process|exit",
+        "plugin:notification|cancel",
+    ] {
+        assert!(!allowed(cmd, "main", &local), "{cmd} is allowed");
+    }
+}
