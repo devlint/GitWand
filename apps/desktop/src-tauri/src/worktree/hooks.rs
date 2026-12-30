@@ -235,6 +235,16 @@ impl Hook {
     }
 }
 
+/// How long `teardown` may run, from the text of a `.gitwandrc`:
+/// `worktree.teardownTimeout`, in seconds. Mirror of `devTeardownLimit`.
+pub(crate) fn teardown_limit(rc_text: &str) -> Duration {
+    let secs = serde_json::from_str::<serde_json::Value>(rc_text)
+        .ok()
+        .and_then(|v| v.pointer("/worktree/teardownTimeout")?.as_f64())
+        .map_or(60.0, |s| s.clamp(5.0, 3600.0));
+    Duration::from_secs(secs as u64)
+}
+
 /// The PTY session that runs `hook` for `worktree`, or why it may not.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn hook_spec(
@@ -527,6 +537,31 @@ mod tests {
     }
 
     #[test]
+    fn a_teardown_has_a_limit_whatever_the_file_says() {
+        let secs = |v: &str| {
+            teardown_limit(&format!(r#"{{"worktree":{{"teardownTimeout":{v}}}}}"#)).as_secs()
+        };
+        for (given, used) in [
+            ("120", 120),
+            ("7.9", 7),
+            ("0", 5),
+            ("-3", 5),
+            ("1e12", 3600),
+            (r#""120""#, 60),
+            ("null", 60),
+        ] {
+            assert_eq!(secs(given), used, "{given}");
+        }
+        assert_eq!(teardown_limit("not json").as_secs(), 60);
+        // It is no command: changing it does not ask for trust again.
+        let hash = |rc: &str| hooks_hash(&hooks_from_rc_text(rc));
+        assert_eq!(
+            hash(r#"{"worktree":{"teardown":"x"}}"#),
+            hash(r#"{"worktree":{"teardown":"x","teardownTimeout":9}}"#)
+        );
+    }
+
+    #[test]
     fn run_hook_teardown_spec_uses_the_teardown_command() {
         let (repo, wt, hash, store) =
             trusted(r#"{"worktree":{"setup":"echo up","teardown":"echo down {name}"}}"#);
@@ -572,7 +607,7 @@ mod tests {
                     TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => {
                         sink.lock().unwrap().push_str(&data)
                     }
-                    TerminalEvent::Exit { code } => {
+                    TerminalEvent::Exit { code, .. } => {
                         let _ = tx.send(code);
                     }
                 }

@@ -41,4 +41,10 @@ describe("dispatchTerminalEvent — replay", () => {
     expect(onExit).toHaveBeenCalledWith(0);
     expect(onReplay).not.toHaveBeenCalled();
   });
+
+  it("passes on the limit a session was stopped for passing", () => {
+    const onExit = vi.fn();
+    dispatchTerminalEvent({ type: "exit", code: null, timedOutAfter: 60 }, vi.fn(), onExit);
+    expect(onExit).toHaveBeenCalledWith(null, 60);
+  });
 });

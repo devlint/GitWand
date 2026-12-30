@@ -165,7 +165,8 @@ pub(crate) async fn worktree_create(
 
 /// Runs the repository's `setup` or `teardown` hook for `path` in a PTY session streamed on
 /// `on_output`, like `terminal_open` (spec §5.4). Refuses unless the hooks
-/// still hash to `hash` and that hash is trusted for the repo.
+/// still hash to `hash` and that hash is trusted for the repo. `teardown` is
+/// stopped past its limit (`teardown_limit`): a removal waits for it.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn worktree_run_hook(
@@ -193,15 +194,28 @@ pub(crate) fn worktree_run_hook(
         cols,
         rows,
     )?;
+    let limit = (hook == crate::worktree::hooks::Hook::Teardown).then(|| {
+        let config = super::worktree_trust::main_worktree_root(&root.to_string_lossy())
+            .map(|main| super::ops::read_gitwandrc_text(&main))
+            .unwrap_or_default();
+        crate::worktree::hooks::teardown_limit(&config)
+    });
     let spec = super::terminal::SpawnSpec {
         shown: Some(path),
         ..spec
     };
-    super::terminal::spawn_session_for(
+    let id = super::terminal::spawn_session_for(
         Some(&page),
         spec,
         Box::new(move |event| on_output.send(event).is_ok()),
-    )
+    )?;
+    if let Some(limit) = limit {
+        if let Err(e) = super::terminal::limit_session(id, limit) {
+            super::terminal::close_session_ids(&[id]);
+            return Err(e);
+        }
+    }
+    Ok(id)
 }
 
 /// How long `url` may run (spec §10.1).

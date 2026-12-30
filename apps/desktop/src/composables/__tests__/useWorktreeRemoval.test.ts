@@ -114,6 +114,21 @@ describe("useWorktreeRemoval", () => {
     expect(r.state.value.phase).toBe("done");
   });
 
+  it("a teardown stopped past its limit keeps the worktree, and a retry forgets the limit", async () => {
+    const ends: { code: number | null; tabId: number; timedOutAfter?: number }[] = [
+      { code: null, tabId: 7, timedOutAfter: 60 },
+      { code: 2, tabId: 8 },
+    ];
+    const { d } = deps({ runTeardown: vi.fn(async () => ends.shift()!) });
+    const r = createWorktreeRemoval(d);
+    await r.check(req);
+    await r.confirm({});
+    expect(r.state.value).toMatchObject({ phase: "teardown-failed", teardownCode: null, teardownTimedOut: 60 });
+    expect(d.remove).not.toHaveBeenCalled();
+    await r.retryTeardown();
+    expect(r.state.value).toMatchObject({ phase: "teardown-failed", teardownCode: 2, teardownTimedOut: null });
+  });
+
   it("a failed teardown keeps the worktree until Retry or Remove anyway", async () => {
     let code = 3;
     const { d, removed } = deps({ runTeardown: vi.fn(async () => ({ code, tabId: 7 })) });

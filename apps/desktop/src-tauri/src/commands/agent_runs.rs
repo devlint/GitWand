@@ -2302,7 +2302,7 @@ pub(crate) mod tests {
                     TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => {
                         lines.push(data)
                     }
-                    TerminalEvent::Exit { code } => return (lines, code),
+                    TerminalEvent::Exit { code, .. } => return (lines, code),
                 }
             }
         }
@@ -2641,7 +2641,7 @@ pub(crate) mod tests {
                             return lines;
                         }
                     }
-                    TerminalEvent::Exit { code } => panic!("exit {code:?}: {lines:?}"),
+                    TerminalEvent::Exit { code, .. } => panic!("exit {code:?}: {lines:?}"),
                 }
             }
         }

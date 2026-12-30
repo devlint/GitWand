@@ -740,14 +740,26 @@ export function devHookVars(cwd, path) {
   };
 }
 
-/** What `/api/worktree-run-hook` spawns: `{ program, args, cwd, env }`. */
+/** How long `teardown` may run, in seconds, from a config's text. Mirror of `teardown_limit`. */
+export function devTeardownLimit(rcText) {
+  let secs;
+  try {
+    secs = JSON.parse(rcText)?.worktree?.teardownTimeout;
+  } catch {
+    // No config: the default.
+  }
+  return typeof secs === "number" ? Math.trunc(Math.min(Math.max(secs, 5), 3600)) : 60;
+}
+
+/** What `/api/worktree-run-hook` spawns: `{ program, args, cwd, env, limit }` (`limit`: seconds, a teardown's only). */
 export function devSetupSpawn(cwd, path, hook, hash, { storePath, shell } = {}) {
   if (hook !== "setup" && hook !== "teardown") throw new Error(`Unknown worktree hook: ${hook}`);
   const hooks = devAssertTrusted(cwd, hash, storePath);
   if (!hooks[hook]) throw new Error(`This repository defines no ${hook} hook.`);
   const vars = devHookVars(cwd, path);
   const { program, args, env } = devShellInvocation(devExpandHook(hooks[hook], vars), shell);
-  return { program, args, cwd: vars.path, env: { ...devHookEnv(vars), ...env } };
+  const limit = hook === "teardown" ? devTeardownLimit(readRcText(mainWorktreeRoot(cwd))) : null;
+  return { program, args, cwd: vars.path, env: { ...devHookEnv(vars), ...env }, limit };
 }
 
 /** Mirror of `hooks::url_for`: first non-empty line, or null without `url`. */

@@ -1,6 +1,6 @@
 # v4 — The task's environment, and more hook events — design
 
-_2026-12-22. Branch: `v4` (read at fa48edbe). Status: **draft, not reviewed by the maintainer**._
+_2026-12-22. Branch: `v4` (read at fa48edbe). Status: **slice 1 kept for 4.0 by the maintainer (2026-12-28) and built; the rest is a draft, after 4.0**._
 _From ROADMAP "v4.0.0 — The workspace", **Creation** ("… or a Launchpad issue (GitKraken 12.4): branch named after it, issue body as the starting prompt", "Ports per worktree", "Terminals opened with the worktree", "Bounded `teardown`", "Hooks read from the base branch's committed `.gitwandrc` (from Paseo, to weigh)") and **Extensibility** ("More hook events first", "Plugins later, if at all")._
 _Builds on: `2026-11-04-v3.13-agent-workspaces-i-design.md` (§4 hooks, trust, §7.2 removal, §10.2 terminal), `2026-12-03-v4-tasks-design.md` (archive), `2026-12-18-v4-new-task-from-branch-or-pr-design.md`, `2026-12-09-v4-send-work-to-agent-design.md` (paste, never submit), `2026-12-18-v4-background-agents-design.md` (text written by others). Paths below are relative to `apps/desktop/`._
 
@@ -108,6 +108,8 @@ A service name is `[a-z][a-z0-9-]{0,23}`, at most 8 services. Each has a `comman
 
 `worktree_run_hook` for `teardown` starts a watchdog: after `teardownTimeout` seconds (default 60, clamped 5–3600) it closes the session through the path `terminal_close` uses (process tree, Job Object on Windows). `TerminalEvent::Exit` gains `reason: Option<"timeout">` (`2026-12-22-v4-session-control-design.md` adds `terminal_stop` on the same close path and keeps its own "stopped" in a record; the batch cleanup of `2026-12-22-v4-worktrees-view-cleanup-design.md` relies on this limit, since a teardown has none today). `useWorktreeRemoval` goes to `teardown-failed` with its own sentence ("Teardown did not finish in 60 s and was stopped") and the same three buttons; `remove_worktree` is unchanged, since a missing code already keeps the worktree. In Rust and not in the webview, so a reload cannot leave it running unbounded. `setup` and services are not bounded.
 
+**As built (2026-12-30).** `terminal::limit_session`. `Exit` carries `timedOutAfter`, the limit in seconds, rather than a `reason`: the sentence needs the number. The exit is delivered 2 s after the stop at the latest, even when a process that left the session still holds the terminal open. It covers every removal that runs a teardown, the classic interface's too. A process that calls `setsid` itself survives, as with `terminal_close`.
+
 ### D6 — Five events: one may block
 
 | Event | Fires when | Kind | Runs |
@@ -186,7 +188,7 @@ No main-chunk growth; workspace code lazy. Git through argument arrays; every pa
 
 ## Proposed slices
 
-1. **Bounded teardown** (D5). Small, independent.
+1. **Bounded teardown** (D5). Small, independent. _Built 2026-12-30._
 2. **Services and ports** (D1, D2, D3, D4) with the status-bar chip.
 3. **Hook events** (D6), `beforePush` last within it.
 4. **Task from an issue** (D8). Independent of 1–3.

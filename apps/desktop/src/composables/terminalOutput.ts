@@ -70,10 +70,17 @@ export function openSession(scope: string, cwd: string, type?: TerminalTabType, 
   );
 }
 
+export interface HookRun {
+  code: number | null;
+  tabId: number;
+  timedOutAfter?: number;
+}
+
 /**
  * Runs a worktree hook (`setup` or `teardown`) in a read-only terminal tab
  * listed under `scope`, and resolves with its exit code once it ends; it ends
- * on a ✓/✗ line. Rethrows when the hook cannot start.
+ * on a ✓/✗ line. `timedOutAfter`: the limit, in seconds, a teardown was stopped
+ * for passing. Rethrows when the hook cannot start.
  */
 export async function runHookTab(
   hook: "setup" | "teardown",
@@ -82,10 +89,10 @@ export async function runHookTab(
   path: string,
   name: string,
   hash: string,
-): Promise<{ code: number | null; tabId: number }> {
+): Promise<HookRun> {
   const sessions = useTerminalSessions();
-  let resolveExit!: (code: number | null) => void;
-  const exited = new Promise<number | null>((r) => (resolveExit = r));
+  let resolveExit!: (end: Omit<HookRun, "tabId">) => void;
+  const exited = new Promise<Omit<HookRun, "tabId">>((r) => (resolveExit = r));
   let tabId = -1;
   let pendingLine: string | null = null;
   const setup = hook === "setup";
@@ -101,21 +108,23 @@ export async function runHookTab(
       title: setup ? t("worktree.setupTabTitle", name) : t("worktree.teardownTabTitle", name),
       readOnly: true,
       spawn: (onChunk, onExit) => worktreeRunHook(cwd, path, hook, hash, { cols: 80, rows: 24, onExit }, onChunk),
-      onExit: (code) => {
+      onExit: (code, timedOutAfter) => {
         const line = code === 0
           ? `\r\n\x1b[32m✓ ${setup ? t("worktree.setupDone") : t("worktree.teardownDone")}\x1b[0m\r\n`
+          : timedOutAfter !== undefined
+            ? `\r\n\x1b[31m✗ ${t("worktree.teardownTimedOut", timedOutAfter)}\x1b[0m\r\n`
           : code === null
             ? `\r\n\x1b[31m✗ ${setup ? t("worktree.setupStopped") : t("worktree.teardownStopped")}\x1b[0m\r\n`
             : `\r\n\x1b[31m✗ ${setup ? t("worktree.setupFailedCode", code) : t("worktree.teardownFailedCode", code)}\x1b[0m\r\n`;
         if (tabId >= 0) routeOutput(tabId, line);
         else pendingLine = line;
-        resolveExit(code);
+        resolveExit({ code, timedOutAfter });
       },
     },
   );
   tabId = tab.id;
   if (pendingLine) routeOutput(tabId, pendingLine);
-  return { code: await exited, tabId };
+  return { ...(await exited), tabId };
 }
 
 let restoring: Promise<void> | null = null;

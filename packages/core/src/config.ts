@@ -402,6 +402,7 @@ export interface GitWandrcConfig {
    *     "include": [".env", "auth.json", { "path": ".claude/settings.local.json", "mode": "symlink" }],
    *     "setup": "bin/worktree provision {name}",
    *     "teardown": "bin/worktree teardown {name}",
+   *     "teardownTimeout": 60,
    *     "url": "bin/worktree url {name}"
    *   }
    * }
@@ -427,6 +428,8 @@ export interface WorktreeConfig {
   setup?: string;
   /** Runs before any removal; a failure blocks the removal. */
   teardown?: string;
+  /** Seconds `teardown` may run before it is stopped: 5 to 3600, 60 by default. */
+  teardownTimeout?: number;
   /** Prints the environment's URL; the first non-empty line is used. */
   url?: string;
 }
@@ -443,6 +446,9 @@ function parseWorktreeConfig(raw: unknown): WorktreeConfig | undefined {
   for (const key of ["setup", "teardown", "url"] as const) {
     const v = wt[key];
     if (nonBlankString(v)) out[key] = v;
+  }
+  if (typeof wt.teardownTimeout === "number" && Number.isFinite(wt.teardownTimeout)) {
+    out.teardownTimeout = Math.trunc(Math.min(Math.max(wt.teardownTimeout, 5), 3600));
   }
   if (Array.isArray(wt.include)) {
     const include: WorktreeIncludeEntry[] = [];
