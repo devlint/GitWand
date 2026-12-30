@@ -8,6 +8,7 @@ import type { AgentType, TerminalTab } from "../composables/useTerminalSessions"
 import { tw, twCount } from "../utils/workspaceStrings";
 import { agentFactsOf } from "./agentFacts";
 import { tabAgent } from "./sessionChrome";
+import { resumeOf } from "./sessionRecords";
 import type { ConfirmOptions } from "./useConfirmDialog";
 
 const ESC = "\x1b";
@@ -61,7 +62,7 @@ export interface SessionControls {
   /** `why`: the reason it cannot run now, "" when it can. */
   interrupt: { why: string } | null;
   stop: { busy: boolean } | null;
-  /** One sentence under the bar: the agent did not react, how to continue one that was stopped, or that it may still be working. */
+  /** One sentence under the bar: the agent did not react, or one that was stopped may still be working. */
   line: string;
 }
 
@@ -87,10 +88,10 @@ export interface SessionControlDeps {
   report(message: string): void;
 }
 
-/** Only Claude Code's id is known (its hooks carry it); it was checked where it was read. */
-function resumeCommand(tab: TerminalTab): string | null {
-  const id = agentFactsOf(tab).conversationId;
-  return id === null ? null : `claude --resume ${id}`;
+/** Whether GitWand can continue the tab's conversation once it is stopped (`RunResumeStrip`). */
+function recoverable(tab: TerminalTab): boolean {
+  const agent = tabAgent(tab);
+  return agent !== null && resumeOf(agent, agentFactsOf(tab).conversationId) !== null;
 }
 
 const messageOf = (err: unknown) => (err as { message?: string })?.message ?? String(err);
@@ -115,11 +116,8 @@ export function useSessionControl(deps: SessionControlDeps) {
   const watched = new Map<TerminalTab, () => void>();
   const unresponsive = shallowReactive(new Set<TerminalTab>());
   const stopping = shallowReactive(new Set<TerminalTab>());
-  /**
-   * The tabs the user stopped: the command that continues the conversation (null
-   * when unknown), and whether the turn may go on without its terminal.
-   */
-  const stopped = shallowReactive(new WeakMap<TerminalTab, { resume: string | null; goesOn: boolean }>());
+  /** The tabs the user stopped, and whether the turn may go on without its terminal. */
+  const stopped = shallowReactive(new WeakMap<TerminalTab, { goesOn: boolean }>());
 
   /** The agent's keys, once; a later one only while the turn still runs. */
   async function sendKeys(tab: TerminalTab, keys: readonly string[]): Promise<void> {
@@ -176,11 +174,10 @@ export function useSessionControl(deps: SessionControlDeps) {
         await turnOver(tab, STOP_WAIT_MS);
       }
       if (!tab.alive) return;
-      // Before the call: the exit can arrive before its answer, and the agent
-      // may announce its session's end, which forgets the conversation's id.
+      // Before the call: the exit can arrive before its answer.
       const agent = tabAgent(tab);
       const midTurn = tab.status === "working" || tab.status === "blocked";
-      stopped.set(tab, { resume: resumeCommand(tab), goesOn: midTurn && agent !== null && OUTLIVES_TERMINAL.has(agent) });
+      stopped.set(tab, { goesOn: midTurn && agent !== null && OUTLIVES_TERMINAL.has(agent) });
       await deps.stopTerminal(tab.sessionId);
     } catch (err) {
       stopped.delete(tab);
@@ -190,24 +187,22 @@ export function useSessionControl(deps: SessionControlDeps) {
     }
   }
 
-  /** Asks first, except for background runs alone, as their own Stop button does. */
+  /** Asks first only when a conversation would be lost: the others are offered again above the terminal. */
   async function stop(tabs: readonly TerminalTab[]): Promise<void> {
     const targets = tabs.filter((t) => canStop(t) && !stopping.has(t));
-    const terminals = targets.filter((t) => t.type !== "run");
-    if (terminals.length > 0) {
-      const [only] = targets;
-      const resume = resumeCommand(only);
+    const lost = targets.filter((t) => t.type !== "run" && !recoverable(t));
+    if (lost.length > 0) {
       const ok = await deps.confirm(
         targets.length > 1
           ? {
               title: tw("control.stopManyTitle", targets.length),
-              message: tw("control.stopManyMessage"),
+              message: twCount(lost.length, "control.stopManyLostOne", "control.stopManyLostOther"),
               confirmLabel: tw("control.stop"),
               danger: true,
             }
           : {
-              title: tw("control.stopTitle", deps.agentName(only)),
-              message: resume !== null ? tw("control.stopResumable", resume) : tw("control.stopLost"),
+              title: tw("control.stopTitle", deps.agentName(lost[0])),
+              message: tw("control.stopLost"),
               confirmLabel: tw("control.stop"),
               danger: true,
             },
@@ -221,7 +216,6 @@ export function useSessionControl(deps: SessionControlDeps) {
     if (!tab) return null;
     const end = tab.alive ? undefined : stopped.get(tab);
     if (end?.goesOn) return { interrupt: null, stop: null, line: tw("control.goesOn", deps.agentName(tab)) };
-    if (end?.resume) return { interrupt: null, stop: null, line: tw("control.resumeWith", end.resume) };
     const state = interruptState(tab);
     const stop = canStop(tab);
     if (state === null && !stop) return null;

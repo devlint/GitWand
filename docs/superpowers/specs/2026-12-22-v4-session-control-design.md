@@ -1,16 +1,31 @@
 # v4 session control: interrupt, stop, continue an agent session — design
 
-_2026-12-22. Branch: `v4` (read at fa48edbe). Status: **slice 1 built (2026-12-30), see "As built"; slices 2 and 3 not started**. Kept for 4.0 by the maintainer on 2026-12-28._
+_2026-12-22. Branch: `v4` (read at fa48edbe). Status: **slices 1 and 2 built (2026-12-30), see "As built"; slice 3 not started**. Kept for 4.0 by the maintainer on 2026-12-28._
 _From ROADMAP.md, v4.0.0, "Supervise and control agents": "**Stop, pause, resume** a session from the sidebar; a frozen or crashed session is recovered with its history", and the design pass follow-up "Pause / Stop actions on an agent (see 'Stop, pause, resume' below)"._
 
-## As built (slice 1, 2026-12-30)
+## Spike (2026-12-30, real CLIs in a PTY through GitWand's emulator, macOS)
 
-- `workspace/sessionControl.ts` holds the rules and `useSessionControl`; `workspace/agentFacts.ts` the model and the conversation id read from the hooks. `terminal_stop` shares its body with `stop_session`.
-- **Interrupt is Claude Code's only** (Esc). Without the spike no other agent's key is known, so the others get no Interrupt, not a greyed one. Stop is for every agent GitWand launched, and for runs through `run_stop`.
-- **Stop always asks** for a terminal agent (D4 asks only without an id): there is no Continue yet to undo it. With an id, the question gives `claude --resume <id>`, and the same line stays under the status bar after the stop. Slice 2 removes the question where Continue exists.
-- **Not built**: the terminal's right-click entries (D9 b). The status bar sits under that very terminal; the classic interface shares the menu.
-- "Stopped by you" is kept in the page: after a reload the tab reads "Exited".
+| | Interrupt | Terminal hung up mid-turn | Continue | Id |
+|---|---|---|---|---|
+| Codex 0.180.0 | one Esc, `idle` in 60 ms | **the turn goes on** in the shared `app-server` daemon | `codex resume --last`, filtered by folder | not reported in the terminal; in `~/.codex/sessions` |
+| OpenCode 2.4.4 | **two Esc**; one only shows "esc again to interrupt" | **the turn goes on** in the background service | `--session <id>`; `--continue` takes the repository's latest, another worktree's included | OSC 7501, `id=ses_…`, right after the first `working`; other folders' sessions do not show |
+| Vibe 3.2.9 | one Esc, `idle` in 10 ms; an early one puts the prompt back in the composer | ends with it | `--continue`, the folder's; a turn that was cut **starts again by itself** | none reported |
+| Antigravity 1.6.2 | not checked: it asks to trust, and saves, every folder | not checked | not checked | none |
+
+Codex, OpenCode and Vibe repaint while they work (longest gap 0.5 s over a few seconds), which D8 needs; Claude Code and Antigravity were not measured. OpenCode and Vibe accept an id made by the client at launch, not used: an older CLI may refuse the flag and the launch would fail.
+
+## As built (slices 1 and 2, 2026-12-30)
+
+- `workspace/sessionControl.ts` (rules, `useSessionControl`), `agentFacts.ts` (model, conversation id), `sessionRecords.ts` and `useSessionRecords.ts` (what ended, Continue). `terminal_stop` shares its body with `stop_session`; `terminal_open` takes `resume`, an id or `last`, turned into arguments by `resume_args` (`terminalResumeArgs` in dev).
+- **Interrupt**: Claude Code, Codex, OpenCode, Vibe. OpenCode's second Esc goes 150 ms after the first, only if the turn still runs. Antigravity has none.
+- **Stop interrupts first for all four**, because hanging up does not end a Codex or OpenCode turn. If the turn has not ended after 2 s, or the agent waits for an answer, the bar says it may still be working.
+- **Continue**: by id for Claude Code and OpenCode, `last` for Codex and Vibe (the row says "most recent conversation in this folder"), none for Antigravity. A record starts at the first turn. Rows also cover a tab closed while its agent ran.
+- Stop asks only when there is nothing to continue by (D4).
+- **Not built**: the terminal's right-click entries (D9 b), and Continue inside the exited tab: the strip sits right above it.
+- "Stopped by you" is kept in the page: after a reload the tab reads "Exited"; the strip still says "Stopped".
 - `contextWindow` (session-attribution D1) was not added to `AgentHookEvent`: nothing reads it until D4 there is decided.
+
+**Known limits**: closing the tab of a working Codex or OpenCode, or quitting GitWand, leaves the turn running unseen (true before this slice too). Two OpenCode tabs in one folder share their status reports, so one can show the other's `working` and its conversation.
 
 ## Why
 

@@ -68,6 +68,8 @@ export interface OpenTabOptions {
   title?: string;
   /** Input is never sent to the session (setup / teardown tabs). */
   readOnly?: boolean;
+  /** The conversation an agent tab continues: see `terminalOpen`. */
+  resume?: string;
   /** The agent of a `run` tab (a background run). */
   agent?: AgentType;
   spawn?: TabSpawner;
@@ -523,6 +525,7 @@ export function useTerminalSessions() {
               // Agent tabs ("claude"/"codex") launch as a first-class agent CLI,
               // never smuggled through the `shell` parameter.
               agent: tabType !== "shell" ? tabType : undefined,
+              ...(opts?.resume ? { resume: opts.resume } : {}),
               onExit,
             },
             onOutput,

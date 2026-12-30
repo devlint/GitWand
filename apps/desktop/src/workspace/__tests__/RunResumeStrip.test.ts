@@ -80,4 +80,24 @@ describe("RunResumeStrip", () => {
     document.querySelector<HTMLElement>('[data-run="r1"] [data-resume="continue"]')!.click();
     expect(ev.continued).toEqual([r]);
   });
+
+  it("sessions: the title when the conversation is exact, else that it is the folder's latest", async () => {
+    const session = (over: object) => ({ id: "s", taskPath: "/t", agent: "claude", conversationId: "aaaaaaaa", title: "Fix it", startedAt: 1, endedAt: Date.now() - 60_000, how: "stopped", dismissed: false, restore: null, ...over });
+    const got: unknown[] = [];
+    app = createApp(defineComponent({ render: () => h(RunResumeStrip, {
+      runs: [], sessions: [session({}), session({ id: "c", agent: "codex", conversationId: null, how: "closed" })] as never,
+      agentName: () => "Codex", onContinueSession: (r: { id: string }) => got.push(r.id), onDismissSession: (id: string) => got.push(id),
+    }) }));
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    app.mount(host);
+    await nextTick();
+    expect(rows()[0].textContent).toContain("“Fix it”");
+    expect(rows()[0].textContent).toContain("Stopped");
+    expect(rows()[1].textContent).toContain("Most recent Codex conversation in this folder");
+    expect(rows()[1].textContent).toContain("Tab closed");
+    rows()[0].querySelector<HTMLElement>('[data-resume="continue"]')!.click();
+    rows()[1].querySelector<HTMLElement>('[data-resume="dismiss"]')!.click();
+    expect(got).toEqual(["s", "c"]);
+  });
 });

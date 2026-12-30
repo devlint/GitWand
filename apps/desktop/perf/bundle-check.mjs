@@ -524,7 +524,9 @@ const BUDGETS = {
   // bar in words, in 5 languages (lazy; main unchanged); measured, same authorisation.
   // 2026-12-30: 5960, Interrupt and Stop on an agent, its model in the status bar, and their
   // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
-  total_max_kb: 5960,
+  // 2026-12-30: 5970, Continue on an agent session that ended, and its strings in 5 languages
+  // (lazy; main unchanged); measured, same authorisation.
+  total_max_kb: 5970,
 };
 
 if (!safeStatDir(DIST)) {

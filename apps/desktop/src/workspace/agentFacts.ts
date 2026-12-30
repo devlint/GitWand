@@ -1,6 +1,7 @@
 import { shallowReactive } from "vue";
 import type { TerminalTab } from "../composables/useTerminalSessions";
 import type { AgentHookEvent } from "../utils/agentStatus";
+import type { ProgramStatusRecord } from "../utils/vt/programStatus";
 
 /** What the agent of a tab said about itself. Kept here, off `TerminalTab` (main chunk). */
 export interface AgentFacts {
@@ -27,6 +28,17 @@ export function noteAgentFacts(tab: TerminalTab, ev: AgentHookEvent): void {
   const model = ev.model ?? cur.model;
   const conversationId = ev.agentSessionId ?? cur.conversationId;
   if (model !== cur.model || conversationId !== cur.conversationId) facts.set(tab, { model, conversationId });
+}
+
+/**
+ * OpenCode reports the state of each of its sessions by id (OSC 7501); the one
+ * that last went to work is the tab's conversation. Its reports cover the
+ * folder, so two OpenCode tabs of one folder can be taken for one another.
+ */
+export function noteProgramStatus(tab: TerminalTab, r: ProgramStatusRecord): void {
+  if (r.app !== "opencode" || r.state !== "working" || !/^ses_[A-Za-z0-9]{1,64}$/.test(r.id)) return;
+  const cur = facts.get(tab) ?? NONE;
+  if (cur.conversationId !== r.id) facts.set(tab, { ...cur, conversationId: r.id });
 }
 
 export function agentFactsOf(tab: TerminalTab): AgentFacts {

@@ -15,6 +15,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pruneEnded, replayData, replayPush } from "../../dev-terminal-sessions.mjs";
+import { terminalResumeArgs } from "../../dev-runs.mjs";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
 
@@ -136,6 +137,24 @@ describe("terminal ended list: Rust vs dev", () => {
       const now = 1_000_000_000;
       const ended = ages.map((age, i) => [i, now - age * 1000]);
       expect([...drop].sort((a, b) => a - b)).toEqual([...pruneEnded(ended, now)].sort((a, b) => a - b));
+    });
+  }
+});
+
+describe("continuing a conversation: Rust vs dev", () => {
+  const dev = (agent, resume) => {
+    try {
+      return terminalResumeArgs(agent, resume);
+    } catch (err) {
+      return err.message;
+    }
+  };
+  for (const agent of ["claude", "codex", "opencode", "vibe", "antigravity", "zsh"]) {
+    it(agent, () => {
+      for (const resume of ["last", "", "0b1f2c3d-4e5f-6071", "ses_d393Aff", "ses_a b", "--yolo"]) {
+        const r = runProbe("terminal", { action: "resume-args", agent, resume });
+        expect(r.ok ? r.value : r.error, `${agent} ${resume}`).toEqual(dev(agent, resume));
+      }
     });
   }
 });

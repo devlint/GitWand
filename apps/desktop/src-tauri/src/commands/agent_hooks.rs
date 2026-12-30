@@ -274,7 +274,7 @@ fn handle(mut stream: TcpStream, ctx: &Ctx, guard: ConnGuard) {
                 respond(&mut stream, status);
             }
             if let Some(ev) = event {
-                deliver(ctx, ev, None);
+                deliver(ctx, *ev, None);
             }
             return;
         }
@@ -501,7 +501,7 @@ fn client_gone(stream: &TcpStream) -> bool {
 /// learns the transition from the headers alone.
 struct Rejected {
     status: Option<&'static str>,
-    event: Option<AgentHookEvent>,
+    event: Option<Box<AgentHookEvent>>,
 }
 
 impl From<&'static str> for Rejected {
@@ -646,7 +646,7 @@ fn process(
         };
         return Err(Rejected {
             status: Some(status),
-            event: Some(AgentHookEvent {
+            event: Some(Box::new(AgentHookEvent {
                 session_id,
                 event,
                 tool_name: None,
@@ -654,7 +654,7 @@ fn process(
                 message: None,
                 model: None,
                 agent_session_id: None,
-            }),
+            })),
         });
     }
     let mut body = buf[head_end + 4..].to_vec();

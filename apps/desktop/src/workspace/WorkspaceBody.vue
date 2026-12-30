@@ -103,6 +103,8 @@ import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "./s
 import SessionStatusBar from "./SessionStatusBar.vue";
 import { agentFactsOf } from "./agentFacts";
 import { interruptLabel, stopLabel, taskControls, useSessionControl } from "./sessionControl";
+import { useSessionRecords } from "./useSessionRecords";
+import type { SessionRecord } from "./sessionRecords";
 import { terminalStop } from "../utils/backend-agent";
 import AgentIcon from "../components/AgentIcon.vue";
 import { useTaskStats } from "./useTaskStats";
@@ -636,6 +638,22 @@ const control = useSessionControl({
   report: reportError,
 });
 const selectedControls = computed(() => control.controlsOf(selectedTab.value));
+/** The agent sessions that ended and can be continued, offered above the terminal. */
+const agentSessions = useSessionRecords({
+  tabsOf,
+  isLive: (id) => sessions.tabBySession(id)?.tab.alive ?? false,
+  stoppedByUser: control.stoppedByUser,
+  open: (path, agent, resume) => openSession(path, path, agent, resume),
+  close: (path, tabId) => sessions.closeTab(path, tabId),
+});
+const resumableSessions = computed<SessionRecord[]>(() => (selectedPath.value === null ? [] : agentSessions.continuable(selectedPath.value)));
+async function continueSession(r: SessionRecord): Promise<void> {
+  try {
+    await agentSessions.resume(r);
+  } catch (err) {
+    reportLaunchError(r.agent, err);
+  }
+}
 
 /** The status bar's chips: the selected task's active tab only. */
 const selectedChips = computed(() => {
@@ -975,6 +993,7 @@ void sessions
   .then(() => {
     runs.records.settleOrphans(liveRunRecordIds(taskPaths.value));
     runTick.value++;
+    agentSessions.settle();
   })
   .catch((err) => console.error("[runs] settling records failed:", err));
 const resumable = computed<RunRecord[]>(() => {
@@ -2704,11 +2723,15 @@ useWorkspaceMenu({
             @never="afterHooksChoice(hooksConsent.never)"
           />
           <RunResumeStrip
-            v-if="sessionShown && resumable.length > 0"
+            v-if="sessionShown && (resumable.length > 0 || resumableSessions.length > 0)"
             class="ws-centre__resume"
             :runs="resumable"
             @continue="(r: RunRecord) => openRunForm(r)"
             @dismiss="dismissRun"
+            :sessions="resumableSessions"
+            :agent-name="(a: SessionRecord['agent']) => AGENT_NAMES[a]?.() ?? a"
+            @continue-session="continueSession"
+            @dismiss-session="agentSessions.dismiss"
           />
           <!-- The cards show in one place only: here, or in the terminal frame (Session with tabs). -->
           <div v-if="tabRequests.length > 0 && !permsInFrame" class="ws-perms">

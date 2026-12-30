@@ -21,7 +21,7 @@ vi.mock("../../utils/backend", () => ({
 }));
 
 import { reactive } from "vue";
-import { isTurnStart, createTurnCapture, __resetTurnCaptureForTests, SESSIONS_STORAGE_KEY } from "../turnCapture";
+import { isTurnStart, createTurnCapture, continueRestoreIdentity, restoreIdentityOf, __resetTurnCaptureForTests, SESSIONS_STORAGE_KEY } from "../turnCapture";
 import { useTerminalSessions, __resetForTests, type TerminalTab } from "../../composables/useTerminalSessions";
 import { terminalOpen } from "../../utils/backend";
 import type { SnapshotMeta, SnapshotSession, TurnCapture } from "../../utils/backend";
@@ -209,6 +209,23 @@ describe("createTurnCapture", () => {
     expect(f.calls[1].session).toMatchObject({ turn: 1, ptySession: 42 });
     expect(f.calls[1].session.key).toBe(f.calls[0].session.key);
     expect(f.calls[1].session.startedAtMs).toBe(f.calls[0].session.startedAtMs);
+  });
+
+  it("a session that continues another keeps its key and its count, with no second turn 0", async () => {
+    const f = fakeCapture();
+    const past = { key: "k-old", startedAtMs: 5, turn: 3, agent: "claude", ptySession: 7 } as SnapshotSession;
+    const tc = make({ capture: f.capture, list: async () => [metaFor(past, "turn 3")] });
+    continueRestoreIdentity(WT.path, "claude", { key: "k-old", startedAtMs: 5 });
+    const t = await useTerminalSessions().openTab(WT.path, WT.path, () => {}, { type: "claude", resume: "aaaaaaaa" });
+    expect(f.calls).toHaveLength(0);
+    change(t, "working");
+    await tc.whenIdle();
+    expect(f.calls.map((c) => c.session)).toEqual([{ key: "k-old", startedAtMs: 5, turn: 4, agent: "claude", ptySession: 42 }]);
+    expect(restoreIdentityOf(42)).toEqual({ key: "k-old", startedAtMs: 5 });
+    // Only that launch: the next one is its own session.
+    await useTerminalSessions().openTab(WT.path, WT.path, () => {}, { type: "claude" });
+    expect(f.calls[f.calls.length - 1].session).toMatchObject({ turn: 0 });
+    expect(f.calls[f.calls.length - 1].session.key).not.toBe("k-old");
   });
 
   it("a hook capture slower than 2 s does not hold the launch past 2 s", async () => {

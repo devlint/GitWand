@@ -373,8 +373,9 @@ pub(crate) const WORKTREE_ENV_ALLOWLIST: [&str; 5] = [
 pub(crate) enum SpawnKind {
     /// An interactive shell: the override, or the user's default shell.
     Shell(Option<String>),
-    /// A first-class agent CLI (`claude`, `codex`, …), resolved by name.
-    Agent(String),
+    /// A first-class agent CLI (`claude`, `codex`, …), resolved by name, and
+    /// the arguments that continue a conversation (`resume_args`), if any.
+    Agent(String, Vec<String>),
     /// A command line run by the user's shell (`$SHELL [-l] -c`, `cmd /C`).
     /// Rust-internal: no IPC command takes one, so that repository commands
     /// only run through the hook trust gate (`assert_hooks_trusted`).
@@ -1028,7 +1029,7 @@ pub(crate) fn spawn_session_for(
 
     let kind_label = match &spec.kind {
         SpawnKind::Shell(_) => "shell".to_string(),
-        SpawnKind::Agent(agent) => agent.clone(),
+        SpawnKind::Agent(agent, _) => agent.clone(),
         SpawnKind::Command { .. } => "command".to_string(),
     };
 
@@ -1037,7 +1038,7 @@ pub(crate) fn spawn_session_for(
     // relying on the PTY's PATH, which may not include user-local install
     // paths (e.g. ~/.opencode/bin, ~/.claude/local, ~/.local/bin).
     let mut cmd = match &spec.kind {
-        SpawnKind::Agent(agent) => {
+        SpawnKind::Agent(agent, resume) => {
             let program = match agent.as_str() {
                 "claude" => super::ai::resolve_claude_binary()
                     .ok_or_else(|| "Binaire `claude` introuvable. Installez-le avec `npm install -g @anthropic-ai/claude-code`.".to_string())?,
@@ -1065,6 +1066,7 @@ pub(crate) fn spawn_session_for(
                     super::claude_hooks::launch_settings_path().as_deref(),
                 ));
             }
+            cmd.args(resume);
             cmd
         }
         SpawnKind::Shell(shell) => {
@@ -2020,6 +2022,10 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
             }
             Ok(json!({ "text": buffer.as_str(), "replay": buffer.replay() }))
         }
+        "resume-args" => {
+            let text = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+            resume_args(text("agent"), text("resume")).map(|a| json!(a))
+        }
         "prune-ended" => {
             let ages = args
                 .get("ages")
@@ -2152,12 +2158,16 @@ pub(crate) fn terminal_open(
     cwd: RepoDir,
     shell: Option<String>,
     agent: Option<String>,
+    resume: Option<String>,
     cols: u16,
     rows: u16,
     on_output: Channel<TerminalEvent>,
 ) -> Result<u64, String> {
     let kind = match agent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(a) => SpawnKind::Agent(a.to_string()),
+        Some(a) => {
+            let resume = resume.as_deref().map(|r| resume_args(a, r)).transpose()?;
+            SpawnKind::Agent(a.to_string(), resume.unwrap_or_default())
+        }
         None => SpawnKind::Shell(shell),
     };
     spawn_session_for(
@@ -2696,6 +2706,27 @@ pub(crate) fn agent_args(
     }
 }
 
+/// The arguments that continue an agent's conversation: `resume` is the
+/// agent's own id of it, or `last` for the agents whose id GitWand cannot
+/// know, which find the most recent one of the folder themselves. Checked on
+/// the real CLIs (2026-12-30). OpenCode has no `last`: its `--continue` takes
+/// the repository's, which can be another worktree's.
+pub(crate) fn resume_args(agent: &str, resume: &str) -> Result<Vec<String>, String> {
+    use super::agent_runs::{check_agent_session_id, RunAgent};
+    let by_id = |known: RunAgent, flag: &str| {
+        check_agent_session_id(known, resume)
+            .map(|()| vec![flag.to_string(), resume.to_string()])
+            .map_err(|_| "That conversation cannot be continued: its id is not valid.".to_string())
+    };
+    match (agent, resume) {
+        ("claude", _) => by_id(RunAgent::Claude, "--resume"),
+        ("opencode", _) => by_id(RunAgent::Opencode, "--session"),
+        ("codex", "last") => Ok(vec!["resume".to_string(), "--last".to_string()]),
+        ("vibe", "last") => Ok(vec!["--continue".to_string()]),
+        _ => Err("GitWand cannot continue this agent's conversations.".to_string()),
+    }
+}
+
 #[cfg(all(test, unix))]
 pub(crate) mod tests {
     use super::*;
@@ -2714,6 +2745,27 @@ pub(crate) mod tests {
         assert!(agent_args("claude", true, Some(p)).is_empty());
         assert!(agent_args("claude", false, None).is_empty());
         assert!(agent_args("codex", false, Some(p)).is_empty());
+    }
+
+    #[test]
+    fn resume_args_take_a_checked_id_or_the_folders_last() {
+        let ok = |a, r| resume_args(a, r).unwrap().join(" ");
+        assert_eq!(ok("claude", "0b1f2c3d-4e5f"), "--resume 0b1f2c3d-4e5f");
+        assert_eq!(ok("opencode", "ses_d393Aff"), "--session ses_d393Aff");
+        assert_eq!(ok("codex", "last"), "resume --last");
+        assert_eq!(ok("vibe", "last"), "--continue");
+        for (a, r) in [
+            ("claude", "last"),
+            ("claude", "--dangerously-skip-permissions"),
+            ("opencode", "last"),
+            ("opencode", "ses_a b"),
+            ("codex", "0b1f2c3d-4e5f"),
+            ("vibe", "--trust"),
+            ("antigravity", "last"),
+            ("zsh", "last"),
+        ] {
+            assert!(resume_args(a, r).is_err(), "{a} {r}");
+        }
     }
 
     fn alive(pid: libc::pid_t) -> bool {

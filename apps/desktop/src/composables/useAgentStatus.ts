@@ -21,7 +21,7 @@ import {
   type StatusState,
 } from "../utils/agentStatus";
 import type { ProgramStatusRecord } from "../utils/vt/programStatus";
-import { noteAgentFacts } from "../workspace/agentFacts";
+import { noteAgentFacts, noteProgramStatus } from "../workspace/agentFacts";
 import { markAgentSeen, useTerminalSessions, type TerminalTab } from "./useTerminalSessions";
 
 export interface StatusChange {
@@ -194,6 +194,7 @@ export function applyOscToTab(
   const tab = useTerminalSessions().tabsFor(scope).find((t) => t.id === tabId);
   if (!tab) return;
   markAgentSeen(tab, agentFromApp(r.app));
+  noteProgramStatus(tab, r);
   let records = oscRecords.get(tab);
   if (!records) {
     records = new Map();

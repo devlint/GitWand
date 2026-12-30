@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { effectScope, reactive, type EffectScope } from "vue";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
-import { __resetAgentFactsForTests, agentFactsOf, noteAgentFacts } from "../agentFacts";
+import type { ProgramStatusRecord } from "../../utils/vt/programStatus";
+import { __resetAgentFactsForTests, agentFactsOf, noteAgentFacts, noteProgramStatus } from "../agentFacts";
 import {
   canStop, interruptState, KEY_GAP_MS, NO_REACTION_MS, STOP_WAIT_MS, taskControls, useSessionControl, type SessionControlDeps,
 } from "../sessionControl";
@@ -189,18 +190,19 @@ describe("stop", () => {
     expect(await line("vibe", false)).toBe("");
   });
 
-  it("the question gives the command that continues a known conversation, else says it is lost", async () => {
-    const t = tab({ status: "idle" });
-    noteAgentFacts(t, { sessionId: t.sessionId, event: "Stop", agentSessionId: "0b1f2c3d-4e5f" });
-    await control.stop([t]);
-    expect(deps.confirm.mock.calls[0][0].message).toContain("claude --resume 0b1f2c3d-4e5f");
-    // The agent announces its end while it stops: the command stays under the bar.
-    noteAgentFacts(t, { sessionId: t.sessionId, event: "SessionEnd" });
-    t.alive = false;
-    expect(control.controlsOf(t)).toMatchObject({ interrupt: null, stop: null });
-    expect(control.controlsOf(t)!.line).toContain("claude --resume 0b1f2c3d-4e5f");
-    await control.stop([tab({ status: "idle", type: "codex" })]);
-    expect(deps.confirm.mock.calls[1][0].message).toContain("will not be able to continue");
+  it("asks only when the conversation could not be continued", async () => {
+    const known = tab({ status: "idle" });
+    noteAgentFacts(known, { sessionId: known.sessionId, event: "Stop", agentSessionId: "0b1f2c3d-4e5f" });
+    const opencode = tab({ status: "idle", type: "opencode" });
+    noteProgramStatus(opencode, { app: "opencode", state: "working", id: "ses_abc" } as ProgramStatusRecord);
+    await control.stop([known, opencode, tab({ status: "idle", type: "codex" }), tab({ status: "idle", type: "vibe" })]);
+    expect(deps.confirm).not.toHaveBeenCalled();
+    expect(deps.stopTerminal).toHaveBeenCalledTimes(4);
+    // No hook spoke, or an agent whose conversations GitWand cannot continue.
+    await control.stop([tab({ status: "idle" })]);
+    await control.stop([tab({ status: "idle", type: "antigravity" })]);
+    expect(deps.confirm).toHaveBeenCalledTimes(2);
+    expect(deps.confirm.mock.calls[0][0].message).toContain("will not be able to continue");
   });
 
   it("a run goes to its own stop, unasked", async () => {

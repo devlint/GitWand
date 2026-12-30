@@ -92,6 +92,22 @@ export function checkAgentSessionId(agent, id) {
   checkResumeId(id);
 }
 
+/** The arguments that continue an agent's conversation in a terminal: mirrors `terminal::resume_args`. */
+export function terminalResumeArgs(agent, resume) {
+  const byId = { claude: "--resume", opencode: "--session" }[agent];
+  if (byId) {
+    try {
+      checkAgentSessionId(agent, resume);
+    } catch {
+      throw new Error("That conversation cannot be continued: its id is not valid.");
+    }
+    return [byId, resume];
+  }
+  if (agent === "codex" && resume === "last") return ["resume", "--last"];
+  if (agent === "vibe" && resume === "last") return ["--continue"];
+  throw new Error("GitWand cannot continue this agent's conversations.");
+}
+
 /** NULs stripped, non-blank, bounded. */
 export function checkMessage(text) {
   const clean = String(text ?? "").replaceAll("\0", "");

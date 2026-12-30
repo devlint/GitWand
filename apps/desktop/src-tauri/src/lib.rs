@@ -1474,6 +1474,7 @@ pub fn command_parity(
             dir("cwd")?,
             parity_opt(&args, "shell"),
             None,
+            None,
             80,
             24,
             tauri::ipc::Channel::new(|_| Ok(())),

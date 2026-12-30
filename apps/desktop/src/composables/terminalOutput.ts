@@ -47,13 +47,14 @@ export function attachTerminal(tabId: number, sink: Sink): () => void {
 }
 
 /** Opens a terminal tab listed under `scope`, its output routed by tab id. */
-export function openSession(scope: string, cwd: string, type?: TerminalTabType): Promise<TerminalTab> {
+export function openSession(scope: string, cwd: string, type?: TerminalTabType, resume?: string): Promise<TerminalTab> {
   const sessions = useTerminalSessions();
   const shell = useSettings().settings.value.terminalShell || undefined;
   // `type` carries the agent identity; `shell` is always the user's shell.
-  const opts: { shell?: string; type?: TerminalTabType } = {};
+  const opts: { shell?: string; type?: TerminalTabType; resume?: string } = {};
   if (type) opts.type = type;
   if (shell) opts.shell = shell;
+  if (resume) opts.resume = resume;
   return sessions.openTab(
     scope,
     cwd,
