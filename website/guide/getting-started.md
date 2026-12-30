@@ -12,7 +12,7 @@ GitWand is available as a desktop app, a CLI tool, and a VS Code extension. Inst
 Download the latest release for your platform:
 
 - **macOS** — `.dmg` (Universal: Apple Silicon + Intel)
-- **Linux** — `.AppImage` or `.deb` (also available in the AUR as `gitwand-bin`)
+- **Linux** — `.AppImage`, `.deb` or `.rpm`
 - **Windows** — `.msi` or `.exe`
 
 👉 [Download from GitHub Releases](https://github.com/devlint/GitWand/releases)
@@ -25,9 +25,6 @@ brew install --cask devlint/tap/gitwand
 
 # Windows — winget
 winget install Devlint.GitWand
-
-# Arch Linux — AUR
-yay -S gitwand-bin
 ```
 
 The first start of GitWand 4 presents its two interfaces: the **Workspace**, organised by task, and the **classic** one. You can switch at any time. Then open a Git repository, and you're ready to go. GitWand checks for updates on launch and installs them in one click.

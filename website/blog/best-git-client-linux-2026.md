@@ -37,7 +37,7 @@ This is not a rerun of [the general field guide](/blog/best-git-gui-clients-2026
 | [gitg](#gitg) | Free · GPL (**licence not re-verified** today) | Distro repos · Flatpak | Yes (Flatpak) |
 | [GitHub Desktop (Linux fork)](#github-desktop-linux-fork) | Free · community fork | Flatpak (unverified, community) | Yes (Flatpak) |
 | [Lazygit and gitui](#lazygit-and-gitui) | Free · MIT | Single binary; distro packaging **not re-verified** | **Not re-verified** |
-| [GitWand](#gitwand) | Free · MIT | .deb · .rpm · AppImage · AUR (`gitwand-bin`) | No |
+| [GitWand](#gitwand) | Free · MIT | .deb · .rpm · AppImage | No |
 
 ## GitKraken
 
@@ -97,7 +97,6 @@ Free, MIT, Tauri 2 and Rust. Here is exactly what ships for Linux, read from the
 - **`.deb`** (14.1 MB), declaring `libwebkit2gtk-4.1-0` and `libgtk-3-0` as dependencies — so Ubuntu 22.04+, Debian 12+ or equivalent.
 - **`.rpm`** (14.1 MB).
 - **AppImage** (91.6 MB — it bundles its libraries, which is the price of running on distributions the `.deb` and `.rpm` don't target).
-- **AUR**: the release workflow publishes `gitwand-bin`, repackaging the `.deb` ([install guide](/guide/getting-started)).
 - **Updates:** every Linux artifact is signed, and the in-app updater's manifest has entries for the AppImage, the `.deb` and the `.rpm`.
 
 On the Linux-specific problems above:
@@ -113,7 +112,7 @@ What it does that the others here don't: it [classifies every conflicted hunk](/
 ## How to choose on Linux
 
 - **You're on ARM64** → Sublime Merge, gitg, or GitKraken's preview build. Not GitWand, not SmartGit's Flatpak, not GitButler.
-- **You want updates from your package manager** → Sublime Merge's package repositories, gitg from your distro, or GitWand from the AUR on Arch.
+- **You want updates from your package manager** → Sublime Merge's package repositories, or gitg from your distro.
 - **You want a sandboxed Flatpak** → SmartGit, gitg, or GitButler's listing.
 - **You want free software only** → gitg, Lazygit, gitui, or GitWand.
 - **You want the full commercial suite** → GitKraken.

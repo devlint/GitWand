@@ -59,7 +59,6 @@ Key facts:
 - Desktop: https://github.com/devlint/GitWand/releases (macOS .dmg, Linux .deb/.AppImage/.rpm, Windows .exe/.msi)
 - macOS via Homebrew: `brew install --cask devlint/tap/gitwand`
 - Windows via winget: `winget install Devlint.GitWand`
-- Arch Linux via AUR: `gitwand-bin`
 - CLI: `npm install -g @gitwand/cli`
 - MCP server: `npx @gitwand/mcp` — server card at https://gitwand.app/.well-known/mcp/server-card.json
 - VS Code: `code --install-extension gitwand.gitwand-vscode` (also on Open VSX for VSCodium and Cursor)

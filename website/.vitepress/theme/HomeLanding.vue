@@ -208,7 +208,7 @@ const latestPost = blogPosts[0]
       <ul>
         <li><a :href="file('universal.dmg')">macOS</a><span>{{ s.dlMac }}, .dmg</span><code>brew install --cask devlint/tap/gitwand</code></li>
         <li><a :href="file('x64-setup.exe')">Windows</a><span>.exe, .msi</span><code>winget install Devlint.GitWand</code></li>
-        <li><a :href="file('amd64.AppImage')">Linux</a><span>.AppImage, .deb, .rpm</span><code>yay -S gitwand-bin</code></li>
+        <li><a :href="file('amd64.AppImage')">Linux</a><span>.AppImage</span><span class="packages"><a :href="file('amd64.deb')">.deb</a> <a :href="`${RELEASES}/download/v${LATEST}/GitWand-${LATEST}-1.x86_64.rpm`">.rpm</a></span></li>
       </ul>
       <p class="links"><a href="/guide/getting-started">{{ s.dlAll }}</a></p>
     </section>
@@ -322,7 +322,8 @@ td.yes { color: var(--nc-settled) !important; } td.no { color: var(--nc-neutral-
 
 .home .get ul { list-style: none; margin-top: 28px; }
 .get li { display: grid; grid-template-columns: 9rem minmax(0, 1fr) auto; gap: 6px 24px; align-items: baseline; padding: 18px 0; border-top: 1px solid var(--nc-neutral-800); color: var(--nc-neutral-400); }
-.get li a { font-size: 1.3rem; font-weight: 600; }
+.get li > a { font-size: 1.3rem; font-weight: 600; }
+.packages { display: flex; gap: 18px; }
 
 .faq { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 24px clamp(32px, 6vw, 88px); }
 .faq details { border-top: 1px solid var(--nc-neutral-800); }

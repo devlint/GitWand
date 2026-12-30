@@ -148,9 +148,6 @@ brew install --cask devlint/tap/gitwand
 
 # Windows — winget
 winget install Devlint.GitWand
-
-# Arch Linux — AUR
-yay -S gitwand-bin
 ```
 
 GitWand checks for updates on launch and installs them in one click.
