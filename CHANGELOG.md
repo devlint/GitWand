@@ -92,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The window opens large, then as you left it.** The first time, GitWand fills the screen, with the menu bar and the Dock or taskbar still there. After that it comes back with its size, its place, its screen, and maximised or full screen. If that screen is gone, it opens on one that is there.
 - **Quitting asks first when something would be lost.** One question names what is still running (agents, background runs, terminals with a command in progress) and what is not saved (edited files, a merge being resolved, a pull request, other typed texts such as a commit message, a comment or an instruction for an agent). With nothing to lose, GitWand quits at once.
   - **It never holds you back.** The question is a system window, so it comes even when GitWand's page is frozen (from the window's close button, the tray and, on macOS, `Cmd+Q`). Ask to quit again two seconds later and GitWand quits; on Windows, where the window cannot be clicked while a question is open, do it from the tray. Enter and Escape cancel.
   - **What does not count.** A shell waiting at its prompt, even with jobs in the background (on Windows, any open shell counts); text the AI wrote and you did not edit; review comments already added to a review, which are kept on disk.
