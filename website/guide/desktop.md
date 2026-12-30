@@ -1,11 +1,11 @@
 ---
-title: 'GitWand desktop app — native Git client for macOS, Linux, Windows'
+title: 'GitWand classic interface — native Git client for macOS, Linux, Windows'
 description: 'A native ~8 MB Git client (Tauri 2 + Vue 3): staged/unstaged diffs, hunk-level staging, Git Tree history, branch and worktree management, PR review, and conflict auto-resolution.'
 ---
 
-# Desktop App
+# The classic interface
 
-The GitWand desktop app is a lightweight, native Git client built with Tauri 2 and Vue 3. It covers the full daily workflow and adds smart conflict resolution on top.
+The GitWand desktop app is a native Git client built with Tauri 2 and Vue 3. Since version 4 it has two interfaces: the [Workspace](/guide/workspace), organised by task, and the classic one described here, organised by repository. Switch with **Classic | Workspace** in the header; repositories and settings are shared.
 
 ## Repository View
 
@@ -37,6 +37,8 @@ With **Auto fast-forward** on (Settings → Git, off by default), the background
 When a tracked file matches a `.gitignore` rule (so the rule has no effect on it), the sidebar says so and offers to untrack it: the file stays on disk and the removal is staged.
 
 ## Worktrees & AI tasks
+
+To follow several agents at once, use the [Workspace](/guide/workspace), which gives each worktree its own row, sessions and integration steps. What follows is the classic way.
 
 A worktree is a second checkout of the same repository, on another branch, in another folder. GitWand 3.13 treats each one as an environment your repository knows how to bring up and tear down. A step-by-step walkthrough is on the blog: [Git worktrees in GitWand, step by step](/blog/worktrees-step-by-step).
 
@@ -279,7 +281,7 @@ On launch, GitWand checks for a newer version and shows a toast when one is avai
 Settings (`⌘,` / `Ctrl+,`) fills the window, with a menu on the left and a title and one-line description on every page. The menu is grouped into five sections:
 
 **Application**
-- **General** — interface language, theme, notifications, update channel, privacy (images in PRs and READMEs, Gravatar, anonymous launch event), and on Linux, software rendering
+- **General** — interface language, theme, notifications, update channel, privacy (images in PRs and READMEs, Gravatar, anonymous launch statistics), and on Linux, software rendering
 - **Dock** — which views appear in the dock, in what order, and where the app opens
 - **Dashboard** — which sections the repository dashboard shows, and whether the README comes first
 - **Editor** — external editor and how diffs and code are displayed

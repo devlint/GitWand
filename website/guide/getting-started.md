@@ -30,7 +30,7 @@ winget install Devlint.GitWand
 yay -S gitwand-bin
 ```
 
-Open the app, select a Git repository, and you're ready to go. GitWand checks for updates on launch and installs them in one click.
+The first start of GitWand 4 presents its two interfaces: the **Workspace**, organised by task, and the **classic** one. You can switch at any time. Then open a Git repository, and you're ready to go. GitWand checks for updates on launch and installs them in one click.
 
 ## CLI
 
@@ -121,9 +121,19 @@ When you open a file with conflict markers, GitWand shows:
 4. GitWand shows which conflicts it can auto-resolve, each with a confidence score
 5. Review the summary (untick any hunk you want to keep for yourself) and apply
 
-## A first tour of the desktop app
+## A first task in the Workspace
 
-Once a repository is open, these are the places worth knowing. Each one links to its full description in the [Desktop App guide](/guide/desktop).
+1. Open a repository: its tasks appear in the sidebar.
+2. Click **New task** and name it. GitWand creates a folder and a branch for it.
+3. In **Session**, start a shell or an agent.
+4. In **Files**, read what changed and commit it.
+5. In **Integration**, update from the target branch, push, open the pull request and merge it.
+
+A number beside a task counts the files that will need your decision when it is merged. The [Workspace guide](/guide/workspace) covers the rest: permissions, guardrails, restore points, background runs, Actions and Bots.
+
+## A first tour of the classic interface
+
+Once a repository is open, these are the places worth knowing. Each one links to its full description in the [classic interface guide](/guide/desktop).
 
 ### Commit your work from the Git Tree
 

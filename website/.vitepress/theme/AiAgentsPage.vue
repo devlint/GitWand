@@ -16,6 +16,14 @@
 
     <section class="ph-section">
       <div class="ph-inner">
+        <h2 class="ph-h2">Or run your agents in GitWand</h2>
+        <p class="ph-secsub">The Workspace gives each agent its own folder and branch, shows who waits for you, and says which tasks will conflict before you merge them. The MCP server works with or without it.</p>
+        <div class="ph-ctas ph-ctas--center"><a href="/guide/workspace" class="ph-btn">The Workspace guide</a></div>
+      </div>
+    </section>
+
+    <section class="ph-section">
+      <div class="ph-inner">
         <h2 class="ph-h2">How an agent uses GitWand</h2>
         <p class="ph-secsub">Three steps: the engine handles the deterministic work, the agent handles the judgment calls.</p>
         <div class="steps">

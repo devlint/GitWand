@@ -88,7 +88,9 @@ Once a provider is configured, AI features become available throughout the app:
 | Absorb ranking | Absorb flow (semantic ranking) |
 | Merge risk summary | Merge preview panel |
 
-Every AI action is explicit — GitWand never calls the model in the background without your input.
+These actions are explicit: GitWand calls the model when you ask. The exceptions are the ones you turn on yourself: Automations in the classic interface, and [Bots](/guide/workspace#bots) in the Workspace.
+
+To have an agent work on the code itself, in its own branch, see [the Workspace](/guide/workspace).
 
 ---
 
@@ -100,4 +102,4 @@ GitWand sends only what's needed for each task:
 - **PR description**: the branch diff against base
 - **Conflict explanation**: the ours/theirs/base content of the hunk
 
-No file paths outside the diff, no repo history, no credentials. If you use Claude Code CLI or Ollama, nothing leaves your machine.
+GitWand adds no credentials to a prompt. With a local model through Ollama, nothing leaves your machine. With every other provider, the Claude Code CLI included, the prompt goes to that provider. A coding agent you start in a task reads the files it needs and sends them to its own provider, under its own settings.

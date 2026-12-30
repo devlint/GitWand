@@ -1,7 +1,19 @@
 <script setup lang="ts">
 const GROUPS = [
   {
-    title: 'New in v3.13 — Agent Workspaces',
+    title: 'New in v4.0 — the Workspace',
+    items: [
+      ['One task, one folder, one branch', 'Several pieces of work move side by side on the same repository, each with its own worktree, terminals and agents. The classic interface stays one click away.'],
+      ['Conflicts seen before the merge', 'GitWand simulates each task’s merge with its target, and the tasks two by two. A number on the row counts the files that will need your decision.'],
+      ['Agents you can follow and stop', 'Claude Code, Codex, OpenCode, Vibe or Antigravity: see who works, who waits and who is done. Interrupt a turn, stop an agent, continue the conversation later.'],
+      ['Permissions and guardrails', 'Answer Claude Code’s requests on the exact command. Refuse a task’s agents git push or git commit: a protection, not a guarantee, and what gets past is listed.'],
+      ['Restore points', 'With the Time Machine on, the task’s files are saved before each agent turn. Go back to any of them.'],
+      ['Background runs, Actions and Bots', 'Give an agent one instruction and a limit, save it under a name, or let it start when the CI fails on a GitHub pull request.'],
+      ['Integration in one place', 'Update from the target, push, open the pull request, follow its checks and merge, one step at a time.'],
+    ],
+  },
+  {
+    title: 'Worktrees as environments',
     items: [
       ['Worktrees that set themselves up', 'Describe your environment once in .gitwandrc (ignored files to copy, setup, teardown, URL). Each new worktree starts from a freshly fetched base and comes up ready to run; GitWand asks before running the repo’s commands.'],
       ['Merge an agent’s work back', 'Bring a task’s work into your branch as a merge, a rebase or a squash, through the same preview as any other merge. Both checkouts are snapshotted first, nothing is stashed or aborted behind your back.'],
