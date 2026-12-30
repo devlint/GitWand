@@ -15,7 +15,7 @@ head:
 
 <div class="vp-doc nx-prose">
 
-_Last updated 2026-11-26. This page describes a direction, not a schedule. It carries no dates, and it says plainly what is decided and what is not._
+_Last updated 2026-12-30. **v4.0 is out**: it brings the Workspace, the first part of what this page describes. See the [changelog](/changelog). The rest is a direction, not a schedule: the page says plainly what is decided and what is not._
 
 ## Why {#why}
 
@@ -50,14 +50,14 @@ GitWand has spent three major versions on the question that matters here: what a
 
 ## What happens to 3.x
 
-3.x finishes the work in progress, then receives fixes only. v3.15 is its last feature release. Nothing is removed from 3.x, and it stays the recommended version until v4 is ready for daily use.
+v3.15 was the last feature release of 3.x. Its interface lives on in v4 as the **classic** interface: you choose which of the two opens, and a switch takes you from one to the other.
 
 ## Decided, and not yet
 
 | | |
 |---|---|
-| **Decided** | The direction above. The order of the 4.x releases: the workspace, the resolution engine, the view across tasks, code intelligence, then workflows and forges. |
-| **Not decided** | Dates. How previews will be distributed. The exact shape of the screens: what exists today are working mockups, not a design. |
+| **Decided** | The direction above. The order of the 4.x releases: the workspace (v4.0, released), then the resolution engine, the view across tasks, code intelligence, then workflows and forges. |
+| **Not decided** | The dates of the next releases. |
 | **Dropped** | Voice input, and a few follow-ups that had no real case behind them. Each is listed in the roadmap with what would bring it back. |
 
 ## About data

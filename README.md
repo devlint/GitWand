@@ -130,7 +130,7 @@ Requests to an endpoint other than your machine, Anthropic or OpenAI need your a
 - **Files** panel: a gitignore-aware file browser with a CodeMirror editor and blame gutter.
 - Command palette (`⌘K`), customizable dock and startup view, full-screen views.
 - Five languages (English, French, Spanish, Brazilian Portuguese, Simplified Chinese), dark and light themes, stable and beta update channels.
-- **GitWand 4 workspace preview**, off by default (Settings › General › Preview): a task-oriented interface with one task per worktree and its terminal sessions.
+- **Two interfaces**, with a switch between them: the **Workspace**, organised by task (one worktree, one branch, its agents; Session, Files and Integration), and the **classic** one.
 
 ### Installing
 
