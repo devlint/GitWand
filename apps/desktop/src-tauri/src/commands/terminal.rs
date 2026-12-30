@@ -1092,16 +1092,20 @@ pub(crate) fn spawn_session_for(
                 ));
             }
             cmd.args(resume);
-            if rules.is_some_and(|r| r != Default::default()) {
-                let flag = agent == "codex"
-                    && super::ai::help_mentions(
-                        &program,
-                        super::ai::AiCli::Codex,
-                        &["--help"],
-                        &["--no-daemon"],
-                    )
-                    .ok_or_else(|| guard_refused("GitWand could not check this Codex (`codex --help` failed), so it cannot hold its guardrails.".to_string()))?;
-                cmd.args(super::guardrails::agent_guard_args(agent, flag));
+            if let Some(rules) = rules.filter(|_| agent == "codex") {
+                let held = super::guardrails::holds(rules);
+                let known = super::ai::help_mentions(
+                    &program,
+                    super::ai::AiCli::Codex,
+                    &["--help"],
+                    &["--no-daemon"],
+                );
+                // Nothing held: an unanswered check is no reason to refuse the tab.
+                let flag = match known {
+                    None if held => return Err(guard_refused("GitWand could not check this Codex (`codex --help` failed), so it cannot hold its guardrails.".to_string())),
+                    known => known.unwrap_or(false),
+                };
+                cmd.args(super::guardrails::agent_tab_args(agent, flag, held));
             }
             cmd
         }

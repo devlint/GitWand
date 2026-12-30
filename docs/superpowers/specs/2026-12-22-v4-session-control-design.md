@@ -33,6 +33,8 @@ Codex, OpenCode and Vibe repaint while they work (longest gap 0.5 s over a few s
   | 0 ms | goes on | goes on |
   | 100 ms, 250 ms | ends | ends |
 
+_Since 2026-12-30, a Codex tab of the workspace has a server of its own (`--no-daemon`): its turn ends with the tab, even when GitWand crashes. See the guardrails spec, "As built"._
+
 **Known limits**: a Codex or OpenCode typed in a shell tab is not interrupted when that tab closes: the backend only knows a shell. Neither is one when GitWand crashes or is killed. Two OpenCode tabs in one folder share their status reports, so one can show the other's `working` and its conversation.
 
 ## Why

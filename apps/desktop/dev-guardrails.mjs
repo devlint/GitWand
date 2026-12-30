@@ -198,10 +198,10 @@ export function devGuardTab(env, id, cwd, shown, rules, { git, path = devGuardra
   return out;
 }
 
-/** What a guarded tab of `agent` is started with, for the wrapper to reach its shell. */
-export function agentGuardArgs(agent, flag) {
+/** What a workspace tab of `agent` is started with, besides its own. Mirror of `agent_tab_args`. */
+export function agentTabArgs(agent, flag, held) {
   if (agent !== "codex") return [];
-  return [...(flag ? ["--no-daemon"] : []), "-c", "allow_login_shell=false"];
+  return [...(flag ? ["--no-daemon"] : []), ...(held ? ["-c", "allow_login_shell=false"] : [])];
 }
 
 /** `<rule>\t<command>` as the wrapper writes it, or null. */

@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { __resetGuardWatchForTests, agentGuardArgs, devGuardEvents, devGuardRun, devGuardTab, devGuardrailsGet, devGuardrailsSet, devGuardrailsSetDefaults, parseGuardLine } from "../../dev-guardrails.mjs";
+import { __resetGuardWatchForTests, agentTabArgs, devGuardEvents, devGuardRun, devGuardTab, devGuardrailsGet, devGuardrailsSet, devGuardrailsSetDefaults, parseGuardLine } from "../../dev-guardrails.mjs";
 import { COMMIT_REFUSAL_SENTENCE, mirrorKey, mirrorPlan, mirrorStub, pushBlockEntries, shimCmds, shimDirName, shimFiles, shimParams } from "../../dev-push-block.mjs";
 import { runProbe } from "./probe.mjs";
 
@@ -121,7 +121,7 @@ describe("guardrails: the git wrapper", () => {
 
   it("the same arguments and log lines", () => {
     for (const agent of ["claude", "codex", "opencode", "vibe", "antigravity"]) {
-      for (const flag of [true, false]) expect(probe("agent-args", { agent, flag }).value).toEqual(agentGuardArgs(agent, flag));
+      for (const flag of [true, false]) for (const held of [true, false]) expect(probe("agent-args", { agent, flag, held }).value).toEqual(agentTabArgs(agent, flag, held));
     }
     for (const line of ["push\tpush", "commit\tcherry-pick\r", "other\t", "other\tx", "push\t", "push\trm -rf", "commit\tCOMMIT", "", "x\ty"]) {
       expect(probe("parse-line", { line }).value, line).toEqual(parseGuardLine(line));

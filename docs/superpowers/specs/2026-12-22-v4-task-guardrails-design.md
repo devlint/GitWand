@@ -147,7 +147,7 @@ Where it departs from the text around it, this section holds.
 - **Runs**: push always held; commit held too when the task holds it.
 - **Fail closed**: a store that is damaged or newer refuses every agent tab and run (`guardrails-refused: …`, shown as is, not as a missing CLI).
 - **While something is held**, git aliases and options the wrapper does not know are refused: either could hide a commit. A rebase step that starts `git commit` itself (reword) is refused as well.
-- **Codex**: a guarded tab gets `--no-daemon` (when its `--help` lists it) and `-c allow_login_shell=false`.
+- **Codex**: every agent tab of the workspace gets `--no-daemon` (when its `--help` lists it), guarded or not; a guarded one also gets `-c allow_login_shell=false`. When `codex --help` does not answer, a guarded tab is refused and another starts as before.
 - **Support**, which corrects the table below:
 
 | Agent | Push held | Commit held |
@@ -157,7 +157,7 @@ Where it departs from the text around it, this section holds.
 | Antigravity | not checked | not checked |
 
 - **Windows**: only the first git of a command is held, not one git starts itself. Not tried there.
-- **Side finding**: Codex tabs without guardrails share one server, so a second tab's commands carry the first tab's `GITWAND_SESSION`. Not fixed here.
+- **Why every Codex tab**: tabs that share the server run their commands with the first tab's `GITWAND_SESSION`. Tried on 0.180.0 with a fake local model, a shared server running beside: two `--no-daemon` tabs each kept their own, and hanging up mid-turn dropped the model's request in under 0.1 s, with no Esc before. Closing still sends Esc first, for an older Codex. Left out: a `codex` typed in a shell tab, and the classic interface.
 
 ## What differs by agent and by OS
 

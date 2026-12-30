@@ -419,12 +419,19 @@ pub(crate) fn tab_rules(cwd: &Path) -> Result<Rules, String> {
     Ok(rules_at(cwd, &read_store(&store_path())?)?.0)
 }
 
-/// The arguments a guarded tab of `agent` needs for the wrapper to reach its
-/// shell. Codex runs its commands in a server its tabs share, with the
-/// environment of the tab that started it, and through a login shell, which
-/// builds `PATH` again: a guarded tab has its own server and a plain shell.
-/// `flag`: this Codex knows `--no-daemon` (an older one has no such server).
-pub(crate) fn agent_guard_args(agent: &str, flag: bool) -> Vec<&'static str> {
+/// Whether a tab started with `rules` holds something.
+pub(crate) fn holds(rules: Rules) -> bool {
+    rules.holds()
+}
+
+/// The arguments a workspace tab of `agent` starts with, besides its own.
+/// Codex runs its commands in a server its tabs share, with the environment of
+/// the tab that started it: each tab has its own server instead, or its
+/// commands would carry another tab's `GITWAND_SESSION`. `flag`: this Codex
+/// knows `--no-daemon` (an older one has no such server). Its login shell
+/// builds `PATH` again, which would hide the wrapper: a tab that `held`
+/// something gets a plain shell.
+pub(crate) fn agent_tab_args(agent: &str, flag: bool, held: bool) -> Vec<&'static str> {
     if agent != "codex" {
         return Vec::new();
     }
@@ -432,7 +439,9 @@ pub(crate) fn agent_guard_args(agent: &str, flag: bool) -> Vec<&'static str> {
     if flag {
         args.push("--no-daemon");
     }
-    args.extend(["-c", "allow_login_shell=false"]);
+    if held {
+        args.extend(["-c", "allow_login_shell=false"]);
+    }
     args
 }
 
@@ -580,7 +589,7 @@ pub(crate) async fn guardrails_events() -> GuardEvents {
 }
 
 /// Parity entry, compared with `dev-guardrails.mjs`: `agent-args` `{agent,
-/// flag}`, `parse-line` `{line}`, and with a `store` path `get` `{cwd}`, `set`
+/// flag, held}`, `parse-line` `{line}`, and with a `store` path `get` `{cwd}`, `set`
 /// and `set-defaults` `{cwd, rules}`.
 pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     use serde_json::{json, Value};
@@ -597,7 +606,8 @@ pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_jso
     match action {
         "agent-args" => {
             let flag = args.get("flag").and_then(Value::as_bool).unwrap_or(false);
-            Ok(json!(agent_guard_args(text("agent")?, flag)))
+            let held = args.get("held").and_then(Value::as_bool).unwrap_or(false);
+            Ok(json!(agent_tab_args(text("agent")?, flag, held)))
         }
         "parse-line" => Ok(json!(parse_line(text("line")?))),
         "get" => answer(get_at(Path::new(text("cwd")?), Path::new(text("store")?))?),
@@ -771,14 +781,17 @@ mod tests {
     #[test]
     fn codex_gets_its_own_server_and_a_plain_shell() {
         assert_eq!(
-            agent_guard_args("codex", true),
+            agent_tab_args("codex", true, true),
             ["--no-daemon", "-c", "allow_login_shell=false"]
         );
         assert_eq!(
-            agent_guard_args("codex", false),
+            agent_tab_args("codex", false, true),
             ["-c", "allow_login_shell=false"]
         );
-        assert!(agent_guard_args("claude", true).is_empty());
+        // Nothing held: its own server, and the shell as the user has it.
+        assert_eq!(agent_tab_args("codex", true, false), ["--no-daemon"]);
+        assert!(agent_tab_args("codex", false, false).is_empty());
+        assert!(agent_tab_args("claude", true, true).is_empty());
     }
 
     #[test]

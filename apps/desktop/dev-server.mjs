@@ -25,7 +25,7 @@ import { devTrustStatus, devTrustSet, gitwandrcText, mainWorktreeRoot } from "./
 import { devForgetNamedWorktree } from "./dev-worktree-forget.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
-import { agentGuardArgs, devGuardEvents, devGuardRun, devGuardTab, devGuardrailsGet, devGuardrailsSet, devGuardrailsSetDefaults, devTabRules, holdsAnything } from "./dev-guardrails.mjs";
+import { agentTabArgs, devGuardEvents, devGuardRun, devGuardTab, devGuardrailsGet, devGuardrailsSet, devGuardrailsSetDefaults, devTabRules, holdsAnything } from "./dev-guardrails.mjs";
 import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OPENCODE_SERVE_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, helpHasFlag, opencodePluginRefusal, parseOpencodeMajor, spawnServeRun, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, escapesToEndTurn, terminalResumeArgs, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
@@ -2726,9 +2726,11 @@ async function devPtyEnd(entry) {
 }
 
 /** Whether this Codex has `--no-daemon`; throws when it cannot be asked. */
-function codexHasNoDaemon(program) {
+/** `held`: an unanswered check refuses the tab; with nothing held, it starts as before. */
+function codexHasNoDaemon(program, held) {
   const r = spawnSync(program, ["--help"], { encoding: "utf8", timeout: 10_000 });
   const help = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  if ((r.error || !help) && !held) return false;
   if (r.error || !help) throw new Error("GitWand could not check this Codex (`codex --help` failed), so it cannot hold its guardrails.");
   return helpHasFlag(help, "--no-daemon");
 }
@@ -13405,7 +13407,7 @@ async function handleRequest(req, res) {
         try {
           const rules = devTabRules(dir.path);
           guardEnv = devGuardTab(guardEnv, id, dir.path, req.givenCwd, rules, { git: GIT });
-          if (holdsAnything(rules)) guardArgs = agentGuardArgs(agent, agent === "codex" && codexHasNoDaemon(program));
+          if (agent === "codex") guardArgs = agentTabArgs(agent, codexHasNoDaemon(program, holdsAnything(rules)), holdsAnything(rules));
         } catch (err) {
           // In the stream: an EventSource cannot read the body of a refusal. Same prefix as `terminal.rs`.
           res.writeHead(200, devSseHeaders(req));

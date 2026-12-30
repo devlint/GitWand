@@ -106,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The workspace panel**, which nothing opened any more, and its commands. The Launchpad covers several repositories.
 
 ### Fixed
+- **Codex tabs no longer share one background server, in the workspace preview.** The commands of a second Codex tab carried the first one's identity, so GitWand could credit its activity to the wrong tab. Each tab now runs its own (`--no-daemon`, when this Codex has it), and its turn ends when the tab closes.
 
 - **The secrets scanner sees every private key header.** PGP (`PGP PRIVATE KEY BLOCK`), encrypted (`ENCRYPTED PRIVATE KEY`) and DSA keys were not reported, in the app and in `gitwand scan` (3.5.0 to 3.15.6).
 - **The secrets pre-commit hook no longer announces secrets when no scan ran.** Without the GitWand CLI in the project or installed globally, it blocked every commit with "potential secrets in staged changes" (3.5.0 to 3.15.6). It still blocks, but says that the scan could not run and how to install the CLI. A hook that is already installed keeps the old text: remove it and install it again from Settings → Hooks.
