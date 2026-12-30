@@ -1,14 +1,14 @@
 {
- "generatedFrom": "e389f549-dirty",
+ "generatedFrom": "b2de460f",
  "domains": {
   "repository": {
    "title": "Repository & status",
    "tests": {
     "unit": "useGitRepo-*, useRepoPoller, useRepoWatcher, useStacks*, useTimeMachine*, useSnapshots, useSyncAction, useForcePush, StashManager-date, the Stack* components; real-repo suites discardPlan.git, pullAutostash.git, upstreamRewrite.git.",
-    "parity": "git-status, git-branches, git-fast-forward, git-pull-autostash, git-push-force, git-remote-info, git-stash-list, git-commit-submodule-changes, git-submodule-branches, git-tracked-ignored, read-commit-template, scan-secrets, snapshot-list, snapshot-restore, stack.",
+    "parity": "git-status, git-branches, git-fast-forward, git-pull-autostash, git-push-force, git-remote-info, git-stash-list, git-commit-submodule-changes, git-submodule-branches, git-tracked-ignored, read-commit-template, repo-registry, scan-secrets, snapshot-list, snapshot-restore, stack.",
     "devWeb": "Status, staging, commit, branches, stash, submodules, stacks, Time Machine and the secrets scan run against a real repository through dev-server routes.",
-    "devWebCannot": "watch_repo_* are served by the dev-server's own watcher, so the Rust watcher (the #287 Linux reload loop) is not exercised; get_command_log (desktop only) and git_autocomplete have no route; fetch and push to a real remote with credentials are outside the parity suite.",
-    "packagedOnly": "The watcher on Linux (#287 reload loop) and Windows; Credential Manager on push (#314); the Windows hook commands through cmd /D /C."
+    "devWebCannot": "A browser has no native dialog: the page is the trust root, so repo-open, repo-pick-parent and repo-admit-listed take the folder the page names without a question (the refusal of a folder nobody opened is the same); watch_repo_* are served by the dev-server's own watcher, so the Rust watcher (the #287 Linux reload loop) is not exercised; get_command_log (desktop only) and git_autocomplete have no route; fetch and push to a real remote with credentials are outside the parity suite.",
+    "packagedOnly": "The registry's native windows: the folder picker, the questions about a home-level repository, the folders of an earlier version and a workspace file's repositories, their parent window on Windows, and opened-repos.json; the watcher on Linux (#287 reload loop) and Windows; Credential Manager on push (#314); the Windows hook commands through cmd /D /C."
    },
    "components": [
     {
@@ -58,7 +58,7 @@
     {
      "path": "components/CloneModal.vue",
      "kind": "component",
-     "loc": 418,
+     "loc": 430,
      "test": true,
      "eager": [],
      "lazy": [
@@ -116,6 +116,36 @@
      }
     },
     {
+     "path": "components/OpenedReposList.vue",
+     "kind": "component",
+     "loc": 241,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "components/OpenedReposSection.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "Settings: the folders GitWand may use, and Forget; both interfaces.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "components/OpenedReposSection.vue",
+     "kind": "component",
+     "loc": 81,
+     "test": true,
+     "eager": [
+      "components/SettingsPanel.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Settings: loads the list of opened folders, and says so when it cannot; both interfaces.",
+      "reviewed": false
+     }
+    },
+    {
      "path": "components/RepoSidebar.vue",
      "kind": "component",
      "loc": 3669,
@@ -134,7 +164,7 @@
     {
      "path": "components/RestackDialog.vue",
      "kind": "component",
-     "loc": 149,
+     "loc": 152,
      "test": true,
      "eager": [],
      "lazy": [
@@ -149,7 +179,7 @@
     {
      "path": "components/ScopePicker.vue",
      "kind": "component",
-     "loc": 279,
+     "loc": 286,
      "test": false,
      "eager": [
       "components/RepoSidebar.vue"
@@ -165,11 +195,12 @@
     {
      "path": "components/SecretsFindingsModal.vue",
      "kind": "component",
-     "loc": 153,
+     "loc": 194,
      "test": true,
      "eager": [],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/TaskCommitPanel.vue"
      ],
      "fate": {
       "fate": "rehome",
@@ -254,11 +285,12 @@
     {
      "path": "components/StashManager.vue",
      "kind": "component",
-     "loc": 553,
+     "loc": 564,
      "test": true,
      "eager": [],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/ToolWindows.vue"
      ],
      "fate": {
       "fate": "rehome",
@@ -269,11 +301,12 @@
     {
      "path": "components/SubmodulePanel.vue",
      "kind": "component",
-     "loc": 486,
+     "loc": 493,
      "test": false,
      "eager": [],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/ToolWindows.vue"
      ],
      "fate": {
       "fate": "rehome",
@@ -323,19 +356,6 @@
      "lazy": [],
      "fate": {
       "fate": "keep",
-      "reviewed": false
-     }
-    },
-    {
-     "path": "components/WorkspacePanel.vue",
-     "kind": "component",
-     "loc": 709,
-     "test": false,
-     "eager": [],
-     "lazy": [],
-     "fate": {
-      "fate": "remove",
-      "note": "Nothing imports it.",
       "reviewed": false
      }
     },
@@ -400,7 +420,7 @@
     {
      "path": "components/header/BranchSelector.vue",
      "kind": "component",
-     "loc": 1705,
+     "loc": 1709,
      "test": true,
      "eager": [
       "components/AppHeader.vue"
@@ -434,7 +454,7 @@
     {
      "path": "composables/useAbsorb.ts",
      "kind": "composable",
-     "loc": 507,
+     "loc": 487,
      "test": true,
      "eager": [
       "components/RepoSidebar.vue"
@@ -457,7 +477,8 @@
      "loc": 113,
      "test": false,
      "eager": [
-      "components/RepoSidebar.vue"
+      "components/RepoSidebar.vue",
+      "workspace/TaskCommitPanel.vue"
      ],
      "lazy": []
     },
@@ -484,6 +505,17 @@
      "lazy": []
     },
     {
+     "path": "composables/useBlockedRecheck.ts",
+     "kind": "composable",
+     "loc": 49,
+     "test": true,
+     "eager": [
+      "components/RepoNotOpened.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
      "path": "composables/useBranchName.ts",
      "kind": "composable",
      "loc": 172,
@@ -497,12 +529,23 @@
     {
      "path": "composables/useBranchUpdatePrompt.ts",
      "kind": "composable",
-     "loc": 345,
+     "loc": 373,
      "test": true,
      "eager": [
       "App.vue",
       "composables/useForcePush.ts",
       "composables/useGitRepo.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "composables/useBrowserFolderPicker.ts",
+     "kind": "composable",
+     "loc": 32,
+     "test": true,
+     "eager": [
+      "App.vue",
+      "workspace/WorkspaceBody.vue"
      ],
      "lazy": []
     },
@@ -523,7 +566,8 @@
      "test": false,
      "eager": [
       "components/CommitGraph.vue",
-      "components/RepoSidebar.vue"
+      "components/RepoSidebar.vue",
+      "workspace/TaskCommitPanel.vue"
      ],
      "lazy": []
     },
@@ -551,7 +595,7 @@
     {
      "path": "composables/useForcePush.ts",
      "kind": "composable",
-     "loc": 150,
+     "loc": 158,
      "test": true,
      "eager": [
       "App.vue"
@@ -561,7 +605,7 @@
     {
      "path": "composables/useGitRepo.ts",
      "kind": "composable",
-     "loc": 2096,
+     "loc": 2193,
      "test": true,
      "eager": [
       "App.vue",
@@ -571,20 +615,33 @@
       "components/RepoSidebar.vue",
       "composables/useFileTree.ts",
       "composables/useLazyRepoTree.ts",
-      "utils/discardPlan.ts"
+      "utils/discardPlan.ts",
+      "workspace/TaskCommitPanel.vue",
+      "workspace/useTaskChanges.ts",
+      "workspace/useTaskCommit.ts",
+      "workspace/useTreePaneRepo.ts"
      ],
      "lazy": []
     },
     {
      "path": "composables/useIdentity.ts",
      "kind": "composable",
-     "loc": 175,
+     "loc": 217,
      "test": false,
      "eager": [
       "components/RepoSidebar.vue",
       "components/SettingsPanel.vue",
-      "composables/useCustomAutomations.ts",
-      "composables/useGitRepo.ts"
+      "utils/backend.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "composables/useOpenedRepos.ts",
+     "kind": "composable",
+     "loc": 192,
+     "test": true,
+     "eager": [
+      "components/OpenedReposList.vue"
      ],
      "lazy": []
     },
@@ -601,6 +658,63 @@
      "lazy": []
     },
     {
+     "path": "composables/useProjectSessions.ts",
+     "kind": "composable",
+     "loc": 78,
+     "test": true,
+     "eager": [
+      "App.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "composables/useQuitReport.ts",
+     "kind": "composable",
+     "loc": 62,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "main.ts"
+     ]
+    },
+    {
+     "path": "composables/useRepoAdmission.ts",
+     "kind": "composable",
+     "loc": 316,
+     "test": true,
+     "eager": [
+      "App.vue",
+      "components/RepoBlockAction.vue",
+      "components/RepoNotOpened.vue",
+      "composables/useBlockedRecheck.ts",
+      "composables/useOpenedRepos.ts",
+      "composables/usePrPanel.ts",
+      "composables/useRepoGate.ts",
+      "composables/useRepoScreen.ts",
+      "main.ts",
+      "utils/repoBlock.ts",
+      "workspace/IntegrationMode.vue",
+      "workspace/RepoNotOpenedRow.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/usePrPaneRepo.ts",
+      "workspace/useRepoFetchPoller.ts",
+      "workspace/useTaskMeetings.ts",
+      "workspace/useTaskStats.ts",
+      "workspace/useTasks.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "composables/useRepoGate.ts",
+     "kind": "composable",
+     "loc": 143,
+     "test": true,
+     "eager": [
+      "composables/useRepoScreen.ts"
+     ],
+     "lazy": []
+    },
+    {
      "path": "composables/useRepoPoller.ts",
      "kind": "composable",
      "loc": 233,
@@ -611,14 +725,26 @@
      "lazy": []
     },
     {
+     "path": "composables/useRepoScreen.ts",
+     "kind": "composable",
+     "loc": 134,
+     "test": true,
+     "eager": [
+      "App.vue"
+     ],
+     "lazy": []
+    },
+    {
      "path": "composables/useRepoWatcher.ts",
      "kind": "composable",
-     "loc": 139,
+     "loc": 181,
      "test": true,
      "eager": [
       "App.vue",
       "composables/useLazyRepoTree.ts",
-      "workspace/WorkspaceBody.vue"
+      "workspace/WorkspaceBody.vue",
+      "workspace/useGatedWatcher.ts",
+      "workspace/useTaskChanges.ts"
      ],
      "lazy": []
     },
@@ -635,10 +761,11 @@
     {
      "path": "composables/useSecretsScanner.ts",
      "kind": "composable",
-     "loc": 221,
+     "loc": 220,
      "test": true,
      "eager": [
-      "App.vue"
+      "App.vue",
+      "composables/useCommitPipeline.ts"
      ],
      "lazy": []
     },
@@ -726,6 +853,18 @@
      "lazy": []
     },
     {
+     "path": "composables/useSubmoduleTabs.ts",
+     "kind": "composable",
+     "loc": 113,
+     "test": true,
+     "eager": [
+      "App.vue",
+      "composables/useRepoAdmission.ts",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
      "path": "composables/useSyncAction.ts",
      "kind": "composable",
      "loc": 154,
@@ -797,7 +936,7 @@
     {
      "path": "composables/useWorkspaceScope.ts",
      "kind": "composable",
-     "loc": 137,
+     "loc": 136,
      "test": true,
      "eager": [
       "App.vue",
@@ -835,15 +974,28 @@
      "lazy": []
     },
     {
+     "path": "utils/cloneName.ts",
+     "kind": "other",
+     "loc": 30,
+     "test": true,
+     "eager": [
+      "components/CloneModal.vue",
+      "components/ForkModal.vue"
+     ],
+     "lazy": []
+    },
+    {
      "path": "utils/commitSignature.ts",
      "kind": "other",
-     "loc": 17,
+     "loc": 29,
      "test": true,
      "eager": [
       "App.vue",
       "components/RepoSidebar.vue",
       "composables/useGitRepo.ts",
-      "utils/issueRefs.ts"
+      "utils/issueRefs.ts",
+      "workspace/TaskCommitPanel.vue",
+      "workspace/useTaskCommit.ts"
      ],
      "lazy": []
     },
@@ -858,12 +1010,35 @@
      "lazy": []
     },
     {
+     "path": "utils/devReadmit.ts",
+     "kind": "other",
+     "loc": 26,
+     "test": false,
+     "eager": [],
+     "lazy": [
+      "utils/backend-core.ts",
+      "utils/backend.ts"
+     ]
+    },
+    {
      "path": "utils/discardPlan.ts",
      "kind": "other",
      "loc": 122,
      "test": true,
      "eager": [
-      "App.vue"
+      "App.vue",
+      "workspace/useTaskCommit.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/enabledBots.ts",
+     "kind": "other",
+     "loc": 21,
+     "test": false,
+     "eager": [
+      "composables/useRepoTabs.ts",
+      "workspace/botStore.ts"
      ],
      "lazy": []
     },
@@ -874,6 +1049,41 @@
      "test": true,
      "eager": [
       "composables/useGitRepo.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/gitPath.ts",
+     "kind": "other",
+     "loc": 16,
+     "test": true,
+     "eager": [
+      "App.vue",
+      "bootstrap.ts",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/keptNotice.ts",
+     "kind": "other",
+     "loc": 23,
+     "test": false,
+     "eager": [
+      "utils/gitPath.ts",
+      "utils/sessionOnly.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/listedRemote.ts",
+     "kind": "other",
+     "loc": 12,
+     "test": false,
+     "eager": [
+      "composables/useBranchUpdatePrompt.ts",
+      "workspace/fetchListedRemote.ts",
+      "workspace/useIntegrationActions.ts"
      ],
      "lazy": []
     },
@@ -899,6 +1109,40 @@
      "lazy": []
     },
     {
+     "path": "utils/repoBlock.ts",
+     "kind": "other",
+     "loc": 30,
+     "test": false,
+     "eager": [
+      "App.vue",
+      "components/RepoNotOpened.vue",
+      "composables/usePrPanel.ts",
+      "composables/useRepoScreen.ts",
+      "workspace/RepoNotOpenedRow.vue",
+      "workspace/TaskSidebar.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/useTasks.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/repoRefusal.ts",
+     "kind": "other",
+     "loc": 52,
+     "test": true,
+     "eager": [
+      "App.vue",
+      "composables/forge/useForge.ts",
+      "composables/usePrPanel.ts",
+      "composables/useRepoAdmission.ts",
+      "utils/backend-core.ts",
+      "utils/backend-my-prs.ts",
+      "utils/backend.ts",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
      "path": "utils/repoStats.ts",
      "kind": "other",
      "loc": 140,
@@ -911,10 +1155,23 @@
     {
      "path": "utils/restackRefusal.ts",
      "kind": "other",
-     "loc": 43,
+     "loc": 47,
      "test": false,
      "eager": [
       "components/RestackDialog.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/sessionOnly.ts",
+     "kind": "other",
+     "loc": 12,
+     "test": false,
+     "eager": [
+      "App.vue",
+      "composables/useRepoAdmission.ts",
+      "utils/backend.ts",
+      "workspace/WorkspaceBody.vue"
      ],
      "lazy": []
     },
@@ -925,6 +1182,55 @@
      "test": false,
      "eager": [
       "components/StackOnDialog.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/unsavedWork.ts",
+     "kind": "other",
+     "loc": 92,
+     "test": false,
+     "eager": [
+      "App.vue",
+      "components/AiContextButton.vue",
+      "components/AutomationsPanel.vue",
+      "components/DiffViewer.vue",
+      "components/EditCommitOverlay.vue",
+      "components/HooksPanel.vue",
+      "components/PrCommentThread.vue",
+      "components/PrDetailView.vue",
+      "components/PrInlineDiff.vue",
+      "components/PrReviewModal.vue",
+      "components/RebaseEditor.vue",
+      "components/SettingsMcpTab.vue",
+      "components/SettingsPanel.vue",
+      "components/SplitCommitModal.vue",
+      "components/StashManager.vue",
+      "components/TagsPanel.vue",
+      "composables/releaseNotesState.ts",
+      "composables/useAiExtraContext.ts",
+      "composables/useCommitActions.ts",
+      "composables/useCreateIssue.ts",
+      "composables/useGitRepo.ts",
+      "composables/useIssuePanel.ts",
+      "composables/useOpenedRepos.ts",
+      "composables/usePrDescription.ts",
+      "composables/usePrPanel.ts",
+      "composables/useProjectSessions.ts",
+      "composables/useQuitReport.ts",
+      "composables/useRepoScreen.ts",
+      "composables/useRepoTabs.ts",
+      "composables/useWorkspacePreviewRow.ts",
+      "utils/headerInterfaceSwitch.ts",
+      "utils/interfaceSwitchAction.ts",
+      "utils/workspaceStrings.ts",
+      "workspace/ActionEditDialog.vue",
+      "workspace/PermissionCard.vue",
+      "workspace/RunLaunchForm.vue",
+      "workspace/RunView.vue",
+      "workspace/useIntegrationFlow.ts",
+      "workspace/useLeaving.ts",
+      "workspace/useTaskCommit.ts"
      ],
      "lazy": []
     }
@@ -1004,6 +1310,14 @@
      ]
     },
     {
+     "name": "git_check_embedded_repo",
+     "module": "commands/ops.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
      "name": "git_clone",
      "module": "commands/ops.rs",
      "registry": "route",
@@ -1020,8 +1334,24 @@
      ]
     },
     {
+     "name": "git_commit_fixup",
+     "module": "commands/ops.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
      "name": "git_commit_submodule_changes",
      "module": "commands/ops.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "git_committer_ident",
+     "module": "commands/identity.rs",
      "registry": "route",
      "callers": [
       "utils/backend.ts"
@@ -1134,6 +1464,14 @@
     {
      "name": "git_remote_info",
      "module": "commands/ops.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "git_remote_is_address",
+     "module": "commands/read.rs",
      "registry": "route",
      "callers": [
       "utils/backend.ts"
@@ -1372,8 +1710,88 @@
      ]
     },
     {
+     "name": "repo_admission_check",
+     "module": "commands/repo_registry.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "repo_admit_listed",
+     "module": "commands/repo_registry.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "repo_identity_key",
+     "module": "commands/identity.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "repo_open_dialog",
+     "module": "commands/repo_registry.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "repo_pick_parent_dialog",
+     "module": "commands/repo_registry.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "repo_registry_forget",
+     "module": "commands/repo_registry.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "repo_registry_list",
+     "module": "commands/repo_registry.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
      "name": "scan_secrets",
      "module": "commands/secrets.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "snapshot_capture_turn",
+     "module": "commands/snapshots.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "snapshot_compare",
+     "module": "commands/snapshots.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "snapshot_compare_many",
+     "module": "commands/snapshots.rs",
      "registry": "route",
      "callers": [
       "utils/backend.ts"
@@ -1468,39 +1886,7 @@
      ]
     },
     {
-     "name": "workspace_fetch_all",
-     "module": "commands/workspace.rs",
-     "registry": "route",
-     "callers": [
-      "utils/backend.ts"
-     ]
-    },
-    {
-     "name": "workspace_pull_all",
-     "module": "commands/workspace.rs",
-     "registry": "route",
-     "callers": [
-      "utils/backend.ts"
-     ]
-    },
-    {
      "name": "workspace_read",
-     "module": "commands/workspace.rs",
-     "registry": "route",
-     "callers": [
-      "utils/backend.ts"
-     ]
-    },
-    {
-     "name": "workspace_status_all",
-     "module": "commands/workspace.rs",
-     "registry": "route",
-     "callers": [
-      "utils/backend.ts"
-     ]
-    },
-    {
-     "name": "workspace_write",
      "module": "commands/workspace.rs",
      "registry": "route",
      "callers": [
@@ -1509,23 +1895,25 @@
     }
    ],
    "totals": {
-    "components": 28,
-    "composables": 32,
-    "others": 11,
-    "commands": 72,
+    "components": 29,
+    "composables": 41,
+    "others": 21,
+    "commands": 82,
     "commandsWithoutRoute": 1,
-    "filesWithoutTest": 28,
-    "loc": 22408
+    "filesWithoutTest": 27,
+    "loc": 23750
    },
    "importsFrom": {
     "history": 2,
+    "diff": 1,
     "merge": 5,
     "forges": 5,
     "ai": 11,
     "worktrees": 1,
+    "terminal": 5,
     "settings": 14,
-    "shell": 2,
-    "shared": 55
+    "shell": 8,
+    "shared": 69
    }
   },
   "history": {
@@ -1570,11 +1958,12 @@
     {
      "path": "components/CommitGraph.vue",
      "kind": "component",
-     "loc": 3428,
+     "loc": 3442,
      "test": true,
      "eager": [],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/GitTreePane.vue"
      ],
      "fate": {
       "fate": "rehome",
@@ -1599,7 +1988,7 @@
     {
      "path": "components/EditCommitOverlay.vue",
      "kind": "component",
-     "loc": 196,
+     "loc": 200,
      "test": false,
      "eager": [],
      "lazy": [
@@ -1630,7 +2019,7 @@
     {
      "path": "components/RebaseEditor.vue",
      "kind": "component",
-     "loc": 1450,
+     "loc": 1460,
      "test": false,
      "eager": [],
      "lazy": [
@@ -1646,13 +2035,14 @@
     {
      "path": "components/ReleaseNotesModal.vue",
      "kind": "component",
-     "loc": 342,
+     "loc": 344,
      "test": false,
      "eager": [],
      "lazy": [
       "App.vue",
       "components/DashboardView.vue",
-      "components/TagsPanel.vue"
+      "components/TagsPanel.vue",
+      "workspace/ToolWindows.vue"
      ],
      "fate": {
       "fate": "rehome",
@@ -1663,7 +2053,7 @@
     {
      "path": "components/SplitCommitModal.vue",
      "kind": "component",
-     "loc": 665,
+     "loc": 668,
      "test": false,
      "eager": [],
      "lazy": [
@@ -1677,11 +2067,12 @@
     {
      "path": "components/TagsPanel.vue",
      "kind": "component",
-     "loc": 599,
+     "loc": 614,
      "test": false,
      "eager": [],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/ToolWindows.vue"
      ],
      "fate": {
       "fate": "rehome",
@@ -1705,7 +2096,7 @@
     {
      "path": "composables/releaseNotesState.ts",
      "kind": "composable",
-     "loc": 39,
+     "loc": 48,
      "test": false,
      "eager": [
       "components/AppHeader.vue",
@@ -1739,7 +2130,7 @@
      "path": "composables/useBlameContext.ts",
      "kind": "composable",
      "loc": 167,
-     "test": false,
+     "test": true,
      "eager": [
       "components/FileHistoryViewer.vue"
      ],
@@ -1759,7 +2150,7 @@
     {
      "path": "composables/useCommitActions.ts",
      "kind": "composable",
-     "loc": 462,
+     "loc": 467,
      "test": true,
      "eager": [
       "App.vue"
@@ -1824,7 +2215,7 @@
     {
      "path": "composables/useInteractiveRebase.ts",
      "kind": "composable",
-     "loc": 404,
+     "loc": 377,
      "test": true,
      "eager": [
       "App.vue",
@@ -1836,7 +2227,7 @@
     {
      "path": "composables/useReleaseNotes.ts",
      "kind": "composable",
-     "loc": 238,
+     "loc": 239,
      "test": false,
      "eager": [
       "components/ReleaseNotesModal.vue"
@@ -1880,7 +2271,7 @@
     {
      "path": "composables/useTagSuggestion.ts",
      "kind": "composable",
-     "loc": 134,
+     "loc": 135,
      "test": false,
      "eager": [
       "composables/useCommitActions.ts"
@@ -2096,6 +2487,14 @@
      ]
     },
     {
+     "name": "git_rebase_autosquash",
+     "module": "commands/ops.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
      "name": "git_rebase_onto",
      "module": "commands/ops.rs",
      "registry": "route",
@@ -2148,14 +2547,14 @@
     "components": 10,
     "composables": 18,
     "others": 5,
-    "commands": 25,
+    "commands": 26,
     "commandsWithoutRoute": 0,
-    "filesWithoutTest": 17,
-    "loc": 13763
+    "filesWithoutTest": 16,
+    "loc": 13800
    },
    "importsFrom": {
-    "repository": 4,
-    "diff": 5,
+    "repository": 8,
+    "diff": 8,
     "forges": 3,
     "ai": 12,
     "settings": 7,
@@ -2210,7 +2609,8 @@
      "test": false,
      "eager": [],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/GitTreePane.vue"
      ],
      "fate": {
       "fate": "keep",
@@ -2227,7 +2627,8 @@
       "components/CombinedDiffBody.vue"
      ],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/GitTreePane.vue"
      ],
      "fate": {
       "fate": "keep",
@@ -2238,10 +2639,10 @@
     {
      "path": "components/DiffViewer.vue",
      "kind": "component",
-     "loc": 1808,
+     "loc": 1817,
      "test": true,
      "eager": [
-      "components/FileExplorerPanel.vue",
+      "components/FileEditorArea.vue",
       "components/SplitCommitModal.vue"
      ],
      "lazy": [
@@ -2254,9 +2655,25 @@
      }
     },
     {
+     "path": "components/FileEditorArea.vue",
+     "kind": "component",
+     "loc": 1219,
+     "test": true,
+     "eager": [
+      "components/FileExplorerPanel.vue",
+      "workspace/FilesMode.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "rehome",
+      "to": "files",
+      "reviewed": false
+     }
+    },
+    {
      "path": "components/FileExplorerPanel.vue",
      "kind": "component",
-     "loc": 1150,
+     "loc": 456,
      "test": true,
      "eager": [],
      "lazy": [
@@ -2274,7 +2691,8 @@
      "loc": 451,
      "test": true,
      "eager": [
-      "components/FileExplorerPanel.vue"
+      "components/FileExplorerPanel.vue",
+      "workspace/FilesMode.vue"
      ],
      "lazy": [],
      "fate": {
@@ -2316,10 +2734,10 @@
     {
      "path": "composables/explorerTabView.ts",
      "kind": "composable",
-     "loc": 42,
+     "loc": 54,
      "test": true,
      "eager": [
-      "components/FileExplorerPanel.vue"
+      "components/FileEditorArea.vue"
      ],
      "lazy": []
     },
@@ -2339,7 +2757,7 @@
      "loc": 70,
      "test": true,
      "eager": [
-      "components/FileExplorerPanel.vue"
+      "components/FileEditorArea.vue"
      ],
      "lazy": []
     },
@@ -2350,7 +2768,7 @@
      "test": true,
      "eager": [
       "components/CodeEditor.vue",
-      "components/FileExplorerPanel.vue"
+      "components/FileEditorArea.vue"
      ],
      "lazy": []
     },
@@ -2363,7 +2781,8 @@
       "components/CombinedDiffBody.vue",
       "components/CombinedDiffView.vue",
       "components/FileHistoryViewer.vue",
-      "composables/useFileHistoryCombine.ts"
+      "composables/useFileHistoryCombine.ts",
+      "workspace/GitTreePane.vue"
      ],
      "lazy": [
       "App.vue"
@@ -2393,36 +2812,49 @@
     {
      "path": "composables/useFileExplorer.ts",
      "kind": "composable",
-     "loc": 198,
+     "loc": 247,
      "test": true,
      "eager": [
       "App.vue",
-      "components/FileExplorerPanel.vue"
+      "components/FileEditorArea.vue",
+      "composables/useProjectSessions.ts",
+      "workspace/FilesMode.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/useLeaving.ts",
+      "workspace/useTasks.ts"
      ],
      "lazy": []
     },
     {
      "path": "composables/useFilePreview.ts",
      "kind": "composable",
-     "loc": 215,
+     "loc": 279,
      "test": true,
      "eager": [
       "components/CombinedDiffBody.vue",
-      "components/FileExplorerPanel.vue",
-      "components/FileHistoryViewer.vue"
+      "components/FileEditorArea.vue",
+      "components/FileHistoryViewer.vue",
+      "composables/explorerTabView.ts",
+      "workspace/FilesMode.vue"
      ],
      "lazy": []
     },
     {
      "path": "composables/useLazyRepoTree.ts",
      "kind": "composable",
-     "loc": 534,
+     "loc": 536,
      "test": true,
      "eager": [
+      "components/FileEditorArea.vue",
       "components/FileExplorerPanel.vue",
       "components/FileTreePane.vue",
       "composables/explorerTabView.ts",
-      "composables/useFilePreview.ts"
+      "composables/useFilePreview.ts",
+      "workspace/FilesMode.vue",
+      "workspace/IntegrationMode.vue",
+      "workspace/useGatedWatcher.ts",
+      "workspace/useIntegrationState.ts",
+      "workspace/useTaskChanges.ts"
      ],
      "lazy": []
     },
@@ -2442,7 +2874,7 @@
     {
      "path": "composables/useTreeScopeRoot.ts",
      "kind": "composable",
-     "loc": 59,
+     "loc": 55,
      "test": true,
      "eager": [
       "components/FileExplorerPanel.vue"
@@ -2458,7 +2890,7 @@
      "test": false,
      "eager": [
       "components/CodeEditor.vue",
-      "components/FileExplorerPanel.vue",
+      "components/FileEditorArea.vue",
       "composables/useCodeMirror.ts"
      ],
      "lazy": []
@@ -2483,7 +2915,8 @@
      "eager": [
       "App.vue",
       "composables/useCombinedDiff.ts",
-      "utils/combinedLoader.ts"
+      "utils/combinedLoader.ts",
+      "workspace/GitTreePane.vue"
      ],
      "lazy": []
     },
@@ -2503,7 +2936,7 @@
     {
      "path": "utils/combinedEsc.ts",
      "kind": "other",
-     "loc": 25,
+     "loc": 15,
      "test": true,
      "eager": [
       "App.vue"
@@ -2554,12 +2987,13 @@
       "components/CombinedDiffView.vue",
       "components/CommitDiffViewer.vue",
       "components/DiffViewer.vue",
-      "components/FileExplorerPanel.vue",
+      "components/FileEditorArea.vue",
       "components/PullRequestPanel.vue",
       "components/SettingsPanel.vue",
       "components/SplitCommitModal.vue",
       "composables/usePrPanel.ts",
-      "composables/useSettings.ts"
+      "composables/useSettings.ts",
+      "workspace/GitTreePane.vue"
      ],
      "lazy": []
     },
@@ -2572,6 +3006,19 @@
       "components/CommitDiffViewer.vue",
       "components/PrCommentThread.vue",
       "components/PrInlineDiff.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/escapeStack.ts",
+     "kind": "other",
+     "loc": 51,
+     "test": false,
+     "eager": [
+      "App.vue",
+      "components/BaseModal.vue",
+      "components/FolderPicker.vue",
+      "components/PrDetailView.vue"
      ],
      "lazy": []
     },
@@ -2613,7 +3060,7 @@
     {
      "path": "utils/patchBuilder.ts",
      "kind": "other",
-     "loc": 136,
+     "loc": 138,
      "test": false,
      "eager": [
       "components/DiffViewer.vue",
@@ -2629,6 +3076,19 @@
      "test": true,
      "eager": [
       "components/FileTreePane.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/revision.ts",
+     "kind": "other",
+     "loc": 9,
+     "test": false,
+     "eager": [
+      "composables/useInteractiveRebase.ts",
+      "composables/usePrDescription.ts",
+      "composables/useReleaseNotes.ts",
+      "composables/useTagSuggestion.ts"
      ],
      "lazy": []
     },
@@ -2691,23 +3151,7 @@
      ]
     },
     {
-     "name": "list_dir",
-     "module": "commands/files.rs",
-     "registry": "route",
-     "callers": [
-      "utils/backend.ts"
-     ]
-    },
-    {
      "name": "list_repo_dir",
-     "module": "commands/files.rs",
-     "registry": "route",
-     "callers": [
-      "utils/backend.ts"
-     ]
-    },
-    {
-     "name": "list_repo_tree",
      "module": "commands/files.rs",
      "registry": "route",
      "callers": [
@@ -2756,29 +3200,29 @@
     }
    ],
    "totals": {
-    "components": 9,
+    "components": 10,
     "composables": 12,
-    "others": 17,
-    "commands": 12,
+    "others": 19,
+    "commands": 10,
     "commandsWithoutRoute": 0,
     "filesWithoutTest": 4,
-    "loc": 9670
+    "loc": 10379
    },
    "importsFrom": {
-    "repository": 3,
+    "repository": 4,
     "history": 2,
     "forges": 1,
     "ai": 2,
     "settings": 1,
     "shell": 1,
-    "shared": 30
+    "shared": 31
    }
   },
   "merge": {
    "title": "Merge & resolution",
    "tests": {
     "unit": "MergeEditor-*, MergePreviewPanel-*, useGitWand-* (bulk, races, reset, base recovery), useMergePreview-*, useApplyFromPreview, useAiHunkQueue, useConflictHistory, coreEngine, llm-fallback-integration, mergeEditor-cwd-wiring; real-repo mergeAbort.git and operationAction.git. The engine itself is tested in packages/core.",
-    "parity": "preview-merge, preview-rebase, preview-cherry-pick, apply-from-preview, auto-merge-refusal, git-operation-action.",
+    "parity": "preview-merge, preview-rebase, preview-cherry-pick, apply-from-preview, auto-merge-refusal, git-operation-action, get-conflicted-files, leftover-conflict-markers.",
     "devWeb": "Conflicts on a real repository, merge preview and apply, the merge editor, resolution with the engine in its Web Worker.",
     "devWebCannot": "AI hunk resolution and explanations: the dev-server spawns the provider with spawnSync, so a batch runs serialized and blocks every other request (measured 10.1 s); git_conflict_check and shell_exec (a custom automation's shell step) have no route.",
     "packagedOnly": "The AI hunk queue's responsiveness while a real batch runs (Real-machine checklist, issue #196)."
@@ -2843,11 +3287,12 @@
     {
      "path": "components/MergeEditor.vue",
      "kind": "component",
-     "loc": 2419,
+     "loc": 2434,
      "test": true,
      "eager": [],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/IntegrationResidual.vue"
      ],
      "fate": {
       "fate": "replace",
@@ -2935,6 +3380,21 @@
      }
     },
     {
+     "path": "components/SupportPromptModal.vue",
+     "kind": "component",
+     "loc": 184,
+     "test": false,
+     "eager": [],
+     "lazy": [
+      "App.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "The merge surface (v4.1) calls useSupportPrompt().offerAfterMerge() where MergeSuccessModal is dismissed today.",
+      "reviewed": false
+     }
+    },
+    {
      "path": "components/TokenMergePanel.vue",
      "kind": "component",
      "loc": 125,
@@ -2951,6 +3411,16 @@
     }
    ],
    "composables": [
+    {
+     "path": "composables/rebaseAutoResolve.ts",
+     "kind": "composable",
+     "loc": 55,
+     "test": false,
+     "eager": [],
+     "lazy": [
+      "App.vue"
+     ]
+    },
     {
      "path": "composables/useAcceptedReports.ts",
      "kind": "composable",
@@ -2974,7 +3444,7 @@
     {
      "path": "composables/useApplyFromPreview.ts",
      "kind": "composable",
-     "loc": 397,
+     "loc": 418,
      "test": true,
      "eager": [
       "App.vue",
@@ -2985,7 +3455,8 @@
       "composables/useRestackHost.ts",
       "composables/useStacks.ts",
       "composables/useStacksFlow.ts",
-      "composables/useWorktreeMergeBack.ts"
+      "composables/useWorktreeMergeBack.ts",
+      "workspace/useTaskUpdate.ts"
      ],
      "lazy": []
     },
@@ -3011,9 +3482,19 @@
      "lazy": []
     },
     {
+     "path": "composables/useConflictSave.ts",
+     "kind": "composable",
+     "loc": 50,
+     "test": false,
+     "eager": [
+      "App.vue"
+     ],
+     "lazy": []
+    },
+    {
      "path": "composables/useCustomAutomations.ts",
      "kind": "composable",
-     "loc": 174,
+     "loc": 190,
      "test": false,
      "eager": [
       "components/AutomationsPanel.vue",
@@ -3024,13 +3505,19 @@
     {
      "path": "composables/useGitWand.ts",
      "kind": "composable",
-     "loc": 1330,
+     "loc": 1263,
      "test": true,
      "eager": [
       "App.vue",
       "components/FileList.vue",
       "components/MergeEditor.vue",
-      "composables/useApplyFromPreview.ts"
+      "composables/rebaseAutoResolve.ts",
+      "composables/useApplyFromPreview.ts",
+      "composables/useConflictSave.ts",
+      "workspace/IntegrationMode.vue",
+      "workspace/IntegrationResidual.vue",
+      "workspace/useResidual.ts",
+      "workspace/useTaskUpdate.ts"
      ],
      "lazy": []
     },
@@ -3047,7 +3534,7 @@
     {
      "path": "composables/useMergePreview.ts",
      "kind": "composable",
-     "loc": 450,
+     "loc": 317,
      "test": true,
      "eager": [
       "components/MergeBackDialog.vue",
@@ -3056,7 +3543,9 @@
       "components/header/BranchSelector.vue",
       "composables/useApplyFromPreview.ts",
       "composables/useMergeRisk.ts",
-      "composables/useWorktreeMergeBack.ts"
+      "composables/useWorktreeMergeBack.ts",
+      "utils/previewFiles.ts",
+      "workspace/useIntegrationState.ts"
      ],
      "lazy": []
     },
@@ -3071,6 +3560,16 @@
      "lazy": []
     },
     {
+     "path": "composables/useMergeUnsaved.ts",
+     "kind": "composable",
+     "loc": 41,
+     "test": true,
+     "eager": [
+      "App.vue"
+     ],
+     "lazy": []
+    },
+    {
      "path": "composables/useResolutionMemory.ts",
      "kind": "composable",
      "loc": 240,
@@ -3078,7 +3577,9 @@
      "eager": [
       "App.vue",
       "components/MergeEditor.vue",
-      "composables/useGitWand.ts"
+      "composables/useGitWand.ts",
+      "workspace/IntegrationResidual.vue",
+      "workspace/useResidual.ts"
      ],
      "lazy": []
     },
@@ -3090,9 +3591,24 @@
      "eager": [
       "App.vue",
       "components/MergeEditor.vue",
-      "composables/useMergePreview.ts"
+      "composables/useMergePreview.ts",
+      "workspace/useIntegrationState.ts",
+      "workspace/useTaskUpdate.ts"
      ],
      "lazy": []
+    },
+    {
+     "path": "composables/useSupportPrompt.ts",
+     "kind": "composable",
+     "loc": 171,
+     "test": true,
+     "eager": [
+      "components/SettingsPanel.vue",
+      "components/SupportPromptModal.vue"
+     ],
+     "lazy": [
+      "App.vue"
+     ]
     },
     {
      "path": "composables/useTierStats.ts",
@@ -3101,7 +3617,8 @@
      "test": true,
      "eager": [
       "components/SettingsPanel.vue",
-      "composables/useGitWand.ts"
+      "composables/useGitWand.ts",
+      "composables/useSupportPrompt.ts"
      ],
      "lazy": []
     }
@@ -3148,13 +3665,31 @@
      ]
     },
     {
+     "path": "utils/conflictSettled.ts",
+     "kind": "other",
+     "loc": 37,
+     "test": false,
+     "eager": [
+      "components/MergeEditor.vue",
+      "composables/rebaseAutoResolve.ts",
+      "composables/useApplyFromPreview.ts",
+      "composables/useConflictSave.ts",
+      "composables/useGitWand.ts",
+      "workspace/IntegrationMode.vue",
+      "workspace/useResidual.ts"
+     ],
+     "lazy": []
+    },
+    {
      "path": "utils/coreEngine.ts",
      "kind": "other",
      "loc": 142,
      "test": true,
      "eager": [
       "composables/useGitWand.ts",
-      "composables/useMergePreview.ts"
+      "composables/useMergePreview.ts",
+      "utils/previewFiles.ts",
+      "workspace/taskMeeting.ts"
      ],
      "lazy": []
     },
@@ -3202,6 +3737,17 @@
      "lazy": []
     },
     {
+     "path": "utils/previewFiles.ts",
+     "kind": "other",
+     "loc": 158,
+     "test": false,
+     "eager": [
+      "composables/useMergePreview.ts",
+      "workspace/taskMeeting.ts"
+     ],
+     "lazy": []
+    },
+    {
      "path": "utils/resolutionReport.ts",
      "kind": "other",
      "loc": 329,
@@ -3211,6 +3757,20 @@
       "components/MergeEditor.vue",
       "composables/useAcceptedReports.ts",
       "composables/useCreateIssue.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/stageSaved.ts",
+     "kind": "other",
+     "loc": 32,
+     "test": false,
+     "eager": [
+      "composables/rebaseAutoResolve.ts",
+      "composables/useApplyFromPreview.ts",
+      "composables/useConflictSave.ts",
+      "composables/useGitWand.ts",
+      "workspace/useTaskUpdate.ts"
      ],
      "lazy": []
     },
@@ -3260,6 +3820,14 @@
     },
     {
      "name": "git_operation_action",
+     "module": "commands/ops.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "leftover_conflict_markers",
      "module": "commands/ops.rs",
      "registry": "route",
      "callers": [
@@ -3324,29 +3892,29 @@
     }
    ],
    "totals": {
-    "components": 11,
-    "composables": 13,
-    "others": 11,
-    "commands": 12,
+    "components": 12,
+    "composables": 17,
+    "others": 14,
+    "commands": 13,
     "commandsWithoutRoute": 1,
-    "filesWithoutTest": 7,
-    "loc": 10107
+    "filesWithoutTest": 10,
+    "loc": 10687
    },
    "importsFrom": {
-    "repository": 2,
+    "repository": 1,
     "diff": 1,
     "forges": 2,
     "ai": 6,
-    "settings": 2,
+    "settings": 3,
     "shell": 1,
-    "shared": 21
+    "shared": 27
    }
   },
   "forges": {
    "title": "Forges & PRs",
    "tests": {
     "unit": "usePrPanel-* (about 20 files), usePrCache-*, useLaunchpad*, LaunchpadView, the forge providers (AzureProvider, GitLabProvider, GiteaProvider, CursorProvider), backend-pr*, backend-gitlab*, backend-gitea, useCreateIssue-*, CreateIssueModal-*, ciChecks, mapCICheck.",
-    "parity": "gitea-remote-info only; the forge commands are compared through the *.devserver.test.ts files instead: ghBranchPr, issues, devPrRepo.",
+    "parity": "gitea-remote-info, gh-my-prs and gh-task-prs (answers and gh calls against a fake gh); the other forge commands are compared through the *.devserver.test.ts files instead: ghBranchPr, ghMyPrs, issues, devPrRepo.",
     "devWeb": "GitHub through gh: PR list, detail, review, merge, issues and issue creation; Gitea read paths.",
     "devWebCannot": "GitLab, Azure DevOps and Bitbucket were never exercised for real (no glab pipeline, no Azure build); most forge commands have no route (none of Azure's, one of Bitbucket's); keychain credentials (credentials.rs) are desktop only.",
     "packagedOnly": "Issue creation (#301) and private-repository attachments (#302) in the packaged app; gh targeting and GitHub Enterprise (#300); the live CI tab on a real GitLab pipeline and an Azure build (#295, #296)."
@@ -3355,11 +3923,12 @@
     {
      "path": "components/CreateIssueModal.vue",
      "kind": "component",
-     "loc": 623,
+     "loc": 625,
      "test": true,
      "eager": [],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/WorkspaceBody.vue"
      ],
      "fate": {
       "fate": "rehome",
@@ -3371,8 +3940,8 @@
     {
      "path": "components/ForkModal.vue",
      "kind": "component",
-     "loc": 313,
-     "test": false,
+     "loc": 325,
+     "test": true,
      "eager": [],
      "lazy": [
       "App.vue"
@@ -3418,7 +3987,7 @@
     {
      "path": "components/LaunchpadView.vue",
      "kind": "component",
-     "loc": 2099,
+     "loc": 2106,
      "test": true,
      "eager": [],
      "lazy": [
@@ -3434,7 +4003,7 @@
     {
      "path": "components/PrCommentThread.vue",
      "kind": "component",
-     "loc": 507,
+     "loc": 527,
      "test": false,
      "eager": [
       "components/PrInlineDiff.vue"
@@ -3449,7 +4018,7 @@
     {
      "path": "components/PrCreateView.vue",
      "kind": "component",
-     "loc": 1777,
+     "loc": 1779,
      "test": false,
      "eager": [],
      "lazy": [
@@ -3465,11 +4034,12 @@
     {
      "path": "components/PrDetailView.vue",
      "kind": "component",
-     "loc": 3599,
-     "test": false,
+     "loc": 3634,
+     "test": true,
      "eager": [],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/PrPane.vue"
      ],
      "fate": {
       "fate": "rehome",
@@ -3481,7 +4051,7 @@
     {
      "path": "components/PrInlineDiff.vue",
      "kind": "component",
-     "loc": 1617,
+     "loc": 1623,
      "test": true,
      "eager": [
       "components/PrDetailView.vue",
@@ -3544,7 +4114,7 @@
     {
      "path": "components/PrReviewModal.vue",
      "kind": "component",
-     "loc": 320,
+     "loc": 322,
      "test": false,
      "eager": [
       "components/PrDetailView.vue",
@@ -3697,14 +4267,16 @@
       "composables/useLaunchpadIssues.ts",
       "composables/useLaunchpadPrs.ts",
       "composables/usePrPanel.ts",
-      "utils/forgeUrls.ts"
+      "utils/forgeUrls.ts",
+      "workspace/prReads.ts",
+      "workspace/rowPr.ts"
      ],
      "lazy": []
     },
     {
      "path": "composables/forge/useForge.ts",
      "kind": "composable",
-     "loc": 157,
+     "loc": 161,
      "test": true,
      "eager": [
       "App.vue",
@@ -3715,7 +4287,8 @@
       "composables/issueLister.ts",
       "composables/useLaunchpadIssues.ts",
       "composables/useLaunchpadPrs.ts",
-      "composables/usePrPanel.ts"
+      "composables/usePrPanel.ts",
+      "workspace/WorkspaceBody.vue"
      ],
      "lazy": []
     },
@@ -3755,7 +4328,7 @@
     {
      "path": "composables/useCreateIssue.ts",
      "kind": "composable",
-     "loc": 1149,
+     "loc": 1155,
      "test": true,
      "eager": [
       "App.vue",
@@ -3763,7 +4336,10 @@
       "components/CreateIssueModal.vue",
       "components/HelpView.vue",
       "components/MergeEditor.vue",
-      "components/PrInlineDiff.vue"
+      "components/PrInlineDiff.vue",
+      "workspace/ToolRail.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/useWorkspaceKeymap.ts"
      ],
      "lazy": []
     },
@@ -3801,7 +4377,7 @@
     {
      "path": "composables/useIssuePanel.ts",
      "kind": "composable",
-     "loc": 115,
+     "loc": 117,
      "test": true,
      "eager": [
       "App.vue",
@@ -3827,14 +4403,15 @@
      "loc": 334,
      "test": true,
      "eager": [
-      "components/LaunchpadView.vue"
+      "components/LaunchpadView.vue",
+      "workspace/homeItems.ts"
      ],
      "lazy": []
     },
     {
      "path": "composables/useLaunchpadIssues.ts",
      "kind": "composable",
-     "loc": 156,
+     "loc": 164,
      "test": true,
      "eager": [
       "components/LaunchpadView.vue",
@@ -3848,7 +4425,9 @@
      "loc": 178,
      "test": true,
      "eager": [
-      "composables/usePrActivityNotifications.ts"
+      "composables/usePrActivityNotifications.ts",
+      "workspace/prDiff.ts",
+      "workspace/prFeedSink.ts"
      ],
      "lazy": []
     },
@@ -3859,7 +4438,8 @@
      "test": true,
      "eager": [
       "composables/useLaunchpadIssues.ts",
-      "composables/useLaunchpadPrs.ts"
+      "composables/useLaunchpadPrs.ts",
+      "workspace/WorkspaceBody.vue"
      ],
      "lazy": []
     },
@@ -3876,14 +4456,17 @@
     {
      "path": "composables/useLaunchpadPrs.ts",
      "kind": "composable",
-     "loc": 94,
+     "loc": 96,
      "test": true,
      "eager": [
       "components/LaunchpadView.vue",
       "composables/useLaunchpadInbox.ts",
       "composables/useLaunchpadNotifications.ts",
       "composables/useLaunchpadTeam.ts",
-      "composables/usePrActivityNotifications.ts"
+      "composables/usePrActivityNotifications.ts",
+      "workspace/WorkspaceBody.vue",
+      "workspace/prDiff.ts",
+      "workspace/prFeedSink.ts"
      ],
      "lazy": []
     },
@@ -3900,7 +4483,7 @@
     {
      "path": "composables/useLaunchpadTeam.ts",
      "kind": "composable",
-     "loc": 126,
+     "loc": 164,
      "test": true,
      "eager": [
       "components/LaunchpadView.vue"
@@ -3920,11 +4503,12 @@
     {
      "path": "composables/usePrActivityNotifications.ts",
      "kind": "composable",
-     "loc": 87,
+     "loc": 103,
      "test": true,
      "eager": [
       "App.vue",
-      "workspace/WorkspaceBody.vue"
+      "workspace/WorkspaceBody.vue",
+      "workspace/prFeedSink.ts"
      ],
      "lazy": []
     },
@@ -3953,11 +4537,12 @@
     {
      "path": "composables/usePrDescription.ts",
      "kind": "composable",
-     "loc": 457,
+     "loc": 471,
      "test": true,
      "eager": [
       "components/PrCreateView.vue",
-      "components/PrDetailView.vue"
+      "components/PrDetailView.vue",
+      "workspace/IntegrationMode.vue"
      ],
      "lazy": []
     },
@@ -3972,9 +4557,21 @@
      "lazy": []
     },
     {
+     "path": "composables/usePrPane.ts",
+     "kind": "composable",
+     "loc": 30,
+     "test": false,
+     "eager": [
+      "components/PrCommentThread.vue",
+      "components/PrDetailView.vue",
+      "workspace/usePrSendToAgent.ts"
+     ],
+     "lazy": []
+    },
+    {
      "path": "composables/usePrPanel.ts",
      "kind": "composable",
-     "loc": 2155,
+     "loc": 2327,
      "test": true,
      "eager": [
       "App.vue",
@@ -3983,7 +4580,9 @@
       "components/PrDetailView.vue",
       "components/PrListSidebar.vue",
       "components/header/BranchSelector.vue",
-      "composables/useReviewIntelligence.ts"
+      "composables/useReviewIntelligence.ts",
+      "workspace/PrPane.vue",
+      "workspace/usePrPaneRepo.ts"
      ],
      "lazy": []
     },
@@ -4064,7 +4663,7 @@
     {
      "path": "utils/backend-gitlab.ts",
      "kind": "other",
-     "loc": 455,
+     "loc": 447,
      "test": true,
      "eager": [
       "components/PrReactions.vue",
@@ -4073,9 +4672,21 @@
      "lazy": []
     },
     {
+     "path": "utils/backend-my-prs.ts",
+     "kind": "other",
+     "loc": 74,
+     "test": false,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/prReads.ts",
+      "workspace/useWorkspacePrs.ts"
+     ],
+     "lazy": []
+    },
+    {
      "path": "utils/backend-pr.ts",
      "kind": "other",
-     "loc": 1628,
+     "loc": 1630,
      "test": true,
      "eager": [
       "components/IssueDetailView.vue",
@@ -4084,9 +4695,22 @@
       "utils/backend-bitbucket.ts",
       "utils/backend-gitea.ts",
       "utils/backend-gitlab.ts",
+      "utils/backend-my-prs.ts",
       "utils/backend.ts",
+      "workspace/IntegrationMode.vue",
       "workspace/WorkspaceBody.vue",
-      "workspace/useMergedPrHints.ts"
+      "workspace/actionResolve.ts",
+      "workspace/actionVariables.ts",
+      "workspace/agentReviewText.ts",
+      "workspace/botCiSource.ts",
+      "workspace/prReads.ts",
+      "workspace/useIntegrationActions.ts",
+      "workspace/useMergedPrHints.ts",
+      "workspace/useNewTaskSource.ts",
+      "workspace/usePrPaneRepo.ts",
+      "workspace/usePrPaneStanding.ts",
+      "workspace/usePrSendToAgent.ts",
+      "workspace/usePrStanding.ts"
      ],
      "lazy": []
     },
@@ -4097,7 +4721,11 @@
      "test": true,
      "eager": [
       "components/PullRequestPanel.vue",
-      "composables/usePrPanel.ts"
+      "composables/usePrPanel.ts",
+      "workspace/PrPane.vue",
+      "workspace/actionResolve.ts",
+      "workspace/botCiSource.ts",
+      "workspace/usePrStanding.ts"
      ],
      "lazy": []
     },
@@ -4108,7 +4736,8 @@
      "test": false,
      "eager": [
       "components/StackBanner.vue",
-      "composables/usePrPanel.ts"
+      "composables/usePrPanel.ts",
+      "workspace/TaskRow.vue"
      ],
      "lazy": []
     },
@@ -4605,14 +5234,6 @@
      ]
     },
     {
-     "name": "detect_glab",
-     "module": "commands/gitlab.rs",
-     "registry": "gap",
-     "callers": [
-      "utils/backend-gitlab.ts"
-     ]
-    },
-    {
      "name": "get_credential",
      "module": "commands/credentials.rs",
      "registry": "desktopOnly",
@@ -4805,6 +5426,14 @@
      ]
     },
     {
+     "name": "gh_job_log_tail",
+     "module": "commands/gh.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-actions.ts"
+     ]
+    },
+    {
      "name": "gh_list_assignees",
      "module": "commands/gh_issues.rs",
      "registry": "route",
@@ -4866,6 +5495,14 @@
      "registry": "route",
      "callers": [
       "utils/backend-pr.ts"
+     ]
+    },
+    {
+     "name": "gh_my_prs",
+     "module": "commands/gh.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-my-prs.ts"
      ]
     },
     {
@@ -4959,7 +5596,7 @@
     {
      "name": "gh_pr_ready",
      "module": "commands/gh.rs",
-     "registry": "gap",
+     "registry": "route",
      "callers": [
       "utils/backend-pr.ts"
      ]
@@ -5010,6 +5647,14 @@
      "registry": "route",
      "callers": [
       "utils/backend-pr.ts"
+     ]
+    },
+    {
+     "name": "gh_task_prs",
+     "module": "commands/gh.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-my-prs.ts"
      ]
     },
     {
@@ -5461,14 +6106,6 @@
      ]
     },
     {
-     "name": "workspace_issues_all",
-     "module": "commands/workspace.rs",
-     "registry": "route",
-     "callers": [
-      "utils/backend.ts"
-     ]
-    },
-    {
      "name": "workspace_prs_all",
      "module": "commands/workspace.rs",
      "registry": "route",
@@ -5487,21 +6124,21 @@
    ],
    "totals": {
     "components": 15,
-    "composables": 39,
-    "others": 14,
-    "commands": 160,
-    "commandsWithoutRoute": 97,
-    "filesWithoutTest": 20,
-    "loc": 29430
+    "composables": 40,
+    "others": 15,
+    "commands": 161,
+    "commandsWithoutRoute": 95,
+    "filesWithoutTest": 19,
+    "loc": 29876
    },
    "importsFrom": {
-    "repository": 1,
-    "diff": 4,
+    "repository": 12,
+    "diff": 6,
     "merge": 2,
     "ai": 9,
     "settings": 5,
     "shell": 3,
-    "shared": 55
+    "shared": 57
    }
   },
   "ai": {
@@ -5517,7 +6154,7 @@
     {
      "path": "components/AiContextButton.vue",
      "kind": "component",
-     "loc": 178,
+     "loc": 180,
      "test": false,
      "eager": [
       "components/PrCreateView.vue",
@@ -5586,7 +6223,8 @@
      "test": true,
      "eager": [],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/TaskCommitPanel.vue"
      ],
      "fate": {
       "fate": "rehome",
@@ -5598,11 +6236,12 @@
     {
      "path": "components/CommitReviewModal.vue",
      "kind": "component",
-     "loc": 274,
+     "loc": 317,
      "test": true,
      "eager": [],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/TaskCommitPanel.vue"
      ],
      "fate": {
       "fate": "rehome",
@@ -5614,8 +6253,8 @@
     {
      "path": "components/SettingsMcpTab.vue",
      "kind": "component",
-     "loc": 811,
-     "test": false,
+     "loc": 821,
+     "test": true,
      "eager": [
       "components/SettingsPanel.vue"
      ],
@@ -5662,7 +6301,7 @@
      "loc": 377,
      "test": true,
      "eager": [
-      "App.vue",
+      "composables/useCommitPipeline.ts",
       "composables/useCommitReview.ts"
      ],
      "lazy": []
@@ -5741,7 +6380,9 @@
       "composables/useSnapshotLabels.ts",
       "composables/useSquashSuggestion.ts",
       "composables/useStashMessage.ts",
-      "composables/useTagSuggestion.ts"
+      "composables/useTagSuggestion.ts",
+      "workspace/IntegrationMode.vue",
+      "workspace/useAiAvailability.ts"
      ],
      "lazy": []
     },
@@ -5760,7 +6401,7 @@
     {
      "path": "composables/useAiExtraContext.ts",
      "kind": "composable",
-     "loc": 39,
+     "loc": 51,
      "test": true,
      "eager": [
       "components/AiContextButton.vue",
@@ -5785,7 +6426,9 @@
       "components/SettingsPanel.vue",
       "composables/useAiPromptPresets.ts",
       "composables/usePrDescription.ts",
-      "composables/useReleaseNotes.ts"
+      "composables/useReleaseNotes.ts",
+      "workspace/IntegrationMode.vue",
+      "workspace/TaskCommitPanel.vue"
      ],
      "lazy": []
     },
@@ -5800,12 +6443,24 @@
      "lazy": []
     },
     {
-     "path": "composables/useCommitReview.ts",
+     "path": "composables/useCommitPipeline.ts",
      "kind": "composable",
-     "loc": 811,
+     "loc": 327,
      "test": true,
      "eager": [
-      "App.vue"
+      "App.vue",
+      "workspace/TaskCommitPanel.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "composables/useCommitReview.ts",
+     "kind": "composable",
+     "loc": 813,
+     "test": true,
+     "eager": [
+      "App.vue",
+      "composables/useCommitPipeline.ts"
      ],
      "lazy": []
     },
@@ -5824,7 +6479,7 @@
      "path": "composables/useMcpRegistry.ts",
      "kind": "composable",
      "loc": 342,
-     "test": false,
+     "test": true,
      "eager": [
       "components/SettingsMcpTab.vue"
      ],
@@ -5859,7 +6514,8 @@
       "composables/usePrReviewQueue.ts",
       "composables/useReviewIntelligence.ts",
       "utils/reviewFindingsSort.ts",
-      "utils/reviewFixPrompt.ts"
+      "utils/reviewFixPrompt.ts",
+      "workspace/TaskCommitPanel.vue"
      ],
      "lazy": []
     },
@@ -5877,7 +6533,7 @@
     {
      "path": "composables/usePrSummary.ts",
      "kind": "composable",
-     "loc": 131,
+     "loc": 132,
      "test": true,
      "eager": [
       "composables/useCombinedSummary.ts",
@@ -5890,10 +6546,11 @@
     {
      "path": "utils/backend-ai.ts",
      "kind": "other",
-     "loc": 691,
+     "loc": 704,
      "test": false,
      "eager": [
-      "utils/backend.ts"
+      "utils/backend.ts",
+      "utils/uiTelemetry.ts"
      ],
      "lazy": []
     },
@@ -5914,7 +6571,8 @@
      "loc": 67,
      "test": true,
      "eager": [
-      "App.vue"
+      "App.vue",
+      "workspace/TaskCommitPanel.vue"
      ],
      "lazy": []
     }
@@ -6075,15 +6733,7 @@
     {
      "name": "mcp_install_server",
      "module": "commands/mcp_catalog.rs",
-     "registry": "gap",
-     "callers": [
-      "utils/backend.ts"
-     ]
-    },
-    {
-     "name": "mcp_read_config",
-     "module": "commands/mcp_catalog.rs",
-     "registry": "gap",
+     "registry": "desktopOnly",
      "callers": [
       "utils/backend.ts"
      ]
@@ -6115,26 +6765,27 @@
    ],
    "totals": {
     "components": 6,
-    "composables": 17,
+    "composables": 18,
     "others": 3,
-    "commands": 24,
-    "commandsWithoutRoute": 4,
-    "filesWithoutTest": 6,
-    "loc": 6833
+    "commands": 23,
+    "commandsWithoutRoute": 2,
+    "filesWithoutTest": 4,
+    "loc": 7243
    },
    "importsFrom": {
+    "repository": 4,
     "diff": 1,
     "terminal": 1,
-    "settings": 4,
+    "settings": 5,
     "shell": 1,
-    "shared": 16
+    "shared": 17
    }
   },
   "worktrees": {
    "title": "Worktrees & agents",
    "tests": {
-    "unit": "useWorktreeCreation, useWorktreeRemoval, useWorktreeMergeBack, useWorktreeHookTrust, worktreeBase, worktreeParser, useScratchWorktree, useAiTasks, worktreeCreation-wiring, worktreeHookTrust-wiring.",
-    "parity": "worktree-guard, worktree-merge-back-check, worktree-resolve-base; the service is also checked by worktreeService, worktreeHooksTrust and worktreeProcesses .devserver.test.ts.",
+    "unit": "useWorktreeCreation, useWorktreeRemoval, useWorktreeMergeBack, useWorktreeHookTrust, worktreeBase, worktreeParser, useScratchWorktree, useAiTasks, worktreeCreation-wiring, worktreeHookTrust-wiring; background runs: backendRuns, and the Rust agent_runs, run_push_block, opencode_run, opencode_http and per-turn terminal tests (cargo test --lib agent_runs, run_push_block, opencode, terminal).",
+    "parity": "worktree-guard, worktree-prune, worktree-merge-back-check, worktree-resolve-base, run-actions (the listing of .gitwand/actions and, as run-bots-list, of .gitwand/bots), run-push-block (the push block's entries and a real push refused), runs (claude, codex, vibe and opencode arguments and environment, user message line, auth kind, the Codex step watcher, the run routes against a fake claude, a fake codex, a fake vibe and a fake opencode server); the service is also checked by worktreeService, worktreeHooksTrust and worktreeProcesses .devserver.test.ts.",
     "devWeb": "Creation, hook trust, merge-back, removal with teardown and restore as worktree on real repositories (QA 2026-11-07).",
     "devWebCannot": "scratch_worktree_discard and scratch_worktree_merge_back have no route; process teardown is the dev-server's, not the Job Object / process-group code of Rust.",
     "packagedOnly": "Windows: hook commands through cmd /D /C, %VAR% expansion, Job Object teardown (Real-machine checklist)."
@@ -6191,8 +6842,8 @@
     {
      "path": "components/MergeBackDialog.vue",
      "kind": "component",
-     "loc": 262,
-     "test": false,
+     "loc": 263,
+     "test": true,
      "eager": [],
      "lazy": [
       "App.vue"
@@ -6223,11 +6874,15 @@
     {
      "path": "components/WorktreeManager.vue",
      "kind": "component",
-     "loc": 919,
+     "loc": 992,
      "test": false,
-     "eager": [],
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/toolWindows.ts"
+     ],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/ToolWindows.vue"
      ],
      "fate": {
       "fate": "replace",
@@ -6238,8 +6893,8 @@
     {
      "path": "components/WorktreeRemoveDialog.vue",
      "kind": "component",
-     "loc": 236,
-     "test": false,
+     "loc": 248,
+     "test": true,
      "eager": [
       "components/WorktreeManager.vue"
      ],
@@ -6277,7 +6932,7 @@
     {
      "path": "composables/useWorktreeCreation.ts",
      "kind": "composable",
-     "loc": 171,
+     "loc": 218,
      "test": true,
      "eager": [
       "App.vue",
@@ -6298,6 +6953,7 @@
       "composables/useWorktreeCreation.ts",
       "composables/useWorktreeRemoval.ts",
       "workspace/WorkspaceBody.vue",
+      "workspace/afterCreation.ts",
       "workspace/useTaskArchive.ts"
      ],
      "lazy": []
@@ -6316,7 +6972,7 @@
     {
      "path": "composables/useWorktreeRemoval.ts",
      "kind": "composable",
-     "loc": 292,
+     "loc": 295,
      "test": true,
      "eager": [
       "App.vue",
@@ -6328,18 +6984,122 @@
    ],
    "others": [
     {
+     "path": "utils/backend-actions.ts",
+     "kind": "other",
+     "loc": 74,
+     "test": false,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/actionCatalog.ts",
+      "workspace/actionResolve.ts",
+      "workspace/botCatalog.ts",
+      "workspace/botNew.ts",
+      "workspace/useActionLaunch.ts",
+      "workspace/useBotControls.ts",
+      "workspace/useBotEngine.ts"
+     ],
+     "lazy": []
+    },
+    {
      "path": "utils/backend-agent.ts",
      "kind": "other",
-     "loc": 271,
+     "loc": 287,
      "test": false,
      "eager": [
       "composables/useAgentStatus.ts",
       "composables/useClaudeHooksRow.ts",
       "workspace/ClaudeHooksBanner.vue",
+      "workspace/WorkspaceBody.vue",
       "workspace/agentAttention.ts",
       "workspace/useAgentAttention.ts",
       "workspace/useClaudeHooksConsent.ts",
       "workspace/usePermissionRequests.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/backend-integration.ts",
+     "kind": "other",
+     "loc": 73,
+     "test": true,
+     "eager": [
+      "workspace/integrationChrome.ts",
+      "workspace/integrationTarget.ts",
+      "workspace/prDraft.ts",
+      "workspace/taskAhead.ts",
+      "workspace/useBranchFreshness.ts",
+      "workspace/useIdentityFact.ts",
+      "workspace/useIntegrationActions.ts",
+      "workspace/useIntegrationState.ts",
+      "workspace/usePrPaneStanding.ts",
+      "workspace/useTaskMeetings.ts",
+      "workspace/useTaskStats.ts",
+      "workspace/useTaskUpdate.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/backend-merge-prediction.ts",
+     "kind": "other",
+     "loc": 27,
+     "test": false,
+     "eager": [
+      "workspace/taskMeeting.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/backend-runs.ts",
+     "kind": "other",
+     "loc": 100,
+     "test": false,
+     "eager": [
+      "workspace/ActionEditDialog.vue",
+      "workspace/BotEnableDialog.vue",
+      "workspace/RunAgentPicker.vue",
+      "workspace/RunLaunchForm.vue",
+      "workspace/RunView.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/actionCatalog.ts",
+      "workspace/actionFile.ts",
+      "workspace/botCatalog.ts",
+      "workspace/botLaunch.ts",
+      "workspace/botStore.ts",
+      "workspace/personalActions.ts",
+      "workspace/runAgents.ts",
+      "workspace/runChrome.ts",
+      "workspace/runLaunch.ts",
+      "workspace/runReaders/index.ts",
+      "workspace/runRecords.ts",
+      "workspace/runState.ts",
+      "workspace/useActionLaunch.ts",
+      "workspace/useBotControls.ts",
+      "workspace/useBotEngine.ts",
+      "workspace/useRuns.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/backend-task-changes.ts",
+     "kind": "other",
+     "loc": 70,
+     "test": true,
+     "eager": [
+      "workspace/ChangesList.vue",
+      "workspace/FilesMode.vue",
+      "workspace/IntegrationPublish.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/actionResolve.ts",
+      "workspace/actionVariables.ts",
+      "workspace/filesChrome.ts",
+      "workspace/integrationTarget.ts",
+      "workspace/mergeBlock.ts",
+      "workspace/taskAhead.ts",
+      "workspace/taskStats.ts",
+      "workspace/useBranchFreshness.ts",
+      "workspace/useIntegrationState.ts",
+      "workspace/useTaskChanges.ts",
+      "workspace/useTaskStats.ts"
      ],
      "lazy": []
     },
@@ -6353,6 +7113,17 @@
       "workspace/useAgentLock.ts",
       "workspace/useTaskArchive.ts",
       "workspace/useTasks.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/refusedConfig.ts",
+     "kind": "other",
+     "loc": 13,
+     "test": false,
+     "eager": [
+      "components/WorktreeRemoveDialog.vue",
+      "composables/useWorktreeCreation.ts"
      ],
      "lazy": []
     },
@@ -6378,6 +7149,16 @@
       "workspace/useNewTask.ts"
      ],
      "lazy": []
+    },
+    {
+     "path": "utils/worktreeDirConsent.ts",
+     "kind": "other",
+     "loc": 85,
+     "test": false,
+     "eager": [],
+     "lazy": [
+      "composables/useWorktreeCreation.ts"
+     ]
     },
     {
      "path": "utils/worktreeParser.ts",
@@ -6462,6 +7243,14 @@
      ]
     },
     {
+     "name": "git_ahead_behind",
+     "module": "commands/task_changes.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-integration.ts"
+     ]
+    },
+    {
      "name": "git_worktree_add",
      "module": "commands/ops.rs",
      "registry": "route",
@@ -6510,6 +7299,126 @@
      ]
     },
     {
+     "name": "guardrails_events",
+     "module": "commands/guardrails.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-guardrails.ts"
+     ]
+    },
+    {
+     "name": "guardrails_get",
+     "module": "commands/guardrails.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-guardrails.ts"
+     ]
+    },
+    {
+     "name": "guardrails_set",
+     "module": "commands/guardrails.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-guardrails.ts"
+     ]
+    },
+    {
+     "name": "guardrails_set_defaults",
+     "module": "commands/guardrails.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-guardrails.ts"
+     ]
+    },
+    {
+     "name": "identity_commits",
+     "module": "commands/identity_commits.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-integration.ts"
+     ]
+    },
+    {
+     "name": "identity_rewrite",
+     "module": "commands/identity_commits.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-integration.ts"
+     ]
+    },
+    {
+     "name": "identity_use_in_repo",
+     "module": "commands/identity_commits.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-integration.ts"
+     ]
+    },
+    {
+     "name": "predict_merge",
+     "module": "commands/merge_prediction.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-merge-prediction.ts"
+     ]
+    },
+    {
+     "name": "run_actions_list",
+     "module": "commands/run_actions.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-actions.ts"
+     ]
+    },
+    {
+     "name": "run_agent_info",
+     "module": "commands/agent_runs.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-runs.ts"
+     ]
+    },
+    {
+     "name": "run_bot_create",
+     "module": "commands/run_actions.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-actions.ts"
+     ]
+    },
+    {
+     "name": "run_bots_list",
+     "module": "commands/run_actions.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-actions.ts"
+     ]
+    },
+    {
+     "name": "run_send",
+     "module": "commands/agent_runs.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-runs.ts"
+     ]
+    },
+    {
+     "name": "run_start",
+     "module": "commands/agent_runs.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-runs.ts"
+     ]
+    },
+    {
+     "name": "run_stop",
+     "module": "commands/agent_runs.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-runs.ts"
+     ]
+    },
+    {
      "name": "scratch_worktree_create",
      "module": "commands/scratch.rs",
      "registry": "route",
@@ -6550,11 +7459,27 @@
      ]
     },
     {
+     "name": "task_changes",
+     "module": "commands/task_changes.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-task-changes.ts"
+     ]
+    },
+    {
      "name": "task_dismiss_pr",
      "module": "commands/worktree_tasks.rs",
      "registry": "route",
      "callers": [
       "utils/backend-tasks.ts"
+     ]
+    },
+    {
+     "name": "task_file_diff",
+     "module": "commands/task_changes.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-task-changes.ts"
      ]
     },
     {
@@ -6729,38 +7654,47 @@
    "totals": {
     "components": 7,
     "composables": 6,
-    "others": 5,
-    "commands": 42,
+    "others": 12,
+    "commands": 60,
     "commandsWithoutRoute": 2,
-    "filesWithoutTest": 7,
-    "loc": 3967
+    "filesWithoutTest": 5,
+    "loc": 4561
    },
    "importsFrom": {
     "merge": 2,
-    "terminal": 1,
+    "terminal": 2,
     "settings": 2,
-    "shared": 17
+    "shell": 3,
+    "shared": 24
    }
   },
   "terminal": {
    "title": "Terminal",
    "tests": {
-    "unit": "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalOutput, terminalEvents, terminalShortcuts, TerminalPanel, AgentIcon, paths.",
-    "parity": "none",
-    "devWeb": "A real PTY session through the dev-server's terminal routes: rendering, input, resize.",
-    "devWebCannot": "The Rust PTY and its exit events; long sessions and recovery after a freeze, v4.0's largest risk.",
+    "unit": "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, useTerminalSessions.exit (onTabExit), terminalOutput, terminalRestore, terminalTabRecord, terminalEvents, terminalShortcuts, TerminalPanel, AgentIcon, paths; terminalSessions.devserver (the dev-server's replay buffer and mode tracker).",
+    "parity": "terminal-reattach (replay buffer, its trim and its private-mode prefix, ended-list pruning, a detach / list / attach round trip, Rust vs dev-server); dev-terminal-sessions (the dev-server's list / attach / ended-session routes over real PTYs).",
+    "devWeb": "A real PTY session through the dev-server's terminal routes: rendering, input, resize, a page reload that re-attaches (the SSE stream closing detaches).",
+    "devWebCannot": "The Rust PTY and its exit events; the detach on a page load of the main webview and the View › Reload Window menu item (native); agents other than claude, codex, vibe and opencode; long sessions.",
     "packagedOnly": "ConPTY exit events on Windows (Real-machine checklist); an all-day session in the packaged app."
    },
    "components": [
     {
      "path": "components/AgentIcon.vue",
      "kind": "component",
-     "loc": 43,
+     "loc": 44,
      "test": true,
      "eager": [
       "components/terminal/TerminalSurface.vue",
+      "workspace/ActionPicker.vue",
+      "workspace/PermissionCard.vue",
+      "workspace/RestorePane.vue",
+      "workspace/RunAgentPicker.vue",
+      "workspace/RunResumeStrip.vue",
+      "workspace/RunView.vue",
+      "workspace/SessionStatusBar.vue",
       "workspace/TaskLauncher.vue",
-      "workspace/TaskRow.vue"
+      "workspace/TaskRow.vue",
+      "workspace/WorkspaceBody.vue"
      ],
      "lazy": [],
      "fate": {
@@ -6772,7 +7706,7 @@
     {
      "path": "components/TerminalPanel.vue",
      "kind": "component",
-     "loc": 374,
+     "loc": 376,
      "test": true,
      "eager": [],
      "lazy": [
@@ -6787,7 +7721,7 @@
     {
      "path": "components/terminal/TerminalSurface.vue",
      "kind": "component",
-     "loc": 1109,
+     "loc": 1202,
      "test": false,
      "eager": [
       "components/TerminalPanel.vue",
@@ -6805,31 +7739,52 @@
     {
      "path": "composables/terminalOutput.ts",
      "kind": "composable",
-     "loc": 121,
+     "loc": 165,
      "test": true,
      "eager": [
       "App.vue",
       "components/terminal/TerminalSurface.vue",
-      "workspace/WorkspaceBody.vue"
+      "composables/terminalRestore.ts",
+      "main.ts",
+      "workspace/WorkspaceBody.vue",
+      "workspace/silence.ts",
+      "workspace/useRuns.ts"
      ],
      "lazy": []
     },
     {
+     "path": "composables/terminalRestore.ts",
+     "kind": "composable",
+     "loc": 172,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/useUnclaimedSessions.ts"
+     ],
+     "lazy": [
+      "App.vue",
+      "composables/terminalOutput.ts"
+     ]
+    },
+    {
      "path": "composables/useAgentStatus.ts",
      "kind": "composable",
-     "loc": 168,
+     "loc": 261,
      "test": true,
      "eager": [
       "components/terminal/TerminalSurface.vue",
+      "workspace/turnCapture.ts",
       "workspace/useAgentAttention.ts",
-      "workspace/usePermissionRequests.ts"
+      "workspace/usePermissionRequests.ts",
+      "workspace/useRuns.ts",
+      "workspace/useSessionRecords.ts"
      ],
      "lazy": []
     },
     {
      "path": "composables/useTerminalSessions.ts",
      "kind": "composable",
-     "loc": 458,
+     "loc": 903,
      "test": true,
      "eager": [
       "App.vue",
@@ -6837,19 +7792,48 @@
       "components/TerminalPanel.vue",
       "components/terminal/TerminalSurface.vue",
       "composables/terminalOutput.ts",
+      "composables/terminalRestore.ts",
       "composables/useAgentStatus.ts",
+      "composables/useProjectSessions.ts",
+      "composables/useRepoTabs.ts",
       "composables/useWorkspacePreviewRow.ts",
       "utils/agentStatus.ts",
+      "utils/headerInterfaceSwitch.ts",
       "utils/interfaceSwitchAction.ts",
+      "utils/terminalTabRecord.ts",
       "utils/workspaceStrings.ts",
+      "workspace/PermissionCard.vue",
+      "workspace/RestorePane.vue",
+      "workspace/RunAgentPicker.vue",
+      "workspace/RunLaunchForm.vue",
+      "workspace/RunView.vue",
       "workspace/TaskLauncher.vue",
       "workspace/WorkspaceBody.vue",
+      "workspace/agentFacts.ts",
+      "workspace/agentSend.ts",
+      "workspace/agentTab.ts",
+      "workspace/botDecide.ts",
+      "workspace/botLaunch.ts",
+      "workspace/homeItems.ts",
+      "workspace/integrationRefusal.ts",
+      "workspace/runActivity.ts",
+      "workspace/sessionChrome.ts",
+      "workspace/sessionControl.ts",
+      "workspace/sessionRecords.ts",
+      "workspace/silence.ts",
       "workspace/taskSummary.ts",
+      "workspace/toolWindows.ts",
+      "workspace/turnCapture.ts",
       "workspace/useAgentAttention.ts",
       "workspace/useAgentLock.ts",
       "workspace/useClaudeHooksConsent.ts",
+      "workspace/useLeaving.ts",
+      "workspace/usePermissionRequests.ts",
+      "workspace/useRuns.ts",
+      "workspace/useSessionRecords.ts",
       "workspace/useTaskArchive.ts",
       "workspace/useTasks.ts",
+      "workspace/useUnclaimedSessions.ts",
       "workspace/useWorkspaceKeymap.ts"
      ],
      "lazy": []
@@ -6859,11 +7843,17 @@
     {
      "path": "utils/agentPermissions.ts",
      "kind": "other",
-     "loc": 75,
+     "loc": 87,
      "test": true,
      "eager": [
       "utils/backend-agent.ts",
       "workspace/PermissionCard.vue",
+      "workspace/runReaders/claude.ts",
+      "workspace/runReaders/codex.ts",
+      "workspace/runReaders/opencode.ts",
+      "workspace/runReaders/shared.ts",
+      "workspace/runReaders/vibe.ts",
+      "workspace/sessionChrome.ts",
       "workspace/useAgentAttention.ts",
       "workspace/usePermissionRequests.ts"
      ],
@@ -6872,41 +7862,89 @@
     {
      "path": "utils/agentStatus.ts",
      "kind": "other",
-     "loc": 146,
+     "loc": 273,
      "test": true,
      "eager": [
       "components/terminal/TerminalSurface.vue",
       "composables/useAgentStatus.ts",
       "composables/useTerminalSessions.ts",
       "utils/backend-agent.ts",
-      "workspace/agentAttention.ts"
+      "workspace/agentAttention.ts",
+      "workspace/agentFacts.ts",
+      "workspace/runState.ts",
+      "workspace/turnCapture.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/focusVisible.ts",
+     "kind": "other",
+     "loc": 30,
+     "test": false,
+     "eager": [
+      "components/OpenedReposList.vue",
+      "components/OpenedReposSection.vue",
+      "components/terminal/TerminalSurface.vue",
+      "composables/useRepoScreen.ts",
+      "workspace/FilesMode.vue",
+      "workspace/HomeView.vue",
+      "workspace/IntegrationMode.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/useWorkspaceKeymap.ts"
      ],
      "lazy": []
     },
     {
      "path": "utils/paths.ts",
      "kind": "other",
-     "loc": 12,
+     "loc": 15,
      "test": true,
      "eager": [
-      "composables/useTerminalSessions.ts"
+      "components/OpenedReposList.vue",
+      "components/RepoNotOpened.vue",
+      "composables/terminalRestore.ts",
+      "composables/useFolderHistory.ts",
+      "composables/useOpenedRepos.ts",
+      "composables/useRepoScreen.ts",
+      "composables/useRepoTabs.ts",
+      "composables/useTerminalSessions.ts",
+      "workspace/runState.ts"
      ],
      "lazy": []
     },
     {
      "path": "utils/terminalEvents.ts",
      "kind": "other",
-     "loc": 12,
+     "loc": 28,
      "test": true,
      "eager": [
+      "composables/useTerminalSessions.ts",
+      "utils/backend-core.ts",
+      "utils/backend-runs.ts",
       "utils/backend.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/terminalTabRecord.ts",
+     "kind": "other",
+     "loc": 100,
+     "test": true,
+     "eager": [
+      "App.vue",
+      "composables/terminalRestore.ts",
+      "composables/useRepoTabs.ts",
+      "composables/useTerminalSessions.ts",
+      "workspace/RestorePane.vue",
+      "workspace/sessionRecords.ts",
+      "workspace/useSessionRecords.ts"
      ],
      "lazy": []
     },
     {
      "path": "utils/vt/DomTerminal.ts",
      "kind": "other",
-     "loc": 963,
+     "loc": 998,
      "test": true,
      "eager": [
       "components/terminal/TerminalSurface.vue"
@@ -6916,7 +7954,7 @@
     {
      "path": "utils/vt/emulator.ts",
      "kind": "other",
-     "loc": 1203,
+     "loc": 1247,
      "test": true,
      "eager": [
       "utils/vt/DomTerminal.ts"
@@ -6934,6 +7972,20 @@
      "lazy": []
     },
     {
+     "path": "utils/vt/programStatus.ts",
+     "kind": "other",
+     "loc": 67,
+     "test": true,
+     "eager": [
+      "composables/useAgentStatus.ts",
+      "utils/agentStatus.ts",
+      "utils/vt/DomTerminal.ts",
+      "utils/vt/emulator.ts",
+      "workspace/agentFacts.ts"
+     ],
+     "lazy": []
+    },
+    {
      "path": "utils/vt/wcwidth.ts",
      "kind": "other",
      "loc": 61,
@@ -6946,7 +7998,23 @@
    ],
    "commands": [
     {
+     "name": "terminal_attach",
+     "module": "commands/terminal.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
      "name": "terminal_close",
+     "module": "commands/terminal.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "terminal_list",
      "module": "commands/terminal.rs",
      "registry": "route",
      "callers": [
@@ -6970,6 +8038,14 @@
      ]
     },
     {
+     "name": "terminal_stop",
+     "module": "commands/terminal.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend-agent.ts"
+     ]
+    },
+    {
      "name": "terminal_write",
      "module": "commands/terminal.rs",
      "registry": "route",
@@ -6980,19 +8056,19 @@
    ],
    "totals": {
     "components": 3,
-    "composables": 3,
-    "others": 8,
-    "commands": 4,
+    "composables": 4,
+    "others": 11,
+    "commands": 7,
     "commandsWithoutRoute": 0,
     "filesWithoutTest": 1,
-    "loc": 4862
+    "loc": 6146
    },
    "importsFrom": {
     "ai": 1,
     "worktrees": 1,
     "settings": 3,
-    "shell": 1,
-    "shared": 5
+    "shell": 2,
+    "shared": 6
    }
   },
   "settings": {
@@ -7008,7 +8084,7 @@
     {
      "path": "components/AutomationsPanel.vue",
      "kind": "component",
-     "loc": 692,
+     "loc": 698,
      "test": false,
      "eager": [
       "components/SettingsPanel.vue"
@@ -7023,8 +8099,8 @@
     {
      "path": "components/HooksPanel.vue",
      "kind": "component",
-     "loc": 716,
-     "test": false,
+     "loc": 723,
+     "test": true,
      "eager": [
       "components/SettingsPanel.vue"
      ],
@@ -7038,8 +8114,8 @@
     {
      "path": "components/SettingsPanel.vue",
      "kind": "component",
-     "loc": 5256,
-     "test": false,
+     "loc": 5381,
+     "test": true,
      "eager": [],
      "lazy": [
       "App.vue",
@@ -7067,7 +8143,7 @@
     {
      "path": "composables/useSettings.ts",
      "kind": "composable",
-     "loc": 777,
+     "loc": 804,
      "test": true,
      "eager": [
       "App.vue",
@@ -7100,6 +8176,7 @@
       "composables/useArchivedBranches.ts",
       "composables/useBranchUpdatePrompt.ts",
       "composables/useCommitActions.ts",
+      "composables/useCommitPipeline.ts",
       "composables/useCommitReview.ts",
       "composables/useCommitTemplates.ts",
       "composables/useConflictHistory.ts",
@@ -7117,9 +8194,20 @@
       "composables/useScratchWorktree.ts",
       "composables/useSecretsScanner.ts",
       "composables/useStacks.ts",
+      "composables/useSupportPrompt.ts",
+      "launch/runLaunch.ts",
       "utils/interfaceSwitch.ts",
       "utils/interfaceSwitchAction.ts",
-      "workspace/WorkspaceBody.vue"
+      "workspace/ActionEditDialog.vue",
+      "workspace/RunLaunchForm.vue",
+      "workspace/TaskCommitPanel.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/actionCatalog.ts",
+      "workspace/personalActions.ts",
+      "workspace/useActionLaunch.ts",
+      "workspace/useCommitter.ts",
+      "workspace/useIdentityFact.ts",
+      "workspace/useTaskCommit.ts"
      ],
      "lazy": []
     }
@@ -7128,7 +8216,7 @@
     {
      "path": "utils/gitwandHook.ts",
      "kind": "other",
-     "loc": 145,
+     "loc": 152,
      "test": true,
      "eager": [
       "components/HooksPanel.vue"
@@ -7165,6 +8253,14 @@
     },
     {
      "name": "git_hook_list",
+     "module": "commands/ops.rs",
+     "registry": "route",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "git_hook_read_pre_commit",
      "module": "commands/ops.rs",
      "registry": "route",
      "callers": [
@@ -7228,6 +8324,14 @@
      ]
     },
     {
+     "name": "telemetry_track_ui",
+     "module": "commands/telemetry.rs",
+     "registry": "desktopOnly",
+     "callers": [
+      "utils/backend-ai.ts"
+     ]
+    },
+    {
      "name": "write_gitwandrc",
      "module": "commands/files.rs",
      "registry": "route",
@@ -7240,13 +8344,13 @@
     "components": 3,
     "composables": 2,
     "others": 2,
-    "commands": 11,
+    "commands": 13,
     "commandsWithoutRoute": 1,
-    "filesWithoutTest": 4,
-    "loc": 7820
+    "filesWithoutTest": 2,
+    "loc": 7992
    },
    "importsFrom": {
-    "repository": 2,
+    "repository": 4,
     "diff": 2,
     "merge": 2,
     "forges": 1,
@@ -7258,17 +8362,17 @@
   "shell": {
    "title": "Shell",
    "tests": {
-    "unit": "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi.",
+    "unit": "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useCollapsedRepos, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityChrome, activityFeedSingleton, prFeedSink, prDiff, prReads, useWorkspacePrs, homeItems, rowPr, TaskRowPr, homeOpen, HomeView, WorkspaceHome, TaskSidebarHome, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability, taskNode, repoAvatar, taskStats, taskAhead, useTaskStats, taskMeeting, taskPairs, useTaskMeetings, TaskRowMeeting, useRestoreCount, TaskLauncher, WorkspaceEmpty, helpTopics, HelpPane, guardrails, useGuardrails, GuardrailsPane; background runs: runReaders (claude, codex, vibe, opencode, runFixture), runState, runAgents, actionFile, actionVariables, actionTrust, actionCatalog, actionResolve, botFile, botStore, botCatalog, botCiSource, botDecide, botLaunch, useBotEngine, useBotControls, BotList, BotEnableDialog, botNew, BotCreateDialog, WorkspaceBots, personalActions, useSettings-runActions, runRecords, runLaunch, useActionLaunch, actionRun, runActivity, runChrome, useRuns, RunLaunchForm, RunView, RunResumeStrip, WorkspaceRuns, useSettings-runLimits.",
     "parity": "none",
-    "devWeb": "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.",
-    "devWebCannot": "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater.",
-    "packagedOnly": "The updater and its manifest, the native menu, the folder dialog (#314), OS notifications."
+    "devWeb": "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog. Background runs: a real `claude -p` run in a task worktree, steps, permission cards, follow-up, stop, reload and resume (slice 2 QA list); a real `codex exec --json` run (read-only then a follow-up that tries to write, a step limit, a follow-up as a new turn, stop, resume), scenarios in the slice 3 QA list; real Vibe and OpenCode runs (slice 4 QA list V1-V6, O1-O10), owed. Actions (slice 5 QA list A1-A12), owed. Bots (slice 6 QA list Q1-Q12), owed.",
+    "devWebCannot": "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater. A run launched from a dev:web started inside Claude Code (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB forces its permission mode back to default). Codex's refusal on Windows (the dev-server refuses on win32, not exercised on macOS). A Vibe permission card (Vibe cannot ask on -p). The dev route reads job logs through the REST API with the token, Rust through `gh api`.",
+    "packagedOnly": "The updater and its manifest, the native menu, the folder dialog (#314), OS notifications. Background runs: Channel delivery and re-attach after View > Reload Window, the per-launch --settings hooks reaching the Rust endpoint, claude auth status and codex login status from the packaged app's environment; Codex: the per-turn process group kill and the step-limit kill, Windows (refused: codex.cmd and a Job Object per turn are untested, and whether the Codex sandbox is enforced there at all), Linux Landlock from an AppImage, Channel delivery across turns and re-attach after View > Reload Window; Vibe: the per-turn setsid group kill, `vibe.exe` (uv) and its Job Object on Windows; OpenCode: the server tree kill and the quit-time kill, `opencode` on Windows (npm .cmd or native) and its Job Object, the hub's verdict path with real Tauri permission events."
    },
    "components": [
     {
      "path": "App.vue",
      "kind": "component",
-     "loc": 6510,
+     "loc": 6341,
      "test": false,
      "eager": [
       "main.ts"
@@ -7298,7 +8402,7 @@
     {
      "path": "components/AppHeader.vue",
      "kind": "component",
-     "loc": 1343,
+     "loc": 1349,
      "test": false,
      "eager": [
       "App.vue"
@@ -7313,7 +8417,7 @@
     {
      "path": "components/EmptyState.vue",
      "kind": "component",
-     "loc": 425,
+     "loc": 380,
      "test": false,
      "eager": [
       "App.vue"
@@ -7344,6 +8448,20 @@
      }
     },
     {
+     "path": "components/GitWandIllustration.vue",
+     "kind": "component",
+     "loc": 65,
+     "test": true,
+     "eager": [
+      "components/EmptyState.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "reviewed": false
+     }
+    },
+    {
      "path": "components/HelpView.vue",
      "kind": "component",
      "loc": 585,
@@ -7356,6 +8474,56 @@
       "fate": "rehome",
       "to": "palette",
       "note": "Guess: help opens from the palette rather than the dock.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "components/InterfaceToggle.vue",
+     "kind": "component",
+     "loc": 66,
+     "test": false,
+     "eager": [
+      "components/AppHeader.vue",
+      "launch/LaunchScreen.vue",
+      "workspace/TaskSidebar.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Classic | Workspace, wherever the interface is switched.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "components/RepoBlockAction.vue",
+     "kind": "component",
+     "loc": 26,
+     "test": false,
+     "eager": [
+      "components/RepoNotOpened.vue",
+      "workspace/RepoNotOpenedRow.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Open, or Try again, on a folder GitWand may not use; both interfaces.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "components/RepoNotOpened.vue",
+     "kind": "component",
+     "loc": 111,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "App.vue"
+     ],
+     "fate": {
+      "fate": "replace",
+      "by": "the row of the repository in the task sidebar (RepoNotOpenedRow)",
+      "note": "A tab whose folder GitWand may not use: why, and Open.",
       "reviewed": false
      }
     },
@@ -7376,8 +8544,8 @@
     {
      "path": "components/UpdateModal.vue",
      "kind": "component",
-     "loc": 357,
-     "test": false,
+     "loc": 371,
+     "test": true,
      "eager": [],
      "lazy": [
       "App.vue",
@@ -7394,7 +8562,8 @@
      "loc": 49,
      "test": false,
      "eager": [
-      "components/AppHeader.vue"
+      "components/AppHeader.vue",
+      "workspace/TaskSidebar.vue"
      ],
      "lazy": [],
      "fate": {
@@ -7421,13 +8590,15 @@
     {
      "path": "components/header/SearchPalette.vue",
      "kind": "component",
-     "loc": 436,
+     "loc": 448,
      "test": false,
      "eager": [
-      "App.vue"
+      "App.vue",
+      "workspace/workspacePalette.ts"
      ],
      "lazy": [
-      "App.vue"
+      "App.vue",
+      "workspace/WorkspaceBody.vue"
      ],
      "fate": {
       "fate": "rehome",
@@ -7453,9 +8624,125 @@
      }
     },
     {
+     "path": "components/icons/ToolIcon.vue",
+     "kind": "component",
+     "loc": 22,
+     "test": true,
+     "eager": [
+      "workspace/GitTreePane.vue",
+      "workspace/GuardrailsPane.vue",
+      "workspace/HelpPane.vue",
+      "workspace/PrPane.vue",
+      "workspace/RailWindowPane.vue",
+      "workspace/RestorePane.vue",
+      "workspace/SessionStatusBar.vue",
+      "workspace/TaskLauncher.vue",
+      "workspace/TaskSidebar.vue",
+      "workspace/ToolRail.vue",
+      "workspace/WorkspaceEmpty.vue"
+     ],
+     "lazy": [
+      "components/header/SearchPalette.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "launch/LaunchPreview.vue",
+     "kind": "component",
+     "loc": 213,
+     "test": false,
+     "eager": [
+      "launch/LaunchScreen.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "The launch screen's drawing of each interface.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "launch/LaunchScreen.vue",
+     "kind": "component",
+     "loc": 315,
+     "test": false,
+     "eager": [
+      "launch/runLaunch.ts"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "GitWand 4's launch screen, shown once.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/ActionEditDialog.vue",
+     "kind": "component",
+     "loc": 247,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "Creates or edits one of your Actions.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/ActionPicker.vue",
+     "kind": "component",
+     "loc": 258,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "Lists the repository's, your own and the built-in Actions for a task.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/ActionTrustDialog.vue",
+     "kind": "component",
+     "loc": 136,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "Asks once per repository before its Actions can start, showing their files.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/ActivityPanel.vue",
+     "kind": "component",
+     "loc": 383,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "The activity feed, newest first by day, from the sidebar's bell.",
+      "reviewed": false
+     }
+    },
+    {
      "path": "workspace/ArchivedSection.vue",
      "kind": "component",
-     "loc": 164,
+     "loc": 219,
      "test": true,
      "eager": [
       "workspace/TaskSidebar.vue"
@@ -7468,9 +8755,69 @@
      }
     },
     {
+     "path": "workspace/BotCreateDialog.vue",
+     "kind": "component",
+     "loc": 180,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "Creates a Bot file in the task's worktree: name, Action, daily limit.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/BotEnableDialog.vue",
+     "kind": "component",
+     "loc": 164,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "Turns a Bot on: shows its file and its Action, and the level its runs get.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/BotList.vue",
+     "kind": "component",
+     "loc": 224,
+     "test": true,
+     "eager": [
+      "workspace/ActionPicker.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Lists a task's Bots in the Action picker, with their state and today's runs.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/ChangesList.vue",
+     "kind": "component",
+     "loc": 275,
+     "test": true,
+     "eager": [
+      "workspace/FilesMode.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Files mode: what the task changed since its target, virtualized.",
+      "reviewed": false
+     }
+    },
+    {
      "path": "workspace/ClaudeHooksBanner.vue",
      "kind": "component",
-     "loc": 82,
+     "loc": 84,
      "test": true,
      "eager": [
       "workspace/WorkspaceBody.vue"
@@ -7482,10 +8829,160 @@
      }
     },
     {
+     "path": "workspace/FilesMode.vue",
+     "kind": "component",
+     "loc": 461,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "A task's Files mode: changes list or tree, plus the editor area (lazy).",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/GitTreePane.vue",
+     "kind": "component",
+     "loc": 293,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "The read-only Git Tree beside a task: the graph, a commit's diff, the combined diff.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/GuardrailsPane.vue",
+     "kind": "component",
+     "loc": 231,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "What a task lets its agents do with git, and what was refused.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/HelpPane.vue",
+     "kind": "component",
+     "loc": 264,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "Help beside a task: the topic list and each topic's page.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/HomeView.vue",
+     "kind": "component",
+     "loc": 745,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "The workspace home: Resume, For you, Running, Since your last visit, Quiet.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/IntegrationMerge.vue",
+     "kind": "component",
+     "loc": 224,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Integration mode, step 3: the PR's CI, Merge with its method or why not, Archive once merged.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/IntegrationMode.vue",
+     "kind": "component",
+     "loc": 805,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "A task's Integration mode: update from target, the task's PR and CI (lazy).",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/IntegrationPublish.vue",
+     "kind": "component",
+     "loc": 345,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Integration mode, step 2: Push, the branch's PR (Ready for review) and the form that opens one.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/IntegrationResidual.vue",
+     "kind": "component",
+     "loc": 185,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Integration mode: the conflicts an update left, the merge editor, Finish and Abort.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/IntegrationStanding.vue",
+     "kind": "component",
+     "loc": 96,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Integration mode: where the task's branch stands against its target, as two lanes.",
+      "reviewed": false
+     }
+    },
+    {
      "path": "workspace/NewTaskDialog.vue",
      "kind": "component",
-     "loc": 131,
-     "test": false,
+     "loc": 383,
+     "test": true,
      "eager": [],
      "lazy": [
       "workspace/WorkspaceBody.vue"
@@ -7498,9 +8995,10 @@
     {
      "path": "workspace/PermissionCard.vue",
      "kind": "component",
-     "loc": 267,
+     "loc": 323,
      "test": true,
      "eager": [
+      "workspace/HomeView.vue",
       "workspace/RequestsPanel.vue",
       "workspace/WorkspaceBody.vue"
      ],
@@ -7512,9 +9010,54 @@
      }
     },
     {
+     "path": "workspace/PrPane.vue",
+     "kind": "component",
+     "loc": 305,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "The task's own pull request beside it, read and answered.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/RailWindowPane.vue",
+     "kind": "component",
+     "loc": 137,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "The split pane's frame for a rail window: the rail icon, the title, ✕, and the v3 window inline below.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/RepoNotOpenedRow.vue",
+     "kind": "component",
+     "loc": 54,
+     "test": false,
+     "eager": [
+      "workspace/TaskSidebar.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "A repository whose folder GitWand may not use: why, and Open, in place of its tasks.",
+      "reviewed": false
+     }
+    },
+    {
      "path": "workspace/RequestsPanel.vue",
      "kind": "component",
-     "loc": 160,
+     "loc": 142,
      "test": true,
      "eager": [
       "workspace/WorkspaceBody.vue"
@@ -7527,10 +9070,116 @@
      }
     },
     {
+     "path": "workspace/RestorePane.vue",
+     "kind": "component",
+     "loc": 336,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "The task's restore points beside it: before each agent turn, go back, undo.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/RunAgentPicker.vue",
+     "kind": "component",
+     "loc": 40,
+     "test": false,
+     "eager": [
+      "workspace/ActionEditDialog.vue",
+      "workspace/RunLaunchForm.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "The agent radio group, shared by the run form and the Action editor.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/RunLaunchForm.vue",
+     "kind": "component",
+     "loc": 382,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "Starts or continues a background run in a task.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/RunResumeStrip.vue",
+     "kind": "component",
+     "loc": 141,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "Runs of the task whose process is gone, to continue with --resume.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/RunView.vue",
+     "kind": "component",
+     "loc": 615,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "components/terminal/TerminalSurface.vue"
+     ],
+     "fate": {
+      "fate": "keep",
+      "note": "A background run drawn as steps, in a Session tab.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/SessionStatusBar.vue",
+     "kind": "component",
+     "loc": 590,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Session mode: chips under the terminal, what the workspace knows about the active tab.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/TaskCommitPanel.vue",
+     "kind": "component",
+     "loc": 638,
+     "test": true,
+     "eager": [
+      "workspace/FilesMode.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Files mode: stage, discard and commit a task's changes through the classic commit gates.",
+      "reviewed": false
+     }
+    },
+    {
      "path": "workspace/TaskLauncher.vue",
      "kind": "component",
-     "loc": 84,
-     "test": false,
+     "loc": 385,
+     "test": true,
      "eager": [
       "workspace/WorkspaceBody.vue"
      ],
@@ -7543,7 +9192,7 @@
     {
      "path": "workspace/TaskRow.vue",
      "kind": "component",
-     "loc": 478,
+     "loc": 815,
      "test": false,
      "eager": [
       "workspace/TaskSidebar.vue"
@@ -7557,7 +9206,7 @@
     {
      "path": "workspace/TaskSidebar.vue",
      "kind": "component",
-     "loc": 274,
+     "loc": 645,
      "test": false,
      "eager": [
       "workspace/WorkspaceBody.vue"
@@ -7570,9 +9219,54 @@
      }
     },
     {
+     "path": "workspace/ToolRail.vue",
+     "kind": "component",
+     "loc": 283,
+     "test": false,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "The tool rail: stash, tags, worktrees, submodules, issue, release notes, search.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/ToolWindows.vue",
+     "kind": "component",
+     "loc": 77,
+     "test": false,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Chooses the v3 window the tool rail opened (stash, tags, worktrees, submodules, release notes), in the pane or as the fallback modal.",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/UnclaimedSessions.vue",
+     "kind": "component",
+     "loc": 163,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "Terminal sessions from before a reload that no tab took, at the top of the task sidebar.",
+      "reviewed": false
+     }
+    },
+    {
      "path": "workspace/WorkspaceBody.vue",
      "kind": "component",
-     "loc": 942,
+     "loc": 3494,
      "test": false,
      "eager": [],
      "lazy": [
@@ -7580,6 +9274,24 @@
      ],
      "fate": {
       "fate": "keep",
+      "reviewed": false
+     }
+    },
+    {
+     "path": "workspace/WorkspaceEmpty.vue",
+     "kind": "component",
+     "loc": 68,
+     "test": true,
+     "eager": [
+      "workspace/ActivityPanel.vue",
+      "workspace/PrPane.vue",
+      "workspace/RestorePane.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": [],
+     "fate": {
+      "fate": "keep",
+      "note": "The workspace's empty state: an accent icon, one sentence, at most one main action.",
       "reviewed": false
      }
     },
@@ -7603,7 +9315,7 @@
     {
      "path": "composables/branchPickerBridge.ts",
      "kind": "composable",
-     "loc": 59,
+     "loc": 66,
      "test": false,
      "eager": [
       "App.vue",
@@ -7623,8 +9335,8 @@
     {
      "path": "composables/useAppMenu.ts",
      "kind": "composable",
-     "loc": 402,
-     "test": false,
+     "loc": 407,
+     "test": true,
      "eager": [
       "App.vue"
      ],
@@ -7664,7 +9376,7 @@
     {
      "path": "composables/useFolderHistory.ts",
      "kind": "composable",
-     "loc": 122,
+     "loc": 117,
      "test": false,
      "eager": [
       "App.vue",
@@ -7673,7 +9385,10 @@
       "components/header/RepoTabStrip.vue",
       "composables/useAppMenu.ts",
       "composables/useGitWand.ts",
-      "composables/useRepoTabs.ts"
+      "composables/useRepoTabs.ts",
+      "main.ts",
+      "utils/devReadmit.ts",
+      "workspace/WorkspaceBody.vue"
      ],
      "lazy": []
     },
@@ -7712,7 +9427,7 @@
     {
      "path": "composables/useRepoTabs.ts",
      "kind": "composable",
-     "loc": 288,
+     "loc": 374,
      "test": true,
      "eager": [
       "App.vue",
@@ -7720,7 +9435,11 @@
       "components/RepoTabBar.vue",
       "components/header/BranchSelector.vue",
       "components/header/RepoTabStrip.vue",
+      "composables/useProjectSessions.ts",
+      "main.ts",
+      "utils/devReadmit.ts",
       "workspace/WorkspaceBody.vue",
+      "workspace/useLeaving.ts",
       "workspace/useTasks.ts"
      ],
      "lazy": []
@@ -7728,7 +9447,7 @@
     {
      "path": "composables/useUpdateCheck.ts",
      "kind": "composable",
-     "loc": 50,
+     "loc": 51,
      "test": true,
      "eager": [
       "App.vue",
@@ -7739,7 +9458,7 @@
     {
      "path": "composables/useWorkspacePreviewRow.ts",
      "kind": "composable",
-     "loc": 57,
+     "loc": 68,
      "test": true,
      "eager": [
       "components/SettingsPanel.vue"
@@ -7751,7 +9470,7 @@
     {
      "path": "bootstrap.ts",
      "kind": "other",
-     "loc": 27,
+     "loc": 28,
      "test": false,
      "eager": [
       "main.ts"
@@ -7759,23 +9478,72 @@
      "lazy": []
     },
     {
+     "path": "components/icons/toolIcons.ts",
+     "kind": "other",
+     "loc": 85,
+     "test": false,
+     "eager": [
+      "components/header/SearchPalette.vue",
+      "components/icons/ToolIcon.vue",
+      "workspace/WorkspaceEmpty.vue",
+      "workspace/toolRail.ts",
+      "workspace/workspacePalette.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "launch/runLaunch.ts",
+     "kind": "other",
+     "loc": 41,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "main.ts"
+     ]
+    },
+    {
      "path": "locales/workspace/en.ts",
      "kind": "other",
-     "loc": 120,
+     "loc": 1203,
      "test": false,
      "eager": [
       "locales/workspace/es.ts",
       "locales/workspace/fr.ts",
       "locales/workspace/pt-BR.ts",
       "locales/workspace/zh-CN.ts",
-      "utils/workspaceStrings.ts"
+      "utils/workspaceStrings.ts",
+      "workspace/ActionEditDialog.vue",
+      "workspace/ActionPicker.vue",
+      "workspace/BotCreateDialog.vue",
+      "workspace/BotList.vue",
+      "workspace/ChangesList.vue",
+      "workspace/GuardrailsPane.vue",
+      "workspace/RunLaunchForm.vue",
+      "workspace/RunView.vue",
+      "workspace/SessionStatusBar.vue",
+      "workspace/TaskCommitPanel.vue",
+      "workspace/ToolRail.vue",
+      "workspace/actionCatalog.ts",
+      "workspace/botCatalog.ts",
+      "workspace/botNew.ts",
+      "workspace/guardrails.ts",
+      "workspace/helpTopics.ts",
+      "workspace/integrationRefusal.ts",
+      "workspace/runAgents.ts",
+      "workspace/runChrome.ts",
+      "workspace/runLaunch.ts",
+      "workspace/useActionLaunch.ts",
+      "workspace/useBotControls.ts",
+      "workspace/useBotEngine.ts",
+      "workspace/useBranchFreshness.ts",
+      "workspace/useIntegrationFlow.ts"
      ],
      "lazy": []
     },
     {
      "path": "locales/workspace/es.ts",
      "kind": "other",
-     "loc": 111,
+     "loc": 1192,
      "test": false,
      "eager": [],
      "lazy": [
@@ -7785,7 +9553,7 @@
     {
      "path": "locales/workspace/fr.ts",
      "kind": "other",
-     "loc": 111,
+     "loc": 1192,
      "test": false,
      "eager": [],
      "lazy": [
@@ -7795,7 +9563,7 @@
     {
      "path": "locales/workspace/pt-BR.ts",
      "kind": "other",
-     "loc": 111,
+     "loc": 1192,
      "test": false,
      "eager": [],
      "lazy": [
@@ -7805,7 +9573,7 @@
     {
      "path": "locales/workspace/zh-CN.ts",
      "kind": "other",
-     "loc": 111,
+     "loc": 1192,
      "test": false,
      "eager": [],
      "lazy": [
@@ -7815,10 +9583,46 @@
     {
      "path": "main.ts",
      "kind": "other",
-     "loc": 15,
+     "loc": 49,
      "test": false,
      "eager": [],
      "lazy": []
+    },
+    {
+     "path": "utils/backend-guardrails.ts",
+     "kind": "other",
+     "loc": 87,
+     "test": false,
+     "eager": [
+      "workspace/GuardrailsPane.vue",
+      "workspace/RunLaunchForm.vue",
+      "workspace/guardrails.ts",
+      "workspace/useGuardrails.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/headerInterfaceSwitch.ts",
+     "kind": "other",
+     "loc": 34,
+     "test": true,
+     "eager": [],
+     "lazy": [
+      "App.vue"
+     ]
+    },
+    {
+     "path": "utils/installUpdate.ts",
+     "kind": "other",
+     "loc": 66,
+     "test": true,
+     "eager": [
+      "components/UpdateModal.vue",
+      "composables/useUpdateCheck.ts"
+     ],
+     "lazy": [
+      "utils/backend.ts"
+     ]
     },
     {
      "path": "utils/interfaceSwitch.ts",
@@ -7833,46 +9637,292 @@
     {
      "path": "utils/interfaceSwitchAction.ts",
      "kind": "other",
-     "loc": 20,
+     "loc": 61,
      "test": false,
      "eager": [
       "composables/useWorkspacePreviewRow.ts",
+      "utils/headerInterfaceSwitch.ts",
       "workspace/WorkspaceBody.vue",
-      "workspace/WorkspaceShell.vue"
+      "workspace/WorkspaceShell.vue",
+      "workspace/useLeaving.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/launchChoice.ts",
+     "kind": "other",
+     "loc": 43,
+     "test": false,
+     "eager": [
+      "launch/LaunchScreen.vue",
+      "launch/runLaunch.ts",
+      "utils/interfaceSwitchAction.ts",
+      "utils/uiTelemetry.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/openInExternalEditor.ts",
+     "kind": "other",
+     "loc": 16,
+     "test": true,
+     "eager": [
+      "App.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "utils/uiTelemetry.ts",
+     "kind": "other",
+     "loc": 46,
+     "test": true,
+     "eager": [
+      "launch/runLaunch.ts",
+      "utils/interfaceSwitchAction.ts"
+     ],
+     "lazy": [
+      "main.ts"
+     ]
+    },
+    {
+     "path": "utils/waitFor.ts",
+     "kind": "other",
+     "loc": 21,
+     "test": true,
+     "eager": [
+      "components/terminal/TerminalSurface.vue",
+      "workspace/FilesMode.vue",
+      "workspace/WorkspaceBody.vue"
      ],
      "lazy": []
     },
     {
      "path": "utils/workspaceStrings.ts",
      "kind": "other",
-     "loc": 120,
+     "loc": 152,
      "test": true,
      "eager": [
       "components/SettingsPanel.vue",
       "components/terminal/TerminalSurface.vue",
       "composables/useClaudeHooksRow.ts",
       "composables/useWorkspacePreviewRow.ts",
+      "launch/LaunchPreview.vue",
+      "launch/LaunchScreen.vue",
+      "launch/runLaunch.ts",
+      "utils/headerInterfaceSwitch.ts",
+      "workspace/ActionEditDialog.vue",
+      "workspace/ActionPicker.vue",
+      "workspace/ActionTrustDialog.vue",
+      "workspace/ActivityPanel.vue",
       "workspace/ArchivedSection.vue",
+      "workspace/BotCreateDialog.vue",
+      "workspace/BotEnableDialog.vue",
+      "workspace/BotList.vue",
+      "workspace/ChangesList.vue",
       "workspace/ClaudeHooksBanner.vue",
+      "workspace/FilesMode.vue",
+      "workspace/GitTreePane.vue",
+      "workspace/GuardrailsPane.vue",
+      "workspace/HelpPane.vue",
+      "workspace/HomeView.vue",
+      "workspace/IntegrationMerge.vue",
+      "workspace/IntegrationMode.vue",
+      "workspace/IntegrationPublish.vue",
+      "workspace/IntegrationResidual.vue",
+      "workspace/IntegrationStanding.vue",
       "workspace/NewTaskDialog.vue",
       "workspace/PermissionCard.vue",
+      "workspace/PrPane.vue",
+      "workspace/RailWindowPane.vue",
+      "workspace/RepoNotOpenedRow.vue",
       "workspace/RequestsPanel.vue",
+      "workspace/RestorePane.vue",
+      "workspace/RunAgentPicker.vue",
+      "workspace/RunLaunchForm.vue",
+      "workspace/RunResumeStrip.vue",
+      "workspace/RunView.vue",
+      "workspace/SessionStatusBar.vue",
+      "workspace/TaskCommitPanel.vue",
       "workspace/TaskLauncher.vue",
       "workspace/TaskRow.vue",
       "workspace/TaskSidebar.vue",
+      "workspace/ToolRail.vue",
+      "workspace/UnclaimedSessions.vue",
       "workspace/WorkspaceBody.vue",
       "workspace/WorkspaceShell.vue",
+      "workspace/afterCreation.ts",
+      "workspace/agentSend.ts",
+      "workspace/botLaunch.ts",
+      "workspace/feedNavigation.ts",
+      "workspace/fetchListedRemote.ts",
+      "workspace/integrationRefusal.ts",
+      "workspace/mergeBlock.ts",
+      "workspace/prDraft.ts",
+      "workspace/restorePoints.ts",
+      "workspace/rowPr.ts",
+      "workspace/runChrome.ts",
+      "workspace/sessionControl.ts",
+      "workspace/taskMeeting.ts",
+      "workspace/toolWindows.ts",
+      "workspace/useActionLaunch.ts",
       "workspace/useAgentAttention.ts",
+      "workspace/useBotControls.ts",
+      "workspace/useBotEngine.ts",
+      "workspace/useBranchFreshness.ts",
+      "workspace/useIdentityFact.ts",
+      "workspace/useIntegrationFlow.ts",
+      "workspace/useLeaving.ts",
       "workspace/useNewTask.ts",
+      "workspace/usePrSendToAgent.ts",
+      "workspace/useResidual.ts",
+      "workspace/useRestorePoints.ts",
       "workspace/useTaskArchive.ts",
-      "workspace/useTasks.ts"
+      "workspace/useTaskCommit.ts",
+      "workspace/useTasks.ts",
+      "workspace/useUnclaimedSessions.ts",
+      "workspace/useWorkspaceKeymap.ts",
+      "workspace/workspaceMenu.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/actionCatalog.ts",
+     "kind": "other",
+     "loc": 244,
+     "test": true,
+     "eager": [
+      "workspace/ActionPicker.vue",
+      "workspace/ActionTrustDialog.vue",
+      "workspace/PrPane.vue",
+      "workspace/botCatalog.ts",
+      "workspace/botNew.ts",
+      "workspace/useActionLaunch.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/actionFile.ts",
+     "kind": "other",
+     "loc": 243,
+     "test": true,
+     "eager": [
+      "workspace/ActionEditDialog.vue",
+      "workspace/ActionTrustDialog.vue",
+      "workspace/BotCreateDialog.vue",
+      "workspace/BotEnableDialog.vue",
+      "workspace/RunLaunchForm.vue",
+      "workspace/actionCatalog.ts",
+      "workspace/actionVariables.ts",
+      "workspace/botCatalog.ts",
+      "workspace/botFile.ts",
+      "workspace/botNew.ts",
+      "workspace/personalActions.ts",
+      "workspace/useActionLaunch.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/actionResolve.ts",
+     "kind": "other",
+     "loc": 243,
+     "test": true,
+     "eager": [
+      "workspace/PrPane.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/actionRun.ts",
+      "workspace/botLaunch.ts",
+      "workspace/useActionLaunch.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/actionRun.ts",
+     "kind": "other",
+     "loc": 37,
+     "test": false,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/PrPane.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/useActionLaunch.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/actionTrust.ts",
+     "kind": "other",
+     "loc": 124,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/actionCatalog.ts",
+      "workspace/botCatalog.ts",
+      "workspace/botNew.ts",
+      "workspace/useActionLaunch.ts",
+      "workspace/useBotControls.ts",
+      "workspace/useBotEngine.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/actionVariables.ts",
+     "kind": "other",
+     "loc": 272,
+     "test": true,
+     "eager": [
+      "workspace/actionResolve.ts",
+      "workspace/botCatalog.ts",
+      "workspace/botNew.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/activityChrome.ts",
+     "kind": "other",
+     "loc": 32,
+     "test": true,
+     "eager": [
+      "workspace/ActivityPanel.vue",
+      "workspace/HomeView.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/activityFeed.ts",
+     "kind": "other",
+     "loc": 241,
+     "test": true,
+     "eager": [
+      "workspace/ActivityPanel.vue",
+      "workspace/HomeView.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/activityChrome.ts",
+      "workspace/feedNavigation.ts",
+      "workspace/homeItems.ts",
+      "workspace/prFeedSink.ts",
+      "workspace/useAgentAttention.ts",
+      "workspace/useBotEngine.ts",
+      "workspace/useFeedReading.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/afterCreation.ts",
+     "kind": "other",
+     "loc": 78,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/useNewTask.ts",
+      "workspace/useTaskArchive.ts"
      ],
      "lazy": []
     },
     {
      "path": "workspace/agentAttention.ts",
      "kind": "other",
-     "loc": 61,
+     "loc": 77,
      "test": true,
      "eager": [
       "workspace/WorkspaceBody.vue",
@@ -7881,15 +9931,349 @@
      "lazy": []
     },
     {
-     "path": "workspace/paths.ts",
+     "path": "workspace/agentFacts.ts",
      "kind": "other",
-     "loc": 21,
+     "loc": 50,
+     "test": false,
+     "eager": [
+      "composables/useAgentStatus.ts",
+      "workspace/WorkspaceBody.vue",
+      "workspace/sessionControl.ts",
+      "workspace/useSessionRecords.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/agentReviewText.ts",
+     "kind": "other",
+     "loc": 59,
+     "test": true,
+     "eager": [
+      "workspace/PrPane.vue",
+      "workspace/actionResolve.ts",
+      "workspace/actionVariables.ts",
+      "workspace/agentSend.ts",
+      "workspace/usePrSendToAgent.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/agentSend.ts",
+     "kind": "other",
+     "loc": 95,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/TaskCommitPanel.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/usePrSendToAgent.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/agentTab.ts",
+     "kind": "other",
+     "loc": 50,
+     "test": true,
+     "eager": [
+      "workspace/agentSend.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/agentWorkText.ts",
+     "kind": "other",
+     "loc": 34,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/TaskCommitPanel.vue",
+      "workspace/actionVariables.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/botCatalog.ts",
+     "kind": "other",
+     "loc": 148,
+     "test": true,
+     "eager": [
+      "workspace/BotCreateDialog.vue",
+      "workspace/BotEnableDialog.vue",
+      "workspace/BotList.vue",
+      "workspace/botDecide.ts",
+      "workspace/botLaunch.ts",
+      "workspace/botNew.ts",
+      "workspace/useBotControls.ts",
+      "workspace/useBotEngine.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/botCiSource.ts",
+     "kind": "other",
+     "loc": 83,
      "test": true,
      "eager": [
       "workspace/WorkspaceBody.vue",
+      "workspace/useBotEngine.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/botDecide.ts",
+     "kind": "other",
+     "loc": 63,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/botLaunch.ts",
+      "workspace/runActivity.ts",
+      "workspace/useBotEngine.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/botFile.ts",
+     "kind": "other",
+     "loc": 84,
+     "test": true,
+     "eager": [
+      "workspace/botCatalog.ts",
+      "workspace/botNew.ts",
+      "workspace/botStore.ts",
+      "workspace/useBotEngine.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/botLaunch.ts",
+     "kind": "other",
+     "loc": 121,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/useBotEngine.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/botNew.ts",
+     "kind": "other",
+     "loc": 99,
+     "test": true,
+     "eager": [
+      "workspace/BotCreateDialog.vue",
+      "workspace/useBotControls.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/botStore.ts",
+     "kind": "other",
+     "loc": 345,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/botCatalog.ts",
+      "workspace/botDecide.ts",
+      "workspace/useBotControls.ts",
+      "workspace/useBotEngine.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/branchFreshness.ts",
+     "kind": "other",
+     "loc": 141,
+     "test": true,
+     "eager": [
+      "workspace/SessionStatusBar.vue",
+      "workspace/useBranchFreshness.ts",
+      "workspace/useRepoFetchPoller.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/feedNavigation.ts",
+     "kind": "other",
+     "loc": 118,
+     "test": true,
+     "eager": [
+      "workspace/ActivityPanel.vue",
+      "workspace/HomeView.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/fetchListedRemote.ts",
+     "kind": "other",
+     "loc": 9,
+     "test": false,
+     "eager": [
+      "workspace/useIntegrationActions.ts",
+      "workspace/useTaskUpdate.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/filesChrome.ts",
+     "kind": "other",
+     "loc": 49,
+     "test": true,
+     "eager": [
+      "workspace/ChangesList.vue",
+      "workspace/FilesMode.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/guardrails.ts",
+     "kind": "other",
+     "loc": 50,
+     "test": false,
+     "eager": [
+      "workspace/GuardrailsPane.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/useGuardrails.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/helpTopics.ts",
+     "kind": "other",
+     "loc": 133,
+     "test": true,
+     "eager": [
+      "workspace/HelpPane.vue",
+      "workspace/TaskLauncher.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/usePaneView.ts",
+      "workspace/workspacePalette.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/homeItems.ts",
+     "kind": "other",
+     "loc": 330,
+     "test": true,
+     "eager": [
+      "workspace/HomeView.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/homeOpen.ts",
+      "workspace/rowPr.ts",
+      "workspace/useMergedPrHints.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/homeOpen.ts",
+     "kind": "other",
+     "loc": 51,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/integrationChrome.ts",
+     "kind": "other",
+     "loc": 77,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMerge.vue",
+      "workspace/IntegrationMode.vue",
+      "workspace/IntegrationPublish.vue",
+      "workspace/IntegrationStanding.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/integrationRefusal.ts",
+     "kind": "other",
+     "loc": 112,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMerge.vue",
+      "workspace/IntegrationMode.vue",
+      "workspace/IntegrationPublish.vue",
+      "workspace/SessionStatusBar.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/branchFreshness.ts",
+      "workspace/integrationTarget.ts",
+      "workspace/useBranchFreshness.ts",
+      "workspace/useIdentityFact.ts",
+      "workspace/useIntegrationFlow.ts",
+      "workspace/useIntegrationState.ts",
+      "workspace/useTaskUpdate.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/integrationSteps.css",
+     "kind": "other",
+     "loc": 122,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMerge.vue",
+      "workspace/IntegrationMode.vue",
+      "workspace/IntegrationPublish.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/integrationTarget.ts",
+     "kind": "other",
+     "loc": 76,
+     "test": true,
+     "eager": [
+      "workspace/prDraft.ts",
+      "workspace/taskAhead.ts",
+      "workspace/useIntegrationState.ts",
+      "workspace/useTaskMeetings.ts",
+      "workspace/useTaskUpdate.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/mergeBlock.ts",
+     "kind": "other",
+     "loc": 112,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMerge.vue",
+      "workspace/useIntegrationActions.ts",
+      "workspace/useIntegrationFlow.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/paths.ts",
+     "kind": "other",
+     "loc": 65,
+     "test": true,
+     "eager": [
+      "composables/useRepoAdmission.ts",
+      "composables/useRepoTabs.ts",
+      "composables/useSubmoduleTabs.ts",
+      "utils/enabledBots.ts",
+      "workspace/RestorePane.vue",
+      "workspace/TaskLauncher.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/afterCreation.ts",
+      "workspace/restorePoints.ts",
+      "workspace/treePaneRefresh.ts",
+      "workspace/turnCapture.ts",
       "workspace/useAgentLock.ts",
-      "workspace/useNewTask.ts",
+      "workspace/useGuardrails.ts",
+      "workspace/useRestoreCount.ts",
+      "workspace/useRestorePoints.ts",
       "workspace/useTaskArchive.ts",
+      "workspace/useTaskCommit.ts",
+      "workspace/useTaskMode.ts",
       "workspace/useTasks.ts"
      ],
      "lazy": []
@@ -7906,38 +10290,880 @@
      "lazy": []
     },
     {
+     "path": "workspace/personalActions.ts",
+     "kind": "other",
+     "loc": 144,
+     "test": true,
+     "eager": [
+      "workspace/ActionEditDialog.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/actionCatalog.ts",
+      "workspace/useActionLaunch.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/prDiff.ts",
+     "kind": "other",
+     "loc": 103,
+     "test": true,
+     "eager": [
+      "workspace/homeItems.ts",
+      "workspace/prFeedSink.ts",
+      "workspace/prReads.ts",
+      "workspace/rowPr.ts",
+      "workspace/useWorkspacePrs.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/prDraft.ts",
+     "kind": "other",
+     "loc": 101,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/IntegrationPublish.vue",
+      "workspace/useIntegrationFlow.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/prFeedSink.ts",
+     "kind": "other",
+     "loc": 75,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/prReads.ts",
+      "workspace/useWorkspacePrs.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/prPaneSignal.ts",
+     "kind": "other",
+     "loc": 22,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/usePrPaneStanding.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/prReads.ts",
+     "kind": "other",
+     "loc": 126,
+     "test": true,
+     "eager": [
+      "workspace/homeItems.ts",
+      "workspace/useWorkspacePrs.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/pushStanding.ts",
+     "kind": "other",
+     "loc": 70,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/IntegrationPublish.vue",
+      "workspace/branchFreshness.ts",
+      "workspace/integrationChrome.ts",
+      "workspace/mergeBlock.ts",
+      "workspace/prDraft.ts",
+      "workspace/useIntegrationActions.ts",
+      "workspace/useIntegrationFlow.ts",
+      "workspace/usePrPaneStanding.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/repoAvatar.ts",
+     "kind": "other",
+     "loc": 35,
+     "test": true,
+     "eager": [
+      "workspace/TaskSidebar.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/restorePoints.ts",
+     "kind": "other",
+     "loc": 124,
+     "test": true,
+     "eager": [
+      "workspace/RestorePane.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/useRestoreCount.ts",
+      "workspace/useRestorePoints.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/rowPr.ts",
+     "kind": "other",
+     "loc": 68,
+     "test": true,
+     "eager": [
+      "workspace/TaskRow.vue",
+      "workspace/TaskSidebar.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runActivity.ts",
+     "kind": "other",
+     "loc": 41,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runAgents.ts",
+     "kind": "other",
+     "loc": 68,
+     "test": true,
+     "eager": [
+      "workspace/ActionEditDialog.vue",
+      "workspace/RunAgentPicker.vue",
+      "workspace/RunLaunchForm.vue",
+      "workspace/RunView.vue",
+      "workspace/actionCatalog.ts",
+      "workspace/actionFile.ts",
+      "workspace/runChrome.ts",
+      "workspace/runLaunch.ts",
+      "workspace/runRecords.ts",
+      "workspace/usePermissionRequests.ts",
+      "workspace/useRuns.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runChrome.ts",
+     "kind": "other",
+     "loc": 209,
+     "test": true,
+     "eager": [
+      "workspace/RunResumeStrip.vue",
+      "workspace/RunView.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/useRuns.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runLaunch.ts",
+     "kind": "other",
+     "loc": 165,
+     "test": true,
+     "eager": [
+      "workspace/ActionEditDialog.vue",
+      "workspace/ActionTrustDialog.vue",
+      "workspace/BotEnableDialog.vue",
+      "workspace/RunLaunchForm.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/actionFile.ts",
+      "workspace/botLaunch.ts",
+      "workspace/personalActions.ts",
+      "workspace/useActionLaunch.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/claude/allow-deny.jsonl",
+     "kind": "other",
+     "loc": 16,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/claude/bash-edit.jsonl",
+     "kind": "other",
+     "loc": 19,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/claude/crash.jsonl",
+     "kind": "other",
+     "loc": 3,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/claude/cut-start.jsonl",
+     "kind": "other",
+     "loc": 3,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/claude/follow-up.jsonl",
+     "kind": "other",
+     "loc": 17,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/claude/max-turns.jsonl",
+     "kind": "other",
+     "loc": 16,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/claude/read-write-denied.jsonl",
+     "kind": "other",
+     "loc": 16,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/claude/truncated.jsonl",
+     "kind": "other",
+     "loc": 4,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/claude/unknown-and-missing.jsonl",
+     "kind": "other",
+     "loc": 7,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/codex/crash-before-thread.jsonl",
+     "kind": "other",
+     "loc": 2,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/codex/cut-start.jsonl",
+     "kind": "other",
+     "loc": 5,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/codex/follow-up.jsonl",
+     "kind": "other",
+     "loc": 16,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/codex/limit-marker.jsonl",
+     "kind": "other",
+     "loc": 7,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/codex/other-items.jsonl",
+     "kind": "other",
+     "loc": 14,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/codex/read-only-refused.jsonl",
+     "kind": "other",
+     "loc": 8,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/codex/spike-read-only.jsonl",
+     "kind": "other",
+     "loc": 11,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/codex/steps-limit.jsonl",
+     "kind": "other",
+     "loc": 8,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/codex/turn-failed.jsonl",
+     "kind": "other",
+     "loc": 7,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/codex/unknown-and-missing.jsonl",
+     "kind": "other",
+     "loc": 6,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/codex/write-edit.jsonl",
+     "kind": "other",
+     "loc": 10,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/opencode/cut-start.jsonl",
+     "kind": "other",
+     "loc": 3,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/opencode/execution-failed.jsonl",
+     "kind": "other",
+     "loc": 6,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/opencode/follow-up.jsonl",
+     "kind": "other",
+     "loc": 12,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/opencode/limit.jsonl",
+     "kind": "other",
+     "loc": 6,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/opencode/observed-permission-asked.jsonl",
+     "kind": "other",
+     "loc": 1,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/opencode/observed-session-created.jsonl",
+     "kind": "other",
+     "loc": 1,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/opencode/permission-denied.jsonl",
+     "kind": "other",
+     "loc": 10,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/opencode/server-error.jsonl",
+     "kind": "other",
+     "loc": 2,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/opencode/unknown-and-missing.jsonl",
+     "kind": "other",
+     "loc": 6,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/opencode/write-run.jsonl",
+     "kind": "other",
+     "loc": 11,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/vibe/ask-denied.jsonl",
+     "kind": "other",
+     "loc": 8,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/vibe/cut-start.jsonl",
+     "kind": "other",
+     "loc": 4,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/vibe/follow-up.jsonl",
+     "kind": "other",
+     "loc": 11,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/vibe/in-progress.jsonl",
+     "kind": "other",
+     "loc": 8,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/vibe/infra-failure.jsonl",
+     "kind": "other",
+     "loc": 4,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/vibe/no-export.jsonl",
+     "kind": "other",
+     "loc": 4,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/vibe/other-effects.jsonl",
+     "kind": "other",
+     "loc": 14,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/vibe/price-limit.jsonl",
+     "kind": "other",
+     "loc": 5,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/vibe/spike-accept-edits.jsonl",
+     "kind": "other",
+     "loc": 6,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/vibe/turn-limit.jsonl",
+     "kind": "other",
+     "loc": 5,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/vibe/unknown-and-missing.jsonl",
+     "kind": "other",
+     "loc": 7,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/__fixtures__/vibe/write-run.jsonl",
+     "kind": "other",
+     "loc": 9,
+     "test": false,
+     "eager": [],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/claude.ts",
+     "kind": "other",
+     "loc": 220,
+     "test": true,
+     "eager": [
+      "workspace/runReaders/index.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/codex.ts",
+     "kind": "other",
+     "loc": 199,
+     "test": true,
+     "eager": [
+      "workspace/runReaders/index.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/index.ts",
+     "kind": "other",
+     "loc": 22,
+     "test": false,
+     "eager": [
+      "workspace/useRuns.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/opencode.ts",
+     "kind": "other",
+     "loc": 191,
+     "test": true,
+     "eager": [
+      "workspace/runReaders/index.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/shared.ts",
+     "kind": "other",
+     "loc": 52,
+     "test": false,
+     "eager": [
+      "workspace/runReaders/claude.ts",
+      "workspace/runReaders/codex.ts",
+      "workspace/runReaders/opencode.ts",
+      "workspace/runReaders/vibe.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/types.ts",
+     "kind": "other",
+     "loc": 57,
+     "test": false,
+     "eager": [
+      "workspace/runChrome.ts",
+      "workspace/runReaders/claude.ts",
+      "workspace/runReaders/codex.ts",
+      "workspace/runReaders/index.ts",
+      "workspace/runReaders/opencode.ts",
+      "workspace/runReaders/shared.ts",
+      "workspace/runReaders/vibe.ts",
+      "workspace/runState.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runReaders/vibe.ts",
+     "kind": "other",
+     "loc": 224,
+     "test": true,
+     "eager": [
+      "workspace/runReaders/index.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runRecords.ts",
+     "kind": "other",
+     "loc": 226,
+     "test": true,
+     "eager": [
+      "components/terminal/TerminalSurface.vue",
+      "workspace/RunLaunchForm.vue",
+      "workspace/RunResumeStrip.vue",
+      "workspace/RunView.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/runActivity.ts",
+      "workspace/runChrome.ts",
+      "workspace/runLaunch.ts",
+      "workspace/useActionLaunch.ts",
+      "workspace/useAgentAttention.ts",
+      "workspace/useRuns.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/runState.ts",
+     "kind": "other",
+     "loc": 332,
+     "test": true,
+     "eager": [
+      "workspace/RunView.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/runChrome.ts",
+      "workspace/runRecords.ts",
+      "workspace/useRuns.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/sessionChrome.ts",
+     "kind": "other",
+     "loc": 76,
+     "test": true,
+     "eager": [
+      "workspace/SessionStatusBar.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/sessionControl.ts",
+      "workspace/silence.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/sessionControl.ts",
+     "kind": "other",
+     "loc": 238,
+     "test": true,
+     "eager": [
+      "workspace/SessionStatusBar.vue",
+      "workspace/TaskRow.vue",
+      "workspace/TaskSidebar.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/sessionRecords.ts",
+     "kind": "other",
+     "loc": 172,
+     "test": true,
+     "eager": [
+      "workspace/RunResumeStrip.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/sessionControl.ts",
+      "workspace/useSessionRecords.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/silence.ts",
+     "kind": "other",
+     "loc": 83,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/taskAhead.ts",
+     "kind": "other",
+     "loc": 43,
+     "test": true,
+     "eager": [
+      "workspace/branchFreshness.ts",
+      "workspace/useBranchFreshness.ts",
+      "workspace/useTaskStats.ts"
+     ],
+     "lazy": []
+    },
+    {
      "path": "workspace/taskLabel.ts",
      "kind": "other",
-     "loc": 44,
+     "loc": 61,
      "test": true,
      "eager": [
       "workspace/TaskRow.vue",
       "workspace/WorkspaceBody.vue",
+      "workspace/actionResolve.ts",
       "workspace/agentAttention.ts",
+      "workspace/feedNavigation.ts",
+      "workspace/homeItems.ts",
+      "workspace/useNewTask.ts",
       "workspace/usePermissionUi.ts",
-      "workspace/useTaskArchive.ts"
+      "workspace/useTaskArchive.ts",
+      "workspace/useTaskMeetings.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/taskMeeting.ts",
+     "kind": "other",
+     "loc": 138,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/TaskRow.vue",
+      "workspace/TaskSidebar.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/homeItems.ts",
+      "workspace/taskPairs.ts",
+      "workspace/useIntegrationState.ts",
+      "workspace/useTaskMeetings.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/taskNode.ts",
+     "kind": "other",
+     "loc": 22,
+     "test": true,
+     "eager": [
+      "workspace/TaskRow.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/taskPairs.ts",
+     "kind": "other",
+     "loc": 136,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/TaskRow.vue",
+      "workspace/TaskSidebar.vue",
+      "workspace/useTaskMeetings.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/taskStats.ts",
+     "kind": "other",
+     "loc": 237,
+     "test": true,
+     "eager": [
+      "workspace/TaskRow.vue",
+      "workspace/TaskSidebar.vue",
+      "workspace/homeItems.ts",
+      "workspace/sessionChrome.ts",
+      "workspace/useRestoreCount.ts",
+      "workspace/useTaskMeetings.ts",
+      "workspace/useTaskStats.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/taskSubtitle.ts",
+     "kind": "other",
+     "loc": 59,
+     "test": true,
+     "eager": [
+      "workspace/TaskRow.vue",
+      "workspace/WorkspaceBody.vue"
      ],
      "lazy": []
     },
     {
      "path": "workspace/taskSummary.ts",
      "kind": "other",
-     "loc": 70,
+     "loc": 72,
      "test": true,
      "eager": [
+      "workspace/HomeView.vue",
       "workspace/RequestsPanel.vue",
       "workspace/TaskLauncher.vue",
       "workspace/TaskRow.vue",
       "workspace/TaskSidebar.vue",
       "workspace/WorkspaceBody.vue",
-      "workspace/agentAttention.ts"
+      "workspace/agentAttention.ts",
+      "workspace/homeItems.ts",
+      "workspace/sessionChrome.ts",
+      "workspace/taskNode.ts",
+      "workspace/taskSubtitle.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/toolRail.ts",
+     "kind": "other",
+     "loc": 58,
+     "test": false,
+     "eager": [
+      "workspace/GitTreePane.vue",
+      "workspace/GuardrailsPane.vue",
+      "workspace/HelpPane.vue",
+      "workspace/PrPane.vue",
+      "workspace/RailWindowPane.vue",
+      "workspace/RestorePane.vue",
+      "workspace/ToolRail.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/toolWindows.ts",
+      "workspace/usePaneView.ts",
+      "workspace/workspacePalette.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/toolWindows.ts",
+     "kind": "other",
+     "loc": 290,
+     "test": true,
+     "eager": [
+      "workspace/ToolWindows.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/treePaneRefresh.ts",
+     "kind": "other",
+     "loc": 24,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/useTaskStats.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/turnCapture.ts",
+     "kind": "other",
+     "loc": 525,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/useSessionRecords.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useActionLaunch.ts",
+     "kind": "other",
+     "loc": 478,
+     "test": true,
+     "eager": [
+      "workspace/ActionTrustDialog.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/botLaunch.ts"
      ],
      "lazy": []
     },
     {
      "path": "workspace/useAgentAttention.ts",
      "kind": "other",
-     "loc": 138,
+     "loc": 296,
      "test": true,
      "eager": [
       "workspace/WorkspaceBody.vue"
@@ -7947,9 +11173,52 @@
     {
      "path": "workspace/useAgentLock.ts",
      "kind": "other",
-     "loc": 162,
+     "loc": 223,
      "test": true,
      "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useAiAvailability.ts",
+     "kind": "other",
+     "loc": 23,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useBotControls.ts",
+     "kind": "other",
+     "loc": 331,
+     "test": true,
+     "eager": [
+      "workspace/ActionPicker.vue",
+      "workspace/BotList.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useBotEngine.ts",
+     "kind": "other",
+     "loc": 324,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useBranchFreshness.ts",
+     "kind": "other",
+     "loc": 446,
+     "test": true,
+     "eager": [
+      "workspace/SessionStatusBar.vue",
       "workspace/WorkspaceBody.vue"
      ],
      "lazy": []
@@ -7966,20 +11235,83 @@
      "lazy": []
     },
     {
-     "path": "workspace/useConfirmDialog.ts",
+     "path": "workspace/useCollapsedRepos.ts",
      "kind": "other",
-     "loc": 52,
-     "test": false,
+     "loc": 57,
+     "test": true,
      "eager": [
-      "workspace/WorkspaceBody.vue",
-      "workspace/useTaskArchive.ts"
+      "workspace/TaskSidebar.vue"
      ],
      "lazy": []
     },
     {
-     "path": "workspace/useMergedPrHints.ts",
+     "path": "workspace/useCommitter.ts",
      "kind": "other",
-     "loc": 147,
+     "loc": 43,
+     "test": false,
+     "eager": [
+      "workspace/TaskCommitPanel.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useConfirmDialog.ts",
+     "kind": "other",
+     "loc": 95,
+     "test": true,
+     "eager": [
+      "App.vue",
+      "components/WorktreeManager.vue",
+      "composables/useRepoScreen.ts",
+      "composables/useWorktreeCreation.ts",
+      "utils/worktreeDirConsent.ts",
+      "workspace/WorkspaceBody.vue",
+      "workspace/feedNavigation.ts",
+      "workspace/sessionControl.ts",
+      "workspace/useActionLaunch.ts",
+      "workspace/useLeaving.ts",
+      "workspace/useTaskArchive.ts",
+      "workspace/useUnclaimedSessions.ts",
+      "workspace/useWorkspaceKeymap.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useFeedReading.ts",
+     "kind": "other",
+     "loc": 49,
+     "test": false,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useFilesModeWidth.ts",
+     "kind": "other",
+     "loc": 88,
+     "test": true,
+     "eager": [
+      "workspace/FilesMode.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useGatedWatcher.ts",
+     "kind": "other",
+     "loc": 86,
+     "test": true,
+     "eager": [
+      "workspace/FilesMode.vue",
+      "workspace/IntegrationMode.vue",
+      "workspace/useIntegrationState.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useGuardrails.ts",
+     "kind": "other",
+     "loc": 173,
      "test": true,
      "eager": [
       "workspace/WorkspaceBody.vue"
@@ -7987,10 +11319,104 @@
      "lazy": []
     },
     {
+     "path": "workspace/useIdentityFact.ts",
+     "kind": "other",
+     "loc": 134,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/IntegrationPublish.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useIntegrationActions.ts",
+     "kind": "other",
+     "loc": 349,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMerge.vue",
+      "workspace/IntegrationMode.vue",
+      "workspace/prDraft.ts",
+      "workspace/useBranchFreshness.ts",
+      "workspace/useIdentityFact.ts",
+      "workspace/useIntegrationFlow.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useIntegrationFlow.ts",
+     "kind": "other",
+     "loc": 341,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/IntegrationPublish.vue",
+      "workspace/useBranchFreshness.ts",
+      "workspace/useIdentityFact.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useIntegrationState.ts",
+     "kind": "other",
+     "loc": 292,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/useIdentityFact.ts",
+      "workspace/useIntegrationFlow.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useLeaving.ts",
+     "kind": "other",
+     "loc": 124,
+     "test": false,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useMergedPrHints.ts",
+     "kind": "other",
+     "loc": 176,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/rowPr.ts"
+     ],
+     "lazy": []
+    },
+    {
      "path": "workspace/useNewTask.ts",
      "kind": "other",
-     "loc": 129,
-     "test": false,
+     "loc": 134,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useNewTaskSource.ts",
+     "kind": "other",
+     "loc": 352,
+     "test": true,
+     "eager": [
+      "workspace/NewTaskDialog.vue",
+      "workspace/homeOpen.ts",
+      "workspace/useNewTask.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/usePaneView.ts",
+     "kind": "other",
+     "loc": 52,
+     "test": true,
      "eager": [
       "workspace/WorkspaceBody.vue"
      ],
@@ -7999,22 +11425,140 @@
     {
      "path": "workspace/usePermissionRequests.ts",
      "kind": "other",
-     "loc": 171,
+     "loc": 212,
      "test": true,
      "eager": [
+      "workspace/HomeView.vue",
       "workspace/PermissionCard.vue",
       "workspace/RequestsPanel.vue",
       "workspace/WorkspaceBody.vue",
+      "workspace/homeItems.ts",
       "workspace/permissionAnswers.ts",
-      "workspace/usePermissionUi.ts"
+      "workspace/usePermissionUi.ts",
+      "workspace/useRuns.ts"
      ],
      "lazy": []
     },
     {
      "path": "workspace/usePermissionUi.ts",
      "kind": "other",
-     "loc": 96,
+     "loc": 111,
      "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/usePrPaneRepo.ts",
+     "kind": "other",
+     "loc": 128,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/usePrPaneStanding.ts",
+     "kind": "other",
+     "loc": 160,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/usePrSendToAgent.ts",
+     "kind": "other",
+     "loc": 81,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/usePrStanding.ts",
+     "kind": "other",
+     "loc": 354,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMerge.vue",
+      "workspace/IntegrationMode.vue",
+      "workspace/IntegrationPublish.vue",
+      "workspace/PrPane.vue",
+      "workspace/actionResolve.ts",
+      "workspace/actionVariables.ts",
+      "workspace/agentWorkText.ts",
+      "workspace/botCiSource.ts",
+      "workspace/botLaunch.ts",
+      "workspace/integrationChrome.ts",
+      "workspace/mergeBlock.ts",
+      "workspace/prDraft.ts",
+      "workspace/useIntegrationActions.ts",
+      "workspace/useIntegrationFlow.ts",
+      "workspace/usePrPaneStanding.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useRepoFetchPoller.ts",
+     "kind": "other",
+     "loc": 298,
+     "test": true,
+     "eager": [
+      "workspace/useBranchFreshness.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useResidual.ts",
+     "kind": "other",
+     "loc": 338,
+     "test": true,
+     "eager": [
+      "workspace/IntegrationMode.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useRestoreCount.ts",
+     "kind": "other",
+     "loc": 135,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useRestorePoints.ts",
+     "kind": "other",
+     "loc": 359,
+     "test": true,
+     "eager": [
+      "workspace/RestorePane.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useRuns.ts",
+     "kind": "other",
+     "loc": 309,
+     "test": true,
+     "eager": [
+      "workspace/RunView.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useSessionRecords.ts",
+     "kind": "other",
+     "loc": 156,
+     "test": false,
      "eager": [
       "workspace/WorkspaceBody.vue"
      ],
@@ -8033,7 +11577,7 @@
     {
      "path": "workspace/useTaskArchive.ts",
      "kind": "other",
-     "loc": 240,
+     "loc": 298,
      "test": true,
      "eager": [
       "workspace/WorkspaceBody.vue",
@@ -8042,25 +11586,146 @@
      "lazy": []
     },
     {
-     "path": "workspace/useTasks.ts",
+     "path": "workspace/useTaskChanges.ts",
      "kind": "other",
-     "loc": 568,
+     "loc": 185,
      "test": true,
      "eager": [
+      "workspace/FilesMode.vue",
+      "workspace/useIntegrationState.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useTaskCommit.ts",
+     "kind": "other",
+     "loc": 277,
+     "test": true,
+     "eager": [
+      "workspace/TaskCommitPanel.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/useTaskArchive.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useTaskMeetings.ts",
+     "kind": "other",
+     "loc": 348,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useTaskMode.ts",
+     "kind": "other",
+     "loc": 47,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/agentSend.ts",
+      "workspace/homeOpen.ts",
+      "workspace/toolWindows.ts",
+      "workspace/useFeedReading.ts",
+      "workspace/useWorkspaceKeymap.ts",
+      "workspace/workspacePalette.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useTaskStats.ts",
+     "kind": "other",
+     "loc": 192,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useTaskUpdate.ts",
+     "kind": "other",
+     "loc": 251,
+     "test": false,
+     "eager": [
+      "workspace/IntegrationMode.vue",
+      "workspace/useResidual.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useTasks.ts",
+     "kind": "other",
+     "loc": 738,
+     "test": true,
+     "eager": [
+      "workspace/ActionPicker.vue",
       "workspace/ArchivedSection.vue",
+      "workspace/RunLaunchForm.vue",
       "workspace/TaskLauncher.vue",
       "workspace/TaskRow.vue",
       "workspace/TaskSidebar.vue",
       "workspace/WorkspaceBody.vue",
+      "workspace/actionResolve.ts",
+      "workspace/afterCreation.ts",
       "workspace/agentAttention.ts",
+      "workspace/botCiSource.ts",
+      "workspace/botLaunch.ts",
+      "workspace/feedNavigation.ts",
+      "workspace/homeItems.ts",
+      "workspace/prFeedSink.ts",
+      "workspace/rowPr.ts",
       "workspace/taskLabel.ts",
+      "workspace/taskStats.ts",
       "workspace/taskSummary.ts",
+      "workspace/toolWindows.ts",
+      "workspace/useActionLaunch.ts",
       "workspace/useAgentLock.ts",
+      "workspace/useBotControls.ts",
+      "workspace/useBotEngine.ts",
+      "workspace/useLeaving.ts",
       "workspace/useMergedPrHints.ts",
       "workspace/useNewTask.ts",
       "workspace/usePermissionUi.ts",
       "workspace/useTaskArchive.ts",
+      "workspace/useTaskCommit.ts",
+      "workspace/useTaskMeetings.ts",
+      "workspace/useTaskStats.ts",
       "workspace/useWorkspaceKeymap.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useTreePaneRepo.ts",
+     "kind": "other",
+     "loc": 188,
+     "test": true,
+     "eager": [
+      "workspace/GitTreePane.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useTreePaneWidth.ts",
+     "kind": "other",
+     "loc": 75,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useUnclaimedSessions.ts",
+     "kind": "other",
+     "loc": 98,
+     "test": true,
+     "eager": [
+      "workspace/UnclaimedSessions.vue",
+      "workspace/WorkspaceBody.vue"
      ],
      "lazy": []
     },
@@ -8087,7 +11752,39 @@
     {
      "path": "workspace/useWorkspaceKeymap.ts",
      "kind": "other",
-     "loc": 106,
+     "loc": 294,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/useLeaving.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useWorkspaceNotices.ts",
+     "kind": "other",
+     "loc": 97,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/useWorkspacePrs.ts",
+     "kind": "other",
+     "loc": 287,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue",
+      "workspace/useMergedPrHints.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/workspaceFiles.css",
+     "kind": "other",
+     "loc": 364,
      "test": true,
      "eager": [
       "workspace/WorkspaceBody.vue"
@@ -8097,7 +11794,39 @@
     {
      "path": "workspace/workspaceMenu.ts",
      "kind": "other",
-     "loc": 127,
+     "loc": 140,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/workspacePalette.ts",
+     "kind": "other",
+     "loc": 153,
+     "test": true,
+     "eager": [
+      "workspace/ToolRail.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/useWorkspaceKeymap.ts"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/workspaceTerminal.css",
+     "kind": "other",
+     "loc": 157,
+     "test": true,
+     "eager": [
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
+     "path": "workspace/workspaceTheme.css",
+     "kind": "other",
+     "loc": 493,
      "test": true,
      "eager": [
       "workspace/WorkspaceBody.vue"
@@ -8107,34 +11836,74 @@
    ],
    "commands": [
     {
+     "name": "app_menu_add_quit",
+     "module": "commands/quit_guard.rs",
+     "registry": "desktopOnly",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
      "name": "check_remote_reachable",
      "module": "commands/network.rs",
      "registry": "route",
      "callers": [
       "utils/backend.ts"
      ]
+    },
+    {
+     "name": "quit_confirm_update",
+     "module": "commands/quit_guard.rs",
+     "registry": "desktopOnly",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "quit_unsaved_set",
+     "module": "commands/quit_guard.rs",
+     "registry": "desktopOnly",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "quit_update_failed",
+     "module": "commands/quit_guard.rs",
+     "registry": "desktopOnly",
+     "callers": [
+      "utils/backend.ts"
+     ]
+    },
+    {
+     "name": "quit_update_installing",
+     "module": "commands/quit_guard.rs",
+     "registry": "desktopOnly",
+     "callers": [
+      "utils/backend.ts"
+     ]
     }
    ],
    "totals": {
-    "components": 22,
+    "components": 61,
     "composables": 12,
-    "others": 30,
-    "commands": 1,
+    "others": 195,
+    "commands": 6,
     "commandsWithoutRoute": 0,
-    "filesWithoutTest": 23,
-    "loc": 20375
+    "filesWithoutTest": 27,
+    "loc": 59893
    },
    "importsFrom": {
-    "repository": 4,
-    "history": 2,
-    "diff": 1,
-    "merge": 2,
-    "forges": 4,
-    "ai": 4,
-    "worktrees": 12,
-    "terminal": 17,
-    "settings": 6,
-    "shared": 30
+    "repository": 36,
+    "history": 4,
+    "diff": 11,
+    "merge": 8,
+    "forges": 25,
+    "ai": 8,
+    "worktrees": 59,
+    "terminal": 56,
+    "settings": 16,
+    "shared": 91
    }
   },
   "shared": {
@@ -8175,7 +11944,7 @@
     {
      "path": "components/BaseModal.vue",
      "kind": "component",
-     "loc": 470,
+     "loc": 483,
      "test": true,
      "eager": [
       "App.vue",
@@ -8206,11 +11975,11 @@
       "components/StackOnDialog.vue",
       "components/StashManager.vue",
       "components/SubmodulePanel.vue",
+      "components/SupportPromptModal.vue",
       "components/TagsPanel.vue",
       "components/TimeMachinePanel.vue",
       "components/TrackedIgnoredNotice.vue",
       "components/UpdateModal.vue",
-      "components/WorkspacePanel.vue",
       "components/WorktreeHookTrustModal.vue",
       "components/WorktreeManager.vue",
       "components/WorktreeRemoveDialog.vue",
@@ -8218,7 +11987,13 @@
       "components/header/BranchRenameModal.vue",
       "components/header/BranchSelector.vue",
       "components/header/SearchPalette.vue",
+      "workspace/ActionEditDialog.vue",
+      "workspace/ActionPicker.vue",
+      "workspace/ActionTrustDialog.vue",
+      "workspace/BotCreateDialog.vue",
+      "workspace/BotEnableDialog.vue",
       "workspace/NewTaskDialog.vue",
+      "workspace/RunLaunchForm.vue",
       "workspace/WorkspaceBody.vue"
      ],
      "lazy": [],
@@ -8322,6 +12097,7 @@
       "components/DiffViewer.vue",
       "components/EditCommitOverlay.vue",
       "components/EmptyState.vue",
+      "components/FileEditorArea.vue",
       "components/FileExplorerPanel.vue",
       "components/FileHistoryViewer.vue",
       "components/FileList.vue",
@@ -8332,6 +12108,7 @@
       "components/HelpView.vue",
       "components/HooksPanel.vue",
       "components/ImageDiffViewer.vue",
+      "components/InterfaceToggle.vue",
       "components/IssueDetailView.vue",
       "components/IssueSuggestList.vue",
       "components/LaunchpadView.vue",
@@ -8342,6 +12119,8 @@
       "components/MergePreviewPanel.vue",
       "components/MergeSuccessModal.vue",
       "components/ModalCloseButton.vue",
+      "components/OpenedReposList.vue",
+      "components/OpenedReposSection.vue",
       "components/PrCommentThread.vue",
       "components/PrCreateView.vue",
       "components/PrDetailView.vue",
@@ -8354,6 +12133,8 @@
       "components/RebaseProgressBanner.vue",
       "components/ReleaseNotesModal.vue",
       "components/RemoteImagesNotice.vue",
+      "components/RepoBlockAction.vue",
+      "components/RepoNotOpened.vue",
       "components/RepoSidebar.vue",
       "components/ResolutionPreviewPanel.vue",
       "components/ResolveAutoSummaryModal.vue",
@@ -8370,6 +12151,7 @@
       "components/StackOnDialog.vue",
       "components/StashManager.vue",
       "components/SubmodulePanel.vue",
+      "components/SupportPromptModal.vue",
       "components/TagsPanel.vue",
       "components/TerminalPanel.vue",
       "components/TimeMachinePanel.vue",
@@ -8377,7 +12159,6 @@
       "components/TrackedIgnoredNotice.vue",
       "components/UndoToast.vue",
       "components/UpdateModal.vue",
-      "components/WorkspacePanel.vue",
       "components/WorktreeHookTrustModal.vue",
       "components/WorktreeManager.vue",
       "components/WorktreeRemoveDialog.vue",
@@ -8393,6 +12174,7 @@
       "components/header/SyncSplitButton.vue",
       "components/terminal/TerminalSurface.vue",
       "composables/bisectError.ts",
+      "composables/rebaseAutoResolve.ts",
       "composables/terminalOutput.ts",
       "composables/useAIProvider.ts",
       "composables/useAppMenu.ts",
@@ -8404,6 +12186,7 @@
       "composables/useCommitReview.ts",
       "composables/useCommitSearch.ts",
       "composables/useCommitTemplates.ts",
+      "composables/useCustomAutomations.ts",
       "composables/useFileHistoryCombine.ts",
       "composables/useGitRepo.ts",
       "composables/useGitWand.ts",
@@ -8413,27 +12196,56 @@
       "composables/usePrDescription.ts",
       "composables/usePrHunkCritique.ts",
       "composables/usePrPanel.ts",
+      "composables/useProjectSessions.ts",
+      "composables/useQuitReport.ts",
       "composables/useReleaseNotes.ts",
+      "composables/useRepoAdmission.ts",
+      "composables/useRepoScreen.ts",
       "composables/useRestackHost.ts",
       "composables/useReviewIntelligence.ts",
       "composables/useSafeHtml.ts",
       "composables/useSquashSuggestion.ts",
       "composables/useStacks.ts",
       "composables/useStashMessage.ts",
+      "composables/useSubmoduleTabs.ts",
       "composables/useTagSuggestion.ts",
       "composables/useWorkspaceScope.ts",
+      "launch/LaunchScreen.vue",
+      "launch/runLaunch.ts",
       "utils/backend-ai.ts",
+      "utils/backend.ts",
+      "utils/conflictSettled.ts",
       "utils/hunkExplanation.ts",
+      "utils/refusedConfig.ts",
+      "utils/repoBlock.ts",
+      "utils/repoRefusal.ts",
+      "utils/stageSaved.ts",
       "utils/workspaceStrings.ts",
       "utils/worktreeBaseLine.ts",
+      "utils/worktreeDirConsent.ts",
+      "workspace/ActionEditDialog.vue",
+      "workspace/ActionPicker.vue",
+      "workspace/ActionTrustDialog.vue",
+      "workspace/ActivityPanel.vue",
       "workspace/ArchivedSection.vue",
+      "workspace/BotCreateDialog.vue",
+      "workspace/BotEnableDialog.vue",
+      "workspace/FilesMode.vue",
+      "workspace/GuardrailsPane.vue",
+      "workspace/HomeView.vue",
       "workspace/NewTaskDialog.vue",
       "workspace/RequestsPanel.vue",
+      "workspace/RunLaunchForm.vue",
+      "workspace/RunResumeStrip.vue",
+      "workspace/SessionStatusBar.vue",
+      "workspace/TaskCommitPanel.vue",
       "workspace/TaskLauncher.vue",
       "workspace/TaskRow.vue",
       "workspace/WorkspaceBody.vue",
+      "workspace/afterCreation.ts",
+      "workspace/feedNavigation.ts",
       "workspace/useConfirmDialog.ts",
-      "workspace/useNewTask.ts",
+      "workspace/useLeaving.ts",
       "workspace/useTaskArchive.ts",
       "workspace/workspaceMenu.ts"
      ],
@@ -8447,11 +12259,14 @@
      "eager": [
       "App.vue",
       "components/FileExplorerPanel.vue",
+      "components/ScopePicker.vue",
       "components/SettingsPanel.vue",
       "composables/useConnectivity.ts",
       "composables/usePrActivityNotifications.ts",
       "composables/useWorkspaceScope.ts",
       "utils/networkGuard.ts",
+      "workspace/FilesMode.vue",
+      "workspace/TaskCommitPanel.vue",
       "workspace/WorkspaceBody.vue"
      ],
      "lazy": []
@@ -8475,7 +12290,8 @@
      "test": false,
      "eager": [
       "components/CommitGraph.vue",
-      "components/MergeEditor.vue"
+      "components/MergeEditor.vue",
+      "workspace/WorkspaceBody.vue"
      ],
      "lazy": []
     },
@@ -8513,6 +12329,8 @@
       "components/DiffViewer.vue",
       "components/SettingsPanel.vue",
       "composables/useCodeMirror.ts",
+      "launch/LaunchScreen.vue",
+      "workspace/WorkspaceBody.vue",
       "workspace/WorkspaceShell.vue"
      ],
      "lazy": []
@@ -8524,7 +12342,8 @@
      "test": true,
      "eager": [
       "components/FileTreePane.vue",
-      "components/PrInlineDiff.vue"
+      "components/PrInlineDiff.vue",
+      "workspace/ChangesList.vue"
      ],
      "lazy": []
     }
@@ -8543,7 +12362,7 @@
     {
      "path": "locales/en.ts",
      "kind": "other",
-     "loc": 3370,
+     "loc": 3448,
      "test": false,
      "eager": [
       "components/HooksPanel.vue",
@@ -8553,14 +12372,15 @@
       "locales/fr.ts",
       "locales/index.ts",
       "locales/pt-BR.ts",
-      "locales/zh-CN.ts"
+      "locales/zh-CN.ts",
+      "workspace/toolWindows.ts"
      ],
      "lazy": []
     },
     {
      "path": "locales/es.ts",
      "kind": "other",
-     "loc": 3305,
+     "loc": 3383,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8570,7 +12390,7 @@
     {
      "path": "locales/fr.ts",
      "kind": "other",
-     "loc": 3315,
+     "loc": 3393,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8588,6 +12408,7 @@
       "components/LlmTracePanel.vue",
       "components/SettingsPanel.vue",
       "components/header/BranchSelector.vue",
+      "composables/useCommitPipeline.ts",
       "composables/useI18n.ts",
       "composables/useLaunchpadInbox.ts",
       "composables/useMergePreview.ts",
@@ -8598,14 +12419,15 @@
       "utils/relativeTime.ts",
       "utils/restackRefusal.ts",
       "utils/stackOnError.ts",
-      "utils/worktreeBase.ts"
+      "utils/worktreeBase.ts",
+      "workspace/feedNavigation.ts"
      ],
      "lazy": []
     },
     {
      "path": "locales/pt-BR.ts",
      "kind": "other",
-     "loc": 3305,
+     "loc": 3383,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8615,7 +12437,7 @@
     {
      "path": "locales/zh-CN.ts",
      "kind": "other",
-     "loc": 3314,
+     "loc": 3392,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8625,18 +12447,26 @@
     {
      "path": "utils/backend-core.ts",
      "kind": "other",
-     "loc": 327,
+     "loc": 395,
      "test": false,
      "eager": [
       "composables/useOsNotification.ts",
+      "utils/backend-actions.ts",
       "utils/backend-agent.ts",
       "utils/backend-ai.ts",
       "utils/backend-bitbucket.ts",
       "utils/backend-gitea.ts",
       "utils/backend-gitlab.ts",
+      "utils/backend-guardrails.ts",
+      "utils/backend-integration.ts",
+      "utils/backend-merge-prediction.ts",
+      "utils/backend-my-prs.ts",
       "utils/backend-pr.ts",
+      "utils/backend-runs.ts",
+      "utils/backend-task-changes.ts",
       "utils/backend-tasks.ts",
       "utils/backend.ts",
+      "utils/devReadmit.ts",
       "utils/imageProxy.ts"
      ],
      "lazy": []
@@ -8644,7 +12474,7 @@
     {
      "path": "utils/backend.ts",
      "kind": "other",
-     "loc": 5334,
+     "loc": 5717,
      "test": true,
      "eager": [
       "App.vue",
@@ -8662,6 +12492,7 @@
       "components/DashboardView.vue",
       "components/DiffViewer.vue",
       "components/EditCommitOverlay.vue",
+      "components/FileEditorArea.vue",
       "components/FileExplorerPanel.vue",
       "components/FileHistoryViewer.vue",
       "components/FolderDiffTree.vue",
@@ -8673,6 +12504,7 @@
       "components/LaunchpadView.vue",
       "components/MergePreviewPanel.vue",
       "components/MonorepoPanel.vue",
+      "components/OpenedReposList.vue",
       "components/PrCommentThread.vue",
       "components/PrCreateView.vue",
       "components/PrDetailView.vue",
@@ -8696,7 +12528,6 @@
       "components/TagsPanel.vue",
       "components/TimeMachinePanel.vue",
       "components/UpdateModal.vue",
-      "components/WorkspacePanel.vue",
       "components/WorktreeHookTrustModal.vue",
       "components/WorktreeManager.vue",
       "components/WorktreeRemoveDialog.vue",
@@ -8716,6 +12547,7 @@
       "composables/issueLister.ts",
       "composables/prAnnotations.ts",
       "composables/terminalOutput.ts",
+      "composables/terminalRestore.ts",
       "composables/useAIProvider.ts",
       "composables/useAbsorb.ts",
       "composables/useAdventCard.ts",
@@ -8731,6 +12563,7 @@
       "composables/useBranchName.ts",
       "composables/useBranchPrSearch.ts",
       "composables/useBranchUpdatePrompt.ts",
+      "composables/useBrowserFolderPicker.ts",
       "composables/useCombinedDiff.ts",
       "composables/useCombinedSummary.ts",
       "composables/useCommandLog.ts",
@@ -8754,6 +12587,7 @@
       "composables/useGitRepo.ts",
       "composables/useGitWand.ts",
       "composables/useGithubAuth.ts",
+      "composables/useIdentity.ts",
       "composables/useInteractiveRebase.ts",
       "composables/useIssuePanel.ts",
       "composables/useIssueSuggest.ts",
@@ -8765,18 +12599,23 @@
       "composables/useLaunchpadWip.ts",
       "composables/useLazyRepoTree.ts",
       "composables/useMergePreview.ts",
+      "composables/useMergeUnsaved.ts",
+      "composables/useOpenedRepos.ts",
       "composables/usePrActivityNotifications.ts",
       "composables/usePrAttachments.ts",
       "composables/usePrCache.ts",
       "composables/usePrDescription.ts",
       "composables/usePrHunkCritique.ts",
+      "composables/usePrPane.ts",
       "composables/usePrPanel.ts",
       "composables/usePrPreReview.ts",
       "composables/usePrReviewNav.ts",
       "composables/usePrReviewQueue.ts",
       "composables/usePrSummary.ts",
+      "composables/useQuitReport.ts",
       "composables/useReleaseNotes.ts",
       "composables/useRepoActionCards.ts",
+      "composables/useRepoAdmission.ts",
       "composables/useRepoPoller.ts",
       "composables/useRepoRemote.ts",
       "composables/useRepoWatcher.ts",
@@ -8793,6 +12632,8 @@
       "composables/useStacks.ts",
       "composables/useStacksFlow.ts",
       "composables/useStashMessage.ts",
+      "composables/useSubmoduleTabs.ts",
+      "composables/useSupportPrompt.ts",
       "composables/useTagSuggestion.ts",
       "composables/useTerminalSessions.ts",
       "composables/useTimeMachine.ts",
@@ -8806,6 +12647,9 @@
       "composables/useWorktreeMergeBack.ts",
       "composables/useWorktreeRemoval.ts",
       "utils/backend-gitea.ts",
+      "utils/backend-integration.ts",
+      "utils/backend-runs.ts",
+      "utils/backend-task-changes.ts",
       "utils/branchSort.ts",
       "utils/ciChecks.ts",
       "utils/combinedAttribution.ts",
@@ -8817,20 +12661,61 @@
       "utils/diffRange.ts",
       "utils/fetchRefresh.ts",
       "utils/fileHistoryNames.ts",
+      "utils/gitPath.ts",
+      "utils/installUpdate.ts",
+      "utils/interfaceSwitchAction.ts",
       "utils/issuePrefill.ts",
       "utils/issueRefs.ts",
+      "utils/listedRemote.ts",
+      "utils/openInExternalEditor.ts",
       "utils/operationKinds.ts",
       "utils/patchBuilder.ts",
+      "utils/refusedConfig.ts",
       "utils/repoStats.ts",
       "utils/restackRefusal.ts",
       "utils/unifiedDiff.ts",
       "utils/worktreeBase.ts",
       "utils/worktreeBaseLine.ts",
       "utils/worktreeParser.ts",
+      "workspace/FilesMode.vue",
+      "workspace/IntegrationMode.vue",
+      "workspace/RestorePane.vue",
+      "workspace/TaskLauncher.vue",
       "workspace/WorkspaceBody.vue",
+      "workspace/actionResolve.ts",
+      "workspace/afterCreation.ts",
+      "workspace/agentWorkText.ts",
+      "workspace/botCiSource.ts",
+      "workspace/branchFreshness.ts",
+      "workspace/fetchListedRemote.ts",
+      "workspace/integrationRefusal.ts",
+      "workspace/prDraft.ts",
+      "workspace/pushStanding.ts",
+      "workspace/restorePoints.ts",
+      "workspace/toolWindows.ts",
+      "workspace/turnCapture.ts",
+      "workspace/useBranchFreshness.ts",
+      "workspace/useCommitter.ts",
+      "workspace/useGatedWatcher.ts",
+      "workspace/useIntegrationActions.ts",
+      "workspace/useIntegrationState.ts",
       "workspace/useNewTask.ts",
+      "workspace/useNewTaskSource.ts",
+      "workspace/usePrPaneStanding.ts",
+      "workspace/useRepoFetchPoller.ts",
+      "workspace/useResidual.ts",
+      "workspace/useRestoreCount.ts",
+      "workspace/useRestorePoints.ts",
       "workspace/useTaskArchive.ts",
+      "workspace/useTaskChanges.ts",
+      "workspace/useTaskCommit.ts",
+      "workspace/useTaskMeetings.ts",
+      "workspace/useTaskUpdate.ts",
       "workspace/useTasks.ts",
+      "workspace/useTreePaneRepo.ts",
+      "workspace/useUnclaimedSessions.ts",
+      "workspace/useWorkspaceKeymap.ts",
+      "workspace/useWorkspacePrs.ts",
       "workspace/workspaceMenu.ts"
      ],
      "lazy": [
@@ -8841,7 +12726,7 @@
     {
      "path": "utils/commandRegistry.ts",
      "kind": "other",
-     "loc": 888,
+     "loc": 953,
      "test": true,
      "eager": [],
      "lazy": []
@@ -8887,7 +12772,8 @@
       "composables/useCreateIssue.ts",
       "composables/useLineRange.ts",
       "composables/usePrReviewKeymap.ts",
-      "utils/combinedEsc.ts"
+      "utils/combinedEsc.ts",
+      "workspace/GitTreePane.vue"
      ],
      "lazy": []
     },
@@ -8964,6 +12850,19 @@
      "lazy": []
     },
     {
+     "path": "utils/modalScope.ts",
+     "kind": "other",
+     "loc": 11,
+     "test": false,
+     "eager": [
+      "components/BaseModal.vue",
+      "components/FolderPicker.vue",
+      "workspace/RailWindowPane.vue",
+      "workspace/WorkspaceBody.vue"
+     ],
+     "lazy": []
+    },
+    {
      "path": "utils/networkGuard.ts",
      "kind": "other",
      "loc": 57,
@@ -9007,6 +12906,10 @@
       "components/HelpView.vue",
       "composables/useCreateIssue.ts",
       "utils/vt/DomTerminal.ts",
+      "workspace/GuardrailsPane.vue",
+      "workspace/TaskSidebar.vue",
+      "workspace/ToolRail.vue",
+      "workspace/WorkspaceBody.vue",
       "workspace/useWorkspaceKeymap.ts",
       "workspace/workspaceMenu.ts"
      ],
@@ -9023,7 +12926,9 @@
       "components/PrDetailView.vue",
       "components/TimeMachinePanel.vue",
       "composables/usePrPanel.ts",
-      "workspace/ArchivedSection.vue"
+      "workspace/ArchivedSection.vue",
+      "workspace/NewTaskDialog.vue",
+      "workspace/RunResumeStrip.vue"
      ],
      "lazy": []
     },
@@ -9052,26 +12957,25 @@
    "totals": {
     "components": 4,
     "composables": 9,
-    "others": 25,
+    "others": 26,
     "commands": 1,
     "commandsWithoutRoute": 0,
     "filesWithoutTest": 8,
-    "loc": 27263
+    "loc": 28193
    },
    "importsFrom": {
+    "repository": 2,
+    "diff": 1,
     "forges": 2,
     "ai": 1,
-    "terminal": 1,
+    "terminal": 2,
     "settings": 3,
-    "shell": 1
+    "shell": 2
    }
   }
  },
  "unregistered": [
-  "gl_approve_mr_inner",
-  "gl_checkout_mr_inner",
-  "gl_merge_mr_inner",
-  "gl_mr_notes_inner"
+  "repo_dir_probe"
  ],
  "sharedRuleBreaks": [
   "components/ModalCloseButton.vue",
@@ -9085,6 +12989,7 @@
   "utils/focusTrap.ts",
   "utils/imageProxy.ts",
   "utils/markdown.ts",
+  "utils/modalScope.ts",
   "utils/urlSafety.ts"
  ]
 }
