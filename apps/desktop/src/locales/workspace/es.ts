@@ -1034,6 +1034,7 @@ const dict: Record<WorkspaceKey, string> = {
   "guard.refusals": "Rechazados",
   "guard.refused": "Rechazado: {0}",
   "guard.refusedOther": "Rechazado: un alias de git o una opción desconocida",
+  "guard.refusedCountOne": "1 rechazado",
   "guard.refusedCount": "{0} rechazados",
   "guard.heldPush": "Sin push",
   "guard.heldCommit": "Sin commit",

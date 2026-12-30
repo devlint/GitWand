@@ -2230,7 +2230,7 @@ const guardChip = computed(() => {
   const n = guardrails.refusals.value.length;
   const seen = guardrails.moves.value.length;
   if (!held && n === 0 && seen === 0) return null;
-  const parts = [...(held ? [tw(held)] : []), ...(seen > 0 ? [tw("guard.movedCount", seen)] : []), ...(n > 0 ? [tw("guard.refusedCount", n)] : [])];
+  const parts = [...(held ? [tw(held)] : []), ...(seen > 0 ? [tw("guard.movedCount", seen)] : []), ...(n > 0 ? [n === 1 ? tw("guard.refusedCountOne") : tw("guard.refusedCount", n)] : [])];
   return { text: parts.join(" · "), label: tw("guard.chipLabel", parts.join(" · ")) };
 });
 const prSink = createPrFeedSink({

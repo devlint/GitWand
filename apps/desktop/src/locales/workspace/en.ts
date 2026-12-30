@@ -1043,6 +1043,7 @@ const en = {
   "guard.refusals": "Refused",
   "guard.refused": "Refused: {0}",
   "guard.refusedOther": "Refused: a git alias or an unknown option",
+  "guard.refusedCountOne": "1 refused",
   "guard.refusedCount": "{0} refused",
   "guard.heldPush": "No push",
   "guard.heldCommit": "No commit",
