@@ -532,7 +532,9 @@ const BUDGETS = {
   // 2026-12-30: 6003, the same, its two sentences in 5 languages
   // 2026-12-30: 6011, the commits that are not by the project's identity and their strings in
   // 5 languages (lazy; main unchanged); measured, same authorisation.
-  total_max_kb: 6011,
+  // 2026-12-30: 6017, the silence of a working agent, what got past the guardrails and their
+  // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
+  total_max_kb: 6017,
 };
 
 if (!safeStatDir(DIST)) {
