@@ -14,7 +14,7 @@ const onSet = vi.fn();
 async function mount(data: Guardrails | null, more: Record<string, unknown> = {}) {
   host = document.createElement("div");
   document.body.appendChild(host);
-  app = createApp({ render: () => h(GuardrailsPane, { data, error: null, saving: false, refusals: [], stale: false, onSet, ...more }) });
+  app = createApp({ render: () => h(GuardrailsPane, { data, error: null, saving: false, refusals: [], moves: [], stale: false, onSet, ...more }) });
   app.mount(host);
   await nextTick();
 }
@@ -38,6 +38,14 @@ describe("GuardrailsPane", () => {
     await mount({ rules: NO_COMMIT, own: true, defaults: null });
     expect(host.querySelector('[data-rule="commit"]')!.textContent).toContain(tw("guard.gapVibeCommit"));
     expect(host.querySelector('[data-rule="push"]')!.textContent).not.toContain(tw("guard.pushNote"));
+  });
+
+  it("lists what was noticed afterwards, with both commits", async () => {
+    const at = { sessionId: 1, cwd: "/a", from: "1111111aaaa", to: "2222222bbbb", at: 0 };
+    await mount({ rules: NO_COMMIT, own: true, defaults: null }, { moves: [{ id: 2, branch: "main", count: 1, ...at }, { id: 1, branch: null, count: 3, ...at }] });
+    const rows = [...host.querySelectorAll(".ws-guard__moves li > span")].map((x) => x.textContent);
+    expect(rows).toEqual([`${tw("guard.movedBranch", "main")} 1111111 → 2222222`, `${tw("guard.movedCommitOther", 3)} 1111111 → 2222222`]);
+    expect(host.querySelector(".ws-guard__moves")!.textContent).toContain(tw("guard.movesNote"));
   });
 
   it("guardrails that cannot be read show no choice", async () => {

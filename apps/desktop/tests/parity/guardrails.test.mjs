@@ -10,6 +10,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { __resetGuardWatchForTests, agentTabArgs, devGuardEvents, devGuardRun, devGuardTab, devGuardrailsGet, devGuardrailsSet, devGuardrailsSetDefaults, parseGuardLine } from "../../dev-guardrails.mjs";
+import { allMoves, beginOwnWrite, writesCommits } from "../../dev-guard-moves.mjs";
 import { COMMIT_REFUSAL_SENTENCE, mirrorKey, mirrorPlan, mirrorStub, pushBlockEntries, shimCmds, shimDirName, shimFiles, shimParams } from "../../dev-push-block.mjs";
 import { runProbe } from "./probe.mjs";
 
@@ -158,5 +159,68 @@ describe("guardrails: the git wrapper", () => {
     const env = devGuardTab({ PATH: process.env.PATH }, 9, repo, repo, RULES.noCommit, { git: "git", path: store });
     expect(env.GIT_CONFIG_PARAMETERS).toBeUndefined();
     expect(readdirSync(env.PATH.split(":")[0])).toContain("git");
+  });
+});
+
+describe("guardrails: what nothing stopped", () => {
+  const at = (cwd, ...args) => {
+    const r = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_COMMITTER_DATE: "1700000000 +0000" } });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.trim();
+  };
+  let n = 0;
+  const commit = (cwd) => at(cwd, "commit", "-q", "--allow-empty", "-m", `x: ${++n}`);
+  let wt;
+  beforeEach(() => {
+    git("worktree", "add", "-q", "-b", "task", "../wt");
+    wt = join(root, "wt");
+  });
+
+  it("both sides read the same moves in git's journals", () => {
+    const both = (cwd) => {
+      const r = probe("moves", { cwd });
+      expect(r.ok, r.error).toBe(true);
+      expect(r.value).toEqual(allMoves(cwd));
+      return r.value;
+    };
+    expect(both(wt)).toEqual([]);
+    commit(repo); // the person, in the checkout of main
+    expect(both(wt)).toEqual([]);
+    const [from, main] = [at(wt, "rev-parse", "task"), at(wt, "rev-parse", "main")];
+    commit(wt);
+    commit(wt);
+    at(wt, "commit", "-q", "--amend", "--allow-empty", "-m", "z");
+    at(wt, "reset", "-q", "--hard", "HEAD~1");
+    at(wt, "update-ref", "refs/heads/main", "refs/heads/task");
+    const seen = both(wt);
+    expect(seen.map((m) => [m.branch, m.from, m.count])).toEqual([[null, from, 3], ["main", main, 1]]);
+    // Once on a remote, nothing appeared that is not there; what vanished still counts.
+    at(wt, "update-ref", "refs/remotes/origin/main", "refs/heads/task");
+    expect(both(wt)).toHaveLength(2);
+    at(wt, "update-ref", "refs/remotes/origin/old", main);
+    expect(both(wt)).toHaveLength(1);
+    // The branch the task goes into is protected as main is.
+    git("branch", "release/1", "main~0");
+    git("config", "branch.task.gitwandSource", "release/1");
+    commit(wt);
+    at(wt, "update-ref", "refs/heads/release/1", "refs/heads/task");
+    expect(both(wt).map((m) => m.branch)).toEqual([null, "release/1"]);
+    expect(both(join(root, "store"))).toEqual([]);
+  });
+
+  it("the dev-server lists a commit made in a session that holds them, not GitWand's own", () => {
+    devGuardrailsSet(repo, RULES.noCommit, store);
+    devGuardTab({ ...process.env }, 5, wt, "/shown", RULES.noCommit, { git: "git", path: store });
+    const done = beginOwnWrite();
+    git("-C", wt, "commit", "-q", "--allow-empty", "-m", "from Files");
+    done();
+    expect(devGuardEvents(() => true, 1).moves).toEqual([]);
+    commit(wt);
+    expect(devGuardEvents(() => true, 2).moves).toMatchObject([{ id: 1, sessionId: 5, cwd: "/shown", branch: null, count: 1, at: 2 }]);
+    commit(wt);
+    expect(devGuardEvents(() => false, 3).moves).toHaveLength(2);
+    commit(wt);
+    expect(devGuardEvents(() => null, 4).moves).toHaveLength(2);
+    expect([writesCommits("/api/git-commit", { identity: null }), writesCommits("/api/run-start", { identity: null }), writesCommits("/api/git-stage", {})]).toEqual([true, false, false]);
   });
 });

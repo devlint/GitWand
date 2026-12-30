@@ -100,6 +100,7 @@ const FAMILY: Record<FeedKind, IconFamily> = {
   "bot-started": "ended",
   "bot-skipped": "ended",
   "guard-refused": "ended",
+  "guard-moved": "ended",
 };
 
 const root = ref<HTMLElement | null>(null);

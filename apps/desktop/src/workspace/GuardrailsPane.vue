@@ -2,7 +2,7 @@
 /**
  * GuardrailsPane: what the task lets its agents do with git, in the
  * workspace's split pane. Two choices (push, commit), each with what it does
- * not cover, then what was refused. Presentational: `useGuardrails` reads and
+ * not cover, then what was noticed afterwards and what was refused. Presentational: `useGuardrails` reads and
  * saves; a choice is saved at once, for the sessions started next.
  */
 import { computed, useId } from "vue";
@@ -10,9 +10,9 @@ import { useI18n } from "../composables/useI18n";
 import { platformName } from "../utils/platform";
 import { tw } from "../utils/workspaceStrings";
 import type { WorkspaceKey } from "../locales/workspace/en";
-import type { GuardHold, GuardRefusal, GuardRules, Guardrails } from "../utils/backend-guardrails";
+import type { GuardHold, GuardMove, GuardRefusal, GuardRules, Guardrails } from "../utils/backend-guardrails";
 import ToolIcon from "../components/icons/ToolIcon.vue";
-import { OPEN_RULES, gapKeys, refusalText, sameRules } from "./guardrails";
+import { OPEN_RULES, gapKeys, moveIds, moveText, refusalText, sameRules } from "./guardrails";
 import { RAIL_VIEW_ICON } from "./toolRail";
 
 const props = defineProps<{
@@ -21,6 +21,8 @@ const props = defineProps<{
   saving: boolean;
   /** Newest first. */
   refusals: readonly GuardRefusal[];
+  /** Newest first. */
+  moves: readonly GuardMove[];
   /** A live session started with other rules. */
   stale: boolean;
 }>();
@@ -97,6 +99,16 @@ function timeOf(at: number): string {
         </div>
       </template>
       <p v-else class="ws-guard__note" role="status">{{ tw("guard.loading") }}</p>
+      <section v-if="moves.length > 0" class="ws-guard__refusals ws-guard__moves">
+        <h3>{{ tw("guard.moves") }}</h3>
+        <p class="ws-guard__note">{{ tw("guard.movesNote") }}</p>
+        <ul>
+          <li v-for="m in moves" :key="m.id">
+            <span>{{ moveText(m, tw) }} <code>{{ moveIds(m) }}</code></span>
+            <time :datetime="new Date(m.at).toISOString()">{{ timeOf(m.at) }}</time>
+          </li>
+        </ul>
+      </section>
       <section v-if="refusals.length > 0" class="ws-guard__refusals">
         <h3>{{ tw("guard.refusals") }}</h3>
         <ul>
@@ -203,6 +215,14 @@ function timeOf(at: number): string {
   display: flex;
   justify-content: space-between;
   gap: var(--space-3);
+}
+.ws-guard__moves > .ws-guard__note {
+  margin-bottom: var(--space-2);
+}
+.ws-guard__moves code {
+  font-family: var(--font-mono);
+  color: var(--ws-text-muted);
+  user-select: text;
 }
 .ws-guard__refusals time {
   flex: none;

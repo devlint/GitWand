@@ -25,6 +25,7 @@ import { devTrustStatus, devTrustSet, gitwandrcText, mainWorktreeRoot } from "./
 import { devForgetNamedWorktree } from "./dev-worktree-forget.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
+import { beginOwnWrite, writesCommits } from "./dev-guard-moves.mjs";
 import { agentTabArgs, devGuardEvents, devGuardRun, devGuardTab, devGuardrailsGet, devGuardrailsSet, devGuardrailsSetDefaults, devTabRules, holdsAnything } from "./dev-guardrails.mjs";
 import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OPENCODE_SERVE_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, helpHasFlag, opencodePluginRefusal, parseOpencodeMajor, spawnServeRun, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, escapesToEndTurn, terminalResumeArgs, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
@@ -5282,7 +5283,7 @@ const server = createServer({ headersTimeout: AGENT_HOOK_DEADLINE_MS, connection
 });
 
 /** Refuses the `cwd` of a route when nobody opened it: see `devRepoGate.mjs`. */
-const repoGate = createRepoGate({ registry: repoRegistry, readBody, json: jsonResponse, sseHeaders: devSseHeaders });
+const repoGate = createRepoGate({ registry: repoRegistry, readBody, json: jsonResponse, sseHeaders: devSseHeaders, beginOwnWrite, writesCommits });
 
 async function handleRequest(req, res) {
   // CORS preflight

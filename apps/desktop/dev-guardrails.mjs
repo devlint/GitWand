@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { holdCommits, openFolder, readMoves } from "./dev-guard-moves.mjs";
 import { identityEntries } from "./dev-identity.mjs";
 import { GUARD_LOG_ENV, GUARD_RUN, devApplyPushBlock, shimParent } from "./dev-push-block.mjs";
 import { devTrustStorePath } from "./dev-worktree-trust.mjs";
@@ -141,11 +142,13 @@ export function devGuardrailsSetDefaults(cwd, rules, path = devGuardrailsPath())
 
 // ── Sessions ────────────────────────────────────────────────────────────────
 
-const watch = { sessions: new Map(), refusals: new Map(), next: 0 };
+const watch = { sessions: new Map(), refusals: new Map(), folders: new Map(), moves: new Map(), next: 0 };
 
 export function __resetGuardWatchForTests() {
   watch.sessions.clear();
   watch.refusals.clear();
+  watch.folders.clear();
+  watch.moves.clear();
   watch.next = 0;
 }
 
@@ -163,11 +166,30 @@ function newLog(id) {
   return join(dir, `refusals-${process.pid}-${id}-${randomUUID().replaceAll("-", "")}.log`);
 }
 
-function watchSession(id, cwd, rules, logs) {
+function holdFolders() {
+  for (const [cwd, f] of watch.folders) holdCommits(f, [...watch.sessions.values()].some((s) => s.cwd === cwd && s.rules.commit === "blocked"));
+}
+
+function readFolders(now) {
+  for (const [cwd, f] of watch.folders) {
+    const session = [...watch.sessions].filter(([, s]) => s.cwd === cwd).sort(([a], [b]) => b - a)[0];
+    if (!session) continue;
+    for (const what of readMoves(f)) {
+      watch.moves.set(cwd, [...(watch.moves.get(cwd) ?? []), { id: ++watch.next, sessionId: session[0], cwd, ...what, at: now }].slice(-MAX_REFUSALS));
+    }
+  }
+}
+
+function watchSession(id, at, cwd, rules, logs) {
   const s = watch.sessions.get(id) ?? { cwd, rules, log: null, read: 0, since: Date.now(), seen: false };
   s.rules = rules;
   if (logs && !s.log) s.log = newLog(id);
   watch.sessions.set(id, s);
+  if (!watch.folders.has(cwd)) {
+    const folder = openFolder(at);
+    if (folder) watch.folders.set(cwd, folder);
+  }
+  holdFolders();
   return s.log;
 }
 
@@ -181,7 +203,7 @@ function shimHome(path) {
 export function devGuardRun(env, id, cwd, { shown = cwd, git, identity, path = devGuardrailsPath() } = {}) {
   const { rules } = rulesAt(cwd, readStore(path));
   const out = devApplyPushBlock(env, cwd, { git, temp: shimHome(path), guard: { ...GUARD_RUN, commit: rules.commit === "blocked" }, who: identityEntries(identity) });
-  out[GUARD_LOG_ENV] = watchSession(id, shown, rules, true);
+  out[GUARD_LOG_ENV] = watchSession(id, cwd, shown, rules, true);
   return out;
 }
 
@@ -190,12 +212,12 @@ export const devTabRules = (cwd, path = devGuardrailsPath()) => rulesAt(cwd, rea
 /** The environment of an agent tab; `env` itself when nothing is held. */
 export function devGuardTab(env, id, cwd, shown, rules, { git, identity, path = devGuardrailsPath() } = {}) {
   if (!holdsAnything(rules)) {
-    watchSession(id, shown, rules, false);
+    watchSession(id, cwd, shown, rules, false);
     return env;
   }
   const out = devApplyPushBlock(env, cwd, { git, temp: shimHome(path), guard: { push: rules.push === "blocked", commit: rules.commit === "blocked", tab: true }, who: identityEntries(identity) });
   // Only now: a tab that is refused is no session.
-  out[GUARD_LOG_ENV] = watchSession(id, shown, rules, true);
+  out[GUARD_LOG_ENV] = watchSession(id, cwd, shown, rules, true);
   return out;
 }
 
@@ -234,6 +256,7 @@ function readNew(log, from) {
 
 /** Mirror of `Watch::drain`; `live(id)`: true, false (ended) or null (not known). */
 export function devGuardEvents(live, now = Date.now()) {
+  const ended = [];
   for (const [id, s] of watch.sessions) {
     const known = live(id);
     const over = !(known ?? (!s.seen && now - s.since < STARTING_MS));
@@ -248,10 +271,16 @@ export function devGuardEvents(live, now = Date.now()) {
       }
       if (over) rmSync(s.log, { force: true });
     }
-    if (over) watch.sessions.delete(id);
+    if (over) ended.push(id);
   }
+  readFolders(now);
+  for (const id of ended) watch.sessions.delete(id);
+  const stillLive = new Set([...watch.sessions.values()].map((s) => s.cwd));
+  for (const cwd of [...watch.folders.keys()]) if (!stillLive.has(cwd)) watch.folders.delete(cwd);
+  holdFolders();
   return {
     sessions: [...watch.sessions].sort(([a], [b]) => a - b).map(([id, s]) => ({ id, cwd: s.cwd, rules: s.rules })),
     refusals: [...watch.refusals.values()].flat().sort((a, b) => a.id - b.id),
+    moves: [...watch.moves.values()].flat().sort((a, b) => a.id - b.id),
   };
 }

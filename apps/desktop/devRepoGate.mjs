@@ -105,9 +105,11 @@ export const STREAM_ROUTES = new Set([
  * spelling, for a route that gives it back.
  *
  * `readBody` must give the same object each time. `json` and `sseHeaders`
- * are the dev-server's `jsonResponse` and `devSseHeaders`.
+ * are the dev-server's `jsonResponse` and `devSseHeaders`. `beginOwnWrite` and
+ * `writesCommits` (`dev-guard-moves.mjs`) tell GitWand's commits from an
+ * agent's, as `RepoDir` does in Rust.
  */
-export function createRepoGate({ registry, readBody, json, sseHeaders }) {
+export function createRepoGate({ registry, readBody, json, sseHeaders, beginOwnWrite, writesCommits }) {
   const hasBody = (req) => "transfer-encoding" in req.headers || Number(req.headers["content-length"]) > 0;
 
   return async function repoGate(req, res, url) {
@@ -136,6 +138,7 @@ export function createRepoGate({ registry, readBody, json, sseHeaders }) {
       if (inBody !== null) {
         body.cwd = registry.requireOpened(inBody).path;
         req.givenCwd = inBody;
+        if (writesCommits?.(url.pathname, body)) res.once("close", beginOwnWrite());
       }
     } catch (e) {
       return refuse(e.message);
