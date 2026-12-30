@@ -1,0 +1,18 @@
+# Generated from map/domains.mjs: do not edit. From apps/desktop:
+#   node --experimental-strip-types scripts/ipc-permissions.mjs
+
+[[permission]]
+identifier = "diff"
+description = "Diff"
+commands.allow = [
+  "folder_diff",
+  "git_combined_diff",
+  "git_diff",
+  "git_file_lineage",
+  "list_repo_dir",
+  "open_in_editor",
+  "read_file",
+  "read_file_at_revision",
+  "reveal_in_file_manager",
+  "write_file",
+]

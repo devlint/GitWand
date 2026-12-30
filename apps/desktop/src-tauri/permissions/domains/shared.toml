@@ -1,0 +1,9 @@
+# Generated from map/domains.mjs: do not edit. From apps/desktop:
+#   node --experimental-strip-types scripts/ipc-permissions.mjs
+
+[[permission]]
+identifier = "shared"
+description = "Shared"
+commands.allow = [
+  "open_url",
+]

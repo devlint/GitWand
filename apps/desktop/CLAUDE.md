@@ -76,14 +76,13 @@ pnpm test:parity
 
 - `tauri.conf.json` — Fenêtre, plugins, updater endpoints, bundle icons
 - Updater : `https://gitwand.app/update/latest.json` (primary) + GitHub releases (fallback)
-- `capabilities/` — Permissions Tauri. Ne pas ajouter `shell:allow-execute` sans raison précise.
+- `capabilities/` — Droits de la page : une permission par domaine (`permissions/domains/*.toml`, générées par `scripts/ipc-permissions.mjs`, à relancer quand une commande est ajoutée) et les commandes de plugins, une par une.
 
 ## Plugins Tauri actifs
 
 | Plugin | Usage |
 |---|---|
 | `tauri-plugin-dialog` | File/folder pickers |
-| `tauri-plugin-shell` | Exécution de commandes externes (gh, éditeurs) |
 | `tauri-plugin-global-shortcut` | Raccourcis clavier globaux |
 | `tauri-plugin-updater` | Auto-updates |
 | `tauri-plugin-process` | Gestion des processus |

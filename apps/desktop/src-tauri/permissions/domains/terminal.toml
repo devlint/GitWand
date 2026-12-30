@@ -1,0 +1,15 @@
+# Generated from map/domains.mjs: do not edit. From apps/desktop:
+#   node --experimental-strip-types scripts/ipc-permissions.mjs
+
+[[permission]]
+identifier = "terminal"
+description = "Terminal"
+commands.allow = [
+  "terminal_attach",
+  "terminal_close",
+  "terminal_list",
+  "terminal_open",
+  "terminal_resize",
+  "terminal_stop",
+  "terminal_write",
+]

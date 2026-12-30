@@ -3,7 +3,7 @@
 Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: **slices S2 (D1 to D9) and
 S5 are built** (`v4-ipc-registry`, then `v4-ipc-every-command`, not merged); what differs is in "As
 built (S2)" and "As built (S5)" below. The native questions for MCP servers and quitting, from the
-decisions of 2026-12-23, are built too (`v4-native-questions`, not merged). From S1, only `list_repo_tree` (D14) is gone. S3 and S4 are not
+decisions of 2026-12-23, are built too (`v4-native-questions`, not merged). From S1, only `list_repo_tree` (D14) is gone. S3 is built (`v4-ipc-manifest`, 2026-12-30): "As built (S3)". S4 is not
 started. Decisions 1 to 4 taken by the maintainer on 2026-12-22 (see the end); the rest of what is
 not built is still the author's draft.
 
@@ -81,6 +81,24 @@ the design below disagree, this section describes the code.
 - `set_git_config` takes only the full path of an existing file named `git` (or `git.exe`) that
   answers `--version` as git within 5 s; anything else falls back to the default git, in words. An
   executable the page could have placed under that name would pass: the rest is S4.
+
+## As built (S3)
+
+- **No list shared by `build.rs` and `lib.rs`, and no `allow-<command>` entries.** Tauri takes any file
+  under `src-tauri/permissions/` as the app's manifest, so one `[[permission]]` per domain with its
+  `commands.allow` is enough: 11 files instead of some 800 generated entries, and `build.rs` is unchanged.
+  In a capability an app permission is spelled bare (`"repository"`). Permissions are resolved when
+  GitWand is compiled, not when it starts.
+- `scripts/ipc-permissions.mjs` writes the files from `map/domains.mjs`. It is not part of
+  `pnpm app-map`, which a feature branch does not run. `appMap.test.ts` fails when a file is out of date.
+- `the_page_may_call_what_the_permissions_list_only` (`ipc_guard_tests.rs`) reads the permissions
+  compiled into the app: all 399 commands for the main window; none for another window or a remote page.
+- **The shell plugin is removed, not only its permission.** Its script catches every click on a
+  `target="_blank"` link and cancels it before asking to open: without the permission those links would
+  do nothing. `bootstrap.ts` already opens them through `open_url`, now with Cmd, Ctrl or Shift held too.
+- Also gone: `dialog:allow-open` and `allow-save`, the three of `global-shortcut`, and
+  `notification:default` (three of its 16 commands are used, each named). `core:default` stays.
+- Owed: the installed app on macOS, Windows and Linux (links, update, notifications, clipboard, menus).
 
 ## As built (S5)
 
@@ -515,7 +533,7 @@ until the maintainer says otherwise.
 6. **`explainOnly`: remove, with a throw** (D12). Recommended. Otherwise redefine it as
    "classify and resolve, do not assemble" (the roadmap's second option): no break for external
    callers, but the option keeps a meaning nobody in the monorepo needs.
-7. **`shell:allow-open` and the shell plugin** (D11): remove only if the spike shows links still
+7. _(Settled by S3: the whole plugin is removed.)_ **`shell:allow-open` and the shell plugin** (D11): remove only if the spike shows links still
    open. No recommendation before that result.
 8. **Forget vs history.** Recommended: clearing folder history does not revoke access; only
    Forget does. Otherwise "Clear history" also empties the registry, simpler to explain, and

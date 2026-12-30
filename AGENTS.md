@@ -290,6 +290,12 @@ A command the frontend invokes must also have an entry in
 `apps/desktop/src/utils/commandRegistry.ts`, naming either its dev-server route
 or the reason it cannot have one. `commandRegistry.test.ts` fails otherwise.
 
+The page may call only what `src-tauri/permissions/domains/*.toml` lists: Tauri refuses
+any other command. Those files are generated from `map/domains.mjs`; after adding,
+removing or re-filing a command, run, from `apps/desktop`:
+`node --experimental-strip-types scripts/ipc-permissions.mjs`. A plugin command the page
+calls is named one by one in `capabilities/default.json`.
+
 This is not bookkeeping: `pnpm dev:web` runs `dev-server.mjs`, not the Rust
 backend, so a command with no route means manual QA silently tests something
 other than what ships. A broken `glab` flag survived in `gl_merge_mr` for
