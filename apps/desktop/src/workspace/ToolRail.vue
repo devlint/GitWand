@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /**
  * The tool rail: a toolbar on the window's right edge, each icon over its name.
- * In a low or narrow window the names go (their tooltips stay). Its upper
+ * In a low or narrow window the names go and their tooltips say them;
+ * otherwise a tooltip shows only for what the name leaves out (why it cannot
+ * run, a shortcut), and beside the rail, never over the next name. Its upper
  * group holds the views (the Git Tree, a toggle with `aria-pressed`), a rule
  * below them, then the actions, which toggle their window in the pane
  * (`aria-pressed` too); Search and Help sit at the bottom. One tab stop; the
@@ -87,6 +89,12 @@ function tip(a: RailAction): string {
   return nameOf(a);
 }
 
+/** Nothing to repeat while the name is under the icon. */
+function tipBeside(text: string, name: string) {
+  const nameHidden = (el: HTMLElement) => getComputedStyle(el.querySelector(".ws-rail__name")!).display === "none";
+  return { text, position: "left" as const, when: (el: HTMLElement) => text !== name || nameHidden(el) };
+}
+
 function onAction(a: RailAction) {
   if (disabled.value) return;
   emit("run", a);
@@ -130,7 +138,7 @@ function onKey(e: KeyboardEvent) {
       type="button"
       class="btn btn--icon ws-rail__tile"
       :class="{ 'btn--disabled': viewReason(v) !== null }"
-      v-tooltip="viewName(v)"
+      v-tooltip="tipBeside(viewName(v), tw(VIEW_LABEL[v]))"
       :aria-label="viewName(v)"
       :aria-pressed="pressed[v] === true ? 'true' : 'false'"
       :data-rail="v"
@@ -149,7 +157,7 @@ function onKey(e: KeyboardEvent) {
       type="button"
       class="btn btn--icon ws-rail__tile"
       :class="{ 'btn--disabled': disabled }"
-      v-tooltip="tip(a)"
+      v-tooltip="tipBeside(tip(a), labelOf(a))"
       :aria-label="nameOf(a)"
       :aria-pressed="pressed[a] === true ? 'true' : 'false'"
       :data-rail="a"
@@ -164,7 +172,7 @@ function onKey(e: KeyboardEvent) {
     <button
       type="button"
       class="btn btn--icon ws-rail__tile ws-rail__search"
-      v-tooltip="tw('rail.paletteTip', paletteShortcutLabel(IS_MAC))"
+      v-tooltip="tipBeside(tw('rail.paletteTip', paletteShortcutLabel(IS_MAC)), tw('rail.palette'))"
       :aria-label="tw('rail.palette')"
       :aria-keyshortcuts="paletteAriaShortcut(IS_MAC)"
       :tabindex="stop === SEARCH ? 0 : -1"
@@ -178,7 +186,7 @@ function onKey(e: KeyboardEvent) {
       type="button"
       class="btn btn--icon ws-rail__tile"
       :class="{ 'btn--disabled': viewReason('help') !== null }"
-      v-tooltip="viewName('help')"
+      v-tooltip="tipBeside(viewName('help'), tw(VIEW_LABEL.help))"
       :aria-label="viewName('help')"
       :aria-pressed="pressed.help === true ? 'true' : 'false'"
       data-rail="help"

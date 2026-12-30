@@ -15,7 +15,8 @@ const decl = (selector: string, prop: string) => {
 };
 
 let app: App | null = null;
-let tooltips: Map<Element, unknown>;
+type Tip = { text: string; position: string; when: (el: HTMLElement) => boolean };
+let tooltips: Map<Element, Tip>;
 
 const stateRef = ref<RailState>({ disabledReason: null, issueAvailable: true, releaseNotesAvailable: true });
 const pressedRef = ref<Partial<Record<RailView | RailAction, boolean>>>({});
@@ -78,8 +79,8 @@ describe("ToolRail", () => {
       // Not the `disabled` attribute: a disabled button takes no hover nor focus, its reason would be unreachable.
       expect(el.disabled).toBe(false);
       expect(el.getAttribute("aria-disabled")).toBe("true");
-      expect(String(tooltips.get(el))).toContain("worktree unreadable");
-      expect(String(tooltips.get(el))).toContain("L-");
+      expect(tooltips.get(el)!.text).toContain("worktree unreadable");
+      expect(tooltips.get(el)!.text).toContain("L-");
       expect(el.getAttribute("aria-label")).toMatch(/^L-.+: worktree unreadable$/);
       el.click();
     }
@@ -100,9 +101,9 @@ describe("ToolRail", () => {
     const b = mount(open);
     const issue = b[4];
     expect(issue.getAttribute("aria-label")).toBe("L-issue");
-    expect(String(tooltips.get(issue))).toContain("L-issue");
-    expect(String(tooltips.get(issue))).toContain(IS_MAC ? "⌘⇧I" : "Ctrl+Alt+I");
-    expect(String(tooltips.get(b[0]))).toBe("L-stash");
+    expect(tooltips.get(issue)!.text).toContain("L-issue");
+    expect(tooltips.get(issue)!.text).toContain(IS_MAC ? "⌘⇧I" : "Ctrl+Alt+I");
+    expect(tooltips.get(b[0])!.text).toBe("L-stash");
   });
 
   it("arrow keys move focus, one tab stop", async () => {
@@ -122,11 +123,28 @@ describe("ToolRail", () => {
     expect(Array.from(document.querySelectorAll("button")).filter((el) => el.tabIndex === 0)).toHaveLength(1);
   });
 
+  it("a tooltip shows beside the rail, and only for what the name under the icon leaves out", () => {
+    const shows = (el: Element) => tooltips.get(el)!.when(el as HTMLElement);
+    const find = (id: string) => document.querySelector(`[data-rail="${id}"]`)!;
+    const b = mount(open);
+    expect([...tooltips.values()].every((t) => t.position === "left")).toBe(true);
+    expect([shows(find("stash")), shows(find("tree"))]).toEqual([false, false]);
+    // A shortcut is not in the name.
+    expect([shows(find("issue")), shows(b[b.length - 1])]).toEqual([true, true]);
+    // No room for the names: the tooltip says them.
+    find("stash").querySelector<HTMLElement>(".ws-rail__name")!.style.display = "none";
+    expect(shows(find("stash"))).toBe(true);
+    app!.unmount();
+    document.body.innerHTML = "";
+    mount({ ...open, disabledReason: "worktree unreadable" });
+    expect(shows(find("stash"))).toBe(true);
+  });
+
   it("search tooltip shows the palette shortcut", () => {
     const b = mount(open);
     const search = b[b.length - 1];
     const keys = IS_MAC ? "⌘K" : "Ctrl+K";
-    expect(String(tooltips.get(search))).toContain(keys);
+    expect(tooltips.get(search)!.text).toContain(keys);
     expect(search.getAttribute("aria-label")).not.toContain(keys);
     expect(search.getAttribute("aria-keyshortcuts")).toBe(IS_MAC ? "Meta+K" : "Control+K");
   });
@@ -184,7 +202,7 @@ describe("ToolRail", () => {
       const all = mountAll(open);
       const tree = all[0];
       expect(tree.getAttribute("aria-label")).toBe("Git Tree");
-      expect(String(tooltips.get(tree))).toBe("Git Tree");
+      expect(tooltips.get(tree)!.text).toBe("Git Tree");
       expect(tree.classList.contains("btn--icon")).toBe(true);
       const pr = all[1];
       expect(pr.getAttribute("aria-label")).toBe("Pull request");
@@ -235,7 +253,7 @@ describe("ToolRail", () => {
       expect(tree.disabled).toBe(false);
       expect(tree.getAttribute("aria-disabled")).toBe("true");
       expect(tree.getAttribute("aria-label")).toBe("Git Tree: no task");
-      expect(String(tooltips.get(tree))).toBe("Git Tree: no task");
+      expect(tooltips.get(tree)!.text).toBe("Git Tree: no task");
       tree.click();
       expect(events).toEqual([]);
     });

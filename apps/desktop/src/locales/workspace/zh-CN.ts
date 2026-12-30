@@ -3,7 +3,7 @@ import type { WorkspaceKey } from "./en";
 const dict: Record<WorkspaceKey, string> = {
   "launch.title": "一个仓库，\n多个代理，\n各有分支。",
   "launch.introNew": "GitWand 将以工作区打开，经典界面一键可达。",
-  "launch.introUpdate": "GitWand 现在有两种界面。我们推荐工作区，请选择启动时显示的界面。",
+  "launch.introUpdate": "GitWand 现在有两种界面。我们推荐工作区，请选择适合您的界面。",
   "launch.introAlready": "您之前预览的工作区已正式就绪。旁边的切换开关现在位于侧边栏底部。",
   "launch.workspace1": "每个任务都有自己的文件夹和分支，代理之间互不干扰。",
   "launch.workspace2": "谁在工作、谁在等待答复、谁已完成，一目了然。",

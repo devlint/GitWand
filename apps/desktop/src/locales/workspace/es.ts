@@ -3,7 +3,7 @@ import type { WorkspaceKey } from "./en";
 const dict: Record<WorkspaceKey, string> = {
   "launch.title": "Un repositorio.\nVarios agentes.\nCada uno en su rama.",
   "launch.introNew": "GitWand se abre en el Workspace. La interfaz clásica está a un clic.",
-  "launch.introUpdate": "GitWand tiene ahora dos interfaces. Recomendamos el Workspace; elige la que quieres ver al abrir.",
+  "launch.introUpdate": "GitWand tiene ahora dos interfaces. Recomendamos el Workspace; elige la que más te convenga.",
   "launch.introAlready": "El Workspace que usabas como vista previa está listo. El selector de al lado está ahora al pie de la barra lateral.",
   "launch.workspace1": "Cada tarea tiene su carpeta y su rama: los agentes no se estorban.",
   "launch.workspace2": "Ves quién trabaja, quién espera una respuesta y quién ha terminado.",
