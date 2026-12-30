@@ -10,6 +10,7 @@ pub(crate) mod repo_registry;
 pub(crate) mod shell_env;
 pub(crate) mod stack;
 pub(crate) mod types;
+mod window_state;
 pub(crate) mod worktree;
 
 pub(crate) use crate::types::*;
@@ -1933,6 +1934,12 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             commands::quit_guard::watch_quit_key(app.handle());
 
+            // Hidden until it is back where it was left. Before anything that
+            // could fail: nothing else shows it.
+            if let Some(window) = app.get_webview_window("main") {
+                window_state::restore(&window, window_state::store_path());
+            }
+
             // The repositories the user opened. First, so that no command
             // can ask before the file is read.
             if let Some(path) = repo_registry::store_path() {
@@ -2483,6 +2490,7 @@ pub fn run() {
             }
         })
         .on_menu_event(|app, event| commands::quit_guard::on_menu_event(app, event.id().as_ref()))
+        .on_window_event(window_state::on_event)
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 if commands::quit_guard::keeps_open(window.app_handle()) {
