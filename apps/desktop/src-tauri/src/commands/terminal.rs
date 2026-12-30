@@ -124,6 +124,8 @@ struct SessionHandle {
     cwd: PathBuf,
     /// The leader's pid, which is also its session id on Unix.
     leader: Option<u32>,
+    /// How many Esc end its turn before it is closed (`escapes_to_end_turn`).
+    escapes: usize,
     /// Windows: the Job Object the session's tree runs in.
     #[cfg(windows)]
     job: Option<Arc<job::Job>>,
@@ -1032,6 +1034,7 @@ pub(crate) fn spawn_session_for(
         SpawnKind::Agent(agent, _) => agent.clone(),
         SpawnKind::Command { .. } => "command".to_string(),
     };
+    let escapes = escapes_to_end_turn(&kind_label);
 
     // First-class agent vs shell resolution. Each agent is resolved via its
     // dedicated binary resolver (same logic as detect_*_cli) rather than
@@ -1191,6 +1194,7 @@ pub(crate) fn spawn_session_for(
         },
         cwd: spec.cwd,
         leader,
+        escapes,
         #[cfg(windows)]
         job,
     };
@@ -1759,6 +1763,7 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
         },
         cwd,
         leader: Some(pid),
+        escapes: 0,
         #[cfg(windows)]
         job: job.clone(),
     };
@@ -2025,6 +2030,13 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
         "resume-args" => {
             let text = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default();
             resume_args(text("agent"), text("resume")).map(|a| json!(a))
+        }
+        "escapes" => {
+            let kind = args
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            Ok(json!(escapes_to_end_turn(kind)))
         }
         "prune-ended" => {
             let ages = args
@@ -2340,8 +2352,9 @@ pub(crate) fn close_session_ids(ids: &[u64]) -> std::collections::HashSet<u32> {
 }
 
 /// Stops every session, because GitWand is quitting: nothing starts after it.
-/// A short grace period (100 ms in all, not for each), and no wait for the
-/// leaders after it. Called by `quit_guard::cleanup` only.
+/// A short grace period (100 ms in all, not for each; up to 0.5 s more when
+/// Codex or OpenCode is open, `end_shared_turns`), and no wait for the leaders
+/// after it. Called by `quit_guard::cleanup` only.
 pub(crate) fn terminal_close_all() {
     *lock_registry() = Registry {
         closing: true,
@@ -2394,6 +2407,62 @@ fn deliver_stop(id: u64) {
     }
 }
 
+/// How many Esc end the turn of an agent that runs it in a server shared by its
+/// terminals (Codex's app-server daemon, OpenCode's service), where it goes on,
+/// and is paid for, once the terminal is gone. 0 for the others: their turn
+/// ends with them. OpenCode's first Esc only asks for a second one.
+fn escapes_to_end_turn(kind: &str) -> usize {
+    match kind {
+        "codex" => 1,
+        "opencode" => 2,
+        _ => 0,
+    }
+}
+
+/// Between two Esc: OpenCode takes a second one this close as the confirmation.
+const ESCAPE_GAP: Duration = Duration::from_millis(150);
+
+/// From the last Esc to the end of the terminal. Checked on Codex 0.180 and
+/// OpenCode 2.4.4 (2026-12-30): with none the turn goes on, 100 ms is enough.
+const TURN_END: Duration = Duration::from_millis(250);
+
+/// Ends the turns that would outlive their terminal. Without knowing whether one
+/// runs: an agent that waits ignores the key, and is about to be closed. All at
+/// once, and bounded: a write blocks on a program that does not read.
+fn end_shared_turns(handles: &mut [SessionHandle]) {
+    let (done, all_done) = std::sync::mpsc::channel::<()>();
+    let mut longest = Duration::ZERO;
+    for h in handles.iter_mut().filter(|h| h.escapes > 0) {
+        if !h.still_running() {
+            continue;
+        }
+        let SessionIo::Pty { writer, .. } = &h.io else {
+            continue;
+        };
+        let (writer, escapes, done) = (Arc::clone(writer), h.escapes, done.clone());
+        longest = longest.max(ESCAPE_GAP * (escapes as u32 - 1) + TURN_END);
+        // No thread to be had: closed without it, as before.
+        let _ = std::thread::Builder::new().spawn(move || {
+            let _done = done;
+            for i in 0..escapes {
+                if i > 0 {
+                    std::thread::sleep(ESCAPE_GAP);
+                }
+                let mut w = writer.lock().unwrap_or_else(|e| e.into_inner());
+                if w.write_all(b"\x1b").and_then(|_| w.flush()).is_err() {
+                    return;
+                }
+            }
+            std::thread::sleep(TURN_END);
+        });
+    }
+    drop(done);
+    if !longest.is_zero() {
+        // Disconnected once every thread is over.
+        let _ = all_done.recv_timeout(longest + Duration::from_millis(100));
+    }
+}
+
 /// Stop sessions' processes, not only their leaders, and reap the leaders:
 /// once this returns they no longer write anywhere (merge-back of an AI task
 /// reads the scratch right after). SIGHUP first, as a terminal hanging up
@@ -2411,6 +2480,7 @@ fn close_sessions(mut handles: Vec<SessionHandle>, wait_leaders: bool) {
     if handles.is_empty() {
         return;
     }
+    end_shared_turns(&mut handles);
     #[cfg(unix)]
     {
         let groups: Vec<libc::pid_t> = handles.iter().flat_map(session_groups).collect();
@@ -4153,6 +4223,67 @@ pub(crate) mod tests {
         assert_eq!(code, None);
         // Stopping again is harmless.
         tauri::async_runtime::block_on(terminal_stop(id)).unwrap();
+    }
+
+    /// Every way a terminal ends goes through `close_sessions`: the agent gets
+    /// its Esc first, and time to act on it, also when GitWand quits.
+    #[test]
+    fn an_agent_whose_turn_outlives_its_terminal_is_interrupted_first() {
+        assert_eq!(
+            [
+                "codex",
+                "opencode",
+                "claude",
+                "vibe",
+                "antigravity",
+                "shell"
+            ]
+            .map(escapes_to_end_turn),
+            [1, 2, 0, 0, 0, 0]
+        );
+        for wait_leaders in [true, false] {
+            for escapes in [0usize, 1, 2] {
+                let dir = scratch_dir(&format!("escapes-{escapes}-{wait_leaders}"));
+                let (sink, _, rx) = collecting_sink();
+                let script = "stty raw -echo; echo ready; \
+                    while c=$(head -c 1 | od -An -tx1) && [ -n \"$c\" ]; do echo $c >> got; done";
+                let id = spawn_session(spec(&dir, sh(script), HashMap::new()), sink).unwrap();
+                loop {
+                    match rx.recv_timeout(Duration::from_secs(10)).expect("ready") {
+                        TerminalEvent::Chunk { data } if data.contains("ready") => break,
+                        TerminalEvent::Chunk { .. } => {}
+                        e => panic!("{e:?}"),
+                    }
+                }
+                let mut h = lock_sessions().remove(&id).unwrap();
+                h.escapes = escapes;
+                close_sessions(vec![h], wait_leaders);
+                let got = std::fs::read_to_string(dir.join("got")).unwrap_or_default();
+                let escs = got.lines().filter(|l| l.trim() == "1b").count();
+                assert_eq!(escs, escapes, "{got:?}");
+                lock_registry().remove(id);
+            }
+        }
+    }
+
+    /// A program that reads nothing must not hold the close.
+    #[test]
+    fn a_blocked_write_does_not_hold_the_close() {
+        let dir = scratch_dir("escapes-blocked");
+        let (sink, _, _rx) = collecting_sink();
+        let id = spawn_session(spec(&dir, sh("sleep 300"), HashMap::new()), sink).unwrap();
+        let mut h = lock_sessions().remove(&id).unwrap();
+        h.escapes = 2;
+        let SessionIo::Pty { writer, .. } = &h.io else {
+            unreachable!()
+        };
+        let writer = Arc::clone(writer);
+        let held = writer.lock().unwrap();
+        let start = Instant::now();
+        close_sessions(vec![h], false);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        drop(held);
+        lock_registry().remove(id);
     }
 
     #[test]

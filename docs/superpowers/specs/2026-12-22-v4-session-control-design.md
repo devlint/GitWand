@@ -25,7 +25,15 @@ Codex, OpenCode and Vibe repaint while they work (longest gap 0.5 s over a few s
 - "Stopped by you" is kept in the page: after a reload the tab reads "Exited"; the strip still says "Stopped".
 - `contextWindow` (session-attribution D1) was not added to `AgentHookEvent`: nothing reads it until D4 there is decided.
 
-**Known limits**: closing the tab of a working Codex or OpenCode, or quitting GitWand, leaves the turn running unseen (true before this slice too). Two OpenCode tabs in one folder share their status reports, so one can show the other's `working` and its conversation.
+- **Closing ends the turn too** (after slice 2). `close_sessions`, which every closed tab, task and repository, `terminal_stop` and quitting go through, first sends Codex one Esc and OpenCode two (150 ms apart), then waits 250 ms (`end_shared_turns`; `devPtyEnd` in dev). It does not know whether a turn runs: an idle agent ignores the key. Measured on the real CLIs, each in its background server, with a fake model that logs when its client drops the request:
+
+  | From the last Esc to the hang-up | Codex 0.180.0 | OpenCode 2.4.4 |
+  |---|---|---|
+  | no Esc | goes on | goes on |
+  | 0 ms | goes on | goes on |
+  | 100 ms, 250 ms | ends | ends |
+
+**Known limits**: a Codex or OpenCode typed in a shell tab is not interrupted when that tab closes: the backend only knows a shell. Neither is one when GitWand crashes or is killed. Two OpenCode tabs in one folder share their status reports, so one can show the other's `working` and its conversation.
 
 ## Why
 
