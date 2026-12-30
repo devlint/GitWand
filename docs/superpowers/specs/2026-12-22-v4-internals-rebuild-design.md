@@ -1,6 +1,6 @@
 # v4 — Rebuild what the workspace touches (programme design)
 
-Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: draft, not reviewed by the maintainer.
+Date: 2026-12-22. Branch: `v4` (read at `fa48edbe`). Status: S0 kept for 4.0 by the maintainer (2026-12-28), its two guards built 2026-12-30, the map not re-filed (decision 6 is open); the rest is a draft, after 4.0.
 
 Source: `ROADMAP.md`, v4.0.0, "**Rebuild what the workspace touches** (added 2026-11-27)" (seven
 bullets) and, under "**Regroup**", "One lazy chunk per domain" and "Views are re-homed before they
@@ -303,6 +303,14 @@ Job Object code as the packaged app instead of `node-pty`. Prebuilt bridge binar
 | S6 | Settings schema, panel by domain (D9) | one declaration; lazy sections | medium | round-trip test: every stored settings blob of today loads to the same object |
 | S7 | Switch domains to the bridge and delete their twins, in D7's order (D8) | the duplicate goes | high per domain, bounded | parity green before the switch; recorded answers after; `dev:web` QA of the domain |
 | S8 | Lazy roots, start-path budgets, per-domain chunk budgets (D11) | the budget goes down, then stops | low | measured before and after; classic and workspace start QA |
+
+**S0 as built (2026-12-30).** `map/limits.mjs`, `map/limits.json`, `src/__tests__/limits.test.ts`.
+A listed file has a ceiling 50 to 149 lines above its length, so a small fix passes; the ceiling must
+come down once 250 lines are free. The test modules of a Rust file are not counted, nor are the
+dictionaries. Imports are listed by file (`"merge > diff": [paths]`), not counted, so the failure names
+the file. Importing `shared` is free, and so are the imports of `shell`: it puts the domains together.
+The workspace is filed there until decision 6, so what its files import is not guarded yet; what
+imports them is.
 
 S0 to S3 are independent of each other. S4 needs S3's transport only for typed errors. S5 needs S4
 to be tested on another forge. S7 needs S1 to S3 done for the domain it deletes. S8 needs D10.

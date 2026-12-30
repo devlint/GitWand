@@ -319,6 +319,13 @@ first, then `pnpm app-map` from `apps/desktop`, then `docs/v4/` committed), so
 the snapshot header carries a clean commit id. A feature that fits no domain is
 raised as a decision with the maintainer, not added to `shared`.
 
+`limits.test.ts` keeps files from growing back: a new one stays under 1,500 lines, a
+longer one under its ceiling in `apps/desktop/map/limits.json`, and no file starts
+importing from another domain (importing `shared` is free). New code goes in a file of
+its own: a command's wrapper in the `utils/backend-*.ts` of its domain, re-exported by
+`backend.ts`; a route's work in a `dev-*.mjs` module. The list only shrinks; raising a
+ceiling is a decision to state in the commit.
+
 ---
 
 ## Testing
