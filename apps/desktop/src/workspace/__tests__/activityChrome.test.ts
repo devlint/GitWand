@@ -35,7 +35,7 @@ describe("activityTone", () => {
       blocked: true, "your-turn": true, "agent-finished": true, "agent-failed": true,
       "pr-new": true, "pr-closed": true, "ci-failed": true, "ci-passed": true,
       "review-requested": true, "review-decided": true, "pr-comment": true,
-      "bot-started": true, "bot-skipped": true, "guard-refused": true,
+      "bot-started": true, "bot-skipped": true, "guard-refused": true, "guard-moved": true,
     };
     for (const k of Object.keys(ALL) as FeedKind[]) expect(["waiting", "you", "pr", "danger", "idle", "working"], k).toContain(activityTone(k));
   });

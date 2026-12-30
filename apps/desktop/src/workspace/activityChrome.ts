@@ -24,6 +24,7 @@ const TONE: Record<FeedKind, ActivityTone> = {
   "bot-started": "working",
   "bot-skipped": "idle",
   "guard-refused": "idle",
+  "guard-moved": "you",
 };
 
 export function activityTone(kind: FeedKind): ActivityTone {

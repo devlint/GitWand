@@ -1,6 +1,6 @@
 # v4 Guardrails per task — design
 
-_2026-12-22. Branch `v4` (read at `fa48edbe`). Status: **decisions taken by the maintainer on 2026-12-28 (`2026-12-22-v4-specs-decisions.md`); spike GR-1 done 2026-12-30; slice 1 built 2026-12-30; slices 2, 3 and 5 after 4.0 (maintainer, 2026-12-30)**._
+_2026-12-22. Branch `v4` (read at `fa48edbe`). Status: **decisions taken by the maintainer on 2026-12-28 (`2026-12-22-v4-specs-decisions.md`); spike GR-1 done 2026-12-30; slices 1 and 4 built 2026-12-30; slices 2, 3 and 5 after 4.0 (maintainer, 2026-12-30)**._
 _Roadmap: v4.0.0, "Supervise and control agents" — "**Guardrails per task** — what this agent may do without asking: paths it may touch, commands allowed, whether it may commit, whether it may push. Never auto-allow by default; a refusal is structured (principle 6)", and the neighbouring "**Control at the Git boundary first** — … push held until validated, protected branches". Also the instrument list ("guardrails … panels opened beside the task") and the third slice's "left for later: guardrails per task (rules that answer for you)"._
 
 ## Why
@@ -158,6 +158,15 @@ Where it departs from the text around it, this section holds.
 
 - **Windows**: only the first git of a command is held, not one git starts itself. Not tried there.
 - **Why every Codex tab**: tabs that share the server run their commands with the first tab's `GITWAND_SESSION`. Tried on 0.180.0 with a fake local model, a shared server running beside: two `--no-daemon` tabs each kept their own, and hanging up mid-turn dropped the model's request in under 0.1 s, with no Esc before. Closing still sends Esc first, for an older Codex. Left out: a `codex` typed in a shell tab, and the classic interface.
+
+### As built, slice 4 (detection, 2026-12-30, branch `v4-guard-detection`)
+
+- **Two facts**, in `guardrails_events` as `moves`: commits in a task while a live session holds them; a protected branch that moved while any agent session of the workspace is live. Each has the ids before and after, and a count per read (every 5 s).
+- **Not built**: the mark on files outside `paths`. There is no `paths` rule before slice 2, so nothing to compare with.
+- **Read from git's journals** (`logs/HEAD`, `logs/refs/heads/<name>`), from where they stood when the session started: `guard_moves.rs`, `dev-guard-moves.mjs`. No git process runs unless a protected branch moved. Without journals (reftable, `core.logAllRefUpdates=false`) nothing is seen.
+- **GitWand's own commits are left out** by the time they were made: a command that takes `identity` opens a window for as long as it runs (`own_writes.rs`, opened by `RepoDir`; the gate of the dev-server). A commit the person makes in a terminal is listed: the sentence says "by an agent, or by you in a terminal".
+- **Protected**: `main`, `master`, the target of `origin/HEAD`, and the branch the task was created from or is stacked on; never the task's own. Left out: a move made in a checkout of that branch (the person, or an agent, working there), a new branch, and a move between two commits a remote already has.
+- **Known limits**: a commit made in the same second as one of GitWand's; an agent that goes and works in the checkout of `main`; a shell tab, whose agent is not a session of the guardrails.
 
 ## What differs by agent and by OS
 

@@ -1,6 +1,6 @@
 # v4 session control: interrupt, stop, continue an agent session — design
 
-_2026-12-22. Branch: `v4` (read at fa48edbe). Status: **slices 1 and 2 built (2026-12-30), see "As built"; slice 3 not started**. Kept for 4.0 by the maintainer on 2026-12-28._
+_2026-12-22. Branch: `v4` (read at fa48edbe). Status: **built (2026-12-30), see "As built"**. Kept for 4.0 by the maintainer on 2026-12-28._
 _From ROADMAP.md, v4.0.0, "Supervise and control agents": "**Stop, pause, resume** a session from the sidebar; a frozen or crashed session is recovered with its history", and the design pass follow-up "Pause / Stop actions on an agent (see 'Stop, pause, resume' below)"._
 
 ## Spike (2026-12-30, real CLIs in a PTY through GitWand's emulator, macOS)
@@ -36,6 +36,21 @@ Codex, OpenCode and Vibe repaint while they work (longest gap 0.5 s over a few s
 _Since 2026-12-30, a Codex tab of the workspace has a server of its own (`--no-daemon`): its turn ends with the tab, even when GitWand crashes. See the guardrails spec, "As built"._
 
 **Known limits**: a Codex or OpenCode typed in a shell tab is not interrupted when that tab closes: the backend only knows a shell. Neither is one when GitWand crashes or is killed. Two OpenCode tabs in one folder share their status reports, so one can show the other's `working` and its conversation.
+
+## As built, slice 3 (silence, 2026-12-30, branch `v4-silent-agent`)
+
+The premise of D8, measured in a PTY with a fake local model that said nothing for 45 s, then asked for a command of 45 s:
+
+| Longest silence | Model waiting | Command running |
+|---|---|---|
+| Claude Code 2.1.358 | 0.46 s | 0.24 s |
+| Codex 0.180.0 | 0.11 s | 0.06 s |
+| OpenCode 2.4.4 | 0.08 s | 0.08 s |
+| Vibe 3.2.9 | 0.11 s | not seen: it asked for permission, and kept redrawing |
+
+- `workspace/silence.ts`; the time of the last output is kept by the router (`terminalOutput.ts`). Read every 10 s, only while such an agent works.
+- The count starts at the last of: the output, the start of the turn, a machine that woke up (a tick more than 2 min late). Nothing ticks while the window is hidden.
+- An agent typed in a shell tab counts too. Antigravity, not measured, does not.
 
 ## Why
 

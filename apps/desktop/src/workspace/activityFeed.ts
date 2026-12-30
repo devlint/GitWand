@@ -9,7 +9,7 @@ export type FeedKind =
   | "blocked" | "your-turn" | "agent-finished" | "agent-failed"
   | "pr-new" | "pr-closed" | "ci-failed" | "ci-passed"
   | "review-requested" | "review-decided" | "pr-comment"
-  | "bot-started" | "bot-skipped" | "guard-refused";
+  | "bot-started" | "bot-skipped" | "guard-refused" | "guard-moved";
 
 /**
  * What a "run it by hand" button needs: the Action's key and the failure it
@@ -50,7 +50,7 @@ const KINDS: ReadonlySet<string> = new Set<FeedKind>([
   "blocked", "your-turn", "agent-finished", "agent-failed",
   "pr-new", "pr-closed", "ci-failed", "ci-passed",
   "review-requested", "review-decided", "pr-comment",
-  "bot-started", "bot-skipped", "guard-refused",
+  "bot-started", "bot-skipped", "guard-refused", "guard-moved",
 ]);
 
 /** The longest `actionName` a stored entry may carry. */

@@ -13,8 +13,10 @@
 //! agent does not start rather than start without its rules.
 //!
 //! What the wrapper refuses reaches GitWand through one file per session
-//! ([`GUARD_LOG_ENV`]), read when the page asks (`guardrails_events`).
+//! ([`GUARD_LOG_ENV`]), read when the page asks (`guardrails_events`). What it
+//! did not stop is noticed afterwards, by `guard_moves.rs`.
 
+use super::guard_moves::{Folder, Move};
 use super::identity::{identity_entries, CommitIdentity};
 use super::run_push_block::{shim_parent, Guard, GUARD_LOG_ENV};
 use crate::repo_registry::RepoDir;
@@ -27,7 +29,7 @@ use std::time::{Duration, Instant};
 const VERSION: u64 = 1;
 /// Tasks with rules of their own, over every repository.
 const MAX_ENTRIES: usize = 500;
-/// Refusals kept per folder.
+/// Refusals, and moves, kept per folder.
 const MAX_REFUSALS: usize = 50;
 /// What one read takes from a session's log.
 const MAX_LOG_READ: u64 = 64 * 1024;
@@ -313,6 +315,22 @@ pub struct GuardRefusal {
     at: u64,
 }
 
+/// Commits in a task that holds them, or a protected branch that moved, not
+/// from GitWand.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardMove {
+    /// In one sequence with the refusals'.
+    id: u64,
+    /// A session that was live in the folder; it may not be the one.
+    session_id: u64,
+    cwd: String,
+    #[serde(flatten)]
+    what: Move,
+    /// When GitWand noticed, in ms.
+    at: u64,
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GuardedSession {
@@ -327,12 +345,17 @@ pub struct GuardEvents {
     sessions: Vec<GuardedSession>,
     /// Oldest first.
     refusals: Vec<GuardRefusal>,
+    /// Oldest first.
+    moves: Vec<GuardMove>,
 }
 
 #[derive(Default)]
 struct Watch {
     sessions: BTreeMap<u64, Guarded>,
     refusals: HashMap<String, VecDeque<GuardRefusal>>,
+    /// The folders with a live session, as the page spelled them.
+    folders: BTreeMap<String, Folder>,
+    moves: HashMap<String, VecDeque<GuardMove>>,
     next: u64,
 }
 
@@ -368,8 +391,18 @@ fn new_log(temp: &Path, id: u64) -> Result<PathBuf, String> {
 }
 
 /// The log of session `id`, the same one for every turn of a run.
-fn watch_session(id: u64, cwd: &str, rules: Rules, logs: bool) -> Result<Option<PathBuf>, String> {
-    let known = with_watch(|w| w.sessions.get(&id).and_then(|s| s.log.clone()));
+fn watch_session(
+    id: u64,
+    at: &Path,
+    cwd: &str,
+    rules: Rules,
+    logs: bool,
+) -> Result<Option<PathBuf>, String> {
+    let (known, watched) = with_watch(|w| {
+        let log = w.sessions.get(&id).and_then(|s| s.log.clone());
+        (log, w.folders.contains_key(cwd))
+    });
+    let folder = if watched { None } else { Folder::open(at) };
     let log = match known {
         Some(log) => Some(log),
         None if logs => Some(new_log(&std::env::temp_dir(), id)?),
@@ -385,6 +418,10 @@ fn watch_session(id: u64, cwd: &str, rules: Rules, logs: bool) -> Result<Option<
             seen: false,
         });
         s.rules = rules;
+        if let Some(f) = folder {
+            w.folders.entry(cwd.to_string()).or_insert(f);
+        }
+        w.hold_commits();
     });
     Ok(log)
 }
@@ -412,7 +449,7 @@ fn guard_run_with(
 ) -> Result<(), String> {
     let (rules, _) = rules_at(cwd, &read_store(store)?)?;
     super::run_push_block::apply_guard(cmd, cwd, rules.run_guard(), &identity_entries(who)?)?;
-    if let Some(log) = watch_session(id, shown, rules, true)? {
+    if let Some(log) = watch_session(id, cwd, shown, rules, true)? {
         cmd.env(GUARD_LOG_ENV, log);
     }
     Ok(())
@@ -462,7 +499,7 @@ pub(crate) fn tab_env(
 ) -> Result<Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>, String> {
     let guard = rules.tab_guard();
     let Some(guard) = guard else {
-        watch_session(id, shown, rules, false)?;
+        watch_session(id, cwd, shown, rules, false)?;
         return Ok(Vec::new());
     };
     // `apply_guard` reads and writes a `Command`; the PTY takes its own kind.
@@ -472,7 +509,7 @@ pub(crate) fn tab_env(
     }
     super::run_push_block::apply_guard(&mut cmd, cwd, guard, &identity_entries(who)?)?;
     // Only now: a tab that is refused is no session.
-    if let Some(log) = watch_session(id, shown, rules, true)? {
+    if let Some(log) = watch_session(id, cwd, shown, rules, true)? {
         cmd.env(GUARD_LOG_ENV, log);
     }
     Ok(cmd
@@ -529,6 +566,41 @@ fn read_new(log: &Path, from: u64) -> (Vec<(String, String)>, u64) {
 }
 
 impl Watch {
+    /// Each folder looks for commits while one of its sessions holds them.
+    fn hold_commits(&mut self) {
+        for (cwd, f) in &mut self.folders {
+            f.hold_commits(
+                self.sessions
+                    .values()
+                    .any(|s| s.cwd == *cwd && s.rules.commit == Hold::Blocked),
+            );
+        }
+    }
+
+    /// Reads what moved in each folder, a last time for one whose sessions ended.
+    fn read_moves(&mut self, now: u64) {
+        for (cwd, f) in &mut self.folders {
+            let session = self.sessions.iter().rev().find(|(_, s)| s.cwd == *cwd);
+            let Some((&session_id, _)) = session else {
+                continue;
+            };
+            for what in f.read() {
+                self.next += 1;
+                let list = self.moves.entry(cwd.clone()).or_default();
+                list.push_back(GuardMove {
+                    id: self.next,
+                    session_id,
+                    cwd: cwd.clone(),
+                    what,
+                    at: now,
+                });
+                if list.len() > MAX_REFUSALS {
+                    list.pop_front();
+                }
+            }
+        }
+    }
+
     /// Reads every log; the log of a session that ended (`live`: `None` for a
     /// session the terminal does not know) is read a last time, then removed.
     fn drain(&mut self, live: impl Fn(u64) -> Option<bool>, now: u64) -> GuardEvents {
@@ -563,9 +635,15 @@ impl Watch {
                 ended.push(*id);
             }
         }
+        self.read_moves(now);
         for id in ended {
             self.sessions.remove(&id);
         }
+        let live: Vec<&String> = self.sessions.values().map(|s| &s.cwd).collect();
+        self.folders.retain(|cwd, _| live.contains(&cwd));
+        self.hold_commits();
+        let mut moves: Vec<GuardMove> = self.moves.values().flatten().cloned().collect();
+        moves.sort_unstable_by_key(|m| m.id);
         let mut refusals: Vec<GuardRefusal> = self.refusals.values().flatten().cloned().collect();
         refusals.sort_unstable_by_key(|r| r.id);
         GuardEvents {
@@ -579,12 +657,13 @@ impl Watch {
                 })
                 .collect(),
             refusals,
+            moves,
         }
     }
 }
 
 /// The live sessions of every task with the rules they started with, and what
-/// their git wrapper refused.
+/// their git wrapper refused or did not stop.
 #[tauri::command]
 pub(crate) async fn guardrails_events() -> GuardEvents {
     let now = std::time::SystemTime::now()
@@ -595,7 +674,7 @@ pub(crate) async fn guardrails_events() -> GuardEvents {
 }
 
 /// Parity entry, compared with `dev-guardrails.mjs`: `agent-args` `{agent,
-/// flag, held}`, `parse-line` `{line}`, and with a `store` path `get` `{cwd}`, `set`
+/// flag, held}`, `parse-line` `{line}`, `moves` `{cwd}`, and with a `store` path `get` `{cwd}`, `set`
 /// and `set-defaults` `{cwd, rules}`.
 pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     use serde_json::{json, Value};
@@ -615,6 +694,8 @@ pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_jso
             let held = args.get("held").and_then(Value::as_bool).unwrap_or(false);
             Ok(json!(agent_tab_args(text("agent")?, flag, held)))
         }
+        "moves" => serde_json::to_value(super::guard_moves::parity(Path::new(text("cwd")?)))
+            .map_err(|e| e.to_string()),
         "parse-line" => Ok(json!(parse_line(text("line")?))),
         "get" => answer(get_at(Path::new(text("cwd")?), Path::new(text("store")?))?),
         "set" => answer(set_at(
@@ -912,6 +993,49 @@ mod tests {
         assert_eq!(e.refusals.len(), 5);
         assert!(!log.exists());
         assert!(w.drain(|_| None, 9).sessions.is_empty());
+    }
+
+    #[test]
+    fn a_commit_nothing_stopped_is_listed_until_the_session_ends() {
+        let r = Repo::new();
+        let mut w = Watch::default();
+        w.sessions.insert(
+            3,
+            Guarded {
+                cwd: "/shown".into(),
+                rules: NO_COMMIT,
+                log: None,
+                read: 0,
+                since: Instant::now(),
+                seen: false,
+            },
+        );
+        w.folders
+            .insert("/shown".into(), Folder::open(&r.cwd()).unwrap());
+        w.hold_commits();
+        let commit = || {
+            let o = std::process::Command::new("git")
+                .args(["commit", "-q", "--allow-empty", "-m", "x"])
+                .env("GIT_COMMITTER_DATE", "1700000000 +0000")
+                .current_dir(r.cwd())
+                .output()
+                .unwrap();
+            assert!(o.status.success());
+        };
+        commit();
+        let e = w.drain(|_| Some(true), 7);
+        assert_eq!(e.moves.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&e.moves[0]).unwrap(),
+            serde_json::json!({"id": 1, "sessionId": 3, "cwd": "/shown", "branch": null,
+                "from": e.moves[0].what.from, "to": e.moves[0].what.to, "count": 1, "at": 7})
+        );
+        // The last ones too, in the read that sees the session ended.
+        commit();
+        assert_eq!(w.drain(|_| Some(false), 8).moves.len(), 2);
+        assert!(w.folders.is_empty());
+        commit();
+        assert_eq!(w.drain(|_| None, 9).moves.len(), 2);
     }
 
     #[test]

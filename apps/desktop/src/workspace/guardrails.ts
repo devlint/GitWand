@@ -3,7 +3,7 @@
  * the gaps the pane owns up to, and a refusal's sentence. Pure.
  */
 import type { WorkspaceKey } from "../locales/workspace/en";
-import type { GuardRefusal, GuardRules } from "../utils/backend-guardrails";
+import type { GuardMove, GuardRefusal, GuardRules } from "../utils/backend-guardrails";
 
 export const OPEN_RULES: Readonly<GuardRules> = Object.freeze({ push: "agent", commit: "agent" });
 
@@ -34,7 +34,17 @@ export function guardRefusalDetail(message: string): string | null {
   return /^guardrails-refused: ([\s\S]+)$/.exec(message)?.[1] ?? null;
 }
 
+type Tw = (key: WorkspaceKey, ...args: (string | number)[]) => string;
+
+/** What was noticed afterwards: commits, or a protected branch that moved. */
+export function moveText(m: Pick<GuardMove, "branch" | "count">, tw: Tw): string {
+  if (m.branch !== null) return tw("guard.movedBranch", m.branch);
+  return m.count === 1 ? tw("guard.movedCommitOne") : tw("guard.movedCommitOther", m.count);
+}
+
+export const moveIds = (m: Pick<GuardMove, "from" | "to">): string => `${m.from.slice(0, 7)} → ${m.to.slice(0, 7)}`;
+
 /** What was refused: `git push`, or the sentence for an alias. */
-export function refusalText(r: Pick<GuardRefusal, "rule" | "command">, tw: (key: WorkspaceKey, ...args: (string | number)[]) => string): string {
+export function refusalText(r: Pick<GuardRefusal, "rule" | "command">, tw: Tw): string {
   return r.rule === "other" ? tw("guard.refusedOther") : tw("guard.refused", `git ${r.command}`);
 }

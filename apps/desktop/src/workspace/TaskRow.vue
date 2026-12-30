@@ -39,6 +39,8 @@ const props = defineProps<{
   encounters?: TaskEncounters | null;
   /** How many of its agents can be interrupted and stopped now. */
   controls?: TaskControls | null;
+  /** Minutes its working agent has shown nothing, once that is unusual. */
+  silent?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -98,11 +100,15 @@ const branch = computed(() => branchUnderName(props.task));
 /**
  * The row's tooltip: the listing's error when there is one, else the label in
  * full while the ellipsis cuts it (checked on hover, against the row's label).
+ * A silent agent is said there too, and in the row's name.
  */
+const silentText = computed(() => (typeof props.silent === "number" ? tw("statusBar.silent", props.silent) : ""));
 const rowTooltip = computed(() =>
   props.task.error
     ? props.task.error
-    : {
+    : silentText.value
+      ? `${label.value}\n${silentText.value}`
+      : {
         text: label.value,
         when: (el: HTMLElement) => {
           const text = el.querySelector<HTMLElement>(".ws-row__label");
@@ -153,6 +159,7 @@ const spokenSessions = computed(() => {
   items.push(...meetingLines.value);
   if (waiting.value) items.push(twJoin([waiting.value.text, waiting.value.minutes]));
   else if (props.summary.status) items.push(tw(STATUS_LABEL_KEY[props.summary.status]));
+  if (silentText.value) items.push(silentText.value);
   if (props.summary.live > 0) items.push(liveText.value);
   if (items.length === 0) return "";
   return twJoin(items);

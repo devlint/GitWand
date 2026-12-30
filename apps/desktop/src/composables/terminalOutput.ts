@@ -13,10 +13,16 @@ const sinks = new Map<number, Sink>();
 // Removed tabs: their late output (last PTY chunk, a hook's exit line) is
 // dropped rather than buffered forever. Ids are never reused.
 const removed = new Set<number>();
+// When each tab last showed something (a replay counts).
+const outputAt = new Map<number, number>();
+
+/** 0 for a tab that showed nothing yet. */
+export const lastOutputAt = (tabId: number): number => outputAt.get(tabId) ?? 0;
 
 function forget(tabId: number): void {
   buffers.delete(tabId);
   sinks.delete(tabId);
+  outputAt.delete(tabId);
   removed.add(tabId);
 }
 onTabRemoved(forget);
@@ -24,6 +30,7 @@ onTabRemoved(forget);
 /** A tab's output: to the terminal attached to it, else buffered. */
 export function routeOutput(tabId: number, chunk: string, replay = false): void {
   if (removed.has(tabId)) return;
+  outputAt.set(tabId, Date.now());
   const sink = sinks.get(tabId);
   if (sink) return sink(chunk, replay);
   let buf = buffers.get(tabId);

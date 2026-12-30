@@ -54,6 +54,15 @@ describe("SessionStatusBar", () => {
     expect(bar.querySelector(".ws-statusbar__status")).toBeNull();
   });
 
+  it("says how long a working agent has been silent, in words", () => {
+    const chips: StatusChips = { agent: { type: "claude", name: "Claude Code", status: "Working" }, restorePoints: null };
+    expect(mount(chips).querySelector(".ws-statusbar__silent")).toBeNull();
+    app?.unmount();
+    const chip = mount(chips, undefined, undefined, { silent: 6 }).querySelector(".ws-statusbar__silent")!;
+    expect(chip.textContent).toBe("No output for 6 min");
+    expect(tooltips.get(chip)).toBe(tw("statusBar.silentTip"));
+  });
+
   it("Interrupt and Stop emit; a refused one says why and does nothing", () => {
     const onInterrupt = vi.fn();
     const onStop = vi.fn();

@@ -1668,6 +1668,9 @@ pub struct RepoDir {
     canonical: String,
     given: String,
     admission: Admission,
+    /// Held while a command that writes commits runs: they are GitWand's.
+    #[allow(dead_code)]
+    own: Option<std::sync::Arc<crate::own_writes::OwnWrite>>,
 }
 
 impl RepoDir {
@@ -1683,6 +1686,7 @@ impl RepoDir {
             canonical: existing_dir(&dir)?,
             given: given.to_string(),
             admission,
+            own: None,
         })
     }
 
@@ -1943,7 +1947,13 @@ fn tracks(dir: &str, path: &Path, rel: &str) -> Result<bool, String> {
 
 impl<'de, R: Runtime> CommandArg<'de, R> for RepoDir {
     fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
-        Ok(RepoDir::parse(&String::from_command(command)?)?)
+        let own = matches!(command.message.payload(), tauri::ipc::InvokeBody::Json(p)
+            if crate::own_writes::writes_commits(command.name, p));
+        let mut dir = RepoDir::parse(&String::from_command(command)?)?;
+        if own {
+            dir.own = Some(std::sync::Arc::new(crate::own_writes::OwnWrite::begin()));
+        }
+        Ok(dir)
     }
 }
 

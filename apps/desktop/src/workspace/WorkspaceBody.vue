@@ -103,6 +103,7 @@ import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "./s
 import SessionStatusBar from "./SessionStatusBar.vue";
 import { agentFactsOf } from "./agentFacts";
 import { interruptLabel, stopLabel, taskControls, useSessionControl } from "./sessionControl";
+import { useSilence } from "./silence";
 import { useSessionRecords } from "./useSessionRecords";
 import type { SessionRecord } from "./sessionRecords";
 import { terminalStop } from "../utils/backend-agent";
@@ -168,7 +169,7 @@ import { AGENT_SEND_KEY, createAgentSend } from "./agentSend";
 import { createTurnCapture } from "./turnCapture";
 import { restoreBusyReason } from "./restorePoints";
 import { useRestoreCount } from "./useRestoreCount";
-import { guardRefusalDetail, heldKey, refusalText } from "./guardrails";
+import { guardRefusalDetail, heldKey, moveIds, moveText, refusalText } from "./guardrails";
 import { useGuardrails } from "./useGuardrails";
 import { useResizeObserver } from "../composables/useResizeObserver";
 import {
@@ -640,6 +641,7 @@ const control = useSessionControl({
   agentName: agentNameOfTab,
   report: reportError,
 });
+const silence = useSilence(() => taskPaths.value.flatMap(tabsOf));
 const selectedControls = computed(() => control.controlsOf(selectedTab.value));
 /** The agent sessions that ended and can be continued, offered above the terminal. */
 const agentSessions = useSessionRecords({
@@ -2207,24 +2209,28 @@ onBeforeUnmount(() => clearTimeout(updateTimer));
 const { isOffline } = useNetworkStatus();
 // The activity feed: what happened in the workspace, kept 7 days. Before the PR store, whose sink records into it.
 const feed = useActivityFeed();
+function tellGuard(kind: "guard-refused" | "guard-moved", e: { cwd: string; sessionId: number }, title: string) {
+  const group = groups.value.find((g) => g.tasks.some((task) => samePath(task.path, e.cwd)));
+  const task = group?.tasks.find((x) => samePath(x.path, e.cwd));
+  if (!group || !task) return;
+  // A branch that moved is seen from every task of its repository that has an agent.
+  const told = (x: FeedEntry) => x.kind === kind && !x.read && x.title === title && (kind === "guard-moved" ? x.repoPath === group.repoPath : x.taskPath === task.path);
+  if (feed.entries.value.some(told)) return;
+  feed.record({ kind, repoPath: group.repoPath, taskPath: task.path, title, body: taskTitle(task), sessionId: e.sessionId });
+}
 /** The selected task's guardrails, and what they refused (told once in the feed, while unread there). */
 const guardrails = useGuardrails({
   selectedPath,
   anyLive: () => groups.value.some((g) => g.tasks.some((task) => tabsOf(task.path).some((tab) => tab.alive && tab.type !== "shell"))),
-  announce: (r) => {
-    const group = groups.value.find((g) => g.tasks.some((task) => samePath(task.path, r.cwd)));
-    const task = group?.tasks.find((x) => samePath(x.path, r.cwd));
-    if (!group || !task) return;
-    const title = refusalText(r, tw);
-    if (feed.entries.value.some((e) => e.kind === "guard-refused" && !e.read && e.taskPath === task.path && e.title === title)) return;
-    feed.record({ kind: "guard-refused", repoPath: group.repoPath, taskPath: task.path, title, body: taskTitle(task), sessionId: r.sessionId });
-  },
+  announce: (r) => tellGuard("guard-refused", r, refusalText(r, tw)),
+  announceMove: (m) => tellGuard("guard-moved", m, `${moveText(m, tw)} (${moveIds(m)})`),
 });
 const guardChip = computed(() => {
   const held = guardrails.data.value && heldKey(guardrails.data.value.rules);
   const n = guardrails.refusals.value.length;
-  if (!held && n === 0) return null;
-  const parts = [...(held ? [tw(held)] : []), ...(n > 0 ? [tw("guard.refusedCount", n)] : [])];
+  const seen = guardrails.moves.value.length;
+  if (!held && n === 0 && seen === 0) return null;
+  const parts = [...(held ? [tw(held)] : []), ...(seen > 0 ? [tw("guard.movedCount", seen)] : []), ...(n > 0 ? [tw("guard.refusedCount", n)] : [])];
   return { text: parts.join(" · "), label: tw("guard.chipLabel", parts.join(" · ")) };
 });
 const prSink = createPrFeedSink({
@@ -2628,6 +2634,7 @@ useWorkspaceMenu({
       @show-pr="showRowPr"
       @dismiss-pr="(task, n) => tasks.dismissPr(task, n)"
       :controls-of="(task) => taskControls(tabsOf(task.path))"
+      :silence-of="(task) => silence.longest(tabsOf(task.path))"
       @run-action="runActionFromRow"
       @interrupt-agents="(task) => void control.interrupt(tabsOf(task.path))"
       @stop-agents="(task) => void control.stop(tabsOf(task.path))"
@@ -2881,6 +2888,7 @@ useWorkspaceMenu({
             v-if="selectedHasTabs && barShown"
             :chips="selectedChips"
             :controls="selectedControls"
+            :silent="silence.of(selectedTab)"
             @interrupt="selectedTab && control.interrupt([selectedTab])"
             @stop="selectedTab && control.stop([selectedTab])"
             :restore-opens="railState.disabledReason === null"
@@ -3016,6 +3024,7 @@ useWorkspaceMenu({
         :error="guardrails.error.value"
         :saving="guardrails.saving.value"
         :refusals="guardrails.refusals.value"
+        :moves="guardrails.moves.value"
         :stale="guardrails.stale.value"
         @set="guardrails.set"
         @follow-default="guardrails.followDefault"

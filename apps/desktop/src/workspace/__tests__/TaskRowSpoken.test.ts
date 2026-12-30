@@ -9,9 +9,9 @@ import TaskRow from "../TaskRow.vue";
 const task = { repoPath: "/r", path: "/r/a", branch: "a", head: "", isMain: false, isLocked: false, error: null };
 const summary = { live: 1, unread: false, agents: [], status: "blocked", since: 0, tabId: 1 } as const;
 
-function spoken() {
+function spoken(extra: Record<string, unknown> = {}) {
   const host = document.createElement("div");
-  const app = createApp(TaskRow, { task, selected: false, summary, now: 120_000 });
+  const app = createApp(TaskRow, { task, selected: false, summary, now: 120_000, ...extra });
   app.directive("tooltip", {});
   app.mount(host);
   const text = host.querySelector(".ws-row__sr")?.textContent ?? "";
@@ -26,6 +26,11 @@ describe("TaskRow spoken text", () => {
   it("separates the waiting text, minutes and live count with commas", () => {
     setLocale("en");
     expect(spoken()).toBe("needs an answer, 2 min, 1 live session");
+  });
+
+  it("says how long a working agent has been silent", () => {
+    setLocale("en");
+    expect(spoken({ summary: { ...summary, status: "working" }, silent: 6 })).toBe("working, No output for 6 min, 1 live session");
   });
 
   it("uses the full-width comma in Chinese", async () => {

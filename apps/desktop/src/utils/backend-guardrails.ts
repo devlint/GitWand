@@ -25,11 +25,28 @@ export interface GuardRefusal {
   command: string;
   at: number;
 }
+/** Commits in a task that holds them, or a protected branch that moved: not made from GitWand. */
+export interface GuardMove {
+  /** In one sequence with the refusals'. */
+  id: number;
+  /** A session that was live in the task; it may not be the one. */
+  sessionId: number;
+  cwd: string;
+  /** The branch that moved; null: commits in the task itself. */
+  branch: string | null;
+  from: string;
+  to: string;
+  /** How many commits, or moves of the branch. */
+  count: number;
+  at: number;
+}
 export interface GuardEvents {
   /** The live sessions, with the rules they started with. */
   sessions: { id: number; cwd: string; rules: GuardRules }[];
   /** Oldest first. */
   refusals: GuardRefusal[];
+  /** Oldest first. */
+  moves: GuardMove[];
 }
 
 async function devPost(route: string, body: unknown): Promise<Guardrails> {
@@ -61,7 +78,7 @@ export async function guardrailsSetDefaults(cwd: string, rules: GuardRules | nul
   return devPost("/api/guardrails-set-defaults", { cwd, rules });
 }
 
-/** The live sessions of every task, and what their git wrapper refused. */
+/** The live sessions of every task, what their git wrapper refused and what it did not stop. */
 export async function guardrailsEvents(): Promise<GuardEvents> {
   if (isTauri()) return tauriInvoke<GuardEvents>("guardrails_events");
   const res = await devFetch(`${DEV_SERVER}/api/guardrails-events`, { method: "GET" });

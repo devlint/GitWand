@@ -4,12 +4,13 @@
 //   - the refusals are asked for every GUARD_POLL_MS while an agent session is live, and once
 //     more after the last one ended; each new one goes to the activity feed, but not while the
 //     same refusal is still unread there;
+//   - what the guardrails did not stop (commits, a protected branch that moved) is told the same way;
 //   - what was refused before the first answer (a reload) is listed, not announced again.
 
 import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
 import {
   guardrailsEvents, guardrailsGet, guardrailsSet, guardrailsSetDefaults,
-  type GuardEvents, type GuardRefusal, type GuardRules, type Guardrails,
+  type GuardEvents, type GuardMove, type GuardRefusal, type GuardRules, type Guardrails,
 } from "../utils/backend-guardrails";
 import { holdsAnything, sameRules } from "./guardrails";
 import { samePath } from "./paths";
@@ -22,6 +23,8 @@ export interface GuardrailsState {
   saving: Readonly<Ref<boolean>>;
   /** The selected task's refusals, newest first. */
   refusals: ComputedRef<GuardRefusal[]>;
+  /** What was noticed in the selected task, newest first. */
+  moves: ComputedRef<GuardMove[]>;
   /** A live session of the task started with other rules. */
   stale: ComputedRef<boolean>;
   reload(): void;
@@ -37,6 +40,8 @@ export function useGuardrails(o: {
   anyLive: () => boolean;
   /** A refusal nobody was told about yet. */
   announce: (r: GuardRefusal) => void;
+  /** The same for what was noticed afterwards. */
+  announceMove: (m: GuardMove) => void;
   api?: {
     get: typeof guardrailsGet; set: typeof guardrailsSet; setDefaults: typeof guardrailsSetDefaults; events: typeof guardrailsEvents;
   };
@@ -45,7 +50,7 @@ export function useGuardrails(o: {
   const data = ref<Guardrails | null>(null);
   const error = ref<string | null>(null);
   const saving = ref(false);
-  const events = ref<GuardEvents>({ sessions: [], refusals: [] });
+  const events = ref<GuardEvents>({ sessions: [], refusals: [], moves: [] });
   let seq = 0;
   /** The task a save is in flight for: its answer brings the new state. */
   let savingPath: string | null = null;
@@ -95,10 +100,11 @@ export function useGuardrails(o: {
       const got = await api.events();
       if (stopped) return;
       events.value = got;
-      const last = got.refusals[got.refusals.length - 1]?.id ?? 0;
+      const last = Math.max(0, ...got.refusals.map((r) => r.id), ...got.moves.map((m) => m.id));
       // A lower id: the backend started again.
       const from = lastSeen === null ? last : last < lastSeen ? 0 : lastSeen;
       for (const r of got.refusals) if (r.id > from) o.announce(r);
+      for (const m of got.moves) if (m.id > from) o.announceMove(m);
       lastSeen = last;
     } catch {
       // Asked again at the next turn; the list stays as it was.
@@ -136,6 +142,7 @@ export function useGuardrails(o: {
     error,
     saving,
     refusals: computed(() => events.value.refusals.filter((r) => here(r.cwd)).reverse()),
+    moves: computed(() => events.value.moves.filter((m) => here(m.cwd)).reverse()),
     stale: computed(() => {
       const now = data.value?.rules;
       return !!now && o.anyLive() && events.value.sessions.some((s) => here(s.cwd) && !sameRules(s.rules, now));

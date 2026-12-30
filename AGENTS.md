@@ -305,7 +305,9 @@ A command that writes a commit or a tag takes `identity: Option<CommitIdentity>`
 and passes it to git through `identity_args`; its wrapper sends
 `commitIdentityFor(cwd)`, and its registry entry says `identity: true`. Git
 forgets it when an operation stops, so continuing one sends it again. Never
-write a commit through `git_exec`.
+write a commit through `git_exec`. That argument is also how GitWand tells its own
+commits from an agent's (`own_writes.rs`): a commit written without it is reported
+as one that got past the guardrails.
 
 Invoke with a string literal — `tauriInvoke("git_status", …)`. A name built at
 runtime is invisible to the registry, and the guard refuses it.

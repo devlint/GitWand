@@ -87,7 +87,7 @@ describe("help topics", () => {
       { id: "background-runs", intro: 2, example: 1, code: null, steps: 7, notes: 7, seeAlso: ["actions", "welcome"] },
       { id: "actions", intro: 2, example: 1, code: "help.actions.exampleFile", steps: 5, notes: 5, seeAlso: ["background-runs", "welcome", "bots"] },
       { id: "bots", intro: 2, example: 1, code: "help.bots.exampleFile", steps: 5, notes: 7, seeAlso: ["actions", "background-runs"] },
-      { id: "guardrails", intro: 2, example: 1, code: null, steps: 4, notes: 5, seeAlso: ["background-runs", "welcome"] },
+      { id: "guardrails", intro: 2, example: 1, code: null, steps: 4, notes: 6, seeAlso: ["background-runs", "welcome"] },
     ]);
   });
 
