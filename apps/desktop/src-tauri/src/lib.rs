@@ -2415,6 +2415,7 @@ pub fn run() {
             commands::terminal::terminal_write,
             commands::terminal::terminal_resize,
             commands::terminal::terminal_close,
+            commands::terminal::terminal_stop,
             commands::terminal::terminal_list,
             commands::terminal::terminal_attach,
             // ── v4 background runs ──

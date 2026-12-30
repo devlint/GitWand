@@ -1,4 +1,5 @@
 import type { AgentType, TerminalTab } from "../composables/useTerminalSessions";
+import { showControls } from "../utils/agentPermissions";
 import type { SessionSummary } from "./taskSummary";
 import type { TaskStat } from "./taskStats";
 
@@ -46,7 +47,7 @@ export function modeCount(stat: TaskStat | null | undefined): number | null {
 
 export interface StatusChips {
   /** The active tab's agent, its name, and its status in words ("" for idle / unknown). */
-  agent: { type: AgentType; name: string; status: string } | null;
+  agent: { type: AgentType; name: string; status: string; model?: string } | null;
   /** Restore points of the task (Task 7); null while unknown, off, failed or 0. */
   restorePoints: number | null;
 }
@@ -55,15 +56,20 @@ export interface StatusChips {
 export function statusChips(i: {
   tab: TerminalTab | null;
   agentName(a: AgentType): string;
-  statusWord(s: "working" | "blocked" | "yourTurn" | "exited"): string;
+  statusWord(s: "working" | "blocked" | "yourTurn" | "exited" | "stopped"): string;
+  /** The model its agent reported, if any: shown while the agent lives. */
+  model?: string | null;
+  /** The user stopped it: said instead of "Exited". */
+  stopped?: boolean;
   restorePoints?: number | null;
 }): StatusChips | null {
   const type = tabAgent(i.tab);
   let agent: StatusChips["agent"] = null;
   if (i.tab && type) {
     const s = i.tab.status;
-    const word = !i.tab.alive || s === "exited" ? "exited" : s === "working" || s === "blocked" || s === "yourTurn" ? s : null;
+    const word = !i.tab.alive || s === "exited" ? (i.stopped ? "stopped" : "exited") : s === "working" || s === "blocked" || s === "yourTurn" ? s : null;
     agent = { type, name: i.agentName(type), status: word ? i.statusWord(word) : "" };
+    if (i.model && i.tab.alive) agent.model = showControls(i.model);
   }
   const restorePoints = i.restorePoints ?? null;
   return agent || restorePoints !== null ? { agent, restorePoints } : null;

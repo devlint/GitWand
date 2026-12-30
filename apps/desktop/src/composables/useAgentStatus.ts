@@ -21,6 +21,7 @@ import {
   type StatusState,
 } from "../utils/agentStatus";
 import type { ProgramStatusRecord } from "../utils/vt/programStatus";
+import { noteAgentFacts } from "../workspace/agentFacts";
 import { markAgentSeen, useTerminalSessions, type TerminalTab } from "./useTerminalSessions";
 
 export interface StatusChange {
@@ -107,6 +108,7 @@ function commit(
 function applyToTab(scope: string, tab: TerminalTab, ev: AgentHookEvent, now: number): void {
   // Only Claude Code sends hooks: one naming a shell tab tells us what runs there.
   markAgentSeen(tab, "claude");
+  noteAgentFacts(tab, ev);
   const cur = stateOf(tab);
   const next = applyHook(cur, ev, now);
   if (next !== cur) commit(scope, tab, next, ev, "hook", ev.message);

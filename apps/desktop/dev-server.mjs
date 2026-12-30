@@ -2723,7 +2723,8 @@ function devPtyTrack(id, proc, { cwd, shown, kind, cols, rows }, req, res) {
     clearTimeout(entry.idleTimer);
     const tracked = devPtys.get(id) === entry;
     devPtys.delete(id);
-    const code = exitCode ?? null;
+    // Stopped by GitWand: no code, as in Rust (`terminal_stop`).
+    const code = entry.stopped ? null : exitCode ?? null;
     const sink = liveSink(entry.sink);
     if (sink) {
       devPtySend(sink, { eof: true, code });
@@ -13440,6 +13441,21 @@ async function handleRequest(req, res) {
       }
       // An ended session nobody attached to: closing it forgets it.
       devEndedPtys.delete(id);
+      return jsonResponse(req, res, { ok: true });
+    }
+    // POST /api/terminal-stop { id }: ends a terminal's session but keeps its entry, so its exit reaches the stream.
+    if (url.pathname === "/api/terminal-stop" && req.method === "POST") {
+      const { id } = await readBody(req);
+      const entry = devPtys.get(id);
+      if (entry?.proc.run) return jsonResponse(req, res, { error: "a run is stopped through run_stop" }, 409);
+      if (entry) {
+        entry.stopped = true;
+        // SIGHUP, then SIGKILL for an agent that ignores it (Rust's grace period).
+        try { entry.proc.kill(); } catch (_) {}
+        setTimeout(() => {
+          if (devPtys.get(id) === entry) try { entry.proc.kill(process.platform === "win32" ? undefined : "SIGKILL"); } catch (_) {}
+        }, 500).unref();
+      }
       return jsonResponse(req, res, { ok: true });
     }
     // GET /api/terminal-list — mirrors terminal_list: live and ended, by id.

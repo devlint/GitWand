@@ -29,7 +29,7 @@ let host: HTMLElement;
 /** What each element's v-tooltip was given. */
 let tooltips: Map<Element, unknown>;
 
-function render(t: Task) {
+function render(t: Task, controls?: { interrupt: number; stop: number }) {
   host = document.createElement("div");
   document.body.appendChild(host);
   tooltips = new Map();
@@ -41,10 +41,13 @@ function render(t: Task) {
         selected: false,
         summary,
         now: 0,
+        controls,
         onSelect: () => events.push(["select"]),
         onRename: (name: string | null) => events.push(["rename", name]),
         onArchive: () => events.push(["archive"]),
         onRunAction: () => events.push(["runAction"]),
+        onInterruptAgents: () => events.push(["interruptAgents"]),
+        onStopAgents: () => events.push(["stopAgents"]),
       } as never),
   });
   app.directive("tooltip", {
@@ -74,6 +77,24 @@ function key(el: Element, k: string) {
 }
 
 describe("TaskRow name and actions", () => {
+  it("offers Interrupt and Stop only when there is an agent for each, with their count", async () => {
+    const events = render(task(), { interrupt: 1, stop: 2 });
+    await openMenu();
+    expect(q('[data-action="interrupt"]')!.textContent!.trim()).toBe("Interrupt the agent");
+    expect(q('[data-action="stop"]')!.textContent!.trim()).toBe("Stop 2 agents");
+    q('[data-action="interrupt"]')!.click();
+    await nextTick();
+    await openMenu();
+    q('[data-action="stop"]')!.click();
+    expect(events).toEqual([["interruptAgents"], ["stopAgents"]]);
+    app?.unmount();
+    host.remove();
+    render(task(), { interrupt: 0, stop: 0 });
+    await openMenu();
+    expect(q('[data-action="interrupt"]')).toBeNull();
+    expect(q('[data-action="stop"]')).toBeNull();
+  });
+
   it("row_shows_name_and_branch_only_when_they_differ", async () => {
     render(task());
     expect(q(".ws-row__label")!.textContent).toBe("Fix PDF export");

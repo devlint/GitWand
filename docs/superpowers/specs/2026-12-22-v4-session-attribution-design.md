@@ -2,7 +2,7 @@
 
 - **Date**: 2026-12-22
 - **Branch**: `v4` (read at fa48edbe)
-- **Status**: draft, not reviewed by the maintainer
+- **Status**: slice A built on 2026-12-30 with session-control slice 1 (without `contextWindow`, which nothing reads yet); B and C are drafts, after 4.0 by the maintainer's decision of 2026-12-28
 - **Roadmap lines** (`ROADMAP.md`, "v4.0.0 — The workspace"):
   - "Follow-ups of this design pass": "Model and context % in the terminal status bar: no source today (hooks or OSC 7501)" and "The 'written by <agent> in this session' attribution in Files mode";
   - "Three modes for a task": Files "shows which session wrote a change" _(done … except which session wrote a change)_;

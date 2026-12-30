@@ -34,10 +34,24 @@ describe("workspacePaletteActions", () => {
   });
 
   it("routeWorkspacePaletteAction(\"view:restore\") calls toggleRestore", () => {
-    const t = { rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(), settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(), home: vi.fn() };
+    const t = { rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), interruptAgents: vi.fn(), stopAgents: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(), settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(), home: vi.fn() };
     routeWorkspacePaletteAction("view:restore", t);
     expect(t.toggleRestore).toHaveBeenCalledTimes(1);
     expect(t.togglePr).not.toHaveBeenCalled();
+  });
+
+  it("the agents' rows show only when there is one to act on, and are routed", () => {
+    const ids = (agents?: { interrupt: number; stop: number }, hasTask = true) =>
+      workspacePaletteActions({ rail: ready, hasTask, hasRepo: true, agents, label }).map((a) => a.id).filter((id) => id.startsWith("agent:"));
+    expect(ids()).toEqual([]);
+    expect(ids({ interrupt: 0, stop: 1 })).toEqual(["agent:stop"]);
+    expect(ids({ interrupt: 1, stop: 1 })).toEqual(["agent:interrupt", "agent:stop"]);
+    expect(ids({ interrupt: 1, stop: 1 }, false)).toEqual([]);
+    const t = { rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), interruptAgents: vi.fn(), stopAgents: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(), settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(), home: vi.fn() };
+    routeWorkspacePaletteAction("agent:interrupt", t);
+    routeWorkspacePaletteAction("agent:stop", t);
+    expect(t.interruptAgents).toHaveBeenCalledTimes(1);
+    expect(t.stopAgents).toHaveBeenCalledTimes(1);
   });
 
   it("view:tree absent without a task, or when the rail is disabled", () => {
@@ -133,7 +147,7 @@ describe("workspacePaletteActions", () => {
 
 describe("routeWorkspacePaletteAction", () => {
   const targets = () => ({
-    rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(),
+    rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), interruptAgents: vi.fn(), stopAgents: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(),
     settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(), home: vi.fn(),
   });
 

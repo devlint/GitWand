@@ -1,7 +1,16 @@
 # v4 session control: interrupt, stop, continue an agent session — design
 
-_2026-12-22. Branch: `v4` (read at fa48edbe). Status: **draft, not reviewed by the maintainer**._
+_2026-12-22. Branch: `v4` (read at fa48edbe). Status: **slice 1 built (2026-12-30), see "As built"; slices 2 and 3 not started**. Kept for 4.0 by the maintainer on 2026-12-28._
 _From ROADMAP.md, v4.0.0, "Supervise and control agents": "**Stop, pause, resume** a session from the sidebar; a frozen or crashed session is recovered with its history", and the design pass follow-up "Pause / Stop actions on an agent (see 'Stop, pause, resume' below)"._
+
+## As built (slice 1, 2026-12-30)
+
+- `workspace/sessionControl.ts` holds the rules and `useSessionControl`; `workspace/agentFacts.ts` the model and the conversation id read from the hooks. `terminal_stop` shares its body with `stop_session`.
+- **Interrupt is Claude Code's only** (Esc). Without the spike no other agent's key is known, so the others get no Interrupt, not a greyed one. Stop is for every agent GitWand launched, and for runs through `run_stop`.
+- **Stop always asks** for a terminal agent (D4 asks only without an id): there is no Continue yet to undo it. With an id, the question gives `claude --resume <id>`, and the same line stays under the status bar after the stop. Slice 2 removes the question where Continue exists.
+- **Not built**: the terminal's right-click entries (D9 b). The status bar sits under that very terminal; the classic interface shares the menu.
+- "Stopped by you" is kept in the page: after a reload the tab reads "Exited".
+- `contextWindow` (session-attribution D1) was not added to `AgentHookEvent`: nothing reads it until D4 there is decided.
 
 ## Why
 

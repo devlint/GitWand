@@ -1963,15 +1963,28 @@ pub(crate) fn write_pipe_stdin(id: u64, line: &str) -> Result<(), String> {
 /// reaches the sink (or a later attach). Refuses a PTY session. An unknown or
 /// already ended id is not an error.
 pub(crate) async fn stop_session(id: u64) -> Result<(), String> {
+    stop_keeping_record(id, false).await
+}
+
+/// Stops the session of a terminal tab, as `terminal_close` does, but keeps its
+/// record: the tab stays and gets its exit, with no code. Refuses a run (its
+/// Stop is `run_stop`). An unknown or already ended id is not an error.
+#[tauri::command]
+pub(crate) async fn terminal_stop(id: u64) -> Result<(), String> {
+    stop_keeping_record(id, true).await
+}
+
+async fn stop_keeping_record(id: u64, pty: bool) -> Result<(), String> {
     let (handle, deliver_here) = {
         let mut map = lock_sessions();
-        match map.get(&id).map(|h| &h.io) {
-            Some(SessionIo::Pipe { .. }) => {
+        match map.get(&id).map(|h| matches!(h.io, SessionIo::Pty { .. })) {
+            Some(is_pty) if is_pty == pty => {
                 let h = map.remove(&id);
                 let idle = h.as_ref().is_some_and(between_turns);
                 (h, idle)
             }
-            Some(SessionIo::Pty { .. }) => return Err("not a run".to_string()),
+            Some(true) => return Err("not a run".to_string()),
+            Some(false) => return Err("a run is stopped through run_stop".to_string()),
             None => (None, false),
         }
     };
@@ -4068,6 +4081,54 @@ pub(crate) mod tests {
         tauri::async_runtime::block_on(stop_session(id)).unwrap();
         let (_, code) = chunks_until_exit(&rx);
         assert_eq!(code, None);
+    }
+
+    #[test]
+    fn terminal_stop_ends_the_tree_and_the_tab_gets_its_exit() {
+        let dir = scratch_dir("pty-stop");
+        let (sink, _, rx) = collecting_sink();
+        let id = spawn_session(
+            spec(&dir, sh("sleep 300 & echo $!; wait"), HashMap::new()),
+            sink,
+        )
+        .unwrap();
+        let gc = grandchild_pid(&rx);
+        assert!(alive(gc));
+        tauri::async_runtime::block_on(terminal_stop(id)).unwrap();
+        assert!(wait_gone(gc), "what the agent started must die with it");
+        // Attached: the exit has no code, which is what keeps the tab.
+        let (_, code) = chunks_until_exit(&rx);
+        assert_eq!(code, None);
+        // Stopping again is harmless.
+        tauri::async_runtime::block_on(terminal_stop(id)).unwrap();
+    }
+
+    #[test]
+    fn terminal_stop_keeps_the_record_for_a_page_that_comes_back() {
+        let dir = scratch_dir("pty-stop-detached");
+        let id = spawn_session(
+            spec(&dir, sh("sleep 300"), HashMap::new()),
+            split_sink(|_| true, |_| {}),
+        )
+        .unwrap();
+        detach(id);
+        tauri::async_runtime::block_on(terminal_stop(id)).unwrap();
+        let ended = wait_ended(id);
+        assert!(!ended.alive);
+        assert_eq!(ended.exit_code, None);
+        close_session_ids(&[id]);
+    }
+
+    #[test]
+    fn terminal_stop_refuses_a_run() {
+        let dir = scratch_dir("pty-stop-run");
+        let (id, s) = pipe_spec(&dir, "sleep 30", None);
+        let (sink, _, _rx) = collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        assert!(tauri::async_runtime::block_on(terminal_stop(id))
+            .unwrap_err()
+            .contains("run_stop"));
+        close_session_ids(&[id]);
     }
 
     #[test]

@@ -17,7 +17,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, openSync, readSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
-import { RUST_TRIM, RUST_WS, RustNumber, devCanonical, devDenyMessage, devParseJson, displayPath, jsonSummary, plainSummary } from "./dev-agent-hooks.mjs";
+import { RESUME_ID, RUST_TRIM, RUST_WS, RustNumber, devCanonical, devDenyMessage, devParseJson, displayPath, jsonSummary, plainSummary } from "./dev-agent-hooks.mjs";
 
 export const MAX_PROMPT_BYTES = 256 * 1024;
 /** One stdout line is kept up to this; a longer one becomes a marker. */
@@ -73,9 +73,9 @@ export function checkLimits(maxTurns, budget) {
   return { maxTurns, maxBudgetUsd: budget ?? null };
 }
 
-/** A Claude session id: hex and dashes, 8 to 64, so it never reads as a flag. */
+/** Refuses what is not a Claude session id (`RESUME_ID`). */
 export function checkResumeId(id) {
-  if (typeof id === "string" && /^[0-9A-Fa-f-]{8,64}$/.test(id) && !id.startsWith("-")) return;
+  if (typeof id === "string" && RESUME_ID.test(id)) return;
   throw new Error("That run cannot be continued: its session id is not valid.");
 }
 

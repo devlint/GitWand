@@ -154,6 +154,26 @@ describe.skipIf(!posix)("dev-server terminal sessions", () => {
     expect(await listed(a.id)).toBeUndefined();
   });
 
+  it("stops a session but keeps it for its page: an exit with no code, even from a program that ignores the hang-up", async () => {
+    const a = await open();
+    await post("/api/terminal-write", { id: a.id, data: "trap '' HUP; echo rea''dy; while :; do sleep 1; done\n" });
+    await until(() => output(a.events).includes("ready"), "ready");
+    expect(await post("/api/terminal-stop", { id: a.id })).toEqual({ ok: true });
+    await until(() => a.events.some((e) => e.eof), "eof");
+    expect(a.events.at(-1)).toEqual({ eof: true, code: null });
+
+    const b = await open();
+    await detach(b);
+    await post("/api/terminal-stop", { id: b.id });
+    const ended = await until(async () => {
+      const e = await listed(b.id);
+      return e?.alive === false && e;
+    }, "ended entry");
+    expect(ended.exitCode).toBeNull();
+    // An id already gone is not an error.
+    expect(await post("/api/terminal-stop", { id: 999999 })).toEqual({ ok: true });
+  });
+
   it("gives the stream to the last page that attaches", async () => {
     const a = await open();
     const b = sse(`/api/terminal-attach?id=${a.id}`);

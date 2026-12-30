@@ -73,6 +73,8 @@ export const MAX_HOOK_BODY = 64 * 1024;
 export const PERMISSION_MAX_BODY = 1024 * 1024;
 const MAX_MESSAGE_CHARS = 500;
 const MAX_FIELD_CHARS = 200;
+/** A Claude session id (`check_resume_id` in agent_runs.rs): hex and dashes, 8 to 64, so it never reads as a flag. */
+export const RESUME_ID = /^(?!-)[0-9A-Fa-f-]{8,64}$/;
 const SETTINGS = "settings.json";
 const BACKUP = "settings.json.gitwand-bak";
 const TMP_SUFFIX = ".gitwand-tmp";
@@ -544,6 +546,12 @@ export function devHookOutcome({ method, path, headers = {}, body, token, remote
   if (toolName !== undefined) out.toolName = toolName;
   if (notificationType !== undefined) out.notificationType = notificationType;
   if (message !== undefined) out.message = message;
+  // Inside a subagent these fields are the subagent's, not the tab's.
+  if (value.agent_id == null) {
+    const model = text("model", MAX_FIELD_CHARS);
+    if (model) out.model = model;
+    if (typeof value.session_id === "string" && RESUME_ID.test(value.session_id)) out.agentSessionId = value.session_id;
+  }
   const result = { status: 204, event: out };
   if (isPostTool(event) && typeof value.tool_name === "string" && has(value, "tool_input")) {
     result.call = { toolName: value.tool_name, toolInput: value.tool_input };
