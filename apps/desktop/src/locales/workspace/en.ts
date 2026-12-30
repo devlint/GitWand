@@ -10,7 +10,7 @@
 const en = {
   "launch.title": "One repository.\nSeveral agents.\nA branch each.",
   "launch.introNew": "GitWand opens in the Workspace. The classic interface is one click away.",
-  "launch.introUpdate": "GitWand now has two interfaces. We recommend the Workspace; pick the one that greets you.",
+  "launch.introUpdate": "GitWand now has two interfaces. We recommend the Workspace; pick the one that suits you.",
   "launch.introAlready": "The Workspace you used as a preview is ready. The switch beside this text now lives at the bottom of the sidebar.",
   "launch.workspace1": "Each task has its own folder and its own branch: agents do not get in each other's way.",
   "launch.workspace2": "You see who is working, who is waiting for an answer and who is done.",
