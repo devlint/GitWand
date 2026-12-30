@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createApp, type App } from "vue";
@@ -54,7 +54,31 @@ describe("SessionStatusBar", () => {
     expect(bar.querySelector(".ws-statusbar__status")).toBeNull();
   });
 
-  it("never offers model, context, pause or stop", () => {
+  it("Interrupt and Stop emit; a refused one says why and does nothing", () => {
+    const onInterrupt = vi.fn();
+    const onStop = vi.fn();
+    const chips: StatusChips = { agent: { type: "claude", name: "Claude Code", status: "Working", model: "claude-opus-4-8" }, restorePoints: null };
+    const bar = mount(chips, undefined, undefined, { controls: { interrupt: { why: "" }, stop: { busy: false }, line: "" }, onInterrupt, onStop });
+    expect(bar.querySelector(".ws-statusbar__model")!.textContent).toContain("claude-opus-4-8");
+    bar.querySelector<HTMLElement>(".ws-statusbar__interrupt")!.click();
+    bar.querySelector<HTMLElement>(".ws-statusbar__stop")!.click();
+    expect(onInterrupt).toHaveBeenCalledTimes(1);
+    expect(onStop).toHaveBeenCalledTimes(1);
+    app?.unmount();
+    host.innerHTML = "";
+    const refused = mount(chips, undefined, undefined, { controls: { interrupt: { why: "The agent is not working." }, stop: { busy: true }, line: "No reaction" }, onInterrupt, onStop });
+    const interrupt = refused.querySelector<HTMLElement>(".ws-statusbar__interrupt")!;
+    expect(interrupt.getAttribute("aria-disabled")).toBe("true");
+    expect(interrupt.getAttribute("aria-label")).toContain("The agent is not working.");
+    expect(tooltips.get(interrupt)).toBe(interrupt.getAttribute("aria-label"));
+    interrupt.click();
+    refused.querySelector<HTMLElement>(".ws-statusbar__stop")!.click();
+    expect(onInterrupt).toHaveBeenCalledTimes(1);
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(refused.querySelector('[role="status"]')!.textContent).toBe("No reaction");
+  });
+
+  it("without controls or a model: neither buttons nor chip", () => {
     const bar = mount({ agent: { type: "claude", name: "Claude Code", status: "Working" }, restorePoints: null });
     expect(bar.querySelector("button")).toBeNull();
     expect(bar.children.length).toBe(1);

@@ -1474,6 +1474,7 @@ pub fn command_parity(
             dir("cwd")?,
             parity_opt(&args, "shell"),
             None,
+            None,
             80,
             24,
             tauri::ipc::Channel::new(|_| Ok(())),
@@ -2415,6 +2416,7 @@ pub fn run() {
             commands::terminal::terminal_write,
             commands::terminal::terminal_resize,
             commands::terminal::terminal_close,
+            commands::terminal::terminal_stop,
             commands::terminal::terminal_list,
             commands::terminal::terminal_attach,
             // ── v4 background runs ──

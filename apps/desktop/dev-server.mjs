@@ -26,7 +26,7 @@ import { devForgetNamedWorktree } from "./dev-worktree-forget.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
 import { devApplyPushBlock } from "./dev-push-block.mjs";
-import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OPENCODE_SERVE_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, helpHasFlag, opencodePluginRefusal, parseOpencodeMajor, spawnServeRun, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
+import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OPENCODE_SERVE_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, helpHasFlag, opencodePluginRefusal, parseOpencodeMajor, spawnServeRun, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, terminalResumeArgs, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
@@ -2723,7 +2723,8 @@ function devPtyTrack(id, proc, { cwd, shown, kind, cols, rows }, req, res) {
     clearTimeout(entry.idleTimer);
     const tracked = devPtys.get(id) === entry;
     devPtys.delete(id);
-    const code = exitCode ?? null;
+    // Stopped by GitWand: no code, as in Rust (`terminal_stop`).
+    const code = entry.stopped ? null : exitCode ?? null;
     const sink = liveSink(entry.sink);
     if (sink) {
       devPtySend(sink, { eof: true, code });
@@ -13341,7 +13342,18 @@ async function handleRequest(req, res) {
       // First-class agent: launch the named CLI directly rather than smuggling
       // it through `shell`. Mirrors the Rust backend's `agent` parameter.
       const agent = url.searchParams.get("agent") || "";
-      const program = agent === "claude" || agent === "codex" ? agent : shell;
+      const AGENT_PROGRAMS = { claude: "claude", codex: "codex", opencode: "opencode", vibe: "vibe", antigravity: "agy" };
+      const known = Object.hasOwn(AGENT_PROGRAMS, agent);
+      const program = known ? AGENT_PROGRAMS[agent] : shell;
+      const resume = url.searchParams.get("resume");
+      let resumeArgs = [];
+      if (agent && resume !== null) {
+        try {
+          resumeArgs = terminalResumeArgs(agent, resume);
+        } catch (err) {
+          return jsonResponse(req, res, { error: err.message }, 400);
+        }
+      }
       const cols = Math.max(1, parseInt(url.searchParams.get("cols") || "80", 10));
       const rows = Math.max(1, parseInt(url.searchParams.get("rows") || "24", 10));
       const id = devPtyNextId++;
@@ -13354,7 +13366,7 @@ async function handleRequest(req, res) {
         // `claudeSpawnEnv` strips the API-key auth vars so secrets held by the
         // dev server don't leak into the terminal and `claude` uses its OAuth
         // session — same hygiene as the Rust backend's terminal_open.
-        const args = agent === "claude" ? claudeLaunchArgs() : [];
+        const args = [...(agent === "claude" ? claudeLaunchArgs() : []), ...resumeArgs];
         proc = nodePty.spawn(program, args, { name: "xterm-256color", cols, rows, cwd: dir.path, env: { ...claudeSpawnEnv, ...agentHookEnv(id) } });
       } catch (spawnErr) {
         res.write(`data: ${JSON.stringify({ error: String(spawnErr) })}\n\n`);
@@ -13362,7 +13374,7 @@ async function handleRequest(req, res) {
         return;
       }
       // An agent dev:web does not run falls back to a shell, as an unknown agent does in Rust.
-      const kind = program === agent ? agent : "shell";
+      const kind = known ? agent : "shell";
       devPtyTrack(id, proc, { cwd: dir.path, shown: req.givenCwd, kind, cols, rows }, req, res);
       return;
     }
@@ -13440,6 +13452,21 @@ async function handleRequest(req, res) {
       }
       // An ended session nobody attached to: closing it forgets it.
       devEndedPtys.delete(id);
+      return jsonResponse(req, res, { ok: true });
+    }
+    // POST /api/terminal-stop { id }: ends a terminal's session but keeps its entry, so its exit reaches the stream.
+    if (url.pathname === "/api/terminal-stop" && req.method === "POST") {
+      const { id } = await readBody(req);
+      const entry = devPtys.get(id);
+      if (entry?.proc.run) return jsonResponse(req, res, { error: "a run is stopped through run_stop" }, 409);
+      if (entry) {
+        entry.stopped = true;
+        // SIGHUP, then SIGKILL for an agent that ignores it (Rust's grace period).
+        try { entry.proc.kill(); } catch (_) {}
+        setTimeout(() => {
+          if (devPtys.get(id) === entry) try { entry.proc.kill(process.platform === "win32" ? undefined : "SIGKILL"); } catch (_) {}
+        }, 500).unref();
+      }
       return jsonResponse(req, res, { ok: true });
     }
     // GET /api/terminal-list — mirrors terminal_list: live and ended, by id.

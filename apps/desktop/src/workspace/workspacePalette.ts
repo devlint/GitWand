@@ -17,6 +17,7 @@ export type PaletteView = Exclude<RailView, "help">;
 export const PALETTE_VIEWS = ["tree", "pr", "restore"] as const satisfies readonly PaletteView[];
 
 export type WsPaletteId = `view:${PaletteView}` | `help:${HelpTopicId}` | `rail:${RailAction}` | "mode:session" | "mode:files" | "mode:integration"
+  | "agent:interrupt" | "agent:stop"
   | "home" | "new-task" | "open-repo" | "settings" | "back-to-classic" | "toggle-theme";
 
 const MODES: readonly TaskMode[] = ["session", "files", "integration"];
@@ -33,7 +34,8 @@ const OTHER: readonly { id: WsPaletteId; icon: ToolIconName }[] = [
  * Home first (only with a repository, `hasRepo`: without one there is no
  * home to show), then the rail's views, then its actions (both only when they can run,
  * "issue" only when available),
- * then the modes (only with a task), then the rest. New task needs a
+ * then the modes (only with a task), then what acts on its agents (each only
+ * when there is one to act on), then the rest. New task needs a
  * repository to create it in (`hasRepo`): a row that does nothing is not
  * shown. The new issue row shows its chord (`issueHint`), as v3's does.
  */
@@ -42,6 +44,8 @@ export function workspacePaletteActions(ctx: {
   hasTask: boolean;
   hasRepo: boolean;
   issueHint?: string;
+  /** The selected task's agents that can be interrupted, and stopped, now. */
+  agents?: { interrupt: number; stop: number };
   label(id: WsPaletteId): string;
 }): PaletteAction[] {
   const out: PaletteAction[] = [];
@@ -55,6 +59,8 @@ export function workspacePaletteActions(ctx: {
     for (const a of visibleRailActions(ctx.rail)) add(`rail:${a}`, RAIL_ICON[a]);
   }
   if (ctx.hasTask) for (const m of MODES) add(`mode:${m}`, m);
+  if (ctx.hasTask && ctx.agents?.interrupt) add("agent:interrupt", "interrupt");
+  if (ctx.hasTask && ctx.agents?.stop) add("agent:stop", "stop");
   for (const o of OTHER) {
     if (o.id === "new-task" && !ctx.hasRepo) continue;
     add(o.id, o.icon);
@@ -73,6 +79,10 @@ export interface WsPaletteTargets {
   /** Shows or hides the task's restore points beside it. */
   toggleRestore(): void;
   mode(mode: TaskMode): void;
+  /** Ends the turn of the selected task's working agents. */
+  interruptAgents(): void;
+  /** Stops the selected task's agents. */
+  stopAgents(): void;
   home(): void;
   newTask(): void;
   openRepo(): void;
@@ -104,6 +114,8 @@ export function routeWorkspacePaletteAction(id: string, t: WsPaletteTargets): vo
     case "view:tree": t.toggleTree(); break;
     case "view:pr": t.togglePr(); break;
     case "view:restore": t.toggleRestore(); break;
+    case "agent:interrupt": t.interruptAgents(); break;
+    case "agent:stop": t.stopAgents(); break;
     case "home": t.home(); break;
     case "new-task": t.newTask(); break;
     case "open-repo": t.openRepo(); break;

@@ -96,6 +96,18 @@ function storedSession(ptySession: number): StoredSession | null {
   return e;
 }
 
+/** What a live PTY session's restore points are kept under, to hand on to the session that continues it. */
+export function restoreIdentityOf(ptySession: number): { key: string; startedAtMs: number } | null {
+  const e = storedSession(ptySession);
+  return e && { key: e.key, startedAtMs: e.startedAtMs };
+}
+
+/** The identity the next agent tab launched in a scope takes: it continues that session. */
+let continuing: { scope: string; agent: AgentType; key: string; startedAtMs: number } | null = null;
+export function continueRestoreIdentity(scope: string, agent: AgentType, id: { key: string; startedAtMs: number }): void {
+  continuing = { scope, agent, ...id };
+}
+
 /** At most this many identities are kept; the oldest sessions go first. */
 const MAX_STORED = 100;
 
@@ -247,6 +259,7 @@ function agentOf(tab: TerminalTab): AgentType | null {
 export function __resetTurnCaptureForTests(): void {
   chains.clear();
   installedHook = null;
+  continuing = null;
   ptyByTab.clear();
   removedTabs.clear();
   for (const off of deathWatches.values()) off();
@@ -441,11 +454,20 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
    * most 2 s for it; null (no capture) lets the spawn start in the same tick.
    */
   function beforeSpawn(scope: string, _cwd: string, tab: TerminalTab): Promise<void> | null {
+    const from = continuing;
+    continuing = null;
     if (stopped || !deps.enabled()) return null;
     const agent = agentOf(tab);
     const wt = deps.worktreeOf(scope);
     if (!agent || !wt) return null;
     const st = stateOf(tab, tab.status);
+    const goesOn = from !== null && from.scope === scope && from.agent === agent;
+    if (goesOn) {
+      st.agent = agent;
+      st.key = from.key;
+      st.startedAtMs = from.startedAtMs;
+      st.countKnown = false;
+    }
     resolve(tab, st, agent);
     const session: SnapshotSession = { key: st.key, ptySession: null, agent, startedAtMs: st.startedAtMs, turn: 0 };
     // The PTY session id comes after the spawn: store the identity then, so a
@@ -461,6 +483,8 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
       { flush: "sync" },
     );
     idWatches.add(off);
+    // Its first point exists already, and a second turn 0 would restart its count.
+    if (goesOn) return null;
     return enqueue(wt, async () => {
       try {
         const res = await capture(wt.path, wt, session, `${defaultTabTitle(agent)} before the session`);

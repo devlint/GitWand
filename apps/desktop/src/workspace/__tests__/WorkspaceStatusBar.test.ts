@@ -24,6 +24,8 @@ vi.mock("../../utils/backend-agent", async (importOriginal) =>
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
 import { X, container, mountShell, settle, useShellHarness } from "./workspaceShellHarness";
+import { terminalStop } from "../../utils/backend-agent";
+import { handleHookEvent } from "../../composables/useAgentStatus";
 import { useTasks } from "../useTasks";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 
@@ -99,5 +101,23 @@ describe("WorkspaceBody — status bar", () => {
     await sessions.openTab(X, X, () => {}, { type: "shell" });
     await settle();
     expect(agentChip()).toBeNull();
+  });
+
+  it("Stop ends the active tab's session, unasked when it can be continued; the bar then says who stopped it", async () => {
+    await selectX();
+    const tab = await useTerminalSessions().openTab(X, X, () => {}, { type: "claude" });
+    handleHookEvent({ sessionId: tab.sessionId, event: "Stop", model: "claude-opus-4-8", agentSessionId: "0b1f2c3d-4e5f" });
+    await settle();
+    expect(bar()!.querySelector(".ws-statusbar__model")!.textContent).toContain("claude-opus-4-8");
+    bar()!.querySelector<HTMLElement>(".ws-statusbar__stop")!.click();
+    await settle();
+    expect(document.querySelector(".bm-btn--danger")).toBeNull();
+    expect(terminalStop).toHaveBeenCalledWith(tab.sessionId);
+    tab.alive = false;
+    tab.status = "exited";
+    await settle();
+    expect(bar()!.textContent).toContain("Stopped by you");
+    expect(bar()!.querySelector(".ws-statusbar__stop")).toBeNull();
+    expect(bar()!.querySelector(".ws-statusbar__model")).toBeNull();
   });
 });

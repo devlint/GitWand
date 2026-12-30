@@ -138,6 +138,17 @@ describe("hook endpoint rules", () => {
     expect(devHookOutcome({ ...base, body: undefined }).status).toBe(411);
   });
 
+  it("carries the main agent's model and conversation id, as Rust does", () => {
+    const id = "0b1f2c3d-4e5f-6071-8293-a4b5c6d7e8f9";
+    const ev = (body: object) => devHookOutcome({ ...base, body: JSON.stringify(body) }).event;
+    const bare = { sessionId: 7, event: "Stop" };
+    expect(ev({ session_id: id, model: "claude-opus-4-8[1m]" })).toEqual({ ...bare, model: "claude-opus-4-8[1m]", agentSessionId: id });
+    expect(ev({ session_id: id, model: "claude-haiku-4-5", agent_id: "a1" })).toEqual(bare);
+    expect(ev({ session_id: "--resume", model: 3 })).toEqual(bare);
+    expect(ev({ model: "m".repeat(250) }).model).toHaveLength(200);
+    expect(normalizeAgentHook({ ...bare, event: "Stop", model: null, agentSessionId: null } as never)).toEqual(bare);
+  });
+
   it("compares the raw target: /hook?x and /hook/ are 404", () => {
     expect(devHookOutcome({ ...base, path: "/hook?x" }).status).toBe(404);
     expect(devHookOutcome({ ...base, path: "/hook/" }).status).toBe(404);

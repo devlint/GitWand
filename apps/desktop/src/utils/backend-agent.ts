@@ -47,7 +47,23 @@ export function normalizeAgentHook(raw: AgentHookEvent): AgentHookEvent {
   if (raw.toolName != null) ev.toolName = raw.toolName;
   if (raw.notificationType != null) ev.notificationType = raw.notificationType;
   if (raw.message != null) ev.message = raw.message;
+  if (raw.model != null) ev.model = raw.model;
+  if (raw.agentSessionId != null) ev.agentSessionId = raw.agentSessionId;
   return ev;
+}
+
+/** Ends a terminal tab's session and keeps the tab: it gets its exit, with no code. A run stops through `runStop`. */
+export async function terminalStop(id: number): Promise<void> {
+  if (isTauri()) {
+    await tauriInvoke("terminal_stop", { id });
+    return;
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/terminal-stop`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id }),
+  });
+  if (!res.ok) throw new Error(`terminal stop failed: ${res.status}`);
 }
 
 // ─── Tray (macOS, Windows) ───────────────────────────────────────────

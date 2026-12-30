@@ -7,7 +7,7 @@
 export type ToolIconName =
   | "stash" | "tag" | "worktree" | "submodule" | "issue" | "release"
   | "tree" | "pr" | "restore" | "help" | "dashboard" | "search"
-  | "session" | "files" | "integration" | "new-task" | "folder" | "settings" | "back" | "theme" | "home";
+  | "session" | "files" | "integration" | "new-task" | "folder" | "settings" | "back" | "theme" | "home" | "interrupt" | "stop";
 
 /** A circle as one path (two half arcs), so every icon is `d` strings only. */
 const circle = (cx: number, cy: number, r: number): string =>
@@ -53,6 +53,8 @@ export const TOOL_ICONS: Record<ToolIconName, readonly string[]> = {
   dashboard: [rect(3, 3, 7, 7), rect(14, 3, 7, 7), rect(14, 14, 7, 7), rect(3, 14, 7, 7)],
   search: [circle(11, 11, 7), "M21 21l-5-5"],
   // Workspace.
+  interrupt: ["M9 6v12", "M15 6v12"],
+  stop: [rect(6, 6, 12, 12)],
   session: ["M4 17l6-6-6-6", "M12 19h8"],
   files: [
     "M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z",

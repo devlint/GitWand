@@ -7,6 +7,7 @@ import ArchivedSection from "./ArchivedSection.vue";
 import HeaderLogo from "../components/header/HeaderLogo.vue";
 import RepoNotOpenedRow from "./RepoNotOpenedRow.vue";
 import TaskRow from "./TaskRow.vue";
+import type { TaskControls } from "./sessionControl";
 import { blockedLine } from "../utils/repoBlock";
 import { computed } from "vue";
 import { repoAvatarHue, repoInitials } from "./repoAvatar";
@@ -59,6 +60,8 @@ const props = defineProps<{
   archiveFailed?: ReadonlySet<string>;
   /** What is known of a task's pull request (null for nothing). */
   prOf?: (task: Task, group: TaskGroup) => RowPr | null;
+  /** How many of a task's agents can be interrupted and stopped now. */
+  controlsOf?: (task: Task) => TaskControls;
   /** Repositories whose pull requests could not be read. */
   prFailed?: ReadonlySet<string>;
   /** Archived ids being restored or forgotten. */
@@ -87,6 +90,8 @@ const emit = defineEmits<{
   rename: [task: Task, name: string | null];
   archive: [task: Task];
   "run-action": [task: Task];
+  "interrupt-agents": [task: Task];
+  "stop-agents": [task: Task];
   "show-pr": [task: Task, repoPath: string, pr: RowPr];
   dismissPr: [task: Task, number: number];
   restore: [group: TaskGroup, archived: ArchivedTask];
@@ -294,7 +299,10 @@ function ordered(tasks: TaskGroup["tasks"]) {
               @select="(k) => (k ? emit('select', task.path, group.repoPath, k) : emit('select', task.path, group.repoPath))"
               @rename="(name) => emit('rename', task, name)"
               @archive="emit('archive', task)"
+              :controls="controlsOf?.(task) ?? null"
               @run-action="emit('run-action', task)"
+              @interrupt-agents="emit('interrupt-agents', task)"
+              @stop-agents="emit('stop-agents', task)"
               @show-pr="onShowPr(task, group)"
               @dismiss-pr="(n) => emit('dismissPr', task, n)"
             />

@@ -401,6 +401,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   terminal_list: { route: "/api/terminal-list" },
   terminal_open: { route: "/api/terminal-open" },
   terminal_resize: { route: "/api/terminal-resize" },
+  terminal_stop: { route: "/api/terminal-stop" },
   terminal_write: { route: "/api/terminal-write" },
   tray_set_tasks: { route: "/api/tray-set-tasks" },
   watch_repo_stop: { route: "/api/watch-repo-stop" },

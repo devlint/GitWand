@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
  * Session mode's status bar: chips under the terminal, what the workspace
- * knows about the active tab. Only known parts get a chip (no model, context,
- * pause or stop). The restore-point chip, after the agent chip, is a button that
+ * knows about the active tab. Only known parts get a chip (the model when the
+ * agent reported it, never the context used). With `controls`, Interrupt and Stop
+ * follow the agent chip, each only when the tab can have it. The restore-point chip, after the agent chip, is a button that
  * opens the restore view; it exists only for a count the workspace has read.
  * When the view cannot open (`restoreOpens` false: the tool rail is disabled),
  * the count stays, as plain text with the same look, never a dead button.
@@ -25,16 +26,18 @@ import type { WorkspaceKey } from "../locales/workspace/en";
 import { refusalSentence } from "./integrationRefusal";
 import type { RemoteChip } from "./branchFreshness";
 import type { StatusChips } from "./sessionChrome";
+import type { SessionControls } from "./sessionControl";
 import type { FreshnessView } from "./useBranchFreshness";
 
-const props = withDefaults(defineProps<{ chips: StatusChips | null; restoreOpens?: boolean; freshness?: FreshnessView | null; uncommitted?: number | null }>(), {
+const props = withDefaults(defineProps<{ chips: StatusChips | null; restoreOpens?: boolean; freshness?: FreshnessView | null; uncommitted?: number | null; controls?: SessionControls | null }>(), {
   restoreOpens: true,
   freshness: null,
   uncommitted: null,
+  controls: null,
 });
 const restoreLabel = (n: number) => twCount(n, "statusBar.restoreOne", "statusBar.restoreOther");
 const restoreCount = (n: number) => twCount(n, "statusBar.restoreCountOne", "statusBar.restoreCountOther");
-const emit = defineEmits<{ restore: []; refresh: []; pull: [anyway: boolean]; push: [anyway: boolean]; openIntegration: [] }>();
+const emit = defineEmits<{ restore: []; refresh: []; pull: [anyway: boolean]; push: [anyway: boolean]; openIntegration: []; interrupt: []; stop: [] }>();
 
 const { locale } = useI18n();
 function timeOf(at: number): string {
@@ -161,6 +164,18 @@ const targetLabel = computed(() => {
   return t.stale ? `${words} ${tw("freshness.targetStale")}` : words;
 });
 
+const interruptTip = computed(() => {
+  const why = props.controls?.interrupt?.why;
+  return why ? `${tw("control.interrupt")}. ${why}` : tw("control.interrupt");
+});
+const stopTip = computed(() => (props.controls?.stop?.busy ? tw("control.stopping") : tw("control.stop")));
+function onInterrupt() {
+  if (props.controls?.interrupt && !props.controls.interrupt.why) emit("interrupt");
+}
+function onStop() {
+  if (props.controls?.stop && !props.controls.stop.busy) emit("stop");
+}
+
 /** Clicks: nothing while an action runs; a refused button only says why (its tooltip). */
 function onRefresh() {
   if (busy.value === null) emit("refresh");
@@ -179,6 +194,36 @@ function onPush(anyway: boolean) {
       <AgentIcon :agent="chips.agent.type" :size="14" />
       <span>{{ chips.agent.name }}</span>
       <span v-if="chips.agent.status" class="ws-statusbar__status"><span aria-hidden="true">·</span> {{ chips.agent.status }}</span>
+      <span v-if="chips.agent.model" class="ws-statusbar__model" v-tooltip="chips.agent.model"><span class="ws-statusbar__sr">{{ tw("statusBar.model") }}</span> {{ chips.agent.model }}</span>
+    </span>
+    <span v-if="controls?.interrupt || controls?.stop" class="ws-statusbar__controls">
+      <button
+        v-if="controls.interrupt"
+        type="button"
+        class="ws-statusbar__action ws-statusbar__icon ws-statusbar__interrupt"
+        :aria-label="interruptTip"
+        :aria-disabled="controls.interrupt.why ? 'true' : undefined"
+        v-tooltip="interruptTip"
+        @click="onInterrupt"
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M5.5 3.5v9M10.5 3.5v9" />
+        </svg>
+      </button>
+      <button
+        v-if="controls.stop"
+        type="button"
+        class="ws-statusbar__action ws-statusbar__icon ws-statusbar__stop"
+        :aria-label="stopTip"
+        :aria-disabled="controls.stop.busy ? 'true' : undefined"
+        :aria-busy="controls.stop.busy ? 'true' : undefined"
+        v-tooltip="stopTip"
+        @click="onStop"
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 4h8v8H4z" />
+        </svg>
+      </button>
     </span>
     <template v-if="freshness">
       <span class="ws-statusbar__state">
@@ -298,6 +343,7 @@ function onPush(anyway: boolean) {
         :role="freshness.line.kind === 'error' ? 'alert' : 'status'"
       >{{ freshness.line.text }}</p>
     </template>
+    <p v-if="controls?.line" class="ws-statusbar__line" role="status">{{ controls.line }}</p>
   </div>
 </template>
 
@@ -325,6 +371,40 @@ function onPush(anyway: boolean) {
   border-radius: var(--ws-radius-sm);
   background: var(--ws-chip-bg);
   box-shadow: var(--ws-chip-shadow);
+}
+.ws-statusbar__model {
+  position: relative;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--ws-text-muted);
+}
+.ws-statusbar__controls {
+  display: inline-flex;
+  gap: 4px;
+}
+button.ws-statusbar__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ws-radius-sm);
+  background: transparent;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+}
+button.ws-statusbar__icon:hover:not([aria-disabled="true"]) {
+  background: var(--ws-chip-bg);
+  color: var(--ws-text);
+}
+button.ws-statusbar__icon[aria-disabled="true"] {
+  color: var(--ws-text-muted);
+  cursor: not-allowed;
 }
 .ws-statusbar__restore {
   border: 0;
@@ -480,6 +560,8 @@ button.ws-statusbar__remote.ws-statusbar__action[aria-disabled="true"] {
   margin: 0;
   color: var(--ws-text-muted);
   overflow-wrap: anywhere;
+  /* It may hold a command to copy. */
+  user-select: text;
 }
 .ws-statusbar__line--error {
   color: var(--ws-danger-text);

@@ -844,6 +844,11 @@ export const DOMAINS = {
       // The PR pane's unresolved review threads, formatted as the text sent to the task's agent.
       "workspace/agentReviewText.ts",
       "workspace/agentTab.ts",
+      // What an agent says of itself (model, conversation id), and Interrupt / Stop on its session.
+      "workspace/agentFacts.ts",
+      "workspace/sessionControl.ts",
+      "workspace/sessionRecords.ts",
+      "workspace/useSessionRecords.ts",
       // What the workspace provides to the PR view: the threads' text, the failure line.
       "workspace/usePrSendToAgent.ts",
       // The one send to the task's agent every sender calls: target, mode switch, paste, in-flight guard.

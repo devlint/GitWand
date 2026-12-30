@@ -4836,6 +4836,8 @@ export async function terminalOpen(
   opts: {
     shell?: string;
     agent?: string;
+    /** The conversation the agent continues: its own id, or `last` for the most recent of the folder. */
+    resume?: string;
     cols: number;
     rows: number;
     /** Called once, after the last output chunk. `null` when GitWand closed the session or the code is unknown. */
@@ -4849,6 +4851,7 @@ export async function terminalOpen(
       cwd,
       shell: opts.shell ?? null,
       agent: opts.agent ?? null,
+      resume: opts.resume ?? null,
       cols: opts.cols,
       rows: opts.rows,
       onOutput: channel,

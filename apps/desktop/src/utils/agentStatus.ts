@@ -21,6 +21,10 @@ export interface AgentHookEvent {
   toolName?: string;
   notificationType?: string;
   message?: string;
+  /** The model the agent says it uses; never a subagent's. */
+  model?: string;
+  /** The agent's own id of the conversation, what its CLI resumes by. */
+  agentSessionId?: string;
 }
 
 export interface StatusState {

@@ -115,6 +115,7 @@ export function backendAgentMock<T extends object>(real: T): T {
     }),
     onAgentHook: vi.fn(async () => () => {}),
     traySetTasks: vi.fn(async () => {}),
+    terminalStop: vi.fn(async () => {}),
   };
 }
 

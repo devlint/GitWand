@@ -2,8 +2,8 @@
 /**
  * One task (a worktree) in the sidebar: its name (or label) and, when it is
  * not what the name gives, its branch; a "…" menu button (also the row's
- * context menu) with Rename and Archive. Presentational: selecting, renaming
- * and archiving go up as events.
+ * context menu) with Rename, Archive and, while an agent lives, Interrupt and
+ * Stop. Presentational: what is chosen goes up as events.
  */
 import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
@@ -15,6 +15,7 @@ import type { Task } from "./useTasks";
 import { encountersText, meetingText, type TaskMeeting } from "./taskMeeting";
 import { rowFilesToDecide, type TaskEncounters } from "./taskPairs";
 import { rowPrText, type RowPr } from "./rowPr";
+import { interruptLabel, stopLabel, type TaskControls } from "./sessionControl";
 import { formatStatCount, showsStat, type TaskStat } from "./taskStats";
 import { branchUnderName, taskTitle } from "./taskLabel";
 import { taskNodeLook } from "./taskNode";
@@ -36,6 +37,8 @@ const props = defineProps<{
   meeting?: TaskMeeting | null;
   /** The other tasks it will conflict with, under the same mark. */
   encounters?: TaskEncounters | null;
+  /** How many of its agents can be interrupted and stopped now. */
+  controls?: TaskControls | null;
 }>();
 
 const emit = defineEmits<{
@@ -46,6 +49,10 @@ const emit = defineEmits<{
   archive: [];
   /** Opens the Actions picker for this task. */
   runAction: [];
+  /** Ends the turn of its working agents. */
+  interruptAgents: [];
+  /** Stops its agents (asked first). */
+  stopAgents: [];
   /** Shows the pull request: in the pane on GitHub, else in the browser. */
   showPr: [];
   /** Hides the merged-PR hint for this PR number. */
@@ -249,6 +256,16 @@ function chooseRunAction() {
   emit("runAction");
 }
 
+function chooseInterrupt() {
+  closeMenu(true);
+  emit("interruptAgents");
+}
+
+function chooseStop() {
+  closeMenu(true);
+  emit("stopAgents");
+}
+
 function chooseShowPr() {
   closeMenu(true);
   emit("showPr");
@@ -407,6 +424,16 @@ function onRenameKey(e: KeyboardEvent) {
       <li v-if="pr" role="none">
         <button type="button" role="menuitem" tabindex="-1" class="btn btn--ghost btn--sm ws-row__item" data-action="show-pr" @click="chooseShowPr">
           {{ prEntry }}
+        </button>
+      </li>
+      <li v-if="controls && controls.interrupt > 0" role="none">
+        <button type="button" role="menuitem" tabindex="-1" class="btn btn--ghost btn--sm ws-row__item" data-action="interrupt" @click="chooseInterrupt">
+          {{ interruptLabel(controls.interrupt) }}
+        </button>
+      </li>
+      <li v-if="controls && controls.stop > 0" role="none">
+        <button type="button" role="menuitem" tabindex="-1" class="btn btn--ghost btn--sm ws-row__item" data-action="stop" @click="chooseStop">
+          {{ stopLabel(controls.stop) }}
         </button>
       </li>
       <li v-if="canArchive" role="none">

@@ -101,6 +101,11 @@ import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
 import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "./sessionChrome";
 import SessionStatusBar from "./SessionStatusBar.vue";
+import { agentFactsOf } from "./agentFacts";
+import { interruptLabel, stopLabel, taskControls, useSessionControl } from "./sessionControl";
+import { useSessionRecords } from "./useSessionRecords";
+import type { SessionRecord } from "./sessionRecords";
+import { terminalStop } from "../utils/backend-agent";
 import AgentIcon from "../components/AgentIcon.vue";
 import { useTaskStats } from "./useTaskStats";
 import { ASK_MEETING_KEY } from "./taskMeeting";
@@ -617,13 +622,48 @@ function agentNameOfTab(tab: TerminalTab | undefined): string {
   return name ? name() : tw("perm.agent");
 }
 
+/** The selected task's active tab, what the status bar is about. */
+const selectedTab = computed(() => {
+  const path = selectedPath.value;
+  const id = path === null ? null : sessions.activeTabId(path);
+  return path === null || id === null ? null : (tabsOf(path).find((t) => t.id === id) ?? null);
+});
+/** Interrupt and Stop, for the active tab (the bar) or a task's agents (its row, the palette). */
+const control = useSessionControl({
+  write: (id, data) => sessions.write(id, data),
+  stopTerminal: terminalStop,
+  stopRun: (tab) => runs.stopRun(tab),
+  confirm,
+  agentName: agentNameOfTab,
+  report: reportError,
+});
+const selectedControls = computed(() => control.controlsOf(selectedTab.value));
+/** The agent sessions that ended and can be continued, offered above the terminal. */
+const agentSessions = useSessionRecords({
+  tabsOf,
+  isLive: (id) => sessions.tabBySession(id)?.tab.alive ?? false,
+  stoppedByUser: control.stoppedByUser,
+  open: (path, agent, resume) => openSession(path, path, agent, resume),
+  close: (path, tabId) => sessions.closeTab(path, tabId),
+});
+const resumableSessions = computed<SessionRecord[]>(() => (selectedPath.value === null ? [] : agentSessions.continuable(selectedPath.value)));
+async function continueSession(r: SessionRecord): Promise<void> {
+  try {
+    await agentSessions.resume(r);
+  } catch (err) {
+    reportLaunchError(r.agent, err);
+  }
+}
+
 /** The status bar's chips: the selected task's active tab only. */
 const selectedChips = computed(() => {
   const path = selectedPath.value;
   if (path === null) return null;
-  const id = sessions.activeTabId(path);
+  const tab = selectedTab.value;
   return statusChips({
-    tab: id === null ? null : (tabsOf(path).find((t) => t.id === id) ?? null),
+    tab,
+    model: tab && (tab.type === "run" ? runs.stateOf(path, tab).model : agentFactsOf(tab).model),
+    stopped: tab !== null && control.stoppedByUser(tab),
     agentName: (a) => AGENT_NAMES[a]?.() ?? a,
     statusWord: (s) => tw(`status.${s}`),
     restorePoints: restoreCount.count.value,
@@ -953,6 +993,7 @@ void sessions
   .then(() => {
     runs.records.settleOrphans(liveRunRecordIds(taskPaths.value));
     runTick.value++;
+    agentSessions.settle();
   })
   .catch((err) => console.error("[runs] settling records failed:", err));
 const resumable = computed<RunRecord[]>(() => {
@@ -2064,6 +2105,8 @@ function paletteLabel(id: WsPaletteId): string {
     case "mode:session": return tw(MODE_LABEL.session);
     case "mode:files": return tw(MODE_LABEL.files);
     case "mode:integration": return tw(MODE_LABEL.integration);
+    case "agent:interrupt": return interruptLabel(selectedAgents.value.interrupt);
+    case "agent:stop": return stopLabel(selectedAgents.value.stop);
     case "home": return tw("palette.home");
     case "new-task": return tw("palette.newTask");
     case "open-repo": return tw("palette.openRepo");
@@ -2078,12 +2121,14 @@ function paletteLabel(id: WsPaletteId): string {
 }
 /** The repository a new task goes in: the selected task's, else the first listed. */
 const newTaskRepo = computed(() => newTaskRepoOf(groups.value, selected.value?.repoPath ?? null));
+const selectedAgents = computed(() => taskControls(selectedPath.value === null ? NO_TABS : tabsOf(selectedPath.value)));
 const paletteActions = computed(() =>
   workspacePaletteActions({
     rail: railState.value,
     hasTask: selected.value != null,
     hasRepo: newTaskRepo.value !== null,
     issueHint: newIssueShortcutLabel(IS_MAC),
+    agents: selectedAgents.value,
     label: paletteLabel,
   }),
 );
@@ -2094,6 +2139,8 @@ function onPaletteAction(id: string): void {
     togglePr: togglePrView,
     toggleRestore: toggleRestoreView,
     mode: chooseMode,
+    interruptAgents: () => void (selectedPath.value !== null && control.interrupt(tabsOf(selectedPath.value))),
+    stopAgents: () => void (selectedPath.value !== null && control.stop(tabsOf(selectedPath.value))),
     home: goHome,
     newTask: () => {
       if (newTaskRepo.value !== null) newTask.open(newTaskRepo.value);
@@ -2543,7 +2590,10 @@ useWorkspaceMenu({
       @archive="(task) => void thenFocusHome(archiver.archive(task))"
       @show-pr="showRowPr"
       @dismiss-pr="(task, n) => tasks.dismissPr(task, n)"
+      :controls-of="(task) => taskControls(tabsOf(task.path))"
       @run-action="runActionFromRow"
+      @interrupt-agents="(task) => void control.interrupt(tabsOf(task.path))"
+      @stop-agents="(task) => void control.stop(tabsOf(task.path))"
       @restore="archiver.restore"
       @forget="archiver.forget"
     >
@@ -2673,11 +2723,15 @@ useWorkspaceMenu({
             @never="afterHooksChoice(hooksConsent.never)"
           />
           <RunResumeStrip
-            v-if="sessionShown && resumable.length > 0"
+            v-if="sessionShown && (resumable.length > 0 || resumableSessions.length > 0)"
             class="ws-centre__resume"
             :runs="resumable"
             @continue="(r: RunRecord) => openRunForm(r)"
             @dismiss="dismissRun"
+            :sessions="resumableSessions"
+            :agent-name="(a: SessionRecord['agent']) => AGENT_NAMES[a]?.() ?? a"
+            @continue-session="continueSession"
+            @dismiss-session="agentSessions.dismiss"
           />
           <!-- The cards show in one place only: here, or in the terminal frame (Session with tabs). -->
           <div v-if="tabRequests.length > 0 && !permsInFrame" class="ws-perms">
@@ -2786,6 +2840,9 @@ useWorkspaceMenu({
           <SessionStatusBar
             v-if="selectedHasTabs && barShown"
             :chips="selectedChips"
+            :controls="selectedControls"
+            @interrupt="selectedTab && control.interrupt([selectedTab])"
+            @stop="selectedTab && control.stop([selectedTab])"
             :restore-opens="railState.disabledReason === null"
             :freshness="freshnessView"
             :uncommitted="uncommittedCount"

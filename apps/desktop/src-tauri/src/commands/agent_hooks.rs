@@ -62,6 +62,11 @@ pub(crate) struct AgentHookEvent {
     pub tool_name: Option<String>,
     pub notification_type: Option<String>,
     pub message: Option<String>,
+    /// The model the agent says it uses, as it names it. Never a subagent's.
+    pub model: Option<String>,
+    /// The agent's own id of the conversation (the body's `session_id`), not
+    /// the terminal's `session_id` above. Checked, since it is shown in a command.
+    pub agent_session_id: Option<String>,
 }
 
 pub(crate) struct HookServer {
@@ -269,7 +274,7 @@ fn handle(mut stream: TcpStream, ctx: &Ctx, guard: ConnGuard) {
                 respond(&mut stream, status);
             }
             if let Some(ev) = event {
-                deliver(ctx, ev, None);
+                deliver(ctx, *ev, None);
             }
             return;
         }
@@ -328,12 +333,24 @@ fn tool_call(body: &Map<String, Value>) -> Option<(String, Value)> {
 
 fn status_event(req: &Request) -> AgentHookEvent {
     let text = |k: &str, max: usize| req.body.get(k).and_then(Value::as_str).map(|v| cut(v, max));
+    // Inside a subagent these fields are the subagent's, not the tab's.
+    let main_agent = req.body.get("agent_id").is_none_or(Value::is_null);
     AgentHookEvent {
         session_id: req.session_id,
         event: req.event.clone(),
         tool_name: text("tool_name", MAX_FIELD_CHARS),
         notification_type: text("notification_type", MAX_FIELD_CHARS),
         message: text("message", MAX_MESSAGE_CHARS),
+        model: main_agent
+            .then(|| text("model", MAX_FIELD_CHARS))
+            .flatten()
+            .filter(|m| !m.is_empty()),
+        agent_session_id: req
+            .body
+            .get("session_id")
+            .and_then(Value::as_str)
+            .filter(|id| main_agent && super::agent_runs::check_resume_id(id).is_ok())
+            .map(str::to_string),
     }
 }
 
@@ -373,6 +390,8 @@ fn permission_request(mut stream: TcpStream, ctx: &Ctx, req: Request, guard: Con
             tool_name: (!tool.is_empty()).then(|| cut(&tool, MAX_FIELD_CHARS)),
             notification_type: None,
             message: Some(cut(&message, MAX_MESSAGE_CHARS)),
+            model: None,
+            agent_session_id: None,
         });
     }
     let held = match holding {
@@ -482,7 +501,7 @@ fn client_gone(stream: &TcpStream) -> bool {
 /// learns the transition from the headers alone.
 struct Rejected {
     status: Option<&'static str>,
-    event: Option<AgentHookEvent>,
+    event: Option<Box<AgentHookEvent>>,
 }
 
 impl From<&'static str> for Rejected {
@@ -627,13 +646,15 @@ fn process(
         };
         return Err(Rejected {
             status: Some(status),
-            event: Some(AgentHookEvent {
+            event: Some(Box::new(AgentHookEvent {
                 session_id,
                 event,
                 tool_name: None,
                 notification_type: None,
                 message: None,
-            }),
+                model: None,
+                agent_session_id: None,
+            })),
         });
     }
     let mut body = buf[head_end + 4..].to_vec();
@@ -753,6 +774,8 @@ mod tests {
                 tool_name: None,
                 notification_type: Some("permission_prompt".into()),
                 message: Some("Claude needs your permission to use Bash".into()),
+                model: None,
+                agent_session_id: None,
             }
         );
     }
@@ -768,6 +791,45 @@ mod tests {
     }
 
     #[test]
+    fn model_and_conversation_id_are_the_main_agents_only() {
+        let (s, rx) = server();
+        let id = "0b1f2c3d-4e5f-6071-8293-a4b5c6d7e8f9";
+        let facts = |body: serde_json::Value| {
+            post(
+                s.port,
+                "/hook",
+                Some(&s.token),
+                "7",
+                "Stop",
+                &body.to_string(),
+            );
+            let ev = rx.recv_timeout(SECS_2).unwrap();
+            (ev.model, ev.agent_session_id)
+        };
+        assert_eq!(
+            facts(serde_json::json!({"session_id": id, "model": "claude-opus-4-8[1m]"})),
+            (Some("claude-opus-4-8[1m]".into()), Some(id.into()))
+        );
+        assert_eq!(
+            facts(
+                serde_json::json!({"session_id": id, "model": "claude-haiku-4-5", "agent_id": "a1"})
+            ),
+            (None, None)
+        );
+        // An id that could read as a flag, and fields of another type.
+        assert_eq!(
+            facts(serde_json::json!({"session_id": "--resume", "model": 3})),
+            (None, None)
+        );
+        assert_eq!(
+            facts(serde_json::json!({"model": "m".repeat(MAX_FIELD_CHARS + 50)}))
+                .0
+                .map(|m| m.chars().count()),
+            Some(MAX_FIELD_CHARS)
+        );
+    }
+
+    #[test]
     fn event_serializes_camel_case() {
         let ev = AgentHookEvent {
             session_id: 3,
@@ -775,10 +837,12 @@ mod tests {
             tool_name: None,
             notification_type: None,
             message: None,
+            model: None,
+            agent_session_id: None,
         };
         assert_eq!(
             serde_json::to_value(&ev).unwrap(),
-            serde_json::json!({"sessionId":3,"event":"Stop","toolName":null,"notificationType":null,"message":null})
+            serde_json::json!({"sessionId":3,"event":"Stop","toolName":null,"notificationType":null,"message":null,"model":null,"agentSessionId":null})
         );
     }
 
@@ -811,6 +875,8 @@ mod tests {
                 tool_name: None,
                 notification_type: None,
                 message: None,
+                model: None,
+                agent_session_id: None,
             }
         );
 
@@ -1068,6 +1134,8 @@ mod tests {
                 tool_name: Some("Bash".into()),
                 notification_type: None,
                 message: Some("Bash: npm i".into()),
+                model: None,
+                agent_session_id: None,
             }
         );
         // Still held: no response yet.
@@ -1198,6 +1266,8 @@ mod tests {
                 tool_name: None,
                 notification_type: None,
                 message: None,
+                model: None,
+                agent_session_id: None,
             }
         );
         assert!(p.perm.recv_timeout(Duration::from_millis(300)).is_err());
