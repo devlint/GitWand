@@ -1,15 +1,18 @@
 import { describe, it, expect } from "vitest";
+import { PROGRAM_STATUS_PROBE_REPLY, type ProgramStatusRecord } from "../programStatus";
 import { VtEmulator, BOLD, INVERSE, TRUECOLOR, DEFAULT_COLOR } from "../emulator";
 
 function emu(cols = 10, rows = 4, scrollback = 100) {
   const replies: string[] = [];
   const titles: string[] = [];
+  const statuses: ProgramStatusRecord[] = [];
   const e = new VtEmulator(cols, rows, {
+    onProgramStatus: (r) => statuses.push(r),
     scrollback,
     onResponse: (s) => replies.push(s),
     onTitle: (t) => titles.push(t),
   });
-  return { e, replies, titles };
+  return { e, replies, titles, statuses };
 }
 
 /** Screen rows as trimmed strings. */
@@ -376,5 +379,85 @@ describe("VtEmulator — resize and scrollback", () => {
     expect(d.all).toBe(false);
     expect([...d.rows]).toEqual([1]);
     expect(e.takeDirty().rows.size).toBe(0);
+  });
+});
+
+describe("VtEmulator — OSC 7501 program status", () => {
+  it("answers the probe, BEL or ST terminated", () => {
+    const { e, replies } = emu();
+    e.write("\x1b]7501;?\x07");
+    e.write("\x1b]7501;?\x1b\\");
+    expect(replies).toEqual([PROGRAM_STATUS_PROBE_REPLY, PROGRAM_STATUS_PROBE_REPLY]);
+  });
+
+  it("reports a record without printing or replying", () => {
+    const { e, replies, statuses } = emu();
+    e.write("\x1b]7501;state=working:app=claude-code\x07");
+    expect(statuses).toEqual([{ state: "working", app: "claude-code", id: "" }]);
+    expect(screen(e).every((r) => r === "")).toBe(true);
+    expect(replies).toEqual([]);
+  });
+
+  it("reassembles a record split across writes", () => {
+    const { e, statuses } = emu();
+    e.write("\x1b]7501;state=do");
+    e.write("ne:app=opencode\x1b\\");
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0].state).toBe("done");
+  });
+
+  it("drops a record longer than the OSC buffer, then reads the next one", () => {
+    const { e, statuses } = emu();
+    const long = `state=blocked:msg=${"x".repeat(5000 - 18)}`;
+    expect(long).toHaveLength(5000);
+    e.write(`\x1b]7501;${long}\x07`);
+    expect(statuses).toEqual([]);
+    e.write("\x1b]7501;state=working\x07");
+    expect(statuses).toEqual([{ state: "working", id: "" }]);
+  });
+
+  it("still dispatches another OSC cut at the buffer size", () => {
+    const { e, titles } = emu();
+    e.write(`\x1b]2;${"t".repeat(5000)}\x07`);
+    expect(titles).toHaveLength(1);
+    expect(titles[0]).toHaveLength(4096 - 2);
+  });
+
+  it("ignores an unparsable record", () => {
+    const { e, replies, statuses } = emu();
+    e.write("\x1b]7501;state=sleeping\x07");
+    expect(statuses).toEqual([]);
+    expect(replies).toEqual([]);
+  });
+});
+
+describe("VtEmulator — replay", () => {
+  const QUERIES = "\x1b[c\x1b[>c\x1b[5n\x1b[6n\x1b[?2026$p\x1b[>q\x1b]11;?\x07\x1b]7501;?\x07";
+
+  it("a replayed write answers nothing; a live one answers every query", () => {
+    const { e, replies } = emu();
+    e.write(QUERIES, { replay: true });
+    expect(replies).toEqual([]);
+    expect(e.replaying).toBe(false);
+    e.write(QUERIES);
+    expect(replies).toHaveLength(8);
+  });
+
+  it("titles and OSC 7501 records still come through, flagged as replayed", () => {
+    const seen: Array<[string, boolean]> = [];
+    const e: VtEmulator = new VtEmulator(10, 4, {
+      onTitle: (t) => seen.push([t, e.replaying]),
+      onProgramStatus: (r) => seen.push([r.state, e.replaying]),
+    });
+    e.write("\x1b]0;title\x07\x1b]7501;state=blocked:app=codex\x07", { replay: true });
+    expect(seen).toEqual([["title", true], ["blocked", true]]);
+    e.write("\x1b]0;live\x07");
+    expect(seen[seen.length - 1]).toEqual(["live", false]);
+  });
+
+  it("the flag is cleared even when a callback throws", () => {
+    const e: VtEmulator = new VtEmulator(10, 4, { onTitle: () => { throw new Error("boom"); } });
+    expect(() => e.write("\x1b]0;x\x07", { replay: true })).toThrow("boom");
+    expect(e.replaying).toBe(false);
   });
 });

@@ -33,6 +33,11 @@ describe("createTasks built inside a component", () => {
           hasSessions: () => false,
           storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
           emptyMessage: () => "EMPTY",
+          sync: async () => {
+            throw new Error("no registry");
+          },
+          report: () => {},
+          registry: { rename: async () => {}, archive: async () => {}, restore: async () => {}, forget: async () => {}, dismissPr: async () => {} },
         });
         return () => h("div");
       },

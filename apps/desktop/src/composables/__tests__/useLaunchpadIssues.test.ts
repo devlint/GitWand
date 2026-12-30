@@ -8,6 +8,7 @@ import { useLaunchpadPins, _resetPinsForTesting } from "../useLaunchpadPins";
 const listIssues = vi.fn();
 vi.mock("../forge/useForge", () => ({
   forgeForRepo: vi.fn(async (cwd: string) => {
+    if (cwd.includes("refused")) throw new Error(`Not opened: ${cwd}`);
     if (cwd.includes("az")) return { name: "azure" }; // no listIssues → skipped
     return { name: cwd.includes("gl") ? "gitlab" : "github", listIssues };
   }),
@@ -64,6 +65,23 @@ describe("useLaunchpadIssues", () => {
     expect(loading.value).toBe(false);
     expect(error.value).toBeNull();
     expect(activeFilter.value).toBe("assigned");
+  });
+
+  it("one refused repository of three: two load, the third says why and has no forge", async () => {
+    listIssues.mockResolvedValue([MOCK_ISSUE]);
+    const lp = useLaunchpadIssues();
+    await lp.refresh([REPOS[0], { path: "/refused", name: "no" }, REPOS[1]]);
+    expect(lp.error.value).toBeNull();
+    for (const filter of ["assigned", "mentioned", "created"] as const) {
+      lp.activeFilter.value = filter;
+      expect(lp.repos.value.map((r) => [r.repoName, r.forge, r.filter, r.issues.length, r.error])).toEqual([
+        ["alpha", "github", filter, 1, null],
+        ["no", undefined, filter, 0, "Not opened: /refused"],
+        ["beta", "github", filter, 1, null],
+      ]);
+    }
+    expect(lp.needsConnection.value).toEqual([]);
+    expect(listIssues.mock.calls.some((c) => c[0] === "/refused")).toBe(false);
   });
 
   it("allIssues computed flattens issues with repo context", async () => {

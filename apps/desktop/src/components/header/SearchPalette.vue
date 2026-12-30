@@ -19,10 +19,15 @@
  *   - Ctrl/Meta+N / +P → same as ArrowDown / ArrowUp
  *   - Enter → fire the selected item's event
  */
-import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
+import { ref, computed, onMounted, onUnmounted, nextTick, watch, defineAsyncComponent } from "vue";
 import type { GitBranch, GitLogEntry } from "../../utils/backend";
 import { useI18n } from "../../composables/useI18n";
 import BaseModal from "../BaseModal.vue";
+import type { ToolIconName } from "../icons/toolIcons";
+
+// Loaded on demand: the palette is in the main chunk, the icon paths are not.
+// Only actions that carry an icon render it; the others keep the v3 chevron.
+const ToolIcon = defineAsyncComponent(() => import("../icons/ToolIcon.vue"));
 
 const { t } = useI18n();
 
@@ -33,6 +38,8 @@ export interface PaletteAction {
   label: string;
   /** Optional secondary text shown dim next to the label. */
   hint?: string;
+  /** Optional tool icon shown before the label. */
+  icon?: ToolIconName;
 }
 
 const props = defineProps<{
@@ -287,7 +294,8 @@ function formatDate(d: string): string {
           @click="activate(actionOffset + i)"
           @mouseenter="selectedIndex = actionOffset + i"
         >
-          <svg class="palette-item-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <span v-if="action.icon" class="palette-item-icon"><ToolIcon :name="action.icon" :size="14" /></span>
+          <svg v-else class="palette-item-icon palette-item-icon--fallback" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M5 3l6 5-6 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
           <span class="palette-item-label">{{ action.label }}</span>
@@ -383,6 +391,10 @@ function formatDate(d: string): string {
 }
 
 .palette-item-icon {
+  /* Sized here: an action's icon loads lazily into an empty slot. */
+  display: flex;
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
   color: var(--color-text-muted);
 }

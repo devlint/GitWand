@@ -7,18 +7,6 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub const DIFF_TRUNCATE_BYTES: usize = 5 * 1024 * 1024;
 
-pub const SKIP_DIRS: &[&str] = &["node_modules", "__pycache__", ".Trash", "target"];
-
-pub const MACOS_TCC_PROTECTED: &[&str] = &[
-    "Documents",
-    "Desktop",
-    "Downloads",
-    "Pictures",
-    "Movies",
-    "Music",
-    "Library",
-];
-
 pub const CLAUDE_AUTH_OVERRIDE_ENV: &[&str] = &[
     "ANTHROPIC_API_KEY",
     "CLAUDE_API_KEY",
@@ -68,6 +56,9 @@ pub struct GitStatus {
     pub behind: i32,
     pub main_commit_count: i32,
     pub push_remote: Option<String>,
+    /// The branch pushes to an address, not to a remote: what it
+    /// has there is not known. See `pushes_to_address`.
+    pub push_to_address: bool,
     pub ahead_push: i32,
     pub staged: Vec<FileChange>,
     pub unstaged: Vec<FileChange>,
@@ -219,6 +210,8 @@ pub struct BranchPr {
     pub url: String,
     /// The merge commit on the base, once merged (`None` for an open PR).
     pub merge_commit_oid: Option<String>,
+    /// A draft PR (`isDraft` / `draft`; false when the forge says nothing).
+    pub is_draft: bool,
 }
 
 // ─── Git log types ─────────────────────────────────────────────────
@@ -272,29 +265,6 @@ pub struct RawFileChange {
     pub binary: bool,
 }
 
-// ─── Repo tree types (File Explorer panel) ─────────────────────────
-
-/// One node in the full repo file tree (File Explorer panel). Unlike
-/// `FolderDiffNode` this carries no diff-specific fields — it's a plain
-/// tracked + untracked (`.gitignore`-aware) directory listing.
-#[derive(Serialize, Default, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoTreeNode {
-    pub path: String,
-    pub name: String,
-    pub kind: String, // "folder" | "file"
-    pub children: Vec<RepoTreeNode>,
-}
-
-/// Result of `list_repo_tree`. `truncated` is set when the repo has more
-/// than `MAX_REPO_TREE_ENTRIES` trackable paths and the list was capped.
-#[derive(Serialize, Default, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoTreeResult {
-    pub root: RepoTreeNode,
-    pub truncated: bool,
-}
-
 // ─── One working-tree directory (Files view, v3.11.2) ─────────────
 
 /// One entry of `list_repo_dir`. `path` is repo-relative with `/` separators.
@@ -318,23 +288,6 @@ pub struct RepoDirEntry {
 pub struct RepoDirListing {
     pub entries: Vec<RepoDirEntry>,
     pub truncated: bool,
-}
-
-// ─── Directory listing types ──────────────────────────────────────
-
-#[derive(Serialize)]
-pub struct DirEntry {
-    pub name: String,
-    pub path: String,
-    pub is_git_repo: bool,
-}
-
-#[derive(Serialize)]
-pub struct ListDirResult {
-    pub current: String,
-    pub parent: Option<String>,
-    pub home: String,
-    pub dirs: Vec<DirEntry>,
 }
 
 // ─── Split commit ──────────────────────────────────────────────────
@@ -535,7 +488,7 @@ pub struct AutoMergeSupport {
     pub reason: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Default, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Default, PartialEq, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoMergeState {
     /// An auto-merge is queued on this PR right now.
@@ -548,7 +501,7 @@ pub struct AutoMergeState {
 
 // ─── PR types ──────────────────────────────────────────────────────
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct PullRequest {
     pub number: i64,
     pub title: String,
@@ -576,6 +529,10 @@ pub struct PullRequest {
     /// Deserialize impl tolerates older payloads that omit it.
     #[serde(default)]
     pub comment_count: i64,
+    /// The head lives in another repository (a fork). Only GitHub says so;
+    /// every other forge, and the detail paths, leave it `false`.
+    #[serde(rename = "crossRepo", default)]
+    pub cross_repo: bool,
 }
 
 /// Cheap signal used to detect whether a repo's open-PR list has changed
@@ -674,6 +631,8 @@ pub struct GhPrDetailRaw {
     pub reviews: Vec<serde_json::Value>,
     #[serde(default)]
     pub mergeable: Option<String>,
+    #[serde(rename = "mergeStateStatus", default)]
+    pub merge_state_status: Option<String>,
     #[serde(rename = "statusCheckRollup", default)]
     pub status_check_rollup: Vec<GhPrStatusCheck>,
     /// Present and non-null when a forge-side merge is queued on this PR.
@@ -729,6 +688,8 @@ pub struct GhPrRaw {
     /// See `GhPrDetailRaw::auto_merge_request`: same fail-closed default.
     #[serde(rename = "autoMergeRequest", default)]
     pub auto_merge_request: serde_json::Value,
+    #[serde(rename = "isCrossRepository", default)]
+    pub is_cross_repository: bool,
 }
 
 // ─── Pull Request Detail ───────────────────────────────────────────
@@ -755,6 +716,10 @@ pub struct PullRequestDetail {
     pub labels: Vec<String>,
     pub reviewers: Vec<String>,
     pub mergeable: String,
+    /// Uppercased merge state (`CLEAN`, `BLOCKED`, `BEHIND`, `DIRTY`,
+    /// `UNSTABLE`, `DRAFT`, `HAS_HOOKS`); empty when the forge gives none.
+    #[serde(default)]
+    pub merge_state_status: String,
     pub checks_status: String,
     /// Whether the current viewer has permission to merge this PR.
     /// `None` when the forge does not cheaply expose it (Azure, Bitbucket) —
@@ -1116,16 +1081,6 @@ pub struct GhIssueRaw {
     pub milestone: Option<GhIssueMilestone>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceRepoIssues {
-    pub repo_path: String,
-    pub repo_name: String,
-    pub issues: Vec<Issue>,
-    pub filter: String,
-    pub error: Option<String>,
-}
-
 /// Detailed view of a single GitHub issue (body + comment count) — backs the
 /// in-app IssueDetailView. Mirrors `Issue` plus `body` and `comments` (count).
 #[derive(Serialize)]
@@ -1274,6 +1229,8 @@ pub struct TreeConflict {
     pub has_base: bool,
     pub has_ours: bool,
     pub has_theirs: bool,
+    /// "symlink" or "submodule" when a side is one; `None` for files.
+    pub kind: Option<&'static str>,
 }
 
 // ─── Reconstructed conflict (content conflict from index stages) ────
@@ -1285,6 +1242,8 @@ pub struct ReconstructedConflict {
     pub content: String,
     /// Whether the current working-tree bytes equal stage 2 (ours) or stage 3 (theirs).
     pub wt_matches_side: bool,
+    /// Declared `binary` in .gitattributes: git keeps our side, without markers.
+    pub declared_binary: bool,
 }
 
 // ─── Secrets scanner (v3.5.0) ───────────────────────────────────────

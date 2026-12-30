@@ -21,13 +21,15 @@
  */
 
 // ─── Infrastructure (shared with sub-modules via backend-core.ts) ────────────
-import { dispatchTerminalEvent, type TerminalEvent } from "./terminalEvents";
-import { isTauri, tauriInvoke, devFetch, devGet, DEV_SERVER, IPC_TIMEOUT, devTerminalOpen, devPtyStream, devWatchRepoOpen, devWatchRepoClose, devGitClone, devGitFetch } from './backend-core';
+import type { Update } from "@tauri-apps/plugin-updater";
+import { dispatchTerminalEvent, type OnTerminalExit, type TerminalEvent } from "./terminalEvents";
+import { isTauri, tauriInvoke, devFetch, devGet, DEV_SERVER, IPC_TIMEOUT, devTerminalOpen, devTerminalAttach, devPtyStream, devWatchRepoOpen, devWatchRepoClose, devGitClone, devGitFetch } from './backend-core';
 export { isTauri };
 // ─── Cross-module type imports for workspace helpers ─────────────────────────
 // PullRequest is defined in backend-pr.ts but used by workspacePrsAll here.
 import type { PullRequest, AutoMergeState } from './backend-pr';
 import { CLOSED_AUTO_MERGE } from './backend-pr';
+import { repoNotOpenedPath, wordQuietly, wordRefusal, wordRows } from './repoRefusal';
 // v3.5.0 — Secrets scanner IPC shapes, imported from @gitwand/core to avoid drift
 // between the frontend, the Rust command, and the dev-server route.
 import type { SecretFinding, SecretsScanConfig } from '@gitwand/core';
@@ -41,21 +43,12 @@ export type { SecretFinding, SecretsScanConfig };
 // every browser provide localStorage synchronously, and src/test-setup.ts
 // shims it for the node test environment.
 import { useAccounts } from '../composables/useAccounts';
-
-/** Open a native folder picker (Tauri only). */
-async function tauriOpenFolder(): Promise<string | null> {
-  const internals = (window as any).__TAURI_INTERNALS__;
-  if (!internals?.invoke) return null;
-  // The dialog plugin is registered as a Tauri plugin command
-  try {
-    const result = await internals.invoke("plugin:dialog|open", {
-      options: { directory: true, multiple: false },
-    });
-    return result as string | null;
-  } catch {
-    return null;
-  }
-}
+// It imports this module back, and calls it only once an identity is asked for.
+import { commitIdentityFor } from '../composables/useIdentity';
+// For the lazy wrappers of the same rule (`backend-integration.ts`, `backend-runs.ts`).
+export { commitIdentityFor };
+import { useI18n } from '../composables/useI18n';
+import { reportSessionOnly } from './sessionOnly';
 
 // ─── Folder picker callback ─────────────────────────────
 
@@ -64,32 +57,209 @@ async function tauriOpenFolder(): Promise<string | null> {
  * that opens the FolderPicker modal and resolves with the selected path.
  * This avoids coupling backend.ts to any Vue component.
  */
-let _browserFolderPicker: (() => Promise<string | null>) | null = null;
+let _browserFolderPicker: ((startDir?: string) => Promise<string | null>) | null = null;
 
 /** Register the browser folder picker (called once from App.vue). */
 export function registerBrowserFolderPicker(
-  fn: () => Promise<string | null>,
+  fn: (startDir?: string) => Promise<string | null>,
 ): void {
   _browserFolderPicker = fn;
 }
 
 // ─── Public API ──────────────────────────────────────────
 
+export type PickPurpose = RepoOpenPurpose | "parent";
+
 /**
- * Pick a folder. Tauri: native dialog. Browser: FolderPicker modal.
+ * Pick a folder, for one purpose: `repo` opens it for the backend, `scope`
+ * opens nothing, `parent` allows a clone or a fork into it until the app quits.
+ * The backend shows the native window; in the browser it is the FolderPicker
+ * modal. `null` when cancelled; throws when the folder could not be opened.
  */
-export async function pickFolder(_defaultPath?: string): Promise<string | null> {
-  if (isTauri()) {
-    return tauriOpenFolder();
-  }
+export async function pickFolder(purpose: PickPurpose, startDir?: string): Promise<string | null> {
+  const locale = useI18n().locale.value;
+  if (purpose === "parent") return repoPickParentDialog(locale, startDir);
+  const picked = await repoOpenDialog(purpose, locale, startDir);
+  if (!picked) return null;
+  reportSessionOnly(picked.sessionOnly);
+  return picked.path;
+}
+
+/** The FolderPicker modal, `dev:web`'s stand-in for the native dialog. */
+async function pickFolderInBrowser(startDir?: string): Promise<string | null> {
   if (_browserFolderPicker) {
-    return _browserFolderPicker();
+    return _browserFolderPicker(startDir);
   }
   // Fallback if no picker registered (shouldn't happen in practice)
   return window.prompt(
     "Chemin du repo avec des conflits Git :",
-    _defaultPath ?? "~/Documents/GitHub/Dendreo",
+    startDir ?? "~/Documents/GitHub/Dendreo",
   );
+}
+
+// ─── Opened repositories ─────────────────────────────────
+//
+// The backend works only in folders the user opened through a native window.
+// These commands show those windows and read the list; none lets the page add
+// a folder by itself. In `dev:web` there is no native window: the page's own
+// picker stands in for it, and a listed folder is opened without a question.
+
+/** `scope`: a sub-folder of an opened repository, registers nothing. */
+export type RepoOpenPurpose = "repo" | "scope";
+
+export interface PickedFolder {
+  path: string;
+  /** `false`: no repository there (or a `scope`), so nothing was opened. */
+  registered: boolean;
+  /** Why access ends when the app quits; `null` when it was saved. */
+  sessionOnly: string | null;
+}
+
+export interface ListedAnswer {
+  admitted: string[];
+  /** Missing, no repository, home-level, not displayable, replaced since, or declined. */
+  leftOut: string[];
+  /** Those whose disk did not answer in time: in no question. */
+  noAnswer: string[];
+  /** Why this ends when the app quits: the grants, or the fact that the migration ran. */
+  sessionOnly: string | null;
+}
+
+export interface AdmissionReport {
+  path: string;
+  /** `not-a-repository`: no `.git` there or above. A broken one is `not-opened`. */
+  state: "admitted" | "not-opened" | "not-a-repository" | "missing";
+  /** Why access ends when the app quits; absent or `null` when it was saved. */
+  sessionOnly?: string | null;
+  /** Whether it is admitted for itself, and not as part of an opened repository. */
+  isRoot?: boolean;
+  /** The folder `path` leads to, whichever way it is written; `null` when it is missing. */
+  folder?: string | null;
+  /** Only in the answer to `without`: the opened folder that still covers this one. */
+  coveredBy?: string | null;
+}
+
+export interface RegistryRow {
+  path: string;
+  /** `workspace-dir`, and `via` `workspace-file`: from an older version, opens nothing by itself. */
+  kind: "repo" | "workspace-dir";
+  /** Home-level: raw file access is limited to the files git tracks. */
+  broad: boolean;
+  via: "dialog" | "clone" | "migration" | "workspace-file";
+  /** Seconds since the Unix epoch. */
+  addedAt: number;
+}
+
+export interface RegistryList {
+  repos: RegistryRow[];
+  /** Where a list that could not be read was moved: an empty one is not all there was. */
+  setAside: string | null;
+}
+
+/** POST to a registry route; an error answer throws with its message. */
+async function devRegistryPost<T>(route: string, body: Record<string, unknown>): Promise<T> {
+  const res = await devFetch(`${DEV_SERVER}${route}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data?.error ?? `Dev server error: ${res.status}`);
+  return data as T;
+}
+
+/**
+ * Show the folder picker and open what the user picks. `null` when they
+ * cancel. `locale` is the language of the second question a home-level
+ * repository asks.
+ */
+export async function repoOpenDialog(
+  purpose: RepoOpenPurpose,
+  locale?: string,
+  startDir?: string,
+): Promise<PickedFolder | null> {
+  if (isTauri()) {
+    return tauriInvoke<PickedFolder | null>(
+      "repo_open_dialog",
+      { purpose, locale, startDir },
+      IPC_TIMEOUT.NONE,
+    );
+  }
+  const path = await pickFolderInBrowser(startDir);
+  return path ? devRegistryPost<PickedFolder>("/api/repo-open", { purpose, path }) : null;
+}
+
+/**
+ * Show the folder picker for the folder a clone or a fork goes into. The
+ * backend remembers it until the app quits, and refuses any other.
+ */
+export async function repoPickParentDialog(locale?: string, startDir?: string): Promise<string | null> {
+  if (isTauri()) {
+    return tauriInvoke<string | null>(
+      "repo_pick_parent_dialog",
+      { locale, startDir },
+      IPC_TIMEOUT.NONE,
+    );
+  }
+  const path = await pickFolderInBrowser(startDir);
+  return path ? devRegistryPost<string>("/api/repo-pick-parent", { path }) : null;
+}
+
+/**
+ * Ask to open the folders known before the registry existed: accepted a single
+ * time, at most 25; a long list takes several questions in a row.
+ */
+export async function repoAdmitListed(
+  request: { reason: "migration"; paths: string[] },
+  locale?: string,
+): Promise<ListedAnswer> {
+  if (isTauri()) {
+    return tauriInvoke<ListedAnswer>("repo_admit_listed", { ...request, locale }, IPC_TIMEOUT.NONE);
+  }
+  return devRegistryPost<ListedAnswer>("/api/repo-admit-listed", request);
+}
+
+/**
+ * Whether the backend may work in each of `paths`. Asks and changes nothing.
+ * Without a limit of its own, as a dead disk never answers: `useRepoAdmission`
+ * gives up in time, and hears of a disk that comes back.
+ * `without`: the answers had that folder been forgotten (`repoRegistryForget`).
+ */
+export async function repoAdmissionCheck(paths: string[], without?: string): Promise<AdmissionReport[]> {
+  if (isTauri()) {
+    return tauriInvoke<AdmissionReport[]>("repo_admission_check", { paths, without }, IPC_TIMEOUT.NONE);
+  }
+  const ask = () => devRegistryPost<AdmissionReport[]>("/api/repo-admission-check", { paths, without });
+  const reports = await ask();
+  if (import.meta.env.DEV && without === undefined && reports.some((r) => r.state === "not-opened")) {
+    // Maybe the dev-server restarted, and forgot them.
+    if (await (await import("./devReadmit")).readmitKnownFolders()) return ask();
+  }
+  return reports;
+}
+
+/**
+ * The folders the user opened, as they are stored: one that is gone, or whose
+ * disk does not answer, is there too. Throws when the list cannot be read.
+ */
+export async function repoRegistryList(): Promise<RegistryList> {
+  if (isTauri()) {
+    return tauriInvoke<RegistryList>("repo_registry_list");
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/repo-registry`);
+  if (!res.ok) throw new Error(`Dev server error: ${res.status}`);
+  return res.json();
+}
+
+/**
+ * Remove access to a folder, spelled as `repoRegistryList` gives it. `false`
+ * when it was not in the list; throws when the removal could not be saved.
+ */
+export async function repoRegistryForget(path: string): Promise<boolean> {
+  if (isTauri()) {
+    return tauriInvoke<boolean>("repo_registry_forget", { path });
+  }
+  return devRegistryPost<boolean>("/api/repo-registry-forget", { path });
 }
 
 /**
@@ -99,7 +269,7 @@ export async function getConflictedFiles(cwd: string): Promise<string[]> {
   if (isTauri()) {
     return tauriInvoke<string[]>("get_conflicted_files", { cwd });
   }
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/conflicted-files?cwd=${encodeURIComponent(cwd)}`,
   );
   if (!res.ok) throw new Error(`Dev server error: ${res.status}`);
@@ -114,18 +284,20 @@ export interface TreeConflict {
   hasBase: boolean;
   hasOurs: boolean;
   hasTheirs: boolean;
+  /** Set when a side is one: listed with both sides too, since there is no text to merge. */
+  kind?: "symlink" | "submodule" | null;
 }
 
 /**
- * Return unmerged paths that are markerless tree conflicts (modify/delete,
- * both-deleted). Pure content conflicts (UU/AA with <<<<<<< markers) are
- * excluded — they are already handled by the existing conflict flow.
+ * Return unmerged paths settled by choosing a side, not by merging text:
+ * modify/delete, both-deleted, and any link or submodule (`kind`). Content
+ * conflicts of ordinary files are excluded, the conflict flow handles them.
  */
 export async function getTreeConflicts(cwd: string): Promise<TreeConflict[]> {
   if (isTauri()) {
     return tauriInvoke<TreeConflict[]>("get_tree_conflicts", { cwd });
   }
-  const res = await fetch(`${DEV_SERVER}/api/tree-conflicts?cwd=${encodeURIComponent(cwd)}`);
+  const res = await devFetch(`${DEV_SERVER}/api/tree-conflicts?cwd=${encodeURIComponent(cwd)}`);
   if (!res.ok) throw new Error(`Dev server error: ${res.status}`);
   const data = await res.json();
   return data.conflicts;
@@ -171,6 +343,8 @@ export async function leftoverConflictMarkers(cwd: string, paths: string[]): Pro
 export interface ReconstructedConflict {
   content: string;
   wtMatchesSide: boolean;
+  /** Declared `binary` in .gitattributes: git keeps our side, without markers. */
+  declaredBinary?: boolean;
 }
 
 export async function reconstructConflict(
@@ -376,63 +550,14 @@ export interface ListDirResult {
 }
 
 /**
- * List directories in a given path. Used by FolderPicker.
+ * List directories in a given path. Used by FolderPicker, which stands in for
+ * the native folder dialogs in a browser: the app has no such command, the
+ * page may not look at folders nobody opened.
  */
 export async function listDir(dirPath?: string): Promise<ListDirResult> {
-  if (isTauri()) {
-    const raw = await tauriInvoke<{
-      current: string;
-      parent: string | null;
-      home: string;
-      dirs: Array<{ name: string; path: string; is_git_repo: boolean }>;
-    }>("list_dir", { path: dirPath ?? null });
-    // Map snake_case from Rust to camelCase
-    return {
-      current: raw.current,
-      parent: raw.parent,
-      home: raw.home,
-      dirs: raw.dirs.map((d) => ({
-        name: d.name,
-        path: d.path,
-        isGitRepo: d.is_git_repo,
-      })),
-    };
-  }
   const qs = dirPath ? `?path=${encodeURIComponent(dirPath)}` : "";
   const res = await devFetch(`${DEV_SERVER}/api/list-dir${qs}`);
   if (!res.ok) throw new Error(`Failed to list directory: ${res.status}`);
-  return res.json();
-}
-
-export interface RepoTreeNode {
-  path: string;
-  name: string;
-  kind: "folder" | "file";
-  children: RepoTreeNode[];
-}
-
-export interface RepoTreeResult {
-  root: RepoTreeNode;
-  truncated: boolean;
-}
-
-/**
- * List the full repo file tree (tracked + untracked, `.gitignore`-aware)
- * for the File Explorer panel.
- */
-export async function listRepoTree(cwd: string): Promise<RepoTreeResult> {
-  if (isTauri()) {
-    return tauriInvoke<RepoTreeResult>("list_repo_tree", { cwd });
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/list-repo-tree`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd }),
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`list_repo_tree failed: ${body || res.statusText}`);
-  }
   return res.json();
 }
 
@@ -503,6 +628,11 @@ export interface GitStatus {
   mainCommitCount: number;
   /** Push remote when it differs from upstream (fork / triangular workflow). */
   pushRemote: string | null;
+  /**
+   * The branch pushes to an address instead of a remote (`gh pr checkout` of a
+   * fork), or its remotes could not be read: what it has there is not known.
+   */
+  pushToAddress?: boolean;
   /** Commits ahead of the push remote (relevant when pushRemote differs from remote). */
   aheadPush: number;
   staged: FileChange[];
@@ -530,6 +660,7 @@ export async function getGitStatus(cwd: string, pathspec?: string): Promise<GitS
       behind: number;
       main_commit_count: number;
       push_remote: string | null;
+      push_to_address: boolean;
       ahead_push: number;
       staged: Array<{ path: string; status: string; old_path?: string }>;
       unstaged: Array<{ path: string; status: string; old_path?: string }>;
@@ -545,6 +676,7 @@ export async function getGitStatus(cwd: string, pathspec?: string): Promise<GitS
       behind: raw.behind,
       mainCommitCount: raw.main_commit_count,
       pushRemote: raw.push_remote ?? null,
+      pushToAddress: raw.push_to_address,
       aheadPush: raw.ahead_push ?? 0,
       staged: raw.staged.map((f) => ({
         path: f.path,
@@ -939,26 +1071,44 @@ export async function gitUnstagePatch(cwd: string, patch: string): Promise<void>
 // ─── Git commit ───────────────────────────────────────────────
 
 /**
- * Commit staged changes; returns the short hash. When `identity` is given
- * (see `commitIdentityFor`), it is injected as `-c user.name=… -c
- * user.email=…` — plus `user.signingkey` when set — for this commit only:
- * the repo's git config is left untouched.
+ * Which project `cwd` belongs to: `key` is the same for each of its worktrees
+ * and for every spelling of its path. Rejects for a folder without a main
+ * worktree (bare repository, no repository).
  */
-export async function gitCommit(
-  cwd: string,
-  message: string,
-  identity?: { name: string; email: string; signingKey?: string | null } | null,
-): Promise<string> {
-  const identityName = identity?.name ?? null;
-  const identityEmail = identity?.email ?? null;
-  const identitySigningKey = identity?.signingKey ?? null;
+export async function repoIdentityKey(cwd: string): Promise<{ key: string; mainRoot: string }> {
+  if (isTauri()) return tauriInvoke<{ key: string; mainRoot: string }>("repo_identity_key", { cwd });
+  return devPost("/api/repo-identity-key", { cwd }, "Failed to find the repository");
+}
+
+/**
+ * Who git would name as the committer of the next commit, `identity` applied;
+ * null when it has nobody to name and would refuse the commit.
+ */
+export async function gitCommitterIdent(cwd: string): Promise<{ name: string; email: string } | null> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<string>("git_commit", { cwd, message, identityName, identityEmail, identitySigningKey });
+    return tauriInvoke<{ name: string; email: string } | null>("git_committer_ident", { cwd, identity });
+  }
+  return devPost("/api/git-committer-ident", { cwd, identity }, "Failed to read who commits");
+}
+
+/**
+ * Commit staged changes; returns the short hash.
+ *
+ * Like every command here that writes a commit or a tag, it is run with the
+ * project's identity (`commitIdentityFor`), given to git for that command only:
+ * the repository's git config is left untouched. `identity: true` in
+ * `commandRegistry.ts` marks them.
+ */
+export async function gitCommit(cwd: string, message: string): Promise<string> {
+  const identity = await commitIdentityFor(cwd);
+  if (isTauri()) {
+    return tauriInvoke<string>("git_commit", { cwd, message, identity });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-commit`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, message, identityName, identityEmail, identitySigningKey }),
+    body: JSON.stringify({ cwd, message, identity }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -969,13 +1119,14 @@ export async function gitCommit(
 }
 
 export async function gitAmendCommit(cwd: string, message: string): Promise<string> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<string>("git_amend_commit", { cwd, message });
+    return tauriInvoke<string>("git_amend_commit", { cwd, message, identity });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-amend-commit`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, message }),
+    body: JSON.stringify({ cwd, message, identity }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -1014,17 +1165,18 @@ export async function gitSplitCommit(
   firstMessage: string,
   secondMessage: string,
 ): Promise<GitSplitCommitResult> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
     const raw = await tauriInvoke<{ first_hash: string; second_hash: string }>(
       "git_split_commit",
-      { cwd, firstPatch, firstMessage, secondMessage },
+      { cwd, firstPatch, firstMessage, secondMessage, identity },
     );
     return { firstHash: raw.first_hash, secondHash: raw.second_hash };
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-split-commit`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, firstPatch, firstMessage, secondMessage }),
+    body: JSON.stringify({ cwd, firstPatch, firstMessage, secondMessage, identity }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -1100,13 +1252,14 @@ export async function gitPull(
   strategy: PullStrategy = "merge",
   autostash: boolean = false,
 ): Promise<GitPushPullResult> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<GitPushPullResult>("git_pull", { cwd, strategy, autostash }, IPC_TIMEOUT.NETWORK);
+    return tauriInvoke<GitPushPullResult>("git_pull", { cwd, strategy, autostash, identity }, IPC_TIMEOUT.NETWORK);
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-pull`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, strategy, autostash }),
+    body: JSON.stringify({ cwd, strategy, autostash, identity }),
   });
   return res.json();
 }
@@ -1169,13 +1322,14 @@ export async function gitFetch(
  * always creating a merge commit even when a fast-forward is possible.
  */
 export async function gitMerge(cwd: string, branch: string, noFf: boolean = false): Promise<GitPushPullResult> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<GitPushPullResult>("git_merge", { cwd, branch, noFf });
+    return tauriInvoke<GitPushPullResult>("git_merge", { cwd, branch, noFf, identity });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-merge`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, branch, noFf }),
+    body: JSON.stringify({ cwd, branch, noFf, identity }),
   });
   return res.json();
 }
@@ -1207,17 +1361,19 @@ export async function gitOperationAction(
   operation: OperationKind,
   action: OperationActionKind,
 ): Promise<OperationActionResult> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
     return tauriInvoke<OperationActionResult>("git_operation_action", {
       cwd,
       operation,
       action,
+      identity,
     });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-operation-action`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, operation, action }),
+    body: JSON.stringify({ cwd, operation, action, identity }),
   });
   const body = (await res.json()) as { halted?: boolean; error?: string };
   if (!res.ok) {
@@ -1254,6 +1410,7 @@ export async function gitRepoState(cwd: string): Promise<RepoOperationState> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cwd }),
   });
+  if (!res.ok) throw new Error(`git repo state failed: ${res.status}`);
   return res.json();
 }
 
@@ -1363,13 +1520,14 @@ export async function gitRebaseOnto(
   cwd: string,
   onto: string,
 ): Promise<{ conflict: boolean }> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<{ conflict: boolean }>("git_rebase_onto", { cwd, onto });
+    return tauriInvoke<{ conflict: boolean }>("git_rebase_onto", { cwd, onto, identity });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-rebase-onto`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, onto }),
+    body: JSON.stringify({ cwd, onto, identity }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
@@ -1633,6 +1791,7 @@ export async function gitRestack(
   mergedParents: MergedParentHint[],
   previewed: PreviewedRestack,
 ): Promise<{ conflict: boolean }> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
     return tauriInvoke<{ conflict: boolean }>("git_restack", {
       cwd,
@@ -1640,11 +1799,12 @@ export async function gitRestack(
       configuredTrunk: trunk,
       mergedParents,
       previewed,
+      identity,
     });
   }
   return devStackPost<{ conflict: boolean }>(
     "/api/git-restack",
-    { cwd, branch, configuredTrunk: trunk, mergedParents, previewed },
+    { cwd, branch, configuredTrunk: trunk, mergedParents, previewed, identity },
     `restack of ${branch} failed`,
   );
 }
@@ -1678,17 +1838,19 @@ export async function gitInteractiveRebase(
   base: string,
   todoLines: string[]
 ): Promise<{ conflict: boolean }> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
     return tauriInvoke<{ conflict: boolean }>("git_interactive_rebase", {
       cwd,
       base,
       todoLines,
+      identity,
     });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-interactive-rebase`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, base, todoLines }),
+    body: JSON.stringify({ cwd, base, todoLines, identity }),
   });
   const data = await res.json().catch(() => ({ error: res.statusText }));
   if (!res.ok || data.error) {
@@ -2209,20 +2371,35 @@ export async function gitSwitchBranch(cwd: string, name: string, snapshotsEnable
   return ((await res.json()) as { snapshot?: SnapshotMeta | null }).snapshot ?? null;
 }
 
+/** Commit what is staged as a fixup of the commit `target`. */
+export async function gitCommitFixup(cwd: string, target: string): Promise<void> {
+  const identity = await commitIdentityFor(cwd);
+  if (isTauri()) await tauriInvoke("git_commit_fixup", { cwd, target, identity });
+  else await devPost("/api/git-commit-fixup", { cwd, target, identity }, "git commit --fixup failed");
+}
+
+/** Fold the fixup commits made since `base` into the commits they fix. Throws on a conflict, the rebase left in progress. */
+export async function gitRebaseAutosquash(cwd: string, base: string): Promise<void> {
+  const identity = await commitIdentityFor(cwd);
+  if (isTauri()) await tauriInvoke("git_rebase_autosquash", { cwd, base, identity });
+  else await devPost("/api/git-rebase-autosquash", { cwd, base, identity }, "git rebase --autosquash failed");
+}
+
 /**
  * Stash all local changes (staged + unstaged + untracked).
  * Passes an optional custom message (shown in `git stash list`).
  */
 export async function gitStash(cwd: string, message?: string): Promise<void> {
   const trimmed = message?.trim() || undefined;
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    await tauriInvoke("git_stash", { cwd, message: trimmed });
+    await tauriInvoke("git_stash", { cwd, message: trimmed, identity });
     return;
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-stash`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, message: trimmed }),
+    body: JSON.stringify({ cwd, message: trimmed, identity }),
   });
   if (!res.ok) throw new Error(`Failed to stash: ${res.status}`);
 }
@@ -2279,7 +2456,8 @@ export async function revealInFileManager(cwd: string, path: string): Promise<vo
 
 /**
  * Configure the git binary path used by all Rust git commands.
- * Pass an empty string to reset to the system default ("git").
+ * Pass an empty string to reset to the system default ("git"). Rejects with
+ * the reason when the path is no git: the default one is then used.
  */
 export async function setGitConfig(gitPath: string): Promise<void> {
   if (isTauri()) {
@@ -2305,25 +2483,21 @@ export async function shellExec(cwd: string, command: string): Promise<string> {
 
 /**
  * Read the .gitwandrc configuration from a repository root (Phase 7.4).
- * Returns the raw JSON string, or "" if not found.
+ * Returns the raw JSON string, or "" if not found. Rejects when it could not be read.
  * Searches: .gitwandrc → .gitwandrc.json → package.json#gitwand
  */
 export async function readGitwandrc(cwd: string): Promise<string> {
   if (isTauri()) {
     return (await tauriInvoke("read_gitwandrc", { cwd })) as string;
   }
-  // In browser dev mode, try to fetch from a potential dev endpoint
-  try {
-    const res = await devFetch(`${DEV_SERVER}/api/read-gitwandrc`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd }),
-    });
-    if (res.ok) return await res.text();
-  } catch {
-    // ignore — no .gitwandrc in dev mode is fine
-  }
-  return "";
+  const res = await devFetch(`${DEV_SERVER}/api/read-gitwandrc`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd }),
+  });
+  // The route answers 200 and "" when there is none: anything else is a failed read.
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Failed to read .gitwandrc: ${res.status}`);
+  return res.text();
 }
 
 /**
@@ -2485,13 +2659,14 @@ export async function gitCherryPick(
   hashes: string[],
   noCommit = false,
 ): Promise<GitPushPullResult> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<GitPushPullResult>("git_cherry_pick", { cwd, hashes, noCommit });
+    return tauriInvoke<GitPushPullResult>("git_cherry_pick", { cwd, hashes, noCommit, identity });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-cherry-pick`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, hashes, noCommit }),
+    body: JSON.stringify({ cwd, hashes, noCommit, identity }),
   });
   return res.json();
 }
@@ -2540,7 +2715,7 @@ export interface SnapshotMeta {
   /** Full sha of the snapshot commit. */
   commit: string;
   /** What triggered it. */
-  kind: "manual" | "discard" | "reset" | "checkout" | "resolution" | "pre-restore" | "removal" | "merge-back" | "merge-back-task";
+  kind: "manual" | "discard" | "reset" | "checkout" | "resolution" | "pre-restore" | "removal" | "merge-back" | "merge-back-task" | "agent-turn";
   label: string;
   timestampMs: number;
   headSha: string;
@@ -2552,6 +2727,42 @@ export interface SnapshotMeta {
   worktree?: { path: string; branch: string | null; name: string };
   /** v3.13 — that worktree's recorded base. */
   worktreeBase?: { baseRef: string; baseCommit: string };
+  /** v4 restore points — the agent session and turn of an `agent-turn` snapshot. */
+  session?: SnapshotSession;
+}
+
+/**
+ * v4 restore points — which agent session (and which of its turns) an
+ * `agent-turn` snapshot was taken before. Mirrors `SnapshotSession` in
+ * `src-tauri/src/git/snapshot.rs`.
+ */
+export interface SnapshotSession {
+  /** The frontend's stable key for the agent tab. */
+  key: string;
+  /** The PTY session id, when the tab had one. */
+  ptySession: number | null;
+  agent: string;
+  startedAtMs: number;
+  /** 0 for the capture before launch, then 1, 2, … per turn. */
+  turn: number;
+}
+
+/** v4 — a turn capture: the snapshot, and whether it is an existing one reused because nothing changed. */
+export interface TurnCapture {
+  meta: SnapshotMeta;
+  reused: boolean;
+}
+
+/** v4 — what restoring a snapshot would undo: the live state against it. */
+export interface SnapshotCompare {
+  /** Paths that differ between the snapshot and the live worktree (untracked included), sorted. */
+  files: string[];
+  fileCount: number;
+  /** Commits that would leave HEAD, newest first, at most 20. */
+  commits: { sha: string; subject: string }[];
+  commitCount: number;
+  /** Set when the restore would put HEAD on another branch; null means detached. */
+  branchChange: { from: string | null; to: string | null } | null;
 }
 
 /** Capture a snapshot. Returns null on a repo with no HEAD yet. */
@@ -2601,17 +2812,81 @@ export async function snapshotPrune(
   cwd: string,
   maxAgeDays: number,
   maxCount: number,
+  maxTurnsPerWorktree?: number,
 ): Promise<number> {
+  // v4: `maxCount` counts every kind but `agent-turn`; agent turns are capped
+  // per worktree instead (omitted = the backend default, 50).
+  const turns = maxTurnsPerWorktree ?? null;
   if (isTauri()) {
-    return await tauriInvoke("snapshot_prune", { cwd, maxAgeDays, maxCount });
+    return await tauriInvoke("snapshot_prune", { cwd, maxAgeDays, maxCount, maxTurnsPerWorktree: turns });
   }
   const res = await devFetch(`${DEV_SERVER}/api/snapshot-prune`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, maxAgeDays, maxCount }),
+    body: JSON.stringify({ cwd, maxAgeDays, maxCount, maxTurnsPerWorktree: turns }),
   });
   if (!res.ok) throw new Error(`prune failed: ${res.status}`);
   return ((await res.json()) as { deleted: number }).deleted;
+}
+
+/**
+ * v4 restore points — snapshot the worktree before an agent turn. Returns the
+ * latest turn of that worktree with `reused: true` when nothing changed since,
+ * or null on a repo with no HEAD yet.
+ */
+export async function snapshotCaptureTurn(
+  cwd: string,
+  worktree: { path: string; branch: string | null; name: string },
+  session: SnapshotSession,
+  label: string,
+): Promise<TurnCapture | null> {
+  if (isTauri()) {
+    return await tauriInvoke("snapshot_capture_turn", { cwd, worktree, session, label });
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/snapshot-capture-turn`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd, worktree, session, label }),
+  });
+  if (!res.ok) throw new Error(((await res.json()) as any).error ?? `capture failed: ${res.status}`);
+  return (await res.json()) as TurnCapture | null;
+}
+
+/** v4 restore points — what restoring snapshot `id` would undo. */
+export async function snapshotCompare(cwd: string, id: string): Promise<SnapshotCompare> {
+  if (isTauri()) {
+    return await tauriInvoke("snapshot_compare", { cwd, id });
+  }
+  const res = await devFetch(
+    `${DEV_SERVER}/api/snapshot-compare?cwd=${encodeURIComponent(cwd)}&id=${encodeURIComponent(id)}`,
+  );
+  if (!res.ok) throw new Error(((await res.json()) as any).error ?? `compare failed: ${res.status}`);
+  return (await res.json()) as SnapshotCompare;
+}
+
+/** One answer of `snapshotCompareMany`: the comparison, or why it failed. */
+export interface SnapshotCompareEntry {
+  id: string;
+  compare: SnapshotCompare | null;
+  error: string | null;
+}
+
+/**
+ * v4 restore points — `snapshotCompare` for several snapshots in one call:
+ * the backend builds the live tree once for the whole batch. One entry per
+ * id, in order; an unknown id is an entry with `error`.
+ */
+export async function snapshotCompareMany(cwd: string, ids: string[]): Promise<SnapshotCompareEntry[]> {
+  if (isTauri()) {
+    return await tauriInvoke("snapshot_compare_many", { cwd, ids });
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/snapshot-compare-many`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd, ids }),
+  });
+  if (!res.ok) throw new Error(((await res.json()) as any).error ?? `compare failed: ${res.status}`);
+  return (await res.json()) as SnapshotCompareEntry[];
 }
 
 /**
@@ -2641,67 +2916,44 @@ export async function gitResetToCommit(cwd: string, sha: string, mode: "soft" | 
  * Pass mainline=1 for merge commits (uses -m 1).
  */
 export async function gitRevertCommit(cwd: string, sha: string, mainline?: number): Promise<GitPushPullResult> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    return tauriInvoke<GitPushPullResult>("git_revert_commit", { cwd, sha, mainline: mainline ?? null });
+    return tauriInvoke<GitPushPullResult>("git_revert_commit", { cwd, sha, mainline: mainline ?? null, identity });
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-revert-commit`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, sha, mainline }),
+    body: JSON.stringify({ cwd, sha, mainline, identity }),
   });
   return res.json();
 }
 
 /**
- * Create a tag at a specific commit SHA.
+ * Create a tag at a specific commit SHA, and push it.
  * If message is provided, creates an annotated tag; otherwise lightweight.
  */
-export async function gitCreateTag(cwd: string, name: string, sha: string, message?: string): Promise<void> {
+export async function gitCreateTag(cwd: string, name: string, sha: string, message?: string, force = false): Promise<void> {
+  const identity = await commitIdentityFor(cwd);
   if (isTauri()) {
-    await tauriInvoke("git_create_tag", { cwd, name, sha, message: message ?? null });
+    await tauriInvoke("git_create_tag", { cwd, name, sha, message: message ?? null, force, identity });
     return;
   }
   const res = await devFetch(`${DEV_SERVER}/api/git-create-tag`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, name, sha, message }),
+    body: JSON.stringify({ cwd, name, sha, message, force, identity }),
   });
   if (!res.ok) throw new Error(((await res.json()) as any).error ?? `git tag failed: ${res.status}`);
 }
 
 /**
- * Force-move an existing tag to a different ref.
+ * Force-move an existing tag to a different ref, here and on the remote.
  *
- * For annotated tags: pass the original (or new) `message` to recreate with
- * `-a -m`. For lightweight tags: omit `message`.
- * Thin wrapper around `gitExec` — no new Tauri command needed.
- *
- * To also update the remote, call `gitPushTags(cwd, remote, "single", name, true)`
- * (force flag) after this.
+ * For annotated tags: pass the original (or new) `message` to recreate it
+ * annotated. For lightweight tags: omit `message`.
  */
-export async function gitRetagTo(
-  cwd: string,
-  name: string,
-  ref: string,
-  message?: string,
-): Promise<void> {
-  const args = message
-    ? ["tag", "-f", "-a", name, ref, "-m", message]
-    : ["tag", "-f", name, ref];
-  const result = await gitExec(cwd, args);
-  if (result.exitCode !== 0) {
-    throw new Error(result.stderr?.trim() || `git tag -f failed (exit ${result.exitCode})`);
-  }
-
-  // Auto-push to remote as requested (v2.16)
-  // We use --force because retagging overwrites an existing tag.
-  try {
-    const remoteInfo = await gitRemoteInfo(cwd);
-    const remote = remoteInfo?.name || "origin";
-    await gitExec(cwd, ["push", "--force", remote, `refs/tags/${name}`]);
-  } catch {
-    // Ignore push errors (missing remote, offline, etc.)
-  }
+export function gitRetagTo(cwd: string, name: string, ref: string, message?: string): Promise<void> {
+  return gitCreateTag(cwd, name, ref, message, true);
 }
 
 // ─── Tags manager (v1.9) ───────────────────────────────────
@@ -2819,7 +3071,7 @@ export async function getGitShortlog(cwd: string): Promise<ShortlogEntry[]> {
   if (isTauri()) {
     raw = await tauriInvoke<RawRow[]>("git_shortlog", { cwd });
   } else {
-    const res = await fetch(
+    const res = await devFetch(
       `${DEV_SERVER}/api/git-shortlog?cwd=${encodeURIComponent(cwd)}`,
     );
     if (!res.ok) {
@@ -2903,7 +3155,7 @@ export async function getGitAuthorLineStats(cwd: string): Promise<AuthorLineStat
   if (isTauri()) {
     return await tauriInvoke<AuthorLineStat[]>("git_author_line_stats", { cwd });
   }
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/git-author-line-stats?cwd=${encodeURIComponent(cwd)}`,
   );
   if (!res.ok) {
@@ -2944,7 +3196,7 @@ export async function getGitBranchTopAuthors(
   }
   const params = new URLSearchParams({ cwd, branches: branches.join(",") });
   if (defaultBranch) params.set("defaultBranch", defaultBranch);
-  const res = await fetch(`${DEV_SERVER}/api/git-branch-top-authors?${params.toString()}`);
+  const res = await devFetch(`${DEV_SERVER}/api/git-branch-top-authors?${params.toString()}`);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? `git branch top authors failed: ${res.status}`);
@@ -2968,7 +3220,9 @@ export interface CloneProgress {
 
 /**
  * Run `git clone <url> <dest>`. Returns the destination path on success.
- * `dest` must be absolute and not yet exist; git refuses otherwise.
+ * `dest` must be absolute, not yet exist (or be an empty folder), and sit
+ * directly in a folder picked through `repoPickParentDialog`: the backend
+ * refuses any other. The clone is then an opened repository.
  * `onProgress` receives live updates over a scoped IPC channel (v3.10.0),
  * replacing the app-wide `clone-progress` broadcast: two concurrent clones
  * no longer share one event stream.
@@ -2991,6 +3245,7 @@ export async function gitClone(
  * Run `gh repo fork <url> --clone --remote-name=upstream` inside `parentDir`.
  * Returns the absolute path of the cloned directory (parentDir + /repoName).
  * Requires the GitHub CLI (`gh`) to be installed and authenticated.
+ * `parentDir` must come from `repoPickParentDialog`, as for `gitClone`.
  */
 export async function ghFork(url: string, parentDir: string): Promise<string> {
   if (isTauri()) {
@@ -3149,6 +3404,8 @@ export interface TerminalResult {
 
 /**
  * Execute a git command in the repo directory. Returns stdout, stderr, and exit code.
+ * The backend runs the commands listed in `src-tauri/src/git/exec_allowed.json` only
+ * and rejects any other: a new call is added there and to the `git_exec` parity test.
  */
 export async function gitExec(cwd: string, args: string[]): Promise<TerminalResult> {
   if (isTauri()) {
@@ -3167,6 +3424,7 @@ export async function gitExec(cwd: string, args: string[]): Promise<TerminalResu
     body: JSON.stringify({ cwd, args }),
   });
   const data = await res.json();
+  if (!res.ok) throw new Error(data?.error ?? `git exec failed: ${res.status}`);
   return {
     stdout: data.stdout ?? "",
     stderr: data.stderr ?? "",
@@ -3229,6 +3487,20 @@ function applyGiteaAccountOverride(info: RemoteInfo): RemoteInfo {
 }
 
 /**
+ * Whether what git's configuration calls a remote is an address instead of one
+ * of the repository's remotes: the same rule as the status's `pushToAddress`.
+ * Throws when it cannot be read.
+ */
+export async function gitRemoteIsAddress(cwd: string, remote: string): Promise<boolean> {
+  if (isTauri()) return tauriInvoke<boolean>("git_remote_is_address", { cwd, remote });
+  const q = new URLSearchParams({ cwd, remote });
+  const res = await devFetch(`${DEV_SERVER}/api/git-remote-is-address?${q}`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `Failed to read the remote: ${res.status}`);
+  return data;
+}
+
+/**
  * Get remote info (provider, owner, repo).
  */
 export async function gitRemoteInfo(cwd: string): Promise<RemoteInfo> {
@@ -3236,14 +3508,15 @@ export async function gitRemoteInfo(cwd: string): Promise<RemoteInfo> {
     return applyGiteaAccountOverride(await tauriInvoke<RemoteInfo>("git_remote_info", { cwd }));
   }
   try {
-    const res = await fetch(
+    const res = await devFetch(
       `${DEV_SERVER}/api/git-remote-info?cwd=${encodeURIComponent(cwd)}`,
     );
     if (!res.ok) {
       return { name: "origin", url: "", provider: "unknown", owner: "", repo: "" };
     }
     return applyGiteaAccountOverride((await res.json()) as RemoteInfo);
-  } catch {
+  } catch (err) {
+    if (repoNotOpenedPath(err) !== null) throw err;
     return { name: "origin", url: "", provider: "unknown", owner: "", repo: "" };
   }
 }
@@ -3353,7 +3626,7 @@ export async function getCommandLog(): Promise<CmdLogEntry[]> {
 // ghPrFileHistory, setCredential, getCredential, deleteCredential
 //
 // REMOVED — moved to backend-gitlab.ts:
-// detectGlab, glListMrs, glMrCount, glGetMr, glMrDiff, glMrPipelines,
+// glListMrs, glMrCount, glGetMr, glMrDiff, glMrPipelines,
 // glCreateMr, glMergeMr, glCheckoutMr, glConvertDraftToReady, glMrNotes,
 // glMrCreateNote, glMrUpdateNote, glMrDeleteNote, glApproveMr, glListReviews,
 // glCurrentUser, glReviewerCandidates, glMrFiles
@@ -3579,6 +3852,21 @@ export async function gitHookList(cwd: string): Promise<HookEntry[]> {
   return res.json();
 }
 
+/** The pre-commit hook's text, `null` when the repository has none. */
+export async function gitHookReadPreCommit(cwd: string): Promise<string | null> {
+  if (isTauri()) {
+    return tauriInvoke<string | null>("git_hook_read_pre_commit", { cwd });
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/git-hook-read-pre-commit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd }),
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body?.error ?? `Failed to read the pre-commit hook: ${res.status}`);
+  return body;
+}
+
 /** Enable or disable a hook. */
 export async function gitHookToggle(cwd: string, name: string, enabled: boolean): Promise<void> {
   if (isTauri()) {
@@ -3682,7 +3970,7 @@ export interface WorkspaceRepoPrs {
 }
 
 /**
- * A GitHub issue as returned by `workspace_issues_all`.
+ * An issue of a forge, as returned by `gh_list_issues` and its siblings.
  * All fields are camelCase — the Rust `Issue` struct uses `rename_all = "camelCase"`.
  */
 export interface Issue {
@@ -3712,7 +4000,7 @@ export interface WorkspaceRepoIssues {
   error: string | null;
 }
 
-/** Read a .gitwand-workspace.json from the given directory. */
+/** Read the `.gitwand-workspace.json` an older version left in an opened repository. */
 export async function workspaceRead(path: string): Promise<WorkspaceConfig> {
   if (isTauri()) {
     return tauriInvoke<WorkspaceConfig>("workspace_read", { path });
@@ -3720,19 +4008,6 @@ export async function workspaceRead(path: string): Promise<WorkspaceConfig> {
   const res = await devFetch(`${DEV_SERVER}/api/workspace-read?path=${encodeURIComponent(path)}`);
   if (!res.ok) throw new Error(`Failed to read workspace: ${res.status}`);
   return res.json();
-}
-
-/** Write a .gitwand-workspace.json to the given directory. */
-export async function workspaceWrite(path: string, workspace: WorkspaceConfig): Promise<void> {
-  if (isTauri()) {
-    return tauriInvoke("workspace_write", { path, workspace });
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-write`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path, workspace }),
-  });
-  if (!res.ok) throw new Error(`Failed to write workspace: ${res.status}`);
 }
 
 /**
@@ -3749,57 +4024,16 @@ export async function pathExists(cwd: string, rel: string): Promise<boolean> {
   const res = await devFetch(
     `${DEV_SERVER}/api/path-exists?cwd=${encodeURIComponent(cwd)}&rel=${encodeURIComponent(rel)}`,
   );
-  if (!res.ok) return false;
+  // As the command: a folder that cannot be read is an error, not a "no".
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `path-exists failed: ${res.status}`);
   const data = await res.json();
   return typeof data === "boolean" ? data : !!data.exists;
-}
-
-/** Get the status of all repos in a workspace. */
-export async function workspaceStatusAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
-  if (isTauri()) {
-    return tauriInvoke<WorkspaceRepoStatus[]>("workspace_status_all", { repos });
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-status-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repos }),
-  });
-  if (!res.ok) throw new Error(`Failed to get workspace status: ${res.status}`);
-  return res.json();
-}
-
-/** Fetch all repos in a workspace and return updated statuses. */
-export async function workspaceFetchAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
-  if (isTauri()) {
-    return tauriInvoke<WorkspaceRepoStatus[]>("workspace_fetch_all", { repos }, IPC_TIMEOUT.NETWORK);
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-fetch-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repos }),
-  });
-  if (!res.ok) throw new Error(`Failed to fetch workspace: ${res.status}`);
-  return res.json();
-}
-
-/** Pull all repos in a workspace and return updated statuses. */
-export async function workspacePullAll(repos: WorkspaceRepo[]): Promise<WorkspaceRepoStatus[]> {
-  if (isTauri()) {
-    return tauriInvoke<WorkspaceRepoStatus[]>("workspace_pull_all", { repos }, IPC_TIMEOUT.NETWORK);
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-pull-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repos }),
-  });
-  if (!res.ok) throw new Error(`Failed to pull workspace: ${res.status}`);
-  return res.json();
 }
 
 /** Get detailed WIP status (staged/unstaged/untracked/last-commit/upstream) for all repos. */
 export async function workspaceWipAll(repos: WorkspaceRepo[]): Promise<WorkspaceWipItem[]> {
   if (isTauri()) {
-    return tauriInvoke<WorkspaceWipItem[]>("workspace_wip_all", { repos });
+    return wordRows(await tauriInvoke<WorkspaceWipItem[]>("workspace_wip_all", { repos }));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-wip-all`, {
     method: "POST",
@@ -3808,7 +4042,7 @@ export async function workspaceWipAll(repos: WorkspaceRepo[]): Promise<Workspace
   });
   if (!res.ok) throw new Error(`Failed to get workspace WIP: ${res.status}`);
   const raw = (await res.json()) as Array<Record<string, unknown>>;
-  return raw.map((item) => ({
+  return wordRows(raw.map((item) => ({
     path: (item.path as string) ?? "",
     name: (item.name as string) ?? "",
     branch: (item.branch as string) ?? "",
@@ -3821,7 +4055,7 @@ export async function workspaceWipAll(repos: WorkspaceRepo[]): Promise<Workspace
     hasNoUpstream: (item.has_no_upstream as boolean) ?? false,
     error: (item.error as string | null) ?? null,
     changedFiles: (item.changed_files as string[]) ?? [],
-  }));
+  })));
 }
 
 /** Map a raw snake_case PR object (from Tauri or dev-server) to the typed PullRequest interface. */
@@ -3865,12 +4099,12 @@ export async function workspacePrsAll(repos: WorkspaceRepo[]): Promise<Workspace
         error: string | null;
       }>
     >("workspace_prs_all", { repos });
-    return raw.map((item) => ({
+    return wordRows(raw.map((item) => ({
       repoPath: item.repoPath,
       repoName: item.repoName,
       prs: item.prs.map(mapRawPr),
       error: item.error,
-    }));
+    })));
   }
   const res = await devFetch(`${DEV_SERVER}/api/workspace-prs-all`, {
     method: "POST",
@@ -3879,42 +4113,12 @@ export async function workspacePrsAll(repos: WorkspaceRepo[]): Promise<Workspace
   });
   if (!res.ok) throw new Error(`Failed to get workspace PRs: ${res.status}`);
   const raw = (await res.json()) as Array<Record<string, unknown>>;
-  return raw.map((item) => ({
+  return wordRows(raw.map((item) => ({
     repoPath: (item.repo_path as string) ?? "",
     repoName: (item.repo_name as string) ?? "",
     prs: ((item.prs as Array<Record<string, unknown>>) ?? []).map(mapRawPr),
     error: (item.error as string | null) ?? null,
-  }));
-}
-
-/**
- * Aggregate open GitHub Issues from all repos in a workspace (requires `gh` CLI).
- * @param filter — "" (all), "assigned", "mentioned", or "created"
- */
-export async function workspaceIssuesAll(
-  repos: WorkspaceRepo[],
-  filter: string,
-): Promise<WorkspaceRepoIssues[]> {
-  if (isTauri()) {
-    // Both outer fields (repoPath, repoName) and inner Issue fields are camelCase —
-    // Issue struct has rename_all = "camelCase". Direct cast, no mapping needed.
-    return tauriInvoke<WorkspaceRepoIssues[]>("workspace_issues_all", { repos, filter });
-  }
-  const res = await devFetch(`${DEV_SERVER}/api/workspace-issues-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ repos, filter }),
-  });
-  if (!res.ok) throw new Error(`Failed to get workspace issues: ${res.status}`);
-  const raw = (await res.json()) as Array<Record<string, unknown>>;
-  // Dev-server uses snake_case for outer fields; issues array is already camelCase.
-  return raw.map((item) => ({
-    repoPath: (item.repo_path as string) ?? "",
-    repoName: (item.repo_name as string) ?? "",
-    issues: ((item.issues as Issue[]) ?? []),
-    filter: (item.filter as string) ?? "",
-    error: (item.error as string | null) ?? null,
-  }));
+  })));
 }
 
 // ─── Per-repo issue lists (multi-forge Today) ──────────────────────────────
@@ -4158,6 +4362,14 @@ export interface WorktreeHooks {
   url: string | null;
 }
 
+/** A GitWand configuration that is there and that the backend does not use. */
+export interface RefusedConfig {
+  /** `.gitwandrc` or `.gitwandrc.json`. */
+  file: string;
+  /** A link out of the repository, or not tracked in a home-level one. */
+  reason: "outside" | "untracked" | "unreadable";
+}
+
 export interface HookTrustStatus {
   hooks: WorktreeHooks;
   /** SHA-256 of the hooks; null when the repo defines none. */
@@ -4166,6 +4378,8 @@ export interface HookTrustStatus {
   trusted: boolean;
   /** Canonical main worktree root, the key of the trust store. */
   repoRoot: string;
+  /** Said once a worktree is created: its hooks and settings did not apply. */
+  refusedConfig?: RefusedConfig | null;
 }
 
 /** v3.13 — Whether the user trusts this repository's worktree hooks. */
@@ -4231,7 +4445,7 @@ export interface WorktreeBaseInfo {
 
 export interface IncludeWarning {
   path: string;
-  reason: "tracked" | "not-ignored" | "outside" | "exists" | "symlink-fallback" | "link-skipped" | "error";
+  reason: "tracked" | "not-ignored" | "outside" | "exists" | "symlink-fallback" | "link-skipped" | "error" | "registry";
   detail: string | null;
 }
 
@@ -4268,6 +4482,17 @@ export async function worktreeResolveBase(cwd: string): Promise<WorktreeBaseInfo
 }
 
 /**
+ * Where a new task starts from (the New task dialog's "Start from"):
+ * - `branch` / `new`: a `task/<name>` branch cut from `ref` (a local branch or `<remote>/<branch>`);
+ * - `branch` / `work`: a worktree on `ref` itself; a remote-only `<remote>/<branch>` is fetched and
+ *   becomes a local branch tracking it;
+ * - `pr`: the head of a GitHub PR (a branch of the repository, or a fork's, fetched as `pr-<number>`).
+ */
+export type TaskSourceRequest =
+  | { kind: "branch"; ref: string; mode: "new" | "work" }
+  | { kind: "pr"; number: number };
+
+/**
  * v3.13 — create a worktree through the worktree service: base (fetched when
  * not given), branch (`task/<name>` by default, no upstream), directory,
  * `include` files and the record. Does not run `setup`.
@@ -4280,6 +4505,8 @@ export async function worktreeCreate(
     branch?: string;
     path?: string;
     kind: WorktreeKind;
+    /** Where the task starts from; absent, the default base. */
+    source?: TaskSourceRequest;
     /** `path` was filled in from the repository's settings, not by the user. */
     pathFromSettings?: boolean;
     /** The folder the user accepted after a `worktree-dir-unconfirmed` refusal. */
@@ -4293,6 +4520,7 @@ export async function worktreeCreate(
     branch: req.branch ?? null,
     path: req.path ?? null,
     kind: req.kind,
+    source: req.source ?? null,
     confirmedDir: req.confirmedDir ?? null,
     pathFromSettings: req.pathFromSettings ?? false,
   };
@@ -4300,6 +4528,21 @@ export async function worktreeCreate(
     return tauriInvoke<CreatedWorktree>("worktree_create", args, IPC_TIMEOUT.NETWORK);
   }
   return devPost<CreatedWorktree>("/api/worktree-create", args, "Failed to create the worktree");
+}
+
+/**
+ * One channel for a terminal session's replay, output and exit: Tauri orders
+ * messages within a channel only.
+ */
+async function terminalChannel(
+  onOutput: (chunk: string) => void,
+  onExit?: OnTerminalExit,
+  onReplay?: (data: string) => void,
+) {
+  const { Channel } = await import("@tauri-apps/api/core");
+  const channel = new Channel<TerminalEvent>();
+  channel.onmessage = (event) => dispatchTerminalEvent(event, onOutput, onExit, onReplay);
+  return channel;
 }
 
 /**
@@ -4312,13 +4555,11 @@ export async function worktreeRunHook(
   path: string,
   hook: "setup" | "teardown",
   hash: string,
-  opts: { cols: number; rows: number; onExit?: (code: number | null) => void },
+  opts: { cols: number; rows: number; onExit?: OnTerminalExit },
   onOutput: (chunk: string) => void,
 ): Promise<number> {
   if (isTauri()) {
-    const { Channel } = await import("@tauri-apps/api/core");
-    const channel = new Channel<TerminalEvent>();
-    channel.onmessage = (event) => dispatchTerminalEvent(event, onOutput, opts.onExit);
+    const channel = await terminalChannel(onOutput, opts.onExit);
     return tauriInvoke<number>("worktree_run_hook", {
       cwd,
       path,
@@ -4376,6 +4617,8 @@ export interface WorktreeGuard {
   recorded: boolean;
   /** The repo defines `teardown` and this worktree is recorded. */
   teardown_required: boolean;
+  /** Its teardown, if any, does not run. Null for a worktree not recorded. */
+  refused_config?: RefusedConfig | null;
   branch: string | null;
   lock_reason: string | null;
   /**
@@ -4483,8 +4726,9 @@ export async function worktreeMergeBackCheck(cwd: string, path: string, target?:
 
 /** v3.13 — stop the task's processes, commit its outstanding work, snapshot both sides. */
 export async function worktreeMergeBackPrepare(cwd: string, path: string, target: string): Promise<MergeBackPrepared> {
-  if (isTauri()) return tauriInvoke<MergeBackPrepared>("worktree_merge_back_prepare", { cwd, path, target });
-  return devPost<MergeBackPrepared>("/api/worktree-merge-back-prepare", { cwd, path, target }, "Failed to prepare the merge-back");
+  const identity = await commitIdentityFor(cwd);
+  if (isTauri()) return tauriInvoke<MergeBackPrepared>("worktree_merge_back_prepare", { cwd, path, target, identity });
+  return devPost<MergeBackPrepared>("/api/worktree-merge-back-prepare", { cwd, path, target, identity }, "Failed to prepare the merge-back");
 }
 
 /** v3.13 — squash mode: the task's changes staged on the target. */
@@ -4536,7 +4780,11 @@ export async function gitWorktreeRepair(cwd: string, paths?: string[]): Promise<
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cwd, paths: paths ?? [] }),
   });
-  if (!res.ok) throw new Error(`Failed to repair worktrees: ${res.status}`);
+  if (!res.ok) {
+    // 400: a refusal, said as Rust says it. Anything else is git's failure.
+    const refusal = res.status === 400 ? (await res.json().catch(() => null))?.error : null;
+    throw new Error(refusal ?? `Failed to repair worktrees: ${res.status}`);
+  }
 }
 
 // ─── Agent Sessions ───────────────────────────────────────
@@ -4590,6 +4838,10 @@ export async function terminalOpen(
   opts: {
     shell?: string;
     agent?: string;
+    /** The conversation the agent continues: its own id, or `last` for the most recent of the folder. */
+    resume?: string;
+    /** An agent of a workspace task: it starts with the task's guardrails, or is refused. */
+    guarded?: boolean;
     cols: number;
     rows: number;
     /** Called once, after the last output chunk. `null` when GitWand closed the session or the code is unknown. */
@@ -4597,15 +4849,17 @@ export async function terminalOpen(
   },
   onOutput: (chunk: string) => void,
 ): Promise<number> {
+  // Only a guarded tab has the git wrapper that can carry it.
+  const identity = opts.guarded ? await commitIdentityFor(cwd) : null;
   if (isTauri()) {
-    const { Channel } = await import("@tauri-apps/api/core");
-    // One channel for output and exit: Tauri orders messages within a channel only.
-    const channel = new Channel<TerminalEvent>();
-    channel.onmessage = (event) => dispatchTerminalEvent(event, onOutput, opts.onExit);
+    const channel = await terminalChannel(onOutput, opts.onExit);
     return tauriInvoke<number>("terminal_open", {
       cwd,
       shell: opts.shell ?? null,
       agent: opts.agent ?? null,
+      resume: opts.resume ?? null,
+      guarded: opts.guarded ?? false,
+      identity,
       cols: opts.cols,
       rows: opts.rows,
       onOutput: channel,
@@ -4613,7 +4867,45 @@ export async function terminalOpen(
   }
   // Dev mode : SSE. Le serveur renvoie l'id en premier message JSON, puis
   // les chunks bruts.
-  return devTerminalOpen(cwd, opts, onOutput);
+  return devTerminalOpen(cwd, { ...opts, identity }, onOutput);
+}
+
+/** A session the backend still holds, live or ended (`TerminalSessionInfo` in Rust). */
+export interface TerminalSessionInfo {
+  id: number;
+  /** The folder the session was opened with, as the page spelled it. */
+  cwd: string;
+  /** `"shell"`, the agent's name, or `"command"` (run-hook sessions). */
+  kind: string;
+  alive: boolean;
+  exitCode: number | null;
+  cols: number;
+  rows: number;
+}
+
+/** Every session the backend holds, live and ended, in id order. */
+export async function terminalList(): Promise<TerminalSessionInfo[]> {
+  if (isTauri()) {
+    return tauriInvoke<TerminalSessionInfo[]>("terminal_list");
+  }
+  return devGet<TerminalSessionInfo[]>("/api/terminal-list", {}, "terminal list");
+}
+
+/**
+ * Re-attaches a listed session: its buffer once (onReplay), then live output,
+ * or then its exit. Rejects on an unknown id. The last page to attach wins.
+ */
+export async function terminalAttach(
+  id: number,
+  opts: { onExit?: (code: number | null) => void; onReplay?: (data: string) => void },
+  onOutput: (chunk: string) => void,
+): Promise<void> {
+  if (isTauri()) {
+    const channel = await terminalChannel(onOutput, opts.onExit, opts.onReplay);
+    await tauriInvoke<void>("terminal_attach", { id, onOutput: channel });
+    return;
+  }
+  return devTerminalAttach(id, opts, onOutput);
 }
 
 export async function terminalWrite(id: number, data: string): Promise<void> {
@@ -4746,12 +5038,17 @@ export async function gitSubmoduleList(cwd: string): Promise<SubmoduleEntry[]> {
 export async function gitCheckEmbeddedRepo(
   cwd: string,
   path: string,
+  /** For an admission check: waits for as long as a write in `cwd` holds it, and causes no other check. */
+  patient = false,
 ): Promise<"ok" | "not-initialized" | "refused"> {
+  const word = patient ? wordQuietly : wordRefusal;
   if (isTauri()) {
-    return tauriInvoke<"ok" | "not-initialized" | "refused">("git_check_embedded_repo", { cwd, path });
+    return tauriInvoke<"ok" | "not-initialized" | "refused">("git_check_embedded_repo", { cwd, path }, patient ? IPC_TIMEOUT.NONE : undefined, word);
   }
   const res = await devFetch(
     `${DEV_SERVER}/api/git-check-embedded-repo?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(path)}`,
+    undefined,
+    word,
   );
   const body = await res.json();
   if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
@@ -4972,10 +5269,12 @@ export async function fetchBetaUpdate(currentVersion: string): Promise<UpdateInf
   }
 }
 
-// Keep a reference to the Update object so installUpdate() can use it.
-// The @tauri-apps/plugin-updater `Update` object carries the download handle.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let _pendingUpdate: any = null;
+// The update found by the last check, with its download once it is made.
+let _pendingUpdate: Update | null = null;
+/** The install in progress. */
+let _installing: Promise<boolean> | null = null;
+
+const updateInfo = (u: Update): UpdateInfo => ({ version: u.version, body: u.body ?? "", installMethod: "auto" });
 
 /**
  * Check for app updates via the Tauri updater plugin.
@@ -4990,78 +5289,98 @@ let _pendingUpdate: any = null;
  */
 export async function checkForUpdates(): Promise<UpdateInfo | null> {
   if (!isTauri()) return null;
+  if (_installing && _pendingUpdate) return updateInfo(_pendingUpdate);
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const update = await check();
-    if (update?.available) {
-      _pendingUpdate = update;
-      return {
-        version: update.version,
-        body: update.body ?? "",
-        installMethod: "auto",
-      };
-    }
-    return null;
+    if (!update?.available) return null;
+    const known = _pendingUpdate;
+    // Being installed, or the same version, perhaps downloaded already: kept.
+    const kept = known && (_installing || known.version === update.version) ? known : update;
+    void (kept === known ? update : known)?.close().catch(() => {});
+    return updateInfo((_pendingUpdate = kept));
   } catch {
     // Silently ignore — updater errors shouldn't affect the app UX.
     return null;
   }
 }
 
-/**
- * Download the pending update, install it, then relaunch the app.
- * Must only be called after `checkForUpdates()` returned a non-null value.
- *
- * Progress callback receives fraction 0–1 as bytes are downloaded.
- *
- * Note: `downloadAndInstall()` replaces the binary on disk but does NOT
- * automatically relaunch — we call `relaunch()` from plugin-process ourselves
- * so the user sees the new version without having to quit manually.
- */
-export async function installUpdate(
-  onProgress?: (fraction: number) => void
-): Promise<void> {
-  if (!isTauri() || !_pendingUpdate) return;
-  let downloaded = 0;
-  let contentLength = 0;
-  await _pendingUpdate.downloadAndInstall((event: { event: string; data?: { contentLength?: number; chunkLength?: number } }) => {
-    if (event.event === "Started") {
-      contentLength = event.data?.contentLength ?? 0;
-    } else if (event.event === "Progress") {
-      downloaded += event.data?.chunkLength ?? 0;
-      if (contentLength > 0 && onProgress) {
-        onProgress(downloaded / contentLength);
-      }
-    } else if (event.event === "Finished") {
-      // Ensure bar reaches 100% even when server omits Content-Length.
-      onProgress?.(1);
-    }
-  });
-
-  // On macOS, give Gatekeeper up to 3 s to finish its signature/quarantine
-  // check on the newly-written binary before we relaunch. Without this delay,
-  // relaunch() can throw "operation not permitted".
-  //
-  // On Windows the updater uses the NSIS installer which kills and restarts
-  // the process itself — our relaunch() below is a no-op safety net only.
-  // On Linux the binary is replaced in-place like macOS but without Gatekeeper.
-  const isMac = navigator.userAgent.toLowerCase().includes("macos") ||
-                (navigator as any).userAgentData?.platform?.toLowerCase() === "macos";
-  if (isMac) {
-    await new Promise<void>(resolve => setTimeout(resolve, 3000));
-  }
-
+async function installPending(onProgress?: (fraction: number) => void): Promise<boolean> {
+  // None after a failed install: it is looked for again.
+  if (!_pendingUpdate) await checkForUpdates();
+  const update = _pendingUpdate;
+  if (!update) throw Object.assign(new Error("update: not found"), { step: "download" });
   try {
-    const { relaunch } = await import("@tauri-apps/plugin-process");
-    await relaunch();
+    return await (await import("./installUpdate")).installUpdate(update, onProgress);
   } catch (err) {
-    // relaunch() failed — surface the error so the caller can show it
-    // rather than leaving the modal stuck on a spinner forever.
-    throw new Error(
-      `Update downloaded successfully but automatic relaunch failed: ${err}.\n` +
-      `Please quit and reopen GitWand to apply the update.`
-    );
+    // On Windows the updater has dropped it on its side: never offered again.
+    if ((err as { step?: string }).step === "install") {
+      _pendingUpdate = null;
+      void update.close().catch(() => {});
+    }
+    throw err;
   }
+}
+
+/**
+ * Installs the update `checkForUpdates()` found, after a question if something
+ * would be lost, and relaunches: see `utils/installUpdate.ts`. False: "Later".
+ * A second call joins the first. `onProgress` receives a fraction, 0 to 1.
+ */
+export function installUpdate(onProgress?: (fraction: number) => void): Promise<boolean> {
+  if (!isTauri()) return Promise.resolve(true);
+  return (_installing ??= installPending(onProgress).finally(() => (_installing = null)));
+}
+
+// ─── Quitting ────────────────────────────────────────────────────────────
+
+/** Text saved nowhere: counts and flags, never the text itself. */
+export interface UnsavedText {
+  files: number;
+  merge: boolean;
+  prText: boolean;
+  drafts: number;
+}
+
+/**
+ * Tells Rust, in advance, what the question asked on quit must list, and in
+ * which language. Quitting never waits for the page. Nothing in `dev:web`.
+ */
+export async function quitUnsavedSet(unsaved: UnsavedText, locale: string): Promise<void> {
+  if (isTauri()) await tauriInvoke<void>("quit_unsaved_set", { unsaved, locale });
+}
+
+/**
+ * Asks before an update stops what runs. True: install, also when nothing
+ * would be lost or when Rust could not show the question. Rejects when the call
+ * itself fails: Rust then knows of no yes, and would refuse the install.
+ */
+export async function quitConfirmUpdate(): Promise<boolean> {
+  // No time limit: the question stays open as long as the user likes.
+  return tauriInvoke<boolean>("quit_confirm_update", {}, IPC_TIMEOUT.NONE);
+}
+
+/**
+ * Just before the install, after a yes: on Windows, stops what runs. Rejects
+ * without a recent yes.
+ */
+export async function quitUpdateInstalling(): Promise<void> {
+  await tauriInvoke<void>("quit_update_installing");
+}
+
+/** The install failed. On Windows, GitWand says so and restarts; elsewhere, nothing. */
+export async function quitUpdateFailed(): Promise<void> {
+  // No time limit: the message waits for the user. Never hides the first error.
+  await tauriInvoke<void>("quit_update_failed", {}, IPC_TIMEOUT.NONE).catch(() => {});
+}
+
+/**
+ * Ends a submenu of the native menu being built with Quit, which Rust makes
+ * and handles: choosing it does not need the page (its shortcut does, except
+ * on macOS). Before `setAsAppMenu`, so that no menu without it is ever installed.
+ */
+export async function appMenuAddQuit(submenu: { rid: number }, locale: string): Promise<void> {
+  if (isTauri()) await tauriInvoke<void>("app_menu_add_quit", { submenu: submenu.rid, locale });
 }
 
 // ─── Clipboard ───────────────────────────────────────────────────────────
@@ -5087,20 +5406,15 @@ export async function clipboardReadText(): Promise<string> {
   }
 }
 
-/** Write text to the system clipboard. Best-effort — never throws. */
-export async function clipboardWriteText(text: string): Promise<void> {
-  if (isTauri()) {
-    try {
-      const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-      await writeText(text);
-      return;
-    } catch {
-      return;
-    }
-  }
+/** Write text to the system clipboard. Never throws; false when it could not. */
+export async function clipboardWriteText(text: string): Promise<boolean> {
   try {
-    await navigator.clipboard.writeText(text);
-  } catch { /* clipboard perms may be denied */ }
+    if (isTauri()) await (await import("@tauri-apps/plugin-clipboard-manager")).writeText(text);
+    else await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false; // clipboard perms may be denied
+  }
 }
 
 // ─── MCP catalog (§6.x) ──────────────────────────────────────────────────
@@ -5123,28 +5437,25 @@ export async function mcpDetectConfigs(): Promise<McpConfigFile[]> {
 }
 
 /**
- * Read the `mcpServers` map from a config file.
- * Returns `{}` when the file doesn't exist or has no mcpServers key.
- */
-export async function mcpReadConfig(path: string): Promise<Record<string, unknown>> {
-  if (!isTauri()) return {};
-  const json = await tauriInvoke<string>("mcp_read_config", { path });
-  try { return JSON.parse(json) as Record<string, unknown>; } catch { return {}; }
-}
-
-/**
- * Merge a server entry into the specified config files.
+ * Ask the user in a native window, then add a server to the specified config
+ * files. False when they declined. No time limit: a question waits for them.
  * @param serverKey   - key under `mcpServers`, e.g. `"gitwand"`
  * @param serverJson  - JSON string of the server descriptor
  * @param configPaths - list of absolute paths to write to
+ * @param locale      - the language of the question
  */
 export async function mcpInstallServer(
   serverKey: string,
   serverJson: string,
   configPaths: string[],
-): Promise<void> {
+  locale?: string,
+): Promise<boolean> {
   if (!isTauri()) throw new Error("mcpInstallServer requires Tauri");
-  return tauriInvoke<void>("mcp_install_server", { serverKey, serverJson, configPaths });
+  return tauriInvoke<boolean>(
+    "mcp_install_server",
+    { serverKey, serverJson, configPaths, locale },
+    IPC_TIMEOUT.NONE,
+  );
 }
 
 /**

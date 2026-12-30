@@ -76,6 +76,14 @@ describe("dev-server: image proxy", { timeout: 15_000 }, () => {
     expect(Buffer.from(await res.arrayBuffer())).toEqual(PNG);
   });
 
+  // An <img> of the dev page sends no Origin, and its port is another one.
+  it("serves the images of the dev page", async () => {
+    const res = await dev.fetch(`/api/image-proxy?u=${encodeURIComponent(`${base}/a.png`)}`, {
+      headers: { "Sec-Fetch-Site": "same-site", Referer: "http://localhost:5173/" },
+    });
+    expect(res.status).toBe(200);
+  });
+
   it("lets no foreign page use it", async () => {
     const res = await dev.fetch(`/api/image-proxy?u=${encodeURIComponent(`${base}/a.png`)}`, {
       headers: { Origin: "https://evil.example" },

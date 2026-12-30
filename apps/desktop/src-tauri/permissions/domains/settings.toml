@@ -1,0 +1,21 @@
+# Generated from map/domains.mjs: do not edit. From apps/desktop:
+#   node --experimental-strip-types scripts/ipc-permissions.mjs
+
+[[permission]]
+identifier = "settings"
+description = "Settings"
+commands.allow = [
+  "git_hook_create",
+  "git_hook_delete",
+  "git_hook_list",
+  "git_hook_read_pre_commit",
+  "git_hook_toggle",
+  "read_gitwandrc",
+  "set_git_config",
+  "software_rendering_get_state",
+  "software_rendering_set_enabled",
+  "telemetry_get_state",
+  "telemetry_set_enabled",
+  "telemetry_track_ui",
+  "write_gitwandrc",
+]

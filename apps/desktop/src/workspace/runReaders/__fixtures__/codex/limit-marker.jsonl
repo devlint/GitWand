@@ -1,0 +1,7 @@
+{"type":"gitwand/user","text":"go"}
+{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"/bin/zsh -lc 'ls'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"/bin/zsh -lc 'ls'","aggregated_output":"a\n","exit_code":0,"status":"completed"}}
+{"type":"gitwand/limit","limit":"steps","max":1}
+{"type":"gitwand/turn-exit","code":null}

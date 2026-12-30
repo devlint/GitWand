@@ -16,7 +16,7 @@ const ENV = {
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_SYSTEM: "/dev/null",
   // Local submodules, for these temporary folders only.
-  GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.file.allow", GIT_CONFIG_VALUE_0: "always",
+  GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "protocol.file.allow", GIT_CONFIG_VALUE_0: "always",
   GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@e.x", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@e.x",
 };
 const git = (cwd, ...args) =>
@@ -28,6 +28,8 @@ let count = 0;
 
 beforeAll(async () => {
   scratch = realpathSync(mkdtempSync(join(tmpdir(), "gw-literal-")));
+  // A submodule is only added from a server's address: these repositories, seen as one.
+  Object.assign(ENV, { GIT_CONFIG_KEY_1: `url.${scratch}/.insteadOf`, GIT_CONFIG_VALUE_1: "https://example.invalid/" });
   server = await startDevServer({ env: ENV });
 });
 afterAll(async () => {
@@ -219,7 +221,7 @@ describe.each(BACKENDS)("%s: names that are not one plain file", (_side, run) =>
     expect(heads()).toEqual([tip, recorded]);
 
     write(cwd, { m: "1\n" });
-    await run("git_submodule_add", { cwd, url: inner, path: "[m]" });
+    await run("git_submodule_add", { cwd, url: inner.replace(scratch, "https://example.invalid"), path: "[m]" });
     expect(staged(cwd)).toEqual([".gitmodules", "[m]"]);
   });
 });

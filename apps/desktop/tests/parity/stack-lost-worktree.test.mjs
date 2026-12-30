@@ -10,9 +10,9 @@ import {
   chmodSync, existsSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
-import { runProbe } from "./probe.mjs";
+import { OPENED_FOR_TESTS, runProbe } from "./probe.mjs";
 
 const ENV = {
   ...process.env,
@@ -25,6 +25,7 @@ const git = (cwd, ...args) =>
   execFileSync("git", args, { cwd, env: ENV, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 let server;
+let vars = ENV;
 let scratch;
 let count = 0;
 
@@ -37,6 +38,20 @@ afterAll(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
+/** A worktree that is not where its repository says is opened by itself: `fn` runs with `folder` opened so. */
+async function withOpened(folder, fn) {
+  const before = server;
+  vars = { ...ENV, GITWAND_DEV_OPEN_REPOS: [OPENED_FOR_TESTS.GITWAND_DEV_OPEN_REPOS, folder].join(delimiter) };
+  server = await startDevServer({ env: vars });
+  try {
+    await fn();
+  } finally {
+    await server.stop();
+    server = before;
+    vars = ENV;
+  }
+}
+
 const ROUTES = {
   stack_status: "/api/stack-status",
   stack_restack_plan: "/api/stack-restack-plan",
@@ -46,7 +61,7 @@ const ROUTES = {
 /** `{ ok, value, error }` from each side, given the wire's names. */
 const BACKENDS = {
   rust: async (command, args) =>
-    runProbe("command-parity", { command, args: { trunk: "main", mergedParents: [], ...args } }, ENV),
+    runProbe("command-parity", { command, args: { trunk: "main", mergedParents: [], ...args } }, vars),
   "dev-server": async (command, args) => {
     const res = await server.fetch(ROUTES[command], {
       method: "POST",
@@ -224,11 +239,13 @@ describe.each(Object.keys(BACKENDS))("%s: a worktree deleted by hand", (side) =>
     const { wt } = twoStacks("a3", null);
     renameSync(wt, `${wt}-moved`);
     const cwd = `${wt}-moved`;
-    const plan = await run("stack_restack_plan", { cwd, branch: "a2" });
-    expect(plan).toMatchObject({ ok: true, value: { refusal: null } });
-    expect(await run("git_restack", { cwd, branch: "a2", previewed: previewed(plan.value) }))
-      .toMatchObject({ ok: true, value: { conflict: false } });
-    expect(git(cwd, "status", "--porcelain")).toBe("");
+    await withOpened(cwd, async () => {
+      const plan = await run("stack_restack_plan", { cwd, branch: "a2" });
+      expect(plan).toMatchObject({ ok: true, value: { refusal: null } });
+      expect(await run("git_restack", { cwd, branch: "a2", previewed: previewed(plan.value) }))
+        .toMatchObject({ ok: true, value: { conflict: false } });
+      expect(git(cwd, "status", "--porcelain")).toBe("");
+    });
   });
 
   it("or moved, its place now another worktree's, still holds its branch there", async () => {
@@ -238,11 +255,13 @@ describe.each(Object.keys(BACKENDS))("%s: a worktree deleted by hand", (side) =>
     renameSync(`${wt}2`, wt);
     const before = refs(cwd);
     // Opened at that place: b2 is checked out here, a3 is not.
-    const plan = await run("stack_restack_plan", { cwd: wt, branch: "a2" });
-    expect(plan.value.refusal).toMatchObject({ code: "occupied", branch: "a3", path: wt, detail: "replaced" });
-    expect((await run("git_restack", { cwd: wt, branch: "a2", previewed: previewed(plan.value) })).ok).toBe(false);
-    expect(refs(cwd)).toBe(before);
-    expect((await run("stack_restack_plan", { cwd: wt, branch: "b2" })).value.refusal).toBe(null);
+    await withOpened(wt, async () => {
+      const plan = await run("stack_restack_plan", { cwd: wt, branch: "a2" });
+      expect(plan.value.refusal).toMatchObject({ code: "occupied", branch: "a3", path: wt, detail: "replaced" });
+      expect((await run("git_restack", { cwd: wt, branch: "a2", previewed: previewed(plan.value) })).ok).toBe(false);
+      expect(refs(cwd)).toBe(before);
+      expect((await run("stack_restack_plan", { cwd: wt, branch: "b2" })).value.refusal).toBe(null);
+    });
   });
 
   it("whose rebase cannot be read refuses every stack", async () => {

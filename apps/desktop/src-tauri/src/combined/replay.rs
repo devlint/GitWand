@@ -1266,8 +1266,11 @@ mod tests {
     }
 
     fn git_show(r: &TempRepo, h: &str) -> Vec<GitDiff> {
-        tauri::async_runtime::block_on(crate::commands::read::git_show(cwd(r), h.to_string()))
-            .unwrap()
+        tauri::async_runtime::block_on(crate::commands::read::git_show(
+            crate::repo_registry::RepoDir::opened_for_test(&r.path),
+            h.to_string(),
+        ))
+        .unwrap()
     }
 
     #[test]

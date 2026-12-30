@@ -10,7 +10,8 @@ import { useSettings } from "../composables/useSettings";
 import { useDraggableResizable } from "../composables/useDraggableResizable";
 import TerminalSurface from "./terminal/TerminalSurface.vue";
 
-defineProps<{ repoPath: string }>();
+/** `noNew`: the folder may no longer be used. Its terminals are listed; none can be added. */
+defineProps<{ repoPath: string; noNew?: boolean }>();
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "open-sessions"): void;
@@ -99,6 +100,7 @@ const panelStyle = computed(() => {
     <TerminalSurface
       :scope="repoPath"
       :cwd="repoPath"
+      :no-new="noNew"
       classic-menu
       @tabs-mousedown="onMoveStart"
       @open-sessions="emit('open-sessions')"

@@ -1,0 +1,7 @@
+{"type":"gitwand/user","text":"fail"}
+{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"turn.started"}
+{"type":"error","message":"stream disconnected"}
+{"type":"turn.failed","error":{"message":"stream disconnected"}}
+{"type":"gitwand/stderr","line":"<cut: stderr>"}
+{"type":"gitwand/turn-exit","code":1}

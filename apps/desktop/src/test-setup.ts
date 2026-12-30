@@ -92,3 +92,19 @@ if (typeof navigator !== "undefined" && navigator.language !== "en-US") {
     configurable: true,
   });
 }
+
+// The dev server's own port is out of reach, whether or not `pnpm dev:web`
+// runs on this machine. A call a test forgot to mock used to get a real answer
+// from it: late enough to fail tests that count microtasks, and able to write
+// in the repositories open there. It now fails at once, as on CI. Tests that
+// start their own dev server use another port, and a stubbed `fetch` replaces
+// this one.
+const DEV_SERVER_ORIGIN = "http://localhost:3001";
+const realFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  if (url === DEV_SERVER_ORIGIN || url.startsWith(`${DEV_SERVER_ORIGIN}/`)) {
+    return Promise.reject(new TypeError("fetch failed: tests do not reach the dev server"));
+  }
+  return realFetch(input, init);
+};

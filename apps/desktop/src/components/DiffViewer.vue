@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, defineAsyncComponent, nextTick, watch, onMounted, onUnmounted, inject } from "vue";
 import { TOGGLE_GIT_TREE_KEY } from "../composables/branchPickerBridge";
+import { useTypedDraft } from "../utils/unsavedWork";
 import type { GitDiff, DiffLine } from "../utils/backend";
 import { lineKeyFor } from "../utils/diffLineKey";
 import { useI18n } from "../composables/useI18n";
@@ -51,8 +52,13 @@ const props = withDefaults(
    * MergeEditor.
    */
   editable?: boolean;
+  /**
+   * Show the file-history button. Default true; a host that cannot open a file
+   * history (Files mode of a workspace) turns it off.
+   */
+  fileHistory?: boolean;
   }>(),
-  { findings: () => [] },
+  { findings: () => [], fileHistory: true },
 );
 
 const emit = defineEmits<{
@@ -103,6 +109,9 @@ const CodeEditor = defineAsyncComponent(() => import("./CodeEditor.vue"));
 
 const editingHunkIdx = ref<number | null>(null);
 const editDraft = ref("");
+/** The hunk as it is, which the box opens with. */
+const editStart = ref("");
+useTypedDraft(() => editingHunkIdx.value !== null && editDraft.value !== editStart.value);
 const editError = ref<string | null>(null);
 
 /** Editing is possible at all: parent opted in, inline mode, a real path. */
@@ -115,7 +124,7 @@ function startHunkEdit(hunkIdx: number) {
   const hunk = props.diff?.hunks[hunkIdx];
   if (!hunk) return;
   editError.value = null;
-  editDraft.value = hunkPostImage(hunk);
+  editDraft.value = editStart.value = hunkPostImage(hunk);
   editingHunkIdx.value = hunkIdx;
 }
 
@@ -199,7 +208,7 @@ function scrollToFinding(line: number, side: "LEFT" | "RIGHT") {
   el?.scrollIntoView({ block: "center" });
 }
 
-defineExpose({ scrollToFinding });
+defineExpose({ scrollToFinding, editing: computed(() => editingHunkIdx.value !== null) });
 
 const hasContent = computed(() => {
   return props.diff && props.diff.hunks.length > 0;
@@ -698,7 +707,7 @@ function onDiffScroll() {
         </button>
         <!-- File history button -->
         <button
-          v-if="filePath"
+          v-if="filePath && fileHistory"
           class="diff-history-btn"
           @click="emit('open-file-history', filePath!)"
           :title="t('diff.fileHistory')"

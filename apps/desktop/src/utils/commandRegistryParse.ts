@@ -72,6 +72,10 @@ export function findDevServerRoutes(source: string): string[] {
   for (const m of source.matchAll(/url\.pathname === "(\/api\/[a-z0-9-]+)"/g)) {
     routes.add(m[1]!);
   }
+  // `/^\/api\/(a|b|c)$/.test(url.pathname)`: one handler for a group of routes.
+  for (const g of source.matchAll(/\/\^\\\/api\\\/\(([a-z0-9|-]+)\)\$\/\.test\(url\.pathname\)/g)) {
+    for (const name of g[1]!.split("|")) routes.add(`/api/${name}`);
+  }
   for (const d of source.matchAll(
     /url\.pathname\.startsWith\("(\/api\/[a-z0-9-]+)"\)/g,
   )) {

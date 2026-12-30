@@ -369,6 +369,7 @@ pub(crate) fn prepare(
     repo: &Path,
     worktree: &Path,
     target: &str,
+    identity: &[String],
     stop: impl FnOnce(&Path) -> Result<Vec<ProcInfo>, String>,
 ) -> Result<Prepared, String> {
     let c = check(repo, worktree, Some(target))?;
@@ -390,20 +391,19 @@ pub(crate) fn prepare(
     let committed_wip = !changed_paths(&task)?.is_empty();
     if committed_wip {
         let message = format!("wip({}): uncommitted work at merge-back", c.name);
-        git(
-            &task,
-            &[
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "core.hooksPath=/dev/null",
-                "commit",
-                "--no-verify",
-                "-q",
-                "-m",
-                &message,
-            ],
-        )?;
+        let mut args: Vec<&str> = identity.iter().map(String::as_str).collect();
+        args.extend([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "--no-verify",
+            "-q",
+            "-m",
+            &message,
+        ]);
+        git(&task, &args)?;
     }
     // The task's recorded base, so a restore of this snapshot records it too.
     let base = guard::record_for(repo, &task).map(|r| SnapshotBase {
@@ -529,6 +529,7 @@ mod tests {
                 branch: None,
                 path: None,
                 kind: Kind::Task,
+                source: None,
             },
             Duration::from_secs(20),
         )
@@ -720,7 +721,7 @@ mod tests {
             .unwrap();
         }
         repo.git(&["config", "core.hooksPath", hooks.to_str().unwrap()]);
-        let p = prepare(&repo.path, &wt, "main", none).unwrap();
+        let p = prepare(&repo.path, &wt, "main", &[], none).unwrap();
         assert!(p.committed_wip);
         assert_eq!(
             git_at(&wt, &["log", "-1", "--format=%s"]),
@@ -750,13 +751,13 @@ mod tests {
                 name: "agent".into(),
             }])
         };
-        let p = prepare(&repo.path, &wt, "main", busy).unwrap();
+        let p = prepare(&repo.path, &wt, "main", &[], busy).unwrap();
         assert_eq!(p.survivors.len(), 1);
         assert!(!p.committed_wip && p.task_snapshot.is_none());
         assert!(wt.join("wip.txt").exists());
         assert!(!git_at(&wt, &["status", "--porcelain"]).is_empty());
         repo.git(&["checkout", "-q", "-b", "other"]);
-        assert!(prepare(&repo.path, &wt, "main", none)
+        assert!(prepare(&repo.path, &wt, "main", &[], none)
             .unwrap_err()
             .starts_with("wrong-branch:"));
     }

@@ -20,9 +20,11 @@ import {
   worktreeCreate,
   worktreeUrl,
   type CreatedWorktree,
+  type TaskSourceRequest,
   type WorktreeKind,
 } from "../utils/backend";
 import type { ConfirmOptions } from "../workspace/useConfirmDialog";
+import { refusedConfigText } from "../utils/refusedConfig";
 import { useWorktreeHookTrust, type HookTrustDecision } from "./useWorktreeHookTrust";
 
 export type SetupStatus = "running" | "ok" | "failed" | "skipped";
@@ -46,6 +48,8 @@ export interface CreateRequest {
   /** `path` was filled in from the repository's settings, not by the user. */
   pathFromSettings?: boolean;
   kind: WorktreeKind;
+  /** Where a task starts from; absent, the default base. */
+  source?: TaskSourceRequest;
 }
 
 /** The interface's confirmation dialog. */
@@ -69,6 +73,8 @@ export interface WorktreeCreationDeps {
   restore: (cwd: string, id: string, name?: string, confirmedDir?: string) => Promise<CreatedWorktree>;
   /** Null while no interface is mounted. */
   confirm: () => AskConfirm | null;
+  /** Shows a sentence that stays until it is closed. */
+  warn: (text: string) => void;
 }
 
 export interface WorktreeCreation {
@@ -105,7 +111,13 @@ export function createWorktreeCreation(deps: WorktreeCreationDeps): WorktreeCrea
       const { retryWithConsent } = await import("../utils/worktreeDirConsent");
       created = await retryWithConsent(err, decision.status?.repoRoot ?? cwd, make, deps.confirm());
     }
+    if (created) sayRefusedConfig(decision);
     return created && { created, decision };
+  }
+
+  /** The repository's setup, teardown and worktree settings did not apply: never without a word. */
+  function sayRefusedConfig({ status }: HookTrustDecision) {
+    if (status?.refusedConfig) deps.warn(refusedConfigText(status.refusedConfig));
   }
 
   function create(cwd: string, req: CreateRequest) {
@@ -155,6 +167,7 @@ export function createWorktreeCreation(deps: WorktreeCreationDeps): WorktreeCrea
   async function retrySetup(repoPath: string, cwd: string, path: string, name: string) {
     const decision = await deps.ensureTrusted(cwd);
     if (decision.choice === "cancel") return null;
+    sayRefusedConfig(decision);
     return runSetup(repoPath, cwd, { path, name }, decision);
   }
 
@@ -179,6 +192,13 @@ export function registerCreationConfirm(ask: AskConfirm): void {
   askConfirm = ask;
 }
 
+let warn: (text: string) => void = () => {};
+
+/** The mounted interface registers where it shows a sentence that stays. */
+export function registerCreationWarning(show: (text: string) => void): void {
+  warn = show;
+}
+
 let shared: WorktreeCreation | null = null;
 
 export function useWorktreeCreation(): WorktreeCreation {
@@ -192,6 +212,7 @@ export function useWorktreeCreation(): WorktreeCreation {
     url: worktreeUrl,
     restore: snapshotRestoreAsWorktree,
     confirm: () => askConfirm,
+    warn: (text) => warn(text),
   });
   return shared;
 }

@@ -11,6 +11,7 @@ import { ref, computed, inject } from "vue";
 import type { PrReviewComment } from "../utils/backend";
 import { renderMarkdown, onMarkdownLinkClick } from "../composables/useSafeHtml";
 import { PR_REMOTE_IMAGES_KEY } from "../composables/useRemoteImages";
+import { PR_PANE_KEY, PR_SEND_KEY } from "../composables/usePrPane";
 import { PR_ATTACHMENTS_KEY } from "../composables/usePrAttachments";
 import { useI18n } from "../composables/useI18n";
 import { formatRelativeAge } from "../utils/relativeTime";
@@ -18,6 +19,7 @@ import Avatar from "./Avatar.vue";
 import { forgeAvatarUrl } from "../composables/useAvatar";
 import PrReactions from "./PrReactions.vue";
 import { commentLineRange } from "../utils/diffRange";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 
 const { t } = useI18n();
 
@@ -54,6 +56,8 @@ const emit = defineEmits<{
 
 // ─── Compose ────────────────────────────────────────────
 const replyText = ref("");
+// Escape hides the box, and "Reply" shows its text again.
+useTypedDraft(() => isTyped(replyText.value));
 const showReply = ref(props.autoFocus ?? false);
 
 function submitReply() {
@@ -67,6 +71,7 @@ function submitReply() {
 // ─── Edit ────────────────────────────────────────────────
 const editingId = ref<number | null>(null);
 const editText = ref("");
+useTypedDraft(() => editingId.value !== null && isTyped(editText.value, props.comments.find((c) => c.id === editingId.value)?.body));
 
 function startEdit(comment: PrReviewComment) {
   editingId.value = comment.id;
@@ -110,6 +115,10 @@ const suggLabel = computed(() => t("pr.comment.suggestionLabel"));
 // every component re-render for every comment in the thread.
 // Remote images follow the "Show images" choice of the PR detail view that
 // renders this thread (withheld when there is none).
+// In the workspace pane the PR view cannot write the repository's worktree
+// (applying a suggestion edits a file there): the button is not offered.
+const inPane = inject(PR_PANE_KEY, ref(false));
+const sendTo = inject(PR_SEND_KEY, null);
 const prImagesShown = inject(PR_REMOTE_IMAGES_KEY, null);
 // Signed URLs of GitHub attachments, from the same PR detail view (#302).
 const resolveImage = inject(PR_ATTACHMENTS_KEY, null);
@@ -195,7 +204,7 @@ function timeAgo(dateStr: string): string {
       />
 
       <!-- Apply suggestion button -->
-      <div v-if="hasSuggestion(comment) && editingId !== comment.id" class="pct-suggestion-actions">
+      <div v-if="!inPane && hasSuggestion(comment) && editingId !== comment.id" class="pct-suggestion-actions">
         <button class="pct-apply-btn" @click="applySuggestion(comment)">
           {{ t('pr.comment.applySuggestion') }}
         </button>
@@ -203,7 +212,7 @@ function timeAgo(dateStr: string): string {
     </div>
 
     <!-- Reply area -->
-    <div class="pct-reply-area">
+    <div class="pct-reply-area" :class="{ 'pct-reply-area--send': !!sendTo }">
       <div v-if="showReply" class="pct-compose">
         <textarea
           v-model="replyText"
@@ -223,6 +232,14 @@ function timeAgo(dateStr: string): string {
       <button v-else class="pct-reply-trigger" @click="showReply = true">
         {{ t('pr.comment.replyBtn') }}
       </button>
+      <button
+        v-if="sendTo && comments[0]?.resolved !== true"
+        type="button"
+        class="btn btn--ghost btn--sm"
+        :disabled="!!sendTo.disabledReason.value"
+        :title="sendTo.disabledReason.value ?? undefined"
+        @click="sendTo.send(comments, comments[0].id)"
+      >{{ sendTo.labels.value.one }}</button>
     </div>
   </div>
 </template>
@@ -452,6 +469,9 @@ function timeAgo(dateStr: string): string {
   padding: 6px 12px;
   background: var(--color-bg-secondary);
 }
+/* With a send target only: the send button sits beside the reply trigger. */
+.pct-reply-area--send { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pct-reply-area--send > .pct-compose { flex: 1 1 100%; }
 
 .pct-reply-trigger {
   background: none;

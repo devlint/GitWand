@@ -2,14 +2,17 @@
 import { ref, computed, nextTick, onMounted, onUnmounted, watch } from "vue";
 import { clampHistoryBudget, DEFAULT_ENTROPY_THRESHOLD } from "@gitwand/core";
 import { mergeLlmFallbackForSave } from "../utils/llmFallbackRc";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { useI18n } from "../composables/useI18n";
 import type { LocaleKey } from "../locales/en";
 import { useTierStats } from "../composables/useTierStats";
 import { useSupportPrompt } from "../composables/useSupportPrompt";
 import { useTheme } from "../composables/useTheme";
 import { useWorkspacePreviewRow } from "../composables/useWorkspacePreviewRow";
+import { useClaudeHooksRow } from "../composables/useClaudeHooksRow";
 import { tw } from "../utils/workspaceStrings";
 import BaseModal from "./BaseModal.vue";
+import OpenedReposSection from "./OpenedReposSection.vue";
 import HooksPanel from "./HooksPanel.vue";
 import AutomationsPanel from "./AutomationsPanel.vue";
 import SettingsAccountsTab from "./SettingsAccountsTab.vue";
@@ -118,7 +121,7 @@ import {
   type AiTemplateKind,
 } from "../composables/useAiTemplates";
 import { DEFAULT_TEMPLATE_ID } from "../composables/aiTemplateDefaults";
-import type { IdentityProfile, CommitTemplate, AiPromptPreset, DockEntryId, ReleaseNoteTemplate } from "../composables/useSettings";
+import type { IdentityProfile, CommitTemplate, AiPromptPreset, DockEntryId, ReleaseNoteTemplate, PersonalRunAction } from "../composables/useSettings";
 import {
   DEFAULT_DOCK_ORDER,
   normalizeDockOrder,
@@ -298,6 +301,11 @@ interface Settings {
   workspacePreview: boolean;
   /** After a merge, now and then, offer to support GitWand (useSupportPrompt). */
   supportPrompt: boolean;
+  /** Background runs: turn limit (1-200) and dollar limit with an API key (0.01-100). */
+  runMaxTurns: number;
+  runMaxBudgetUsd: number;
+  /** Personal Actions: edited in the workspace, only mirrored here so a save never writes a stale list. */
+  runActions: PersonalRunAction[];
 }
 
 const defaultSettings: Settings = {
@@ -405,6 +413,9 @@ const defaultSettings: Settings = {
   gravatarEnabled: false,
   workspacePreview: false,
   supportPrompt: true,
+  runMaxTurns: 30,
+  runMaxBudgetUsd: 2,
+  runActions: [],
 };
 
 function loadSettings(): Settings {
@@ -455,6 +466,40 @@ function updateClampedSetting<K extends keyof Settings>(
 
 // GitWand 4 preview: not an updateSetting (switching interface reloads the window).
 const previewRow = useWorkspacePreviewRow(settings);
+const hooksRow = useClaudeHooksRow();
+/**
+ * The clicked button may unmount with the state change: focus then moves to
+ * what is left in the row. If it is still there and enabled (a failed write),
+ * it gets the focus back.
+ */
+async function hooksAct(act: () => Promise<void>, e: Event) {
+  const clicked = e.currentTarget as HTMLButtonElement | null;
+  await act();
+  await nextTick();
+  const group = document.getElementById("setting-claude-hooks-actions");
+  // Only if the focus was lost with the button (or is in the row already): never steal it from elsewhere.
+  const active = document.activeElement;
+  if (active && active !== document.body && !group?.contains(active)) return;
+  const target = clicked?.isConnected && !clicked.disabled ? clicked : group?.querySelector<HTMLElement>("button:not([disabled])");
+  (target ?? group)?.focus();
+}
+
+/** A background-run limit: kept within its range, the default when the field is empty or not a number. */
+function setRunLimit(
+  key: "runMaxTurns" | "runMaxBudgetUsd",
+  e: Event,
+  min: number,
+  max: number,
+  fallback: number,
+  whole: boolean,
+) {
+  const el = e.target as HTMLInputElement;
+  const n = Number(el.value);
+  let v = el.value.trim() === "" || !Number.isFinite(n) ? fallback : Math.min(max, Math.max(min, n));
+  v = whole ? Math.round(v) : Math.round(v * 100) / 100;
+  el.value = String(v);
+  updateSetting(key, v);
+}
 
 function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   settings.value[key] = value;
@@ -464,6 +509,8 @@ function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   const fresh = loadSettings();
   syncIdentityFields(fresh);
   syncAiTemplateSettings(fresh);
+  // Personal Actions are saved from the workspace, never from this panel.
+  settings.value.runActions = fresh.runActions;
   saveSettings(settings.value);
   // Keep the shared reactive settings (read by AppDock and friends) in sync so
   // changes like dock order / position apply live, not only on panel close.
@@ -1311,13 +1358,21 @@ const llmFallbackPolicyConflict = computed(() => {
   return p === "prefer-safety" || p === "strict";
 });
 
-// The latest load or save owns the state above: `cwd` may change while either waits.
+// The last read asked for, and the folder whose .gitwandrc the cache holds
+// (null while it is read): an answer for another folder is dropped, and Save
+// writes only where the cache comes from.
 let llmFallbackLoad = 0;
+let llmFallbackFolder: string | null = null;
 
 async function loadLlmFallback() {
   const load = ++llmFallbackLoad;
+  const folder = props.cwd ?? "";
+  llmFallbackFolder = null;
   llmFallbackUnread.value = false;
+  // A save still running is for the folder shown before.
   llmFallbackSaving.value = false;
+  llmFallbackSaveError.value = null;
+  llmFallbackSaveSuccess.value = false;
   if (!llmFallbackHasRepo.value) {
     llmFallback.value = { ...DEFAULT_LLM_FALLBACK };
     llmFallbackRcCache.value = {};
@@ -1326,10 +1381,8 @@ async function loadLlmFallback() {
     return;
   }
   llmFallbackLoading.value = true;
-  llmFallbackSaveError.value = null;
-  llmFallbackSaveSuccess.value = false;
   try {
-    const raw = await readGitwandrc(props.cwd!);
+    const raw = await readGitwandrc(folder);
     if (load !== llmFallbackLoad) return;
     let parsed: Record<string, unknown> = {};
     if (raw && raw.trim()) {
@@ -1370,6 +1423,7 @@ async function loadLlmFallback() {
 
     const policy = parsed.policy;
     llmFallbackPolicy.value = typeof policy === "string" ? policy : null;
+    llmFallbackFolder = folder;
   } catch (e) {
     if (load !== llmFallbackLoad) return;
     // No .gitwandrc yet (most common case) reads as "": this one is there.
@@ -1384,8 +1438,9 @@ async function loadLlmFallback() {
 }
 
 async function saveLlmFallback() {
-  if (!llmFallbackHasRepo.value || llmFallbackUnread.value || llmFallbackLoading.value) return;
   const load = llmFallbackLoad;
+  const folder = llmFallbackFolder;
+  if (folder === null || folder !== props.cwd) return;
   llmFallbackSaving.value = true;
   llmFallbackSaveError.value = null;
   llmFallbackSaveSuccess.value = false;
@@ -1403,7 +1458,7 @@ async function saveLlmFallback() {
         minMode: llmFallback.value.minMode,
       }),
     };
-    await writeGitwandrc(props.cwd!, next);
+    await writeGitwandrc(folder, next);
     if (load !== llmFallbackLoad) return;
     llmFallbackRcCache.value = next;
     llmFallbackSaveSuccess.value = true;
@@ -1413,8 +1468,7 @@ async function saveLlmFallback() {
       llmFallbackSaveSuccess.value = false;
     }, 2000);
   } catch (e) {
-    if (load !== llmFallbackLoad) return;
-    llmFallbackSaveError.value = (e as Error).message || String(e);
+    if (load === llmFallbackLoad) llmFallbackSaveError.value = (e as Error).message || String(e);
   } finally {
     if (load === llmFallbackLoad) llmFallbackSaving.value = false;
   }
@@ -1499,9 +1553,9 @@ function onDefaultIdentityChange(e: Event) {
   syncIdentityFields();
 }
 
-function onProjectIdentityChange(e: Event) {
+async function onProjectIdentityChange(e: Event) {
   if (!props.cwd) return;
-  setProjectIdentity(props.cwd, (e.target as HTMLSelectElement).value || null);
+  await setProjectIdentity(props.cwd, (e.target as HTMLSelectElement).value || null);
   syncIdentityFields();
 }
 
@@ -1548,6 +1602,11 @@ const templateForm = ref<{ name: string; subject: string; body: string }>({
   name: "", subject: "", body: "",
 });
 const editingTemplateId = ref<string | null>(null);
+useTypedDraft(() => {
+  const start = templates.value.find((x) => x.id === editingTemplateId.value);
+  const { subject, body } = templateForm.value;
+  return showTemplateForm.value && (isTyped(subject, start?.subject) || isTyped(body, start?.body));
+});
 const showTemplateForm = ref(false);
 const importingTemplate = ref(false);
 /** Why the last .gitmessage import failed (git's or the backend's message), or null. */
@@ -1653,6 +1712,9 @@ const aiTemplateForm = ref<{ name: string; description: string; systemPrompt: st
 /** null = form closed; "view" = read-only built-in. */
 const aiTemplateFormMode = ref<"add" | "edit" | "view" | null>(null);
 const aiTemplateFormId = ref<string | null>(null);
+/** The prompt the form opened with (a template edited, duplicated or viewed). */
+const aiTemplateStart = ref("");
+useTypedDraft(() => aiTemplateFormMode.value !== null && isTyped(aiTemplateForm.value.systemPrompt, aiTemplateStart.value));
 
 function aiTemplateName(tpl: AiTemplate): string {
   return tpl.id === DEFAULT_TEMPLATE_ID ? t("settings.aiTemplates.default") : tpl.name;
@@ -1669,6 +1731,7 @@ function openAiTemplateForm(mode: "add" | "edit" | "view", tpl?: AiTemplate, nam
     description: tpl?.description ?? "",
     systemPrompt: tpl?.systemPrompt ?? "",
   };
+  aiTemplateStart.value = aiTemplateForm.value.systemPrompt;
   aiTemplateFormMode.value = mode;
   aiTemplateFormId.value = mode === "add" ? null : tpl?.id ?? null;
 }
@@ -2035,10 +2098,28 @@ function openAiTemplateKind(kind: AiTemplateKind) {
                   {{ t('common.cancel') }}
                 </button>
                 <button type="button" class="btn btn--danger sp-btn--sm" @click="previewRow.confirm">
-                  {{ tw('preview.reload') }}
+                  {{ previewRow.confirmLabel.value }}
                 </button>
               </div>
             </template>
+          </div>
+          <div class="sp-row">
+            <label class="sp-label" for="setting-run-max-turns">{{ tw('settings.runMaxTurns') }}</label>
+            <input id="setting-run-max-turns" class="sp-input mono" type="number" min="1" max="200" step="1"
+              :value="settings.runMaxTurns"
+              @change="setRunLimit('runMaxTurns', $event, 1, 200, 30, true)" />
+            <span class="sp-hint">{{ tw('settings.runMaxTurnsHint') }}</span>
+          </div>
+          <div class="sp-row">
+            <label class="sp-label" for="setting-run-max-budget">{{ tw('settings.runMaxBudget') }}</label>
+            <input id="setting-run-max-budget" class="sp-input mono" type="number" min="0.01" max="100" step="0.01"
+              :value="settings.runMaxBudgetUsd"
+              @change="setRunLimit('runMaxBudgetUsd', $event, 0.01, 100, 2, false)" />
+            <span class="sp-hint">{{ tw('settings.runMaxBudgetHint') }}</span>
+          </div>
+          <div class="sp-row">
+            <span class="sp-label">{{ tw('settings.runActions') }}</span>
+            <span class="sp-hint">{{ tw('settings.runActionsHint') }}</span>
           </div>
         </template>
 
@@ -2448,11 +2529,15 @@ function openAiTemplateKind(kind: AiTemplateKind) {
                 @input="updateSetting('inactiveBranchDays', Number(($event.target as HTMLInputElement).value))" />
               <span class="sp-range-value mono">
                 {{ settings.inactiveBranchDays === 0 ? t('settings.git.inactiveDaysOff') :
-                  `${settings.inactiveBranchDays}j` }}
+                  t('settings.git.inactiveDaysValue', settings.inactiveBranchDays) }}
               </span>
             </div>
             <span class="sp-hint">{{ t('settings.git.inactiveDaysHint') }}</span>
           </div>
+
+          <!-- The folders GitWand may use -->
+          <h3 class="sp-section-label">{{ t('openedRepos.title') }}</h3>
+          <OpenedReposSection />
 
           <!-- ── Identités ── -->
           <div ref="identitiesSection" class="sp-group">
@@ -2690,6 +2775,30 @@ function openAiTemplateKind(kind: AiTemplateKind) {
               <option value="bottom">{{ t('terminal.modeBottom') }}</option>
               <option value="fullscreen">{{ t('terminal.modeFullscreen') }}</option>
             </select>
+          </div>
+
+          <!-- Claude Code hooks (consent: installed only on a click) -->
+          <div class="sp-row">
+            <span id="setting-claude-hooks-label" class="sp-label">{{ tw('hooks.setting') }}</span>
+            <span class="sp-hint" role="status">{{ hooksRow.stateText.value }}</span>
+            <span v-if="hooksRow.status.value?.state === 'unreadable'" class="sp-hint sp-hint--warning">{{ tw('hooks.unreadable') }}</span>
+            <details v-if="hooksRow.status.value && hooksRow.status.value.state !== 'installed' && hooksRow.status.value.state !== 'unreadable'" class="sp-hooks-disclosure">
+              <summary>{{ tw('hooks.disclosure') }}</summary>
+              <p class="sp-hint mono">{{ hooksRow.status.value.path }}</p>
+              <pre class="sp-hooks-json mono" tabindex="0">{{ JSON.stringify(hooksRow.status.value.planned, null, 2) }}</pre>
+            </details>
+            <span v-if="hooksRow.error.value" class="sp-hint sp-hint--warning" role="alert">{{ hooksRow.error.value }}</span>
+            <span v-if="hooksRow.note.value && hooksRow.status.value?.state === 'installed'" class="sp-hint" role="status">{{ hooksRow.note.value }}</span>
+            <div v-if="hooksRow.status.value" id="setting-claude-hooks-actions" class="sp-preview-actions" tabindex="-1" role="group" aria-labelledby="setting-claude-hooks-label">
+              <button v-if="hooksRow.status.value.state === 'absent' || hooksRow.status.value.state === 'outdated'"
+                type="button" class="btn btn--primary sp-btn--sm" :disabled="hooksRow.blocked.value" @click="hooksAct(hooksRow.install, $event)">
+                {{ tw('hooks.install') }}
+              </button>
+              <button v-if="hooksRow.status.value.state === 'installed' || hooksRow.status.value.state === 'outdated'"
+                type="button" class="btn btn--ghost sp-btn--sm" :disabled="hooksRow.blocked.value" @click="hooksAct(hooksRow.remove, $event)">
+                {{ tw('hooks.remove') }}
+              </button>
+            </div>
           </div>
 
           <!-- Hide on menu switch -->
@@ -4378,6 +4487,19 @@ function openAiTemplateKind(kind: AiTemplateKind) {
   color: var(--color-warning);
 }
 
+.sp-hooks-disclosure {
+  padding-left: var(--space-8);
+  color: var(--color-text-muted);
+}
+.sp-hooks-json {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  max-height: 200px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+}
 .sp-preview-actions {
   display: flex;
   gap: var(--space-2);

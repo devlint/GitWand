@@ -323,6 +323,40 @@ mod tests {
         assert!(h.iter().any(|h| h.branch == "main" && h.current));
     }
 
+    /// Another repository's worktree is where this one's was.
+    #[test]
+    fn holders_read_nothing_from_a_repository_that_took_the_place() {
+        let r = TempRepo::new();
+        let wt = r.sandbox.join("wt");
+        r.git(&["worktree", "add", "-q", "-b", "mine", wt.to_str().unwrap()]);
+        std::fs::remove_dir_all(&wt).unwrap();
+        let other = TempRepo::new();
+        other.git(&[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "theirs",
+            wt.to_str().unwrap(),
+        ]);
+        let state = |repo: &TempRepo, branch: &str| {
+            let dir = repo.path.join(".git/worktrees/wt/rebase-merge");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("head-name"), format!("refs/heads/{branch}\n")).unwrap();
+        };
+        state(&other, "theirs");
+        let held = |rebasing: bool| -> Vec<String> {
+            let all = branch_holders(&r.path).unwrap();
+            let at = all.iter().filter(|h| h.rebasing == rebasing);
+            at.map(|h| h.branch.clone()).collect()
+        };
+        assert_eq!(held(true), Vec::<String>::new());
+        assert!(held(false).contains(&"mine".to_string()));
+        // What this repository recorded there still counts.
+        state(&r, "mine");
+        assert_eq!(held(true), ["mine"]);
+    }
+
     #[test]
     fn holders_report_a_branch_being_rebased_in_a_linked_worktree() {
         let r = TempRepo::new();

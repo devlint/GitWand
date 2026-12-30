@@ -5,6 +5,54 @@ description: Release history for GitWand — the native Git client with AI confl
 
 # Changelog
 
+## v4.0.0 — December 2026
+
+### One repository, several agents, a branch each
+
+GitWand now has two interfaces. The new one, the **Workspace**, is organised by task: a folder, a branch, and whoever works in it, you or an agent. The one you know is still there, under the name **Classic**, and nothing was taken out of its daily use.
+
+At the first start after the update, a launch screen shows both and lets you pick the one that opens. If you would rather decide later, the classic interface stays. A **Classic | Workspace** switch in each of them takes you to the other one whenever you like, with the same repositories and the same settings. A new installation opens the Workspace.
+
+### A task, from the first prompt to the merge
+
+The sidebar lists the tasks of all your open repositories. Each has three views.
+
+- **Session** is the agent's terminal, for Claude Code, Codex, OpenCode, Vibe and others, or a plain shell. The status bar says whether the agent works, waits for an answer or has gone silent. You can interrupt it, stop it, and pick up a conversation that was cut short.
+- **Files** shows what the task changed since it left its target, with the editor, the diffs and the commit.
+- **Integration** takes the work home: push, open the pull request, follow its checks, merge.
+
+The Git Tree, the pull request and its comments, and the restore points open beside the task. You can send a review comment or a failing check to the agent in one click.
+
+### You see conflicts before they happen
+
+GitWand simulates, in memory, the merge of each task with its target, and of the tasks of a repository with one another. The task's row shows how many files will conflict, while there is still time to change the order of things. Only committed work is counted.
+
+### You keep your hand on what agents do
+
+- **Answer from GitWand.** When Claude Code asks permission to run a command, GitWand shows the exact command: allow it once, or deny it with a reason.
+- **Guardrails, task by task.** Refuse a task's agents `git push`, `git commit`, or both. It is a protection, not a guarantee: some paths get past it, Vibe's commits among them. GitWand lists the commits that did while an agent is open.
+- **Go back.** With the Time Machine on, GitWand keeps a restore point before a session and before each turn it can see.
+- **Let it work.** Start an agent in the background, save an instruction you repeat as an Action, or let a Bot start one when the CI fails on a GitHub pull request, within a daily limit. None of these runs can push through git.
+
+### Nothing gets lost on the way out
+
+Quitting, updating, or switching interface asks first when an agent is running or something is not saved. The window opens large the first time, then the way you left it.
+
+### GitWand works where you said it could
+
+GitWand now works only in the repositories you opened, through a window of your system that its own page cannot draw or answer. **The first launch asks one question**: which of your tabs and recent folders to keep. The commands its page may call are a written list, and adding an MCP server asks you in a system window. The [technical changelog](https://github.com/devlint/GitWand/blob/main/CHANGELOG.md) says what this does not stop.
+
+### Also fixed
+
+- The secrets scanner now sees PGP, encrypted and DSA private keys, in the app and in `gitwand scan`.
+- The secrets pre-commit hook no longer announces secrets when no scan could run. If it is already installed, remove it and install it again from Settings → Hooks.
+- The commit identity you chose for a project is used in all its worktrees.
+- A worktree whose `teardown` never ends can be removed: GitWand stops the script after 60 seconds and asks you.
+
+### Anonymous statistics
+
+GitWand already sent one anonymous event per launch: a random install ID, the version, the system and the language. It now also says which interface opens, what you chose on the launch screen, and each switch between the two. No repository data, and the same switch in Settings turns all of it off.
+
 ## v3.15.6 — December 2026
 
 ### Your other worktrees stay yours

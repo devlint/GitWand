@@ -1,0 +1,2 @@
+{"type":"gitwand/agent","login":"unknown"}
+{"type":"gitwand/error","code":"serverStart","text":"OpenCode's event stream ended before the run could start."}

@@ -1,10 +1,12 @@
 import { ref } from "vue";
 import { checkForUpdates, fetchBetaUpdate, installUpdate, openExternalUrl, type UpdateInfo } from "../utils/backend";
+import type { UpdateStep } from "../utils/installUpdate";
 
 /** What the update modal exposes (`UpdateModal.vue`'s `defineExpose`). */
 interface UpdateModalHandle {
   setProgress(fraction: number): void;
-  setRelaunchError(msg: string): void;
+  setIdle(): void;
+  setError(step: UpdateStep): void;
 }
 
 /**
@@ -34,16 +36,15 @@ export function useUpdateCheck(channel: () => string | undefined) {
     }
     // Auto-install path (stable channel): Tauri downloads + replaces in place.
     try {
-      await installUpdate((fraction) => updateModalRef.value?.setProgress(fraction));
+      const installed = await installUpdate((fraction) => updateModalRef.value?.setProgress(fraction));
+      if (installed) pendingUpdate.value = null;
+      // "Later" to the native question: the modal offers the same download again.
+      else updateModalRef.value?.setIdle();
     } catch (err) {
-      // relaunch() failed after a successful download (e.g. macOS Gatekeeper
-      // delay). Reset the modal so the user isn't stuck on an infinite
-      // spinner, and surface a dismissible message to reopen manually.
-      updateModalRef.value?.setRelaunchError(String(err));
+      // The modal stays, to say what failed and offer to try again.
+      console.warn("[update]", err);
+      updateModalRef.value?.setError((err as { step?: UpdateStep }).step ?? "download");
     }
-    // installUpdate either relaunches (normal) or throws (caught above).
-    // Either way, clear the pending update so the modal can be closed.
-    pendingUpdate.value = null;
   }
 
   return { pendingUpdate, updateModalRef, runUpdateCheck, onInstallUpdate };

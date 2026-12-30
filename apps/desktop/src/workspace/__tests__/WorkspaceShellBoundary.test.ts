@@ -43,7 +43,7 @@ vi.mock("../WorkspaceBody.vue", async () => {
     },
   };
 });
-vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
+vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { vTooltip } from "../../directives/tooltip";
@@ -93,7 +93,7 @@ describe("WorkspaceShell — error boundary", () => {
     expect(fallback).not.toBeNull();
     expect(fallback!.textContent).toContain("chunk failed to load");
     fallback!.querySelector<HTMLElement>("button.btn")!.click();
-    expect(freshSwitch).toHaveBeenCalledWith(false);
+    expect(freshSwitch).toHaveBeenCalledWith(false, "crash");
     expect(caught).toEqual([]);
   });
 
@@ -109,7 +109,7 @@ describe("WorkspaceShell — error boundary", () => {
     const button = fallback!.querySelector<HTMLElement>("button.btn")!;
     expect(button.textContent!.trim()).toBe(tw("backToClassic"));
     button.click();
-    expect(switchInterface).toHaveBeenCalledWith(false);
+    expect(switchInterface).toHaveBeenCalledWith(false, "crash");
     expect(caught).toEqual([]);
   });
 

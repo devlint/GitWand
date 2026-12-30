@@ -12,9 +12,11 @@
  * - Polished tabs with animation + count badges
  */
 import { originalImageUrl, proxyImageUrl } from "../utils/imageProxy";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { computed, inject, nextTick, provide, ref, onMounted, onUnmounted, watch } from "vue";
 import { PR_PANEL_KEY, isMergeConflict, type PrPanelState } from "../composables/usePrPanel";
 import { renderMarkdown, onMarkdownLinkClick, hasBlockedRemoteImages } from "../composables/useSafeHtml";
+import { PR_PANE_KEY, PR_SEND_KEY } from "../composables/usePrPane";
 import { PR_REMOTE_IMAGES_KEY, commentsWithheldImages } from "../composables/useRemoteImages";
 import { PR_ATTACHMENTS_KEY, usePrAttachments } from "../composables/usePrAttachments";
 import RemoteImagesNotice from "./RemoteImagesNotice.vue";
@@ -27,6 +29,7 @@ import PrInlineDiff from "./PrInlineDiff.vue";
 import PrReviewModal from "./PrReviewModal.vue";
 import PrIntelligencePanel from "./PrIntelligencePanel.vue";
 import PrReactions from "./PrReactions.vue";
+import { ESC_Z, useEscapeLayer } from "../utils/escapeStack";
 import { resolvePrReviewShortcut, isEditableTarget } from "../composables/usePrReviewKeymap";
 import { usePrReviewNav } from "../composables/usePrReviewNav";
 import { useSettings } from "../composables/useSettings";
@@ -40,6 +43,17 @@ import { getAiExtraContext } from "../composables/useAiExtraContext";
 import { nestReplies, type CommentWithReplies } from "../utils/prCommentThreads";
 
 const { t } = useI18n();
+
+const props = defineProps<{
+  /** Shown in the workspace's split pane: the actions that write the
+   *  repository's worktree or change the PR's state (checkout, mark as ready,
+   *  merge, auto-merge, apply suggestion) are not offered. Absent in v3. */
+  pane?: boolean;
+}>();
+provide(PR_PANE_KEY, computed(() => props.pane === true));
+const sendTo = inject(PR_SEND_KEY, null);
+const sendAllReason = computed(() => sendTo && (sendTo.disabledReason.value
+  ?? (sendTo.sendableCount(p.prComments.value) ? null : sendTo.labels.value.none)));
 
 const emit = defineEmits<{
   (e: "refresh"): void;
@@ -100,6 +114,8 @@ const isAiUpdating = computed(() => {
 const editingBody = ref<string | null>(null);
 /** Manual title edit in progress; null when not editing. */
 const editingTitle = ref<string | null>(null);
+useTypedDraft(() => isTyped(editingBody.value ?? "", p.prDetail.value?.body));
+useTypedDraft(() => isTyped(editingTitle.value ?? "", p.prDetail.value?.title));
 const titleInput = ref<HTMLInputElement | null>(null);
 const savingTitle = ref(false);
 const savingBody = ref(false);
@@ -447,10 +463,9 @@ const prReviewNav = usePrReviewNav({
   findings: p.preReviewFindings,
 });
 
+useEscapeLayer(() => fullscreenImageUrl.value, () => { fullscreenImageUrl.value = null; }, ESC_Z.image);
+
 function handleKeydown(e: KeyboardEvent) {
-  if (e.key === "Escape" && fullscreenImageUrl.value) {
-    fullscreenImageUrl.value = null;
-  }
   if (p.detailTab.value === "diff") {
     const focused = !isEditableTarget(document.activeElement) && !fullscreenImageUrl.value;
     const action = resolvePrReviewShortcut(e, { focused });
@@ -570,11 +585,14 @@ function copyCommentLink(c: { url: string; id: number }) {
 
 const editingCommentId = ref<number | null>(null);
 const editDraft = ref("");
+/** The comment as it was. */
+const editStart = ref("");
+useTypedDraft(() => isTyped(editDraft.value, editStart.value));
 const editSaving = ref(false);
 function startCommentEdit(c: { id: number; body: string }) {
   confirmingDeleteId.value = null;
   editingCommentId.value = c.id;
-  editDraft.value = c.body;
+  editDraft.value = editStart.value = c.body;
 }
 function cancelCommentEdit() {
   editingCommentId.value = null;
@@ -617,6 +635,7 @@ function isCommentBusy(id: number): boolean {
 // One box open at a time, keyed by the id of the comment that opened the thread.
 const replyingTo = ref<number | null>(null);
 const replyDraft = ref("");
+useTypedDraft(() => isTyped(replyDraft.value));
 const replySending = ref(false);
 let replyBox: HTMLTextAreaElement | null = null;
 function setReplyBox(el: unknown) {
@@ -672,7 +691,7 @@ function submitRequestReviewers() {
        signed URL) fetches signed URLs: `error` does not bubble, hence capture. -->
   <div class="pdv-root" @error.capture="attachments.onImageError">
     <!-- Merge dialog -->
-    <div v-if="p.mergingPr.value" class="pdv-merge-dialog">
+    <div v-if="!pane && p.mergingPr.value" class="pdv-merge-dialog">
       <p class="pdv-merge-prompt">
         {{ t('pr.detail.mergePromptPrefix') }}
         <strong>#{{ p.mergingPr.value.number }}</strong>
@@ -806,14 +825,14 @@ function submitRequestReviewers() {
                 </svg>
                 <span>{{ p.forgeLabel.value }}</span>
               </button>
-              <button class="pdv-btn" @click="p.checkoutPr(p.selectedPr.value!)">
+              <button v-if="!pane" class="pdv-btn" @click="p.checkoutPr(p.selectedPr.value!)">
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M3 8h10M8 3l5 5-5 5" />
                 </svg>
                 <span>{{ t('pr.detail.checkout') }}</span>
               </button>
               <button
-                v-if="isOpenPr && p.prDetail.value?.draft"
+                v-if="!pane && isOpenPr && p.prDetail.value?.draft"
                 class="pdv-btn pdv-btn--accent"
                 @click="p.convertDraftToReady(p.selectedPr.value!)"
               >
@@ -823,7 +842,7 @@ function submitRequestReviewers() {
                 <span>{{ t('pr.detail.markAsReady') }}</span>
               </button>
               <button
-                v-if="isOpenPr"
+                v-if="!pane && isOpenPr"
                 class="pdv-btn pdv-btn--primary"
                 :disabled="p.mergeBlocked.value"
                 :title="p.mergeBlocked.value ? p.mergeBlockedReason.value : undefined"
@@ -839,7 +858,7 @@ function submitRequestReviewers() {
                 <span>{{ t('pr.detail.merge') }}</span>
               </button>
               <button
-                v-if="isOpenPr && p.autoMergeOffer.value.kind === 'arm'"
+                v-if="!pane && isOpenPr && p.autoMergeOffer.value.kind === 'arm'"
                 class="pdv-btn"
                 @click="p.armAutoMerge()"
               >
@@ -849,7 +868,7 @@ function submitRequestReviewers() {
                 </svg>
                 <span>{{ t('pr.detail.autoMergeArm') }}</span>
               </button>
-              <span v-else-if="isOpenPr && p.autoMergeOffer.value.kind === 'disarm'" class="pdv-automerge-armed">
+              <span v-else-if="!pane && isOpenPr && p.autoMergeOffer.value.kind === 'disarm'" class="pdv-automerge-armed">
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="8" cy="8" r="6" />
                   <path d="M8 4.5V8l2.6 1.6" />
@@ -862,7 +881,7 @@ function submitRequestReviewers() {
             </div>
             <!-- Under the buttons, not beside them: the reason can be long. -->
             <p
-              v-if="isOpenPr && p.autoMergeOffer.value.kind === 'explain'"
+              v-if="!pane && isOpenPr && p.autoMergeOffer.value.kind === 'explain'"
               class="pdv-automerge-unavailable"
               :title="autoMergeExplainReason || undefined"
             >
@@ -1521,6 +1540,14 @@ function submitRequestReviewers() {
                         :class="{ 'pdv-thread-btn--resolve': !item.resolved }"
                         @click="p.handleSetThreadResolved(item, !item.resolved)"
                       >{{ item.resolved ? t('pr.comment.unresolveThread') : t('pr.comment.resolveThread') }}</button>
+                      <button
+                        v-if="sendTo && !item.resolved && item.in_reply_to_id == null"
+                        type="button"
+                        class="btn btn--ghost btn--sm"
+                        :disabled="!!sendTo.disabledReason.value"
+                        :title="sendTo.disabledReason.value ?? undefined"
+                        @click="sendTo.send(p.prComments.value, item.id)"
+                      >{{ sendTo.labels.value.one }}</button>
                     </div>
                   </div>
                 </li>
@@ -1554,6 +1581,14 @@ function submitRequestReviewers() {
                   @click="p.hideViewed.value = !p.hideViewed.value"
                 >{{ t('pr.viewed.hide') }}</button>
               </div>
+              <button
+                v-if="sendTo"
+                type="button"
+                class="btn btn--ghost btn--sm"
+                :disabled="!!sendAllReason"
+                :title="sendAllReason ?? undefined"
+                @click="sendTo.send(p.prComments.value, null)"
+              >{{ sendTo.labels.value.all }}</button>
               <button
                 v-for="file in p.visibleDiffFiles.value"
                 :key="file.path"

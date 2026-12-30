@@ -7,6 +7,7 @@
  * from then on.
  */
 
+import "./workspaceShellMocks"; // no dev-server request for the PR reads
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { nextTick, type App } from "vue";
 
@@ -16,11 +17,12 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     ...real,
     isTauri: () => false,
     setGitConfig: vi.fn(async () => {}),
-    pickFolder: vi.fn(async () => null),
+    repoOpenDialog: vi.fn(async () => null),
     registerBrowserFolderPicker: vi.fn(),
     listDir: vi.fn(async () => {
       throw new Error("no listing in tests");
     }),
+    repoAdmissionCheck: vi.fn(async (paths: string[]) => paths.map((path) => ({ path, state: "admitted" }))),
     gitWorktreeList: vi.fn(),
     terminalOpen: vi.fn(),
     terminalWrite: vi.fn(async () => {}),
@@ -29,7 +31,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     watchRepoStart: vi.fn(async () => 1),
     watchRepoStop: vi.fn(async () => {}),
     clipboardReadText: vi.fn(async () => ""),
-    clipboardWriteText: vi.fn(async () => {}),
+    clipboardWriteText: vi.fn(async () => true),
     openExternalUrl: vi.fn(async () => {}),
     worktreeResolveBase: vi.fn(),
     worktreeCreate: vi.fn(),
@@ -39,11 +41,20 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     worktreeUrl: vi.fn(async () => null),
   };
 });
-vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
+vi.mock("../../utils/backend-tasks", () => ({
+  tasksSync: vi.fn(async () => ({ tasks: [], owned: [], defaultBranch: null, commonDir: "", readonlyError: null })),
+  taskRename: vi.fn(async () => {}),
+  taskArchive: vi.fn(async () => {}),
+  taskRestore: vi.fn(async () => {}),
+  taskForget: vi.fn(async () => {}),
+  taskDismissPr: vi.fn(async () => {}),
+  worktreeAgentLock: vi.fn(async () => "unchanged"),
+}));
+vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
-import { __resetTasksForTests, useTasks } from "../useTasks";
+import { __resetTasksForTests, __setStartOnHomeForTests, useTasks } from "../useTasks";
 import { useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
 import { __resetOutputForTests } from "../../composables/terminalOutput";
@@ -113,6 +124,8 @@ let container: HTMLElement;
 
 beforeEach(() => {
   __resetTasksForTests();
+  // These tests start on a task (the launch on the home: WorkspaceHome.test.ts).
+  __setStartOnHomeForTests(false);
   __resetForTests();
   __resetOutputForTests();
   vi.clearAllMocks();
@@ -302,6 +315,23 @@ describe("WorkspaceShell — new task", () => {
     const [cwd, path, hook, hash] = vi.mocked(worktreeRunHook).mock.calls[0];
     expect([cwd, path, hook, hash]).toEqual(["/r1", NEW, "setup", "h1"]);
     expect(selectedAtSetup).toBe(NEW);
+  });
+
+  it("says that a refused .gitwandrc was not used, among the shell's lines", async () => {
+    vi.mocked(worktreeHooksTrust).mockResolvedValue({
+      hooks: { setup: null, teardown: null, url: null },
+      hash: null,
+      trusted: true,
+      repoRoot: "/r1",
+      refusedConfig: { file: ".gitwandrc", reason: "outside" },
+    });
+    await mountShell();
+    await openDialog();
+    await typeName("x");
+    createButton().click();
+    const line = t("worktree.configRefused", ".gitwandrc", t("worktree.configOutside"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain(line), { timeout: 5000 });
+    expect(selectedPath()).toBe(NEW);
   });
 
   it("cancelling at the trust prompt creates nothing and keeps the dialog open", async () => {
@@ -554,6 +584,13 @@ describe("WorkspaceShell — new task", () => {
     container.querySelector<HTMLElement>(".ws-error button")!.click();
     await settle();
     expect(errorLines()).toEqual([t("worktree.setupStartFailed", "spawn failed")]);
+  });
+
+  it("the new-task dialog opens with the workspace frame", async () => {
+    await mountShell();
+    await openDialog();
+    expect(dialog()!.classList.contains("ws-modal")).toBe(true);
+    expect(dialog()!.closest(".base-modal-overlay")!.classList.contains("ws-modal")).toBe(true);
   });
 
   it("Escape closes the dialog and creates nothing", async () => {

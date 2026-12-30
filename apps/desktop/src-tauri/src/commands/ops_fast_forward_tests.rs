@@ -7,6 +7,7 @@ use super::ops::{
     fast_forward_to_upstream_locked, git_fast_forward_to_upstream, FastForwardResult,
 };
 use crate::git::cmd::git_binary;
+use crate::repo_registry::RepoDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -136,17 +137,13 @@ fn purely_behind_fast_forwards_without_a_merge_commit() {
 }
 
 #[test]
-fn command_wrapper_validates_cwd_and_fast_forwards() {
+fn command_wrapper_fast_forwards() {
     let fx = fixture(1);
-    let r = tauri::async_runtime::block_on(git_fast_forward_to_upstream(
-        fx.me.to_str().unwrap().to_string(),
-    ))
+    let r = tauri::async_runtime::block_on(git_fast_forward_to_upstream(RepoDir::opened_for_test(
+        &fx.me,
+    )))
     .unwrap();
     assert!(r.fast_forwarded);
-    assert!(
-        tauri::async_runtime::block_on(git_fast_forward_to_upstream("relative/path".into()))
-            .is_err()
-    );
 }
 
 #[test]

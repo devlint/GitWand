@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, reactive } from "vue";
 import { useI18n } from "../composables/useI18n";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { useSettings } from "../composables/useSettings";
 import { useCustomAutomations, type CustomAutomationRule } from "../composables/useCustomAutomations";
 
@@ -88,6 +89,11 @@ const blankForm = (): Omit<CustomAutomationRule, "id"> => ({
 });
 
 const form = reactive<Omit<CustomAutomationRule, "id">>(blankForm());
+
+useTypedDraft(() => {
+  const rule = rules.value.find((r) => r.id === editingId.value);
+  return showAddForm.value && (isTyped(form.command, rule?.command) || isTyped(form.commitMessage, rule?.commitMessage));
+});
 
 function openAddForm() {
   Object.assign(form, blankForm());

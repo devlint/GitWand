@@ -1,9 +1,10 @@
+use super::identity::{identity_args, CommitIdentity};
 use crate::git::*;
+use crate::repo_registry::{RepoDir, UNTRACKED};
 use crate::types::*;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// Take a Time Machine snapshot before a destructive operation (v3.8).
@@ -39,13 +40,13 @@ pub(crate) fn snapshot_before(
 // ─── Git stage / unstage ─────────────────────────────────────
 
 #[tauri::command]
-pub(crate) async fn git_stage(cwd: String, paths: Vec<String>) -> Result<(), String> {
+pub(crate) async fn git_stage(cwd: RepoDir, paths: Vec<String>) -> Result<(), String> {
     if paths.is_empty() {
         return Ok(());
     }
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let mut cmd = git_literal_cmd();
-    cmd.arg("add").arg("--").current_dir(&cwd);
+    cmd.arg("add").arg("--").current_dir(cwd.as_str());
     for p in &paths {
         cmd.arg(p);
     }
@@ -60,14 +61,17 @@ pub(crate) async fn git_stage(cwd: String, paths: Vec<String>) -> Result<(), Str
 }
 
 #[tauri::command]
-pub(crate) async fn git_unstage(cwd: String, paths: Vec<String>) -> Result<(), String> {
+pub(crate) async fn git_unstage(cwd: RepoDir, paths: Vec<String>) -> Result<(), String> {
     // Without a name, `git reset` unstages everything.
     if paths.is_empty() {
         return Ok(());
     }
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let mut cmd = git_literal_cmd();
-    cmd.arg("reset").arg("HEAD").arg("--").current_dir(&cwd);
+    cmd.arg("reset")
+        .arg("HEAD")
+        .arg("--")
+        .current_dir(cwd.as_str());
     for p in &paths {
         cmd.arg(p);
     }
@@ -101,9 +105,9 @@ fn refuse_lossy_patch(patch: &str, written: char) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) async fn git_stage_patch(cwd: String, patch: String) -> Result<(), String> {
+pub(crate) async fn git_stage_patch(cwd: RepoDir, patch: String) -> Result<(), String> {
     refuse_lossy_patch(&patch, '+')?;
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let mut cmd = git_cmd();
     cmd.args([
         "apply",
@@ -112,7 +116,7 @@ pub(crate) async fn git_stage_patch(cwd: String, patch: String) -> Result<(), St
         "--whitespace=nowarn",
         "-",
     ])
-    .current_dir(&cwd)
+    .current_dir(cwd.as_str())
     .stdin(std::process::Stdio::piped());
     let mut child = cmd
         .spawn()
@@ -134,9 +138,9 @@ pub(crate) async fn git_stage_patch(cwd: String, patch: String) -> Result<(), St
 }
 
 #[tauri::command]
-pub(crate) async fn git_unstage_patch(cwd: String, patch: String) -> Result<(), String> {
+pub(crate) async fn git_unstage_patch(cwd: RepoDir, patch: String) -> Result<(), String> {
     refuse_lossy_patch(&patch, '-')?;
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let mut cmd = git_cmd();
     cmd.args([
         "apply",
@@ -146,7 +150,7 @@ pub(crate) async fn git_unstage_patch(cwd: String, patch: String) -> Result<(), 
         "--whitespace=nowarn",
         "-",
     ])
-    .current_dir(&cwd)
+    .current_dir(cwd.as_str())
     .stdin(std::process::Stdio::piped());
     let mut child = cmd
         .spawn()
@@ -171,38 +175,22 @@ pub(crate) async fn git_unstage_patch(cwd: String, patch: String) -> Result<(), 
 
 #[tauri::command]
 pub(crate) async fn git_commit(
-    cwd: String,
+    cwd: RepoDir,
     message: String,
-    identity_name: Option<String>,
-    identity_email: Option<String>,
-    identity_signing_key: Option<String>,
+    identity: Option<CommitIdentity>,
 ) -> Result<String, String> {
-    let _repo = repo_lock::write(&cwd);
+    let identity = identity_args(identity.as_ref())?;
+    let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
-    let mut cmd = git_cmd();
-    // Inject identity overrides before the `commit` sub-command so git sees
-    // them. The profile's signing key goes with them: the overridden email
-    // signed with the global key shows as Unverified on the forges.
-    let name = identity_name.as_deref().map(str::trim).unwrap_or("");
-    let email = identity_email.as_deref().map(str::trim).unwrap_or("");
-    if !name.is_empty() && !email.is_empty() {
-        cmd.arg("-c")
-            .arg(format!("user.name={}", name))
-            .arg("-c")
-            .arg(format!("user.email={}", email));
-        let key = identity_signing_key.as_deref().map(str::trim).unwrap_or("");
-        if !key.is_empty() {
-            cmd.arg("-c").arg(format!("user.signingkey={}", key));
-        }
-    }
-    let output = cmd
+    let output = git_cmd()
+        .args(&identity)
         .args(["commit", "-m", &message])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git commit: {}", e))?;
     record_cmd(
         &format!("git commit -m {:?}", message),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -215,7 +203,7 @@ pub(crate) async fn git_commit(
     // Return the new commit hash
     let log_output = git_cmd()
         .args(["rev-parse", "--short", "HEAD"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to get commit hash: {}", e))?;
 
@@ -226,17 +214,23 @@ pub(crate) async fn git_commit(
 }
 
 #[tauri::command]
-pub(crate) async fn git_amend_commit(cwd: String, message: String) -> Result<String, String> {
-    let _repo = repo_lock::write(&cwd);
+pub(crate) async fn git_amend_commit(
+    cwd: RepoDir,
+    message: String,
+    identity: Option<CommitIdentity>,
+) -> Result<String, String> {
+    let identity = identity_args(identity.as_ref())?;
+    let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
     let output = git_cmd()
+        .args(&identity)
         .args(["commit", "--amend", "-m", &message])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git commit --amend: {}", e))?;
     record_cmd(
         &format!("git commit --amend -m {:?}", message),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -248,7 +242,7 @@ pub(crate) async fn git_amend_commit(cwd: String, message: String) -> Result<Str
 
     let log_output = git_cmd()
         .args(["rev-parse", "--short", "HEAD"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to get commit hash: {}", e))?;
 
@@ -260,18 +254,20 @@ pub(crate) async fn git_amend_commit(cwd: String, message: String) -> Result<Str
 
 #[tauri::command]
 pub(crate) async fn git_split_commit(
-    cwd: String,
+    cwd: RepoDir,
     first_patch: String,
     first_message: String,
     second_message: String,
+    identity: Option<CommitIdentity>,
 ) -> Result<GitSplitCommitResult, String> {
     refuse_lossy_patch(&first_patch, '+')?;
+    let identity = identity_args(identity.as_ref())?;
 
     // Step 1: save original HEAD SHA for rollback
     let original_sha = {
         let output = git_cmd()
             .args(["rev-parse", "HEAD"])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to read HEAD: {}", e))?;
         if !output.status.success() {
@@ -294,7 +290,7 @@ pub(crate) async fn git_split_commit(
     {
         let output = git_cmd()
             .args(["status", "--porcelain"])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to read status: {}", e))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -311,7 +307,7 @@ pub(crate) async fn git_split_commit(
     {
         let output = git_cmd()
             .args(["rev-list", "--parents", "-n", "1", "HEAD"])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to read HEAD parents: {}", e))?;
         if !output.status.success() {
@@ -336,11 +332,38 @@ pub(crate) async fn git_split_commit(
         }
     }
 
+    // Both halves stay by the author of the commit, at its date: whoever splits
+    // it is their committer, as for an amend or a rebase.
+    let author = {
+        let output = git_cmd()
+            .args([
+                "show",
+                "-s",
+                "--no-show-signature",
+                "--date=raw",
+                "--format=%an%x00%ae%x00%ad",
+                "HEAD",
+            ])
+            .current_dir(cwd.as_str())
+            .output()
+            .map_err(|e| format!("Failed to read the commit's author: {}", e))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut fields = stdout.trim_end().splitn(3, '\0');
+        match (fields.next(), fields.next(), fields.next()) {
+            (Some(name), Some(email), Some(date)) if output.status.success() => [
+                ("GIT_AUTHOR_NAME", name.to_string()),
+                ("GIT_AUTHOR_EMAIL", email.to_string()),
+                ("GIT_AUTHOR_DATE", format!("@{date}")),
+            ],
+            _ => return Err("Failed to read the commit's author".to_string()),
+        }
+    };
+
     // Step 2: reset --mixed HEAD^ — changes from the commit become unstaged
     {
         let output = git_cmd()
             .args(["reset", "--mixed", "HEAD^"])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to run git reset: {}", e))?;
         if !output.status.success() {
@@ -362,32 +385,32 @@ pub(crate) async fn git_split_commit(
             "--whitespace=nowarn",
             "-",
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .stdin(std::process::Stdio::piped());
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                rollback(&cwd, &original_sha);
+                rollback(cwd.as_str(), &original_sha);
                 return Err(format!("Failed to run git apply: {}", e));
             }
         };
         if let Some(ref mut stdin) = child.stdin {
             use std::io::Write;
             if let Err(e) = stdin.write_all(first_patch.as_bytes()) {
-                rollback(&cwd, &original_sha);
+                rollback(cwd.as_str(), &original_sha);
                 return Err(format!("Failed to write patch: {}", e));
             }
         }
         let output = match child.wait_with_output() {
             Ok(o) => o,
             Err(e) => {
-                rollback(&cwd, &original_sha);
+                rollback(cwd.as_str(), &original_sha);
                 return Err(format!("Failed to wait for git apply: {}", e));
             }
         };
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            rollback(&cwd, &original_sha);
+            rollback(cwd.as_str(), &original_sha);
             return Err(format!(
                 "git apply failed while staging first patch: {}",
                 stderr
@@ -398,21 +421,23 @@ pub(crate) async fn git_split_commit(
     // Step 4: create commit A
     let first_hash = {
         let output = git_cmd()
+            .args(&identity)
             .args(["commit", "-m", &first_message])
-            .current_dir(&cwd)
+            .envs(author.clone())
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| {
-                rollback(&cwd, &original_sha);
+                rollback(cwd.as_str(), &original_sha);
                 format!("Failed to run git commit (first): {}", e)
             })?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            rollback(&cwd, &original_sha);
+            rollback(cwd.as_str(), &original_sha);
             return Err(format!("git commit failed (first): {}", stderr));
         }
         let hash_output = git_cmd()
             .args(["rev-parse", "--short", "HEAD"])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to read first hash: {}", e))?;
         String::from_utf8_lossy(&hash_output.stdout)
@@ -424,15 +449,15 @@ pub(crate) async fn git_split_commit(
     {
         let output = git_cmd()
             .args(["add", "-A", "."])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| {
-                rollback(&cwd, &original_sha);
+                rollback(cwd.as_str(), &original_sha);
                 format!("Failed to run git add: {}", e)
             })?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            rollback(&cwd, &original_sha);
+            rollback(cwd.as_str(), &original_sha);
             return Err(format!("git add -A failed: {}", stderr));
         }
     }
@@ -440,21 +465,23 @@ pub(crate) async fn git_split_commit(
     // Step 6: create commit B with the remaining hunks
     let second_hash = {
         let output = git_cmd()
+            .args(&identity)
             .args(["commit", "-m", &second_message])
-            .current_dir(&cwd)
+            .envs(author.clone())
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| {
-                rollback(&cwd, &original_sha);
+                rollback(cwd.as_str(), &original_sha);
                 format!("Failed to run git commit (second): {}", e)
             })?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            rollback(&cwd, &original_sha);
+            rollback(cwd.as_str(), &original_sha);
             return Err(format!("git commit failed (second): {}", stderr));
         }
         let hash_output = git_cmd()
             .args(["rev-parse", "--short", "HEAD"])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to read second hash: {}", e))?;
         String::from_utf8_lossy(&hash_output.stdout)
@@ -634,7 +661,7 @@ fn remote_branch_of(refspecs: &str, tracking: &str) -> Option<String> {
 
 #[tauri::command]
 pub(crate) async fn git_push(
-    cwd: String,
+    cwd: RepoDir,
     set_upstream: Option<bool>,
     force: Option<bool>,
     lease_branch: Option<String>,
@@ -655,7 +682,7 @@ pub(crate) async fn git_push(
     // (checkout/pull/rebase) mutating the refs it publishes, nor another push
     // to the same repo (concurrent first-publish create → "reference already
     // exists"). See `repo_lock::push`.
-    let _repo = repo_lock::push(&cwd);
+    let _repo = repo_lock::push(cwd.as_str());
     // The lease names the branch the push actually updates on the remote,
     // which `push.default=upstream` can name differently from the local one.
     let lease_arg = match (lease_branch.as_deref(), lease_sha.as_deref()) {
@@ -666,7 +693,7 @@ pub(crate) async fn git_push(
             Some(force_with_lease_arg(branch, sha)?)
         }
         (Some(branch), Some(sha)) => Some(force_with_lease_arg(
-            &match push_destination(&cwd, branch) {
+            &match push_destination(cwd.as_str(), branch) {
                 PushDest::Branch(dest) => dest,
                 PushDest::None => branch.to_string(),
                 // Leasing the local name would lease nothing: git pushes the
@@ -697,7 +724,9 @@ pub(crate) async fn git_push(
                 // a branch pushed under another name (`push.default=upstream`)
                 // would always be refused: no `--force-if-includes` there.
                 args.push("--force-with-lease");
-                let renamed = match head_branch(&cwd).map(|b| (push_destination(&cwd, &b), b)) {
+                let renamed = match head_branch(cwd.as_str())
+                    .map(|b| (push_destination(cwd.as_str(), &b), b))
+                {
                     Some((PushDest::Branch(d), b)) => d != b,
                     // A destination git names but whose branch cannot be
                     // read: neither the reflog check nor a lease can be
@@ -729,12 +758,12 @@ pub(crate) async fn git_push(
     let _t0 = Instant::now();
     let output = git_cmd()
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git push: {}", e))?;
     record_cmd(
         &format!("git {}", args.join(" ")),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -765,7 +794,7 @@ pub(crate) async fn git_push(
 /// branches that sit below the one checked out.
 #[tauri::command]
 pub(crate) async fn git_push_branch(
-    cwd: String,
+    cwd: RepoDir,
     branch: String,
     lease_sha: String,
 ) -> Result<GitPushPullResult, String> {
@@ -773,12 +802,12 @@ pub(crate) async fn git_push_branch(
     let lease_for = |remote_branch: &str| force_with_lease_arg(remote_branch, &lease_sha);
     // Same guard as `git_push`: refs only, so concurrent with reads, but
     // serialized against writers and other pushes.
-    let _repo = repo_lock::push(&cwd);
+    let _repo = repo_lock::push(cwd.as_str());
     let config = |var: &str| -> Result<Option<String>, String> {
         let key = format!("branch.{branch}.{var}");
         let out = git_cmd()
             .args(["config", "--get", &key])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to read {key}: {e}"))?;
         match out.status.code() {
@@ -815,12 +844,12 @@ pub(crate) async fn git_push_branch(
     let _t0 = Instant::now();
     let output = git_cmd()
         .args(args)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git push: {}", e))?;
     record_cmd(
         "git push (branch)",
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -851,23 +880,23 @@ pub(crate) async fn git_push_branch(
 /// fills with progress lines.
 #[tauri::command]
 pub(crate) async fn git_fetch(
-    cwd: String,
+    cwd: RepoDir,
     on_progress: tauri::ipc::Channel<CloneProgress>,
     remote: Option<String>,
 ) -> Result<GitPushPullResult, String> {
     // `remote`: fetch that one (a force push's push remote) instead of the
-    // default. A name starting with `-` would read as an option.
+    // default.
     if let Some(remote) = &remote {
-        check_remote(remote)?;
+        listed_remote(cwd.as_str(), remote)?;
     }
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
 
-    let refs_before = crate::git::libgit2::ref_fingerprint(&cwd);
+    let refs_before = crate::git::libgit2::ref_fingerprint(cwd.as_str());
     let mut child = git_cmd()
         .args(["fetch", "--prune", "--progress"])
         .args(remote.as_deref())
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .stderr(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .spawn()
@@ -884,7 +913,7 @@ pub(crate) async fn git_fetch(
         .map_err(|e| format!("Failed to wait for git fetch: {}", e))?;
     record_cmd(
         "git fetch --prune --progress",
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         status.code().unwrap_or(-1),
     );
@@ -901,7 +930,10 @@ pub(crate) async fn git_fetch(
 
     // Whether the fetch moved any ref, so the caller only forces a full log
     // reload when it did (#287).
-    let refs_changed = match (refs_before, crate::git::libgit2::ref_fingerprint(&cwd)) {
+    let refs_changed = match (
+        refs_before,
+        crate::git::libgit2::ref_fingerprint(cwd.as_str()),
+    ) {
         (Some(before), Some(after)) => Some(before != after),
         _ => None,
     };
@@ -920,12 +952,14 @@ pub(crate) async fn git_fetch(
 
 #[tauri::command]
 pub(crate) async fn git_merge(
-    cwd: String,
+    cwd: RepoDir,
     branch: String,
     no_ff: Option<bool>,
+    identity: Option<CommitIdentity>,
 ) -> Result<GitPushPullResult, String> {
     check_revision(&branch)?;
-    let _repo = repo_lock::write(&cwd);
+    let identity = identity_args(identity.as_ref())?;
+    let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
     let mut args: Vec<&str> = vec!["merge", &branch];
     if no_ff.unwrap_or(false) {
@@ -935,13 +969,14 @@ pub(crate) async fn git_merge(
         args.push("--no-edit");
     }
     let output = git_cmd()
+        .args(&identity)
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git merge: {}", e))?;
     record_cmd(
         &format!("git {}", args.join(" ")),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -967,10 +1002,12 @@ pub(crate) async fn git_merge(
 
 #[tauri::command]
 pub(crate) async fn git_pull(
-    cwd: String,
+    cwd: RepoDir,
     strategy: String,
     autostash: Option<bool>,
+    identity: Option<CommitIdentity>,
 ) -> Result<GitPushPullResult, String> {
+    let identity = identity_args(identity.as_ref())?;
     let _t0 = Instant::now();
     // Pass the strategy flag EXPLICITLY so the user's pull-mode choice is
     // authoritative. A bare `git pull` defers to the ambient `pull.rebase`
@@ -988,15 +1025,16 @@ pub(crate) async fn git_pull(
     if autostash.unwrap_or(false) {
         args.push("--autostash");
     }
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let output = git_cmd()
+        .args(&identity)
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git pull: {}", e))?;
     record_cmd(
         &format!("git {}", args.join(" ")),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -1172,12 +1210,12 @@ pub(crate) fn fast_forward_to_upstream_locked(cwd: &str) -> Result<FastForwardRe
 /// lock is the point: multi-step write commands (snapshot then reset, …)
 /// serialize on it, and a background merge must not interleave inside one.
 #[tauri::command]
-pub(crate) async fn git_fast_forward_to_upstream(cwd: String) -> Result<FastForwardResult, String> {
+pub(crate) async fn git_fast_forward_to_upstream(
+    cwd: RepoDir,
+) -> Result<FastForwardResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let canon = safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
-        let canon = canon.to_str().ok_or("cwd is not valid UTF-8")?.to_string();
-        let _repo = repo_lock::write(&cwd);
-        fast_forward_to_upstream_locked(&canon)
+        let _repo = repo_lock::write(cwd.as_str());
+        fast_forward_to_upstream_locked(cwd.as_str())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1231,28 +1269,31 @@ fn operation_action_args(operation: &str, action: &str) -> Result<Vec<&'static s
 /// built (design §3).
 #[tauri::command]
 pub(crate) async fn git_operation_action(
-    cwd: String,
+    cwd: RepoDir,
     operation: String,
     action: String,
+    identity: Option<CommitIdentity>,
 ) -> Result<OperationActionResult, String> {
+    let identity = identity_args(identity.as_ref())?;
     let args = operation_action_args(&operation, &action)?;
     let label = format!("git {} {}", args[0], args[1]);
 
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
     let output = git_cmd()
+        .args(&identity)
         .args(&args)
         .env("GIT_EDITOR", "true")
         .env("EDITOR", "true")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
         .env("LANGUAGE", "")
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run {}: {}", label, e))?;
     record_cmd(
         &label,
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -1281,6 +1322,24 @@ pub(crate) struct InteractiveRebaseResult {
     pub conflict: bool,
 }
 
+fn is_commit_hash(s: &str) -> bool {
+    (4..=64).contains(&s.len()) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Refuses a line of an interactive rebase the interface does not write:
+/// git's other verbs run a command (`exec`) or move refs (`update-ref`).
+fn check_rebase_step(line: &str) -> Result<(), String> {
+    const VERBS: [&str; 6] = ["pick", "reword", "edit", "squash", "fixup", "drop"];
+    // What follows the commit is its subject, which git ignores.
+    let mut words = line.splitn(3, ' ');
+    let verb = words.next().unwrap_or("");
+    let commit = words.next().unwrap_or("");
+    if !VERBS.contains(&verb) || !is_commit_hash(commit) || line.contains('\n') {
+        return Err(format!("not a rebase step: {line}"));
+    }
+    Ok(())
+}
+
 /// Start an interactive rebase with a caller-supplied todo list.
 ///
 /// Git's interactive rebase normally opens `$GIT_SEQUENCE_EDITOR` on the todo
@@ -1295,14 +1354,20 @@ pub(crate) struct InteractiveRebaseResult {
 /// (pid + nanos), not user input, so there is no injection surface.
 #[tauri::command]
 pub(crate) async fn git_interactive_rebase(
-    cwd: String,
+    cwd: RepoDir,
     base: String,
     todo_lines: Vec<String>,
+    identity: Option<CommitIdentity>,
 ) -> Result<InteractiveRebaseResult, String> {
     check_revision(&base)?;
+    let identity = identity_args(identity.as_ref())?;
+    for line in &todo_lines {
+        check_rebase_step(line)?;
+    }
+    let cwd = cwd.as_str();
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -1329,12 +1394,13 @@ pub(crate) async fn git_interactive_rebase(
 
     let _t0 = Instant::now();
     let result = git_cmd()
+        .args(&identity)
         .args(["rebase", "-i", &base])
         .env("GIT_SEQUENCE_EDITOR", &editor_cmd)
         .env("GIT_EDITOR", "true")
         .env("EDITOR", "true")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output();
 
     // Best-effort cleanup; the temp file holds no secrets but shouldn't linger.
@@ -1343,7 +1409,7 @@ pub(crate) async fn git_interactive_rebase(
     let output = result.map_err(|e| format!("Failed to run git rebase -i: {}", e))?;
     record_cmd(
         "git rebase -i",
-        &cwd,
+        cwd,
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -1381,9 +1447,11 @@ pub(crate) async fn git_interactive_rebase(
 /// hanging a headless process forever.
 #[tauri::command]
 pub(crate) async fn git_rebase_onto(
-    cwd: String,
+    cwd: RepoDir,
     onto: String,
+    identity: Option<CommitIdentity>,
 ) -> Result<InteractiveRebaseResult, String> {
+    let identity = identity_args(identity.as_ref())?;
     let target = onto.trim().to_string();
     if target.is_empty() {
         return Err("rebase target must not be empty".to_string());
@@ -1394,9 +1462,10 @@ pub(crate) async fn git_rebase_onto(
         return Err(format!("invalid rebase target: {}", target));
     }
 
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
     let output = git_cmd()
+        .args(&identity)
         .args(["rebase", &target])
         .env("GIT_EDITOR", "true")
         .env("EDITOR", "true")
@@ -1405,12 +1474,12 @@ pub(crate) async fn git_rebase_onto(
         // it does not depend on how git was built (design §3).
         .env("LC_ALL", "C")
         .env("LANGUAGE", "")
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git rebase: {}", e))?;
     record_cmd(
         "git rebase",
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -1442,7 +1511,7 @@ pub(crate) async fn git_rebase_onto(
 /// mirror `/api/git-gitignore`: create the file if absent, skip an entry that
 /// is already there, and always leave a trailing newline.
 #[tauri::command]
-pub(crate) async fn git_add_to_gitignore(cwd: String, path: String) -> Result<(), String> {
+pub(crate) async fn git_add_to_gitignore(cwd: RepoDir, path: String) -> Result<(), String> {
     let entry = path.trim().to_string();
     if entry.is_empty() {
         return Err("gitignore entry must not be empty".to_string());
@@ -1453,8 +1522,10 @@ pub(crate) async fn git_add_to_gitignore(cwd: String, path: String) -> Result<()
         return Err("gitignore entry must be a single line".to_string());
     }
 
-    let _repo = repo_lock::write(&cwd);
-    let file = safe_repo_path(&cwd, ".gitignore")?;
+    let _repo = repo_lock::write(cwd.as_str());
+    // Not `RepoDir::file`: ignoring a first path in a home-level repository
+    // creates this very file, which git does not track yet.
+    let file = writable(safe_repo_path(cwd.as_str(), ".gitignore")?, ".gitignore")?;
     // Bytes, not text: a file that is not UTF-8 must not read as empty, or the
     // write below would replace everything it holds.
     let mut next = match std::fs::read(&file) {
@@ -1483,7 +1554,7 @@ pub(crate) async fn git_add_to_gitignore(cwd: String, path: String) -> Result<()
 
 #[tauri::command]
 pub(crate) async fn git_discard(
-    cwd: String,
+    cwd: RepoDir,
     paths: Vec<String>,
     untracked: bool,
     snapshots_enabled: Option<bool>,
@@ -1492,16 +1563,19 @@ pub(crate) async fn git_discard(
     if paths.is_empty() {
         return Ok(None);
     }
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let snapshot = snapshot_before(
-        &cwd,
+        cwd.as_str(),
         snapshots_enabled,
         "discard",
         &format!("Discard {} file(s)", paths.len()),
     );
     if untracked {
         let mut cmd = git_literal_cmd();
-        cmd.arg("clean").arg("-f").arg("--").current_dir(&cwd);
+        cmd.arg("clean")
+            .arg("-f")
+            .arg("--")
+            .current_dir(cwd.as_str());
         for p in &paths {
             cmd.arg(p);
         }
@@ -1514,7 +1588,7 @@ pub(crate) async fn git_discard(
         }
     } else {
         let mut cmd = git_literal_cmd();
-        cmd.arg("checkout").arg("--").current_dir(&cwd);
+        cmd.arg("checkout").arg("--").current_dir(cwd.as_str());
         for p in &paths {
             cmd.arg(p);
         }
@@ -1531,12 +1605,12 @@ pub(crate) async fn git_discard(
         // pointer change would survive the discard. For any discarded path that
         // is a declared submodule, run `git submodule update --force` so its
         // working HEAD is reset to the SHA recorded in the superproject index.
-        let sub_paths = declared_submodule_paths(&cwd);
+        let sub_paths = declared_submodule_paths(cwd.as_str());
         let to_reset: Vec<&String> = paths.iter().filter(|p| sub_paths.contains(*p)).collect();
         if !to_reset.is_empty() {
             let mut cmd = git_literal_cmd();
             cmd.args(["submodule", "update", "--force", "--"])
-                .current_dir(&cwd);
+                .current_dir(cwd.as_str());
             for p in &to_reset {
                 cmd.arg(p);
             }
@@ -1570,11 +1644,11 @@ fn declared_submodule_paths(cwd: &str) -> std::collections::HashSet<String> {
 
 #[tauri::command]
 pub(crate) async fn git_branches(
-    cwd: String,
+    cwd: RepoDir,
     default_branch: Option<String>,
 ) -> Result<Vec<GitBranch>, String> {
-    let _repo = repo_lock::read(&cwd);
-    let main_name = resolve_default_branch(&cwd, default_branch.as_deref());
+    let _repo = repo_lock::read(cwd.as_str());
+    let main_name = resolve_default_branch(cwd.as_str(), default_branch.as_deref());
     let output = git_cmd()
         .args([
             "branch", "-a",
@@ -1583,7 +1657,7 @@ pub(crate) async fn git_branches(
             // field add/reorder must be mirrored there and in the parser below.
             &format!("--format=%(HEAD)%(refname)\x1f%(upstream:short)\x1f%(upstream:track,nobracket)\x1f%(objectname:short) %(subject)\x1f%(committerdate:iso-strict)\x1f%(ahead-behind:{})\x1f%(symref)", main_name),
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git branch: {}", e))?;
 
@@ -1711,7 +1785,7 @@ pub(crate) async fn git_branches(
 
 #[tauri::command]
 pub(crate) async fn git_create_branch(
-    cwd: String,
+    cwd: RepoDir,
     name: String,
     checkout: bool,
     start_point: Option<String>,
@@ -1720,7 +1794,7 @@ pub(crate) async fn git_create_branch(
     if let Some(start) = &start_point {
         check_revision(start)?;
     }
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     if checkout {
         let mut args = vec!["checkout", "-b", &name];
         if let Some(ref sp) = start_point {
@@ -1729,12 +1803,12 @@ pub(crate) async fn git_create_branch(
         let _t0 = Instant::now();
         let output = git_cmd()
             .args(&args)
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to create branch: {}", e))?;
         record_cmd(
             &format!("git {}", args.join(" ")),
-            &cwd,
+            cwd.as_str(),
             _t0.elapsed().as_millis() as u64,
             output.status.code().unwrap_or(-1),
         );
@@ -1750,12 +1824,12 @@ pub(crate) async fn git_create_branch(
         let _t0 = Instant::now();
         let output = git_cmd()
             .args(&args)
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to create branch: {}", e))?;
         record_cmd(
             &format!("git {}", args.join(" ")),
-            &cwd,
+            cwd.as_str(),
             _t0.elapsed().as_millis() as u64,
             output.status.code().unwrap_or(-1),
         );
@@ -1769,15 +1843,15 @@ pub(crate) async fn git_create_branch(
 
 #[tauri::command]
 pub(crate) async fn git_switch_branch(
-    cwd: String,
+    cwd: RepoDir,
     name: String,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
     // `origin/-f` is listed as `-f`, which drops uncommitted changes.
     check_revision(&name)?;
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let snapshot = snapshot_before(
-        &cwd,
+        cwd.as_str(),
         snapshots_enabled,
         "checkout",
         &format!("Switch to {}", name),
@@ -1786,12 +1860,12 @@ pub(crate) async fn git_switch_branch(
     let output = git_cmd()
         // `--`: without a branch of that name, git would restore a file of it.
         .args(["checkout", &name, "--"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to switch branch: {}", e))?;
     record_cmd(
         &format!("git checkout {}", name),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -1804,22 +1878,22 @@ pub(crate) async fn git_switch_branch(
 
 #[tauri::command]
 pub(crate) async fn git_delete_branch(
-    cwd: String,
+    cwd: RepoDir,
     name: String,
     force: bool,
 ) -> Result<(), String> {
     check_revision(&name)?;
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let flag = if force { "-D" } else { "-d" };
     let _t0 = Instant::now();
     let output = git_cmd()
         .args(["branch", flag, &name])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to delete branch: {}", e))?;
     record_cmd(
         &format!("git branch {} {}", flag, name),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -1832,25 +1906,26 @@ pub(crate) async fn git_delete_branch(
 
 #[tauri::command]
 pub(crate) async fn git_delete_remote_branch(
-    cwd: String,
+    cwd: RepoDir,
     remote: String,
     name: String,
 ) -> Result<(), String> {
+    listed_remote(cwd.as_str(), &remote)?;
     // The remote chose this name.
-    check_remote(&remote)?;
     crate::stack::meta::validate_branch_name(&name)?;
+    let cwd = cwd.as_str();
     // Outbound push (deletes a remote ref): serialize against other pushes to
     // this repo, stay concurrent with reads. See `repo_lock::push`.
-    let _repo = repo_lock::push(&cwd);
+    let _repo = repo_lock::push(cwd);
     let _t0 = Instant::now();
     let output = git_cmd()
         .args(["push", &remote, "--delete", &format!("refs/heads/{name}")])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to delete remote branch: {}", e))?;
     record_cmd(
         &format!("git push {} --delete {}", remote, name),
-        &cwd,
+        cwd,
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -1863,7 +1938,7 @@ pub(crate) async fn git_delete_remote_branch(
 
 #[tauri::command]
 pub(crate) async fn git_rename_branch(
-    cwd: String,
+    cwd: RepoDir,
     old_name: String,
     new_name: String,
 ) -> Result<(), String> {
@@ -1871,7 +1946,7 @@ pub(crate) async fn git_rename_branch(
     check_revision(&new_name)?;
     let output = git_cmd()
         .args(["branch", "-m", &old_name, &new_name])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to rename branch: {}", e))?;
     if !output.status.success() {
@@ -1881,11 +1956,94 @@ pub(crate) async fn git_rename_branch(
     Ok(())
 }
 
+// ─── Absorb ───────────────────────────────────────────────
+
+/// Commit what is staged as a fixup of `target`.
+#[tauri::command]
+pub(crate) async fn git_commit_fixup(
+    cwd: RepoDir,
+    target: String,
+    identity: Option<CommitIdentity>,
+) -> Result<(), String> {
+    if !is_commit_hash(&target) {
+        return Err(format!("not a commit: {target}"));
+    }
+    let identity = identity_args(identity.as_ref())?;
+    run_absorb_step(
+        &cwd,
+        &identity,
+        &["commit", &format!("--fixup={target}")],
+        "git commit --fixup",
+    )
+}
+
+/// Fold the fixup commits made since `base` into the commits they fix. A
+/// conflict is an error, with the rebase left in progress.
+#[tauri::command]
+pub(crate) async fn git_rebase_autosquash(
+    cwd: RepoDir,
+    base: String,
+    identity: Option<CommitIdentity>,
+) -> Result<(), String> {
+    if !is_commit_hash(&base) {
+        return Err(format!("not a commit: {base}"));
+    }
+    let identity = identity_args(identity.as_ref())?;
+    // Without `-i`, git before 2.44 ignores `--autosquash`.
+    run_absorb_step(
+        &cwd,
+        &identity,
+        &["rebase", "-i", "--autosquash", &base],
+        "git rebase --autosquash",
+    )
+}
+
+fn run_absorb_step(
+    cwd: &RepoDir,
+    identity: &[String],
+    args: &[&str],
+    label: &str,
+) -> Result<(), String> {
+    let _repo = repo_lock::write(cwd.as_str());
+    let _t0 = Instant::now();
+    let output = git_cmd()
+        .args(identity)
+        .args(args)
+        .env("GIT_SEQUENCE_EDITOR", "true")
+        .env("GIT_EDITOR", "true")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .current_dir(cwd.as_str())
+        .output()
+        .map_err(|e| format!("Failed to run {label}: {e}"))?;
+    record_cmd(
+        &format!("git {}", args.join(" ")),
+        cwd.as_str(),
+        _t0.elapsed().as_millis() as u64,
+        output.status.code().unwrap_or(-1),
+    );
+    if output.status.success() {
+        return Ok(());
+    }
+    // A commit with nothing staged says so on stdout.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let said = [stderr.trim(), stdout.trim()]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or("no output");
+    Err(format!("{label} failed: {said}"))
+}
+
 // ─── Git stash ────────────────────────────────────────────
 
 #[tauri::command]
-pub(crate) async fn git_stash(cwd: String, message: Option<String>) -> Result<(), String> {
-    let _repo = repo_lock::write(&cwd);
+pub(crate) async fn git_stash(
+    cwd: RepoDir,
+    message: Option<String>,
+    identity: Option<CommitIdentity>,
+) -> Result<(), String> {
+    let identity = identity_args(identity.as_ref())?;
+    let _repo = repo_lock::write(cwd.as_str());
     let mut args: Vec<&str> = vec!["stash", "push", "--include-untracked"];
     let trimmed = message.as_deref().map(str::trim).filter(|s| !s.is_empty());
     if let Some(m) = trimmed {
@@ -1894,13 +2052,14 @@ pub(crate) async fn git_stash(cwd: String, message: Option<String>) -> Result<()
     }
     let _t0 = Instant::now();
     let output = git_cmd()
+        .args(&identity)
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git stash: {}", e))?;
     record_cmd(
         &format!("git {}", args.join(" ")),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -1912,17 +2071,17 @@ pub(crate) async fn git_stash(cwd: String, message: Option<String>) -> Result<()
 }
 
 #[tauri::command]
-pub(crate) async fn git_stash_pop(cwd: String) -> Result<(), String> {
-    let _repo = repo_lock::write(&cwd);
+pub(crate) async fn git_stash_pop(cwd: RepoDir) -> Result<(), String> {
+    let _repo = repo_lock::write(cwd.as_str());
     let _t0 = Instant::now();
     let output = git_cmd()
         .args(["stash", "pop"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git stash pop: {}", e))?;
     record_cmd(
         "git stash pop",
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -1934,11 +2093,11 @@ pub(crate) async fn git_stash_pop(cwd: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) async fn git_stash_list(cwd: String) -> Result<Vec<StashEntry>, String> {
-    let _repo = repo_lock::read(&cwd);
+pub(crate) async fn git_stash_list(cwd: RepoDir) -> Result<Vec<StashEntry>, String> {
+    let _repo = repo_lock::read(cwd.as_str());
     let output = git_cmd()
         .args(["stash", "list", "--format=%H%x00%gd%x00%gs%x00%aI"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to list stashes: {}", e))?;
 
@@ -1996,18 +2155,18 @@ pub(crate) async fn git_stash_list(cwd: String) -> Result<Vec<StashEntry>, Strin
 }
 
 #[tauri::command]
-pub(crate) async fn git_stash_apply(cwd: String, index: usize) -> Result<(), String> {
-    let _repo = repo_lock::write(&cwd);
+pub(crate) async fn git_stash_apply(cwd: RepoDir, index: usize) -> Result<(), String> {
+    let _repo = repo_lock::write(cwd.as_str());
     let stash_ref = format!("stash@{{{}}}", index);
     let _t0 = Instant::now();
     let output = git_cmd()
         .args(["stash", "apply", &stash_ref])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to apply stash: {}", e))?;
     record_cmd(
         &format!("git stash apply {}", stash_ref),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -2021,12 +2180,12 @@ pub(crate) async fn git_stash_apply(cwd: String, index: usize) -> Result<(), Str
 }
 
 #[tauri::command]
-pub(crate) async fn git_stash_drop(cwd: String, index: usize) -> Result<(), String> {
-    let _repo = repo_lock::write(&cwd);
+pub(crate) async fn git_stash_drop(cwd: RepoDir, index: usize) -> Result<(), String> {
+    let _repo = repo_lock::write(cwd.as_str());
     let stash_ref = format!("stash@{{{}}}", index);
     let output = git_cmd()
         .args(["stash", "drop", &stash_ref])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to drop stash: {}", e))?;
     if !output.status.success() {
@@ -2039,11 +2198,11 @@ pub(crate) async fn git_stash_drop(cwd: String, index: usize) -> Result<(), Stri
 }
 
 #[tauri::command]
-pub(crate) async fn git_stash_clear(cwd: String) -> Result<(), String> {
-    let _repo = repo_lock::write(&cwd);
+pub(crate) async fn git_stash_clear(cwd: RepoDir) -> Result<(), String> {
+    let _repo = repo_lock::write(cwd.as_str());
     let output = git_cmd()
         .args(["stash", "clear"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git stash clear: {}", e))?;
     if !output.status.success() {
@@ -2056,8 +2215,8 @@ pub(crate) async fn git_stash_clear(cwd: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) async fn git_stash_show(cwd: String, index: usize) -> Result<String, String> {
-    let _repo = repo_lock::read(&cwd);
+pub(crate) async fn git_stash_show(cwd: RepoDir, index: usize) -> Result<String, String> {
+    let _repo = repo_lock::read(cwd.as_str());
     let stash_ref = format!("stash@{{{}}}", index);
     let output = git_cmd()
         .args(PATCH_CONFIG)
@@ -2067,7 +2226,7 @@ pub(crate) async fn git_stash_show(cwd: String, index: usize) -> Result<String, 
         .args(["stash", "show", "-p", "--no-textconv"])
         .args(PATCH_FLAGS)
         .arg(&stash_ref)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to show stash: {}", e))?;
     if !output.status.success() {
@@ -2083,11 +2242,16 @@ pub(crate) async fn git_stash_show(cwd: String, index: usize) -> Result<String, 
 
 #[tauri::command]
 pub(crate) async fn git_cherry_pick(
-    cwd: String,
+    cwd: RepoDir,
     hashes: Vec<String>,
     no_commit: Option<bool>,
+    identity: Option<CommitIdentity>,
 ) -> Result<GitPushPullResult, String> {
-    let _repo = repo_lock::write(&cwd);
+    let identity = identity_args(identity.as_ref())?;
+    for hash in &hashes {
+        check_revision(hash)?;
+    }
+    let _repo = repo_lock::write(cwd.as_str());
     let git = git_binary();
     let mut args = vec!["cherry-pick".to_string()];
     // `--no-commit` lands the picked changes in the index and working tree
@@ -2103,13 +2267,14 @@ pub(crate) async fn git_cherry_pick(
 
     let _t0 = Instant::now();
     let output = hidden_cmd(&git)
+        .args(&identity)
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git cherry-pick: {}", e))?;
     record_cmd(
         &format!("git {}", args.join(" ")),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -2134,14 +2299,14 @@ pub(crate) async fn git_cherry_pick(
 
 #[tauri::command]
 pub(crate) async fn git_checkout_commit(
-    cwd: String,
+    cwd: RepoDir,
     sha: String,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
     check_revision(&sha)?;
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let snapshot = snapshot_before(
-        &cwd,
+        cwd.as_str(),
         snapshots_enabled,
         "checkout",
         &format!("Checkout {}", sha),
@@ -2149,12 +2314,12 @@ pub(crate) async fn git_checkout_commit(
     let _t0 = Instant::now();
     let output = git_cmd()
         .args(["checkout", &sha, "--"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to checkout commit: {}", e))?;
     record_cmd(
         &format!("git checkout {}", sha),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -2214,11 +2379,12 @@ fn reset_keep_blocked_files(stderr: &str) -> Option<Vec<String>> {
 
 #[tauri::command]
 pub(crate) async fn git_reset_to_commit(
-    cwd: String,
+    cwd: RepoDir,
     sha: String,
     mode: String,
     snapshots_enabled: Option<bool>,
 ) -> Result<Option<crate::git::snapshot::SnapshotMeta>, String> {
+    check_revision(&sha)?;
     let flag = match mode.as_str() {
         "soft" => "--soft",
         "mixed" => "--mixed",
@@ -2226,16 +2392,17 @@ pub(crate) async fn git_reset_to_commit(
         "keep" => "--keep",
         other => return Err(format!("Unknown reset mode: {}", other)),
     };
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let snapshot = snapshot_before(
-        &cwd,
+        cwd.as_str(),
         snapshots_enabled,
         "reset",
         &format!("Reset {} to {}", mode, sha),
     );
     let _t0 = Instant::now();
     let mut cmd = git_cmd();
-    cmd.args(["reset", flag, &sha, "--"]).current_dir(&cwd);
+    cmd.args(["reset", flag, &sha, "--"])
+        .current_dir(cwd.as_str());
     if flag == "--keep" {
         // The --keep stderr parser matches git's English wording, so pin the
         // locale there only; other modes keep the user's translated messages.
@@ -2246,7 +2413,7 @@ pub(crate) async fn git_reset_to_commit(
         .map_err(|e| format!("Failed to reset: {}", e))?;
     record_cmd(
         &format!("git reset {} {}", flag, sha),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -2264,11 +2431,14 @@ pub(crate) async fn git_reset_to_commit(
 
 #[tauri::command]
 pub(crate) async fn git_revert_commit(
-    cwd: String,
+    cwd: RepoDir,
     sha: String,
     mainline: Option<u32>,
+    identity: Option<CommitIdentity>,
 ) -> Result<GitPushPullResult, String> {
-    let _repo = repo_lock::write(&cwd);
+    let identity = identity_args(identity.as_ref())?;
+    check_revision(&sha)?;
+    let _repo = repo_lock::write(cwd.as_str());
     let mut args = vec!["revert".to_string(), "--no-edit".to_string()];
     if let Some(m) = mainline {
         args.push("-m".to_string());
@@ -2277,13 +2447,14 @@ pub(crate) async fn git_revert_commit(
     args.push(sha);
     let _t0 = Instant::now();
     let output = git_cmd()
+        .args(&identity)
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to revert commit: {}", e))?;
     record_cmd(
         &format!("git {}", args.join(" ")),
-        &cwd,
+        cwd.as_str(),
         _t0.elapsed().as_millis() as u64,
         output.status.code().unwrap_or(-1),
     );
@@ -2304,30 +2475,38 @@ pub(crate) async fn git_revert_commit(
 
 // ─── Git tags ──────────────────────────────────────────────────
 
+/// Tag `sha`, annotated when there is a message, and push the tag. `force`
+/// moves a tag that exists, here and on the remote.
 #[tauri::command]
 pub(crate) async fn git_create_tag(
-    cwd: String,
+    cwd: RepoDir,
     name: String,
     sha: String,
     message: Option<String>,
+    force: Option<bool>,
+    identity: Option<CommitIdentity>,
 ) -> Result<(), String> {
+    let identity = identity_args(identity.as_ref())?;
+    check_revision(&name)?;
+    check_revision(&sha)?;
     let tag_name = name.clone();
     let trimmed = message.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let args: Vec<String> = if let Some(m) = trimmed {
-        vec![
-            "tag".into(),
-            "-a".into(),
-            name,
-            sha,
-            "-m".into(),
-            m.to_string(),
-        ]
-    } else {
-        vec!["tag".into(), name, sha]
-    };
+    let force = force.unwrap_or(false);
+    let mut args = vec!["tag".to_string()];
+    if force {
+        args.push("-f".into());
+    }
+    if trimmed.is_some() {
+        args.push("-a".into());
+    }
+    args.extend([name, sha]);
+    if let Some(m) = trimmed {
+        args.extend(["-m".into(), m.to_string()]);
+    }
     let output = git_cmd()
+        .args(&identity)
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to create tag: {}", e))?;
     if !output.status.success() {
@@ -2339,7 +2518,11 @@ pub(crate) async fn git_create_tag(
 
     // Auto-push to remote directly as requested (v2.16)
     // We try 'origin' first, then fall back to the first available remote.
-    let remote = match git_cmd().args(["remote"]).current_dir(&cwd).output() {
+    let remote = match git_cmd()
+        .args(["remote"])
+        .current_dir(cwd.as_str())
+        .output()
+    {
         Ok(out) if out.status.success() => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let remotes: Vec<&str> = stdout.lines().collect();
@@ -2354,9 +2537,14 @@ pub(crate) async fn git_create_tag(
 
     if let Some(r) = remote {
         // We ignore push failure if we're offline, as the local tag was already successfully created.
-        let _ = git_cmd()
-            .args(["push", &r, &format!("refs/tags/{}", tag_name)])
-            .current_dir(&cwd)
+        let mut push = git_cmd();
+        push.arg("push");
+        if force {
+            push.arg("--force");
+        }
+        let _ = push
+            .args([&r, &format!("refs/tags/{}", tag_name)])
+            .current_dir(cwd.as_str())
             .output();
     }
 
@@ -2364,7 +2552,7 @@ pub(crate) async fn git_create_tag(
 }
 
 #[tauri::command]
-pub(crate) async fn git_list_tags(cwd: String) -> Result<Vec<TagEntry>, String> {
+pub(crate) async fn git_list_tags(cwd: RepoDir) -> Result<Vec<TagEntry>, String> {
     let sep = "\x1f";
     let fmt = format!(
         "%(refname:short){s}%(objecttype){s}%(objectname:short){s}%(*objectname:short){s}%(taggerdate:iso-strict){s}%(creatordate:iso-strict){s}%(contents:subject)",
@@ -2378,7 +2566,7 @@ pub(crate) async fn git_list_tags(cwd: String) -> Result<Vec<TagEntry>, String> 
             "--sort=-creatordate",
             &format!("--format={}", fmt),
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to list tags: {}", e))?;
     if !output.status.success() {
@@ -2423,10 +2611,11 @@ pub(crate) async fn git_list_tags(cwd: String) -> Result<Vec<TagEntry>, String> 
 }
 
 #[tauri::command]
-pub(crate) async fn git_delete_tag(cwd: String, name: String) -> Result<(), String> {
+pub(crate) async fn git_delete_tag(cwd: RepoDir, name: String) -> Result<(), String> {
+    check_revision(&name)?;
     let output = git_cmd()
         .args(["tag", "-d", &name])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to delete tag: {}", e))?;
     if !output.status.success() {
@@ -2440,15 +2629,16 @@ pub(crate) async fn git_delete_tag(cwd: String, name: String) -> Result<(), Stri
 
 #[tauri::command]
 pub(crate) async fn git_push_tags(
-    cwd: String,
+    cwd: RepoDir,
     remote: String,
     mode: String,
     tag_name: Option<String>,
 ) -> Result<(), String> {
-    check_remote(&remote)?;
+    listed_remote(cwd.as_str(), &remote)?;
+    let cwd = cwd.as_str();
     // Outbound push (tags): serialize against other pushes to this repo, stay
     // concurrent with reads. See `repo_lock::push`.
-    let _repo = repo_lock::push(&cwd);
+    let _repo = repo_lock::push(cwd);
     let mut args = vec!["push".to_string(), remote.clone()];
     match mode.as_str() {
         "single" => {
@@ -2464,7 +2654,7 @@ pub(crate) async fn git_push_tags(
     }
     let output = git_cmd()
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to push tags: {}", e))?;
     if !output.status.success() {
@@ -2477,12 +2667,13 @@ pub(crate) async fn git_push_tags(
 }
 
 #[tauri::command]
-pub(crate) async fn git_unpushed_tags(cwd: String, remote: String) -> Result<Vec<String>, String> {
-    check_remote(&remote)?;
+pub(crate) async fn git_unpushed_tags(cwd: RepoDir, remote: String) -> Result<Vec<String>, String> {
+    listed_remote(cwd.as_str(), &remote)?;
+    let cwd = cwd.as_str();
     // Local tags
     let local_out = git_cmd()
         .args(["tag", "-l"])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to run git tag: {}", e))?;
     let local_tags: HashSet<String> = String::from_utf8_lossy(&local_out.stdout)
@@ -2498,7 +2689,7 @@ pub(crate) async fn git_unpushed_tags(cwd: String, remote: String) -> Result<Vec
     // Remote tags (git ls-remote --tags --refs <remote>)
     let remote_out = git_cmd()
         .args(["ls-remote", "--tags", "--refs", &remote])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to run git ls-remote: {}", e))?;
     let remote_tags: HashSet<String> = String::from_utf8_lossy(&remote_out.stdout)
@@ -2517,14 +2708,15 @@ pub(crate) async fn git_unpushed_tags(cwd: String, remote: String) -> Result<Vec
 
 #[tauri::command]
 pub(crate) async fn git_delete_remote_tag(
-    cwd: String,
+    cwd: RepoDir,
     remote: String,
     name: String,
 ) -> Result<(), String> {
-    check_remote(&remote)?;
+    listed_remote(cwd.as_str(), &remote)?;
+    let cwd = cwd.as_str();
     let output = git_cmd()
         .args(["push", &remote, "--delete", &format!("refs/tags/{}", name)])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("Failed to delete remote tag: {}", e))?;
     if !output.status.success() {
@@ -2540,7 +2732,7 @@ pub(crate) async fn git_delete_remote_tag(
 
 #[tauri::command]
 pub(crate) async fn git_conflict_check(
-    cwd: String,
+    cwd: RepoDir,
     target_branch: String,
 ) -> Result<ConflictRisk, String> {
     check_revision(&target_branch)?;
@@ -2548,7 +2740,7 @@ pub(crate) async fn git_conflict_check(
 
     let base_out = hidden_cmd(&git)
         .args(["merge-base", "HEAD", &target_branch])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("merge-base failed: {}", e))?;
     if !base_out.status.success() {
@@ -2560,8 +2752,8 @@ pub(crate) async fn git_conflict_check(
     }
     let base = String::from_utf8_lossy(&base_out.stdout).trim().to_string();
 
-    let ours_files = crate::git::git_changed_files(&git, &cwd, &base, "HEAD")?;
-    let theirs_files = crate::git::git_changed_files(&git, &cwd, &base, &target_branch)?;
+    let ours_files = crate::git::git_changed_files(&git, cwd.as_str(), &base, "HEAD")?;
+    let theirs_files = crate::git::git_changed_files(&git, cwd.as_str(), &base, &target_branch)?;
 
     let ours_set: HashSet<&String> = ours_files.iter().collect();
     let overlapping: Vec<String> = theirs_files
@@ -2581,17 +2773,17 @@ pub(crate) async fn git_conflict_check(
 // ─── Git submodules ─────────────────────────────────────────
 
 #[tauri::command]
-pub(crate) async fn git_submodule_list(cwd: String) -> Result<Vec<SubmoduleEntry>, String> {
-    let _repo = repo_lock::read(&cwd);
-    let gitmodules = std::path::Path::new(&cwd).join(".gitmodules");
+pub(crate) async fn git_submodule_list(cwd: RepoDir) -> Result<Vec<SubmoduleEntry>, String> {
+    let _repo = repo_lock::read(cwd.as_str());
+    let gitmodules = std::path::Path::new(cwd.as_str()).join(".gitmodules");
     if !gitmodules.exists() {
         return Ok(Vec::new());
     }
 
-    let declared = submodules::gitmodules_entries(&cwd)?;
+    let declared = submodules::gitmodules_entries(cwd.as_str())?;
     let mut urls = submodules::by_path(&declared, "url");
     let mut branches = submodules::by_path(&declared, "branch");
-    Ok(submodules::submodule_states(&cwd)?
+    Ok(submodules::submodule_states(cwd.as_str())?
         .into_iter()
         .map(|state| SubmoduleEntry {
             url: urls.remove(&state.path).unwrap_or_default(),
@@ -2612,11 +2804,16 @@ pub(crate) async fn git_submodule_list(cwd: String) -> Result<Vec<SubmoduleEntry
 /// own: opening runs git there. See `git::submodules`.
 #[tauri::command]
 pub(crate) async fn git_check_embedded_repo(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
 ) -> Result<submodules::EmbeddedRepo, String> {
-    let _repo = repo_lock::read(&cwd);
-    submodules::check_embedded_repo(&cwd, &path)
+    // A look waits for a fetch as long as it lasts: not on a worker of the async
+    // runtime, or as many looks as workers would stop every other command.
+    super::native_prompt::blocking(move || {
+        let _repo = repo_lock::read(cwd.as_str());
+        cwd.embedded_repo(&path)
+    })
+    .await
 }
 
 /// Fetch each initialized submodule's remote and report those whose tracked
@@ -2628,16 +2825,16 @@ pub(crate) async fn git_check_embedded_repo(
 /// Submodules that are offline / unreachable are skipped silently.
 #[tauri::command]
 pub(crate) async fn git_submodule_check_updates(
-    cwd: String,
+    cwd: RepoDir,
 ) -> Result<Vec<SubmoduleUpdate>, String> {
-    let _repo = repo_lock::read(&cwd);
-    let gitmodules = std::path::Path::new(&cwd).join(".gitmodules");
+    let _repo = repo_lock::read(cwd.as_str());
+    let gitmodules = std::path::Path::new(cwd.as_str()).join(".gitmodules");
     if !gitmodules.exists() {
         return Ok(Vec::new());
     }
 
-    let path_branch = submodules::by_path(&submodules::gitmodules_entries(&cwd)?, "branch");
-    let paths: Vec<String> = submodules::submodule_states(&cwd)?
+    let path_branch = submodules::by_path(&submodules::gitmodules_entries(cwd.as_str())?, "branch");
+    let paths: Vec<String> = submodules::submodule_states(cwd.as_str())?
         .into_iter()
         .filter(|state| state.mark != '-')
         .map(|state| state.path)
@@ -2646,8 +2843,7 @@ pub(crate) async fn git_submodule_check_updates(
     let updates: Vec<SubmoduleUpdate> = paths
         .into_par_iter()
         .filter_map(|path| {
-            safe_repo_path(&cwd, &path).ok()?;
-            let sub_dir = submodules::submodule_dir(&cwd, &path).ok()??;
+            let sub_dir = cwd.submodule(&path).ok()??;
             let configured = path_branch.get(&path).cloned();
             submodule_behind(&sub_dir, configured.as_deref())
                 .filter(|&behind| behind > 0)
@@ -2726,11 +2922,11 @@ pub(super) fn submodule_behind(
 }
 
 #[tauri::command]
-pub(crate) async fn git_submodule_init(cwd: String) -> Result<(), String> {
-    let _repo = repo_lock::write(&cwd);
+pub(crate) async fn git_submodule_init(cwd: RepoDir) -> Result<(), String> {
+    let _repo = repo_lock::write(cwd.as_str());
     let output = git_cmd()
         .args(["submodule", "init"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to init submodules: {}", e))?;
     if !output.status.success() {
@@ -2744,11 +2940,11 @@ pub(crate) async fn git_submodule_init(cwd: String) -> Result<(), String> {
 
 #[tauri::command]
 pub(crate) async fn git_submodule_update(
-    cwd: String,
+    cwd: RepoDir,
     init: bool,
     recursive: bool,
 ) -> Result<(), String> {
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let mut cmd = git_cmd();
     cmd.arg("submodule").arg("update");
     if init {
@@ -2759,7 +2955,7 @@ pub(crate) async fn git_submodule_update(
     }
 
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to update submodules: {}", e))?;
     if !output.status.success() {
@@ -2776,11 +2972,11 @@ pub(crate) async fn git_submodule_update(
 /// the branch tip and rebases the submodule's checked-out branch onto it (rather
 /// than a detached checkout), for just that submodule.
 #[tauri::command]
-pub(crate) async fn git_submodule_update_one(cwd: String, path: String) -> Result<(), String> {
+pub(crate) async fn git_submodule_update_one(cwd: RepoDir, path: String) -> Result<(), String> {
     // Validate the submodule path stays inside the repo before passing it on.
-    safe_repo_path(&cwd, &path)?;
-    let _repo = repo_lock::write(&cwd);
-    submodules::submodule_dir(&cwd, &path)?;
+    safe_repo_path(cwd.as_str(), &path)?;
+    let _repo = repo_lock::write(cwd.as_str());
+    cwd.submodule(&path)?;
 
     let output = git_literal_cmd()
         .args([
@@ -2792,7 +2988,7 @@ pub(crate) async fn git_submodule_update_one(cwd: String, path: String) -> Resul
             "--",
             &path,
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to update submodule: {}", e))?;
     if !output.status.success() {
@@ -2804,17 +3000,107 @@ pub(crate) async fn git_submodule_update_one(cwd: String, path: String) -> Resul
     Ok(())
 }
 
+/// Whether git reads `url` as a folder of this computer: `file://`, or no
+/// address of a server at all (`url_is_local_not_ssh` in git's connect.c).
+fn is_local_url(url: &str) -> bool {
+    let host = url.split(['/', '\\']).next().unwrap_or_default();
+    let is_drive = cfg!(windows) && host.len() == 2;
+    !host.contains(':') || is_drive || host.to_ascii_lowercase().starts_with("file:")
+}
+
+/// How many folders the path of a server's address has: `a/b` in
+/// `https://host/a/b` and in `host:a/b`.
+fn url_depth(url: &str) -> usize {
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/').map_or("", |(_, path)| path),
+        None => url.split_once(':').map_or("", |(_, path)| path),
+    };
+    path.split('/').filter(|name| !name.is_empty()).count()
+}
+
+/// The address git resolves a submodule's relative one against: that of the
+/// current branch's remote, or since git 2.51 of the only remote, or of `origin`
+/// (`repo_default_remote` in git's remote.c). `None`: git takes the folder of
+/// the repository.
+fn submodule_base_url(cwd: &str) -> Option<String> {
+    let ask = |args: &[&str]| {
+        let out = git_cmd().args(args).current_dir(cwd).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !text.is_empty()).then_some(text)
+    };
+    let remote = ask(&["symbolic-ref", "--short", "-q", "HEAD"])
+        .and_then(|branch| ask(&["config", "--get", &format!("branch.{branch}.remote")]))
+        .or_else(|| {
+            let knows = crate::stack::guard::git_version().is_some_and(|v| v >= (2, 51));
+            let keys = ask(&[
+                "config",
+                "--null",
+                "--name-only",
+                "--get-regexp",
+                r"^remote\.",
+            ])
+            .filter(|_| knows)?;
+            // Any setting makes a remote; a name may hold dots, not start with `/`.
+            let names: HashSet<&str> = keys
+                .split('\0')
+                .filter_map(|key| Some(key.strip_prefix("remote.")?.rsplit_once('.')?.0))
+                .filter(|name| !name.starts_with('/'))
+                .collect();
+            let mut names = names.into_iter();
+            names
+                .next()
+                .filter(|_| names.next().is_none())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "origin".to_string());
+    ask(&["config", "--get", &format!("remote.{remote}.url")])
+}
+
+/// Refuses to add a submodule from a folder of this computer: git would copy a
+/// repository nobody opened, where it is old or `protocol.file.allow` says so.
+fn check_submodule_url(cwd: &str, url: &str) -> Result<(), String> {
+    let mut up = 0;
+    let mut rest = url;
+    while let Some(next) = rest.strip_prefix("../").or_else(|| rest.strip_prefix("./")) {
+        up += usize::from(rest.starts_with(".."));
+        rest = next;
+    }
+    let is_local = if rest.len() < url.len() {
+        // Above the server's root, git goes on with a folder of the repository.
+        submodule_base_url(cwd).is_none_or(|base| is_local_url(&base) || up > url_depth(&base))
+    } else {
+        // Whatever it looks like, git first looks for a folder of that name.
+        let root = Path::new(cwd);
+        is_local_url(url)
+            || ["", ".git", ".bundle"]
+                .iter()
+                .any(|end| root.join(format!("{url}{end}")).exists())
+    };
+    if is_local {
+        return Err(format!(
+            "a submodule is added from a server's address, not from a folder of this computer: {url}"
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn git_submodule_add(
-    cwd: String,
+    cwd: RepoDir,
     url: String,
     path: String,
 ) -> Result<(), String> {
+    for (what, arg) in [("url", &url), ("path", &path)] {
+        if arg.starts_with('-') {
+            return Err(format!("invalid submodule {what}: {arg}"));
+        }
+    }
     check_new_folder_name(&path)?;
-    let _repo = repo_lock::write(&cwd);
+    check_submodule_url(cwd.as_str(), &url)?;
+    let _repo = repo_lock::write(cwd.as_str());
     let output = git_literal_cmd()
         .args(["submodule", "add", "--", &url, &path])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to add submodule: {}", e))?;
     if !output.status.success() {
@@ -2826,17 +3112,48 @@ pub(crate) async fn git_submodule_add(
     Ok(())
 }
 
+/// Whether the index of the repository holds a submodule at `path`.
+fn is_gitlink(cwd: &str, path: &str) -> Result<bool, String> {
+    let out = git_cmd()
+        .args(["--literal-pathspecs", "ls-files", "-s", "-z", "--", path])
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("Failed to read the index: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git ls-files failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    // `<mode> <oid> <stage>\t<path>`: a folder lists what is in it instead.
+    let listed = String::from_utf8_lossy(&out.stdout);
+    Ok(listed.split('\0').any(|entry| {
+        entry.starts_with("160000 ") && entry.split_once('\t').is_some_and(|(_, p)| p == path)
+    }))
+}
+
 /// List the local branches of a submodule. `submodule_path` is relative to `cwd`.
 /// Used by the branch picker's "Submodules" section (v2.15.1).
 #[tauri::command]
 pub(crate) async fn git_submodule_branches(
-    cwd: String,
+    cwd: RepoDir,
     submodule_path: String,
 ) -> Result<Vec<SubmoduleBranch>, String> {
     // Lock on the superproject cwd (same key submodule mutations use) so this
     // read can't race a concurrent `submodule update` rebuilding sub_dir.
-    let _repo = repo_lock::read(&cwd);
-    let Some(sub_dir) = submodules::submodule_dir(&cwd, &submodule_path)? else {
+    let _repo = repo_lock::read(cwd.as_str());
+    let sub_dir = cwd.submodule(&submodule_path)?;
+    if !Path::new(cwd.as_str()).join(&submodule_path).exists() {
+        return Ok(Vec::new());
+    }
+    // Any other folder of a repository, a home above all, may hold a
+    // repository of its own that nobody opened.
+    if !is_gitlink(cwd.as_str(), &submodule_path)? {
+        return Err(format!(
+            "not a submodule of this repository: {submodule_path}"
+        ));
+    }
+    let Some(sub_dir) = sub_dir else {
         return Ok(Vec::new());
     };
 
@@ -2877,15 +3194,15 @@ pub(crate) async fn git_submodule_branches(
 /// in the Git Tree with the submodule SHA they point to.
 #[tauri::command]
 pub(crate) async fn git_commit_submodule_changes(
-    cwd: String,
+    cwd: RepoDir,
 ) -> Result<HashMap<String, Vec<CommitSubmoduleChange>>, String> {
-    let _repo = repo_lock::read(&cwd);
-    let gitmodules = std::path::Path::new(&cwd).join(".gitmodules");
+    let _repo = repo_lock::read(cwd.as_str());
+    let gitmodules = std::path::Path::new(cwd.as_str()).join(".gitmodules");
     if !gitmodules.exists() {
         return Ok(HashMap::new());
     }
 
-    let sub_paths = declared_submodule_paths(&cwd);
+    let sub_paths = declared_submodule_paths(cwd.as_str());
     if sub_paths.is_empty() {
         return Ok(HashMap::new());
     }
@@ -2910,7 +3227,7 @@ pub(crate) async fn git_commit_submodule_changes(
 
     let out = git_cmd()
         .args(&args)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to scan submodule changes: {}", e))?;
 
@@ -2970,9 +3287,9 @@ pub(crate) async fn git_commit_submodule_changes(
 // ─── Worktrees ────────────────────────────────────────────────
 
 #[tauri::command]
-pub(crate) async fn git_worktree_list(cwd: String) -> Result<Vec<WorktreeEntry>, String> {
-    let _repo = repo_lock::read(&cwd);
-    list_worktrees(&cwd)
+pub(crate) async fn git_worktree_list(cwd: RepoDir) -> Result<Vec<WorktreeEntry>, String> {
+    let _repo = repo_lock::read(cwd.as_str());
+    list_worktrees(cwd.as_str())
 }
 
 /// Plain (non-command) worktree enumeration shared by `git_worktree_list` and
@@ -3060,33 +3377,35 @@ pub(crate) fn list_worktrees(cwd: &str) -> Result<Vec<WorktreeEntry>, String> {
 
 #[tauri::command]
 pub(crate) async fn git_worktree_add(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     branch: String,
     new_branch: Option<String>,
 ) -> Result<WorktreeEntry, String> {
-    check_new_folder_name(&path)?;
-    check_revision(&branch)?;
+    let new_branch = new_branch.filter(|b| !b.is_empty());
+    for rev in new_branch.iter().chain([&branch]) {
+        check_revision(rev)?;
+    }
+    let registry = crate::repo_registry::global();
+    let target = registry.new_folder(&path, true)?;
+    registry.check_new_worktree(Path::new(cwd.as_str()), &target)?;
     // Note, create folders if they dont exist.
-    let target_path = std::path::Path::new(&path);
-    if let Some(parent) = target_path.parent() {
-        if !parent.exists() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create worktree base directory: {}", e))?;
-        }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create worktree base directory: {}", e))?;
     }
 
     let mut cmd = git_cmd();
-    cmd.arg("worktree").arg("add").arg(&path);
-
-    if let Some(ref nb) = new_branch {
-        cmd.arg("-b").arg(nb).arg(&branch);
-    } else {
-        cmd.arg(&branch);
+    cmd.args(["worktree", "add"]);
+    if let Some(nb) = &new_branch {
+        cmd.arg("-b").arg(nb);
     }
+    cmd.arg("--")
+        .arg(crate::worktree::hooks::display_path(&target))
+        .arg(&branch);
 
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to add worktree: {}", e))?;
 
@@ -3125,11 +3444,11 @@ pub(crate) async fn git_worktree_add(
 
 #[tauri::command]
 pub(crate) async fn git_worktree_remove(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     force: Option<bool>,
 ) -> Result<(), String> {
-    git_worktree_remove_impl(&cwd, &path, force)
+    git_worktree_remove_impl(cwd.as_str(), &path, force)
 }
 
 /// Kept for compatibility; the app removes through `worktree_remove`. Still
@@ -3139,8 +3458,12 @@ pub(crate) fn git_worktree_remove_impl(
     path: &str,
     force: Option<bool>,
 ) -> Result<(), String> {
+    // Git would look for a relative one among the names of the worktrees.
+    if !std::path::Path::new(path).is_absolute() {
+        return Err(format!("the worktree path must be absolute: {path}"));
+    }
     if let (Ok(root), Ok(wt)) = (
-        crate::git::safe_repo_path(cwd.trim(), "."),
+        crate::git::safe_repo_path(cwd, "."),
         crate::git::safe_repo_path(path.trim(), "."),
     ) {
         if let Ok(report) = crate::worktree::guard::guard(&root, &wt) {
@@ -3152,7 +3475,7 @@ pub(crate) fn git_worktree_remove_impl(
     if force.unwrap_or(false) {
         cmd.arg("--force");
     }
-    cmd.arg(path);
+    cmd.arg("--").arg(path);
 
     let output = cmd
         .current_dir(cwd)
@@ -3172,10 +3495,25 @@ pub(crate) fn git_worktree_remove_impl(
 /// shown, never every absent one as `git worktree prune` does. One that came
 /// back or was locked since stays.
 #[tauri::command]
-pub(crate) async fn git_worktree_prune(cwd: String, paths: Vec<String>) -> Result<(), String> {
+pub(crate) async fn git_worktree_prune(cwd: RepoDir, paths: Vec<String>) -> Result<(), String> {
+    if !cwd.is_checkout() {
+        return Err(format!(
+            "worktrees are forgotten from the repository or one of its worktrees, \
+             not from a folder in it: {}",
+            cwd.as_str()
+        ));
+    }
+    if let Some(p) = paths
+        .iter()
+        .find(|p| !std::path::Path::new(p).is_absolute())
+    {
+        return Err(format!("the worktree path must be absolute: {p}"));
+    }
     let failed: Vec<String> = paths
         .iter()
-        .filter_map(|p| crate::worktree::forget::forget_named(cwd.as_ref(), p.as_ref()).err())
+        .filter_map(|p| {
+            crate::worktree::forget::forget_named(cwd.as_str().as_ref(), p.as_ref()).err()
+        })
         .collect();
     if failed.is_empty() {
         Ok(())
@@ -3186,15 +3524,34 @@ pub(crate) async fn git_worktree_prune(cwd: String, paths: Vec<String>) -> Resul
 
 #[tauri::command]
 pub(crate) async fn git_worktree_status_all(
-    cwd: String,
+    cwd: RepoDir,
 ) -> Result<Vec<WorkspaceRepoStatus>, String> {
-    let worktrees = list_worktrees(&cwd)?;
+    let worktrees = list_worktrees(cwd.as_str())?;
 
     let statuses = worktrees
         .into_par_iter()
         .map(|wt| {
             let path = wt.path.clone();
             let name = wt.branch.trim_start_matches("refs/heads/").to_string();
+            if !wt.is_main {
+                // A folder that is gone gets the empty status it always had.
+                let folder = Path::new(&path);
+                let taken =
+                    crate::worktree::guard::check_still_linked(Path::new(cwd.as_str()), folder);
+                if let (true, Err(error)) = (folder.exists(), taken) {
+                    return WorkspaceRepoStatus {
+                        path,
+                        name,
+                        branch: String::new(),
+                        ahead: 0,
+                        behind: 0,
+                        has_upstream: false,
+                        modified: 0,
+                        conflicted: 0,
+                        error: Some(error),
+                    };
+                }
+            }
 
             let branch = git_cmd()
                 .args(["rev-parse", "--abbrev-ref", "HEAD"])
@@ -3267,15 +3624,37 @@ pub(crate) async fn git_worktree_status_all(
     Ok(statuses)
 }
 
+/// Only from the repository's own folder or a linked worktree of it: a folder
+/// inside may hold a repository of its own (tracked files that look like one),
+/// whose links git would write wherever they say.
 #[tauri::command]
-pub(crate) async fn git_worktree_repair(cwd: String, paths: Vec<String>) -> Result<(), String> {
+pub(crate) async fn git_worktree_repair(cwd: RepoDir, paths: Vec<String>) -> Result<(), String> {
+    if !cwd.is_checkout() {
+        return Err(format!(
+            "worktrees are repaired from the repository or one of its worktrees, \
+             not from a folder in it: {}",
+            cwd.as_str()
+        ));
+    }
     let mut cmd = git_cmd();
-    cmd.args(["worktree", "repair"]);
+    cmd.args(["worktree", "repair", "--"]);
     for p in &paths {
+        if !std::path::Path::new(p).is_absolute() {
+            return Err(format!("the worktree path must be absolute: {p}"));
+        }
+        if !cwd.has_worktree(std::path::Path::new(p)) {
+            return Err(format!("not a worktree of this repository: {p}"));
+        }
         cmd.arg(p);
     }
+    if let Some(place) = cwd.place_taken(&paths)? {
+        return Err(format!(
+            "another worktree is now at a place this repository still lists, \
+             repairing would take it over: {place}"
+        ));
+    }
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to repair worktrees: {}", e))?;
 
@@ -3449,14 +3828,16 @@ pub(crate) async fn git_clone(
     if url_trim.starts_with('-') {
         return Err("Invalid URL".to_string());
     }
-    check_clone_destination(&dest_trim)?;
+
+    let target = crate::commands::repo_registry::clone_destination(&dest_trim)?;
 
     let _t0 = Instant::now();
 
     // --progress forces git to emit progress even when stderr is not a tty.
     // `--` keeps a `-`-prefixed URL or destination positional.
     let mut child = git_cmd()
-        .args(["clone", "--progress", "--", &url_trim, &dest_trim])
+        .args(["clone", "--progress", "--", &url_trim])
+        .arg(crate::worktree::hooks::display_path(&target))
         .stderr(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .spawn()
@@ -3486,6 +3867,9 @@ pub(crate) async fn git_clone(
             stderr_text
         });
     }
+
+    // Before "done": the frontend opens the folder as soon as it hears it.
+    crate::commands::repo_registry::register_clone(&target);
 
     // Send final "done" event
     let _ = on_progress.send(CloneProgress {
@@ -3613,6 +3997,28 @@ mod clone_fetch_channel_tests {
     }
 
     #[test]
+    fn a_look_that_waits_for_a_write_holds_no_worker() {
+        use std::future::Future;
+        let repo = TempRepo::new();
+        let cwd = RepoDir::opened_for_test(&repo.path);
+        let write = repo_lock::write(cwd.as_str());
+        let (told, polled) = std::sync::mpsc::channel();
+        let look = std::thread::spawn(move || {
+            let mut look = Box::pin(git_check_embedded_repo(cwd, "none".to_string()));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            let is_pending = look.as_mut().poll(&mut cx).is_pending();
+            let _ = told.send(is_pending);
+            if is_pending {
+                let _ = tauri::async_runtime::block_on(look);
+            }
+        });
+        let pending = polled.recv_timeout(std::time::Duration::from_secs(5));
+        drop(write);
+        look.join().unwrap();
+        assert_eq!(pending, Ok(true), "it waited on the thread that polls it");
+    }
+
+    #[test]
     fn git_fetch_streams_progress_and_advances_remote_tracking_ref() {
         let bare = make_bare_remote();
 
@@ -3636,8 +4042,12 @@ mod clone_fetch_channel_tests {
             .to_string();
 
         let (channel, received) = collecting_channel();
-        let result = tauri::async_runtime::block_on(git_fetch(repo.cwd(), channel, None))
-            .expect("git_fetch failed");
+        let result = tauri::async_runtime::block_on(git_fetch(
+            RepoDir::opened_for_test(&repo.path),
+            channel,
+            None,
+        ))
+        .expect("git_fetch failed");
         assert!(result.success, "fetch should succeed: {}", result.message);
 
         let new_sha = String::from_utf8_lossy(&repo.git(&["rev-parse", "origin/main"]).stdout)
@@ -3737,7 +4147,12 @@ mod clone_fetch_channel_tests {
         repo.git_ok(&["fetch", "-q", "origin"]);
 
         let (channel, _) = collecting_channel();
-        let idle = tauri::async_runtime::block_on(git_fetch(repo.cwd(), channel, None)).unwrap();
+        let idle = tauri::async_runtime::block_on(git_fetch(
+            RepoDir::opened_for_test(&repo.path),
+            channel,
+            None,
+        ))
+        .unwrap();
         assert!(idle.success, "{}", idle.message);
         assert_eq!(
             idle.refs_changed,
@@ -3754,7 +4169,12 @@ mod clone_fetch_channel_tests {
         pusher.git_ok(&["push", "-q", "origin", "main"]);
 
         let (channel, _) = collecting_channel();
-        let moved = tauri::async_runtime::block_on(git_fetch(repo.cwd(), channel, None)).unwrap();
+        let moved = tauri::async_runtime::block_on(git_fetch(
+            RepoDir::opened_for_test(&repo.path),
+            channel,
+            None,
+        ))
+        .unwrap();
         assert!(moved.success, "{}", moved.message);
         assert_eq!(moved.refs_changed, Some(true), "origin/main moved");
 
@@ -3771,8 +4191,12 @@ mod clone_fetch_channel_tests {
         // silent no-op that exits 0.)
         repo.git_ok(&["remote", "add", "origin", "/no/such/path"]);
         let (channel, received) = collecting_channel();
-        let result = tauri::async_runtime::block_on(git_fetch(repo.cwd(), channel, None))
-            .expect("git_fetch command itself should not error");
+        let result = tauri::async_runtime::block_on(git_fetch(
+            RepoDir::opened_for_test(&repo.path),
+            channel,
+            None,
+        ))
+        .expect("git_fetch command itself should not error");
         assert!(!result.success, "fetch with no remote must fail");
         assert!(!result.message.is_empty(), "failure must carry a message");
 
@@ -3802,6 +4226,7 @@ mod clone_fetch_channel_tests {
             n
         ));
 
+        crate::commands::repo_registry::remember_parent(&std::env::temp_dir()).unwrap();
         let (channel, received) = collecting_channel();
         let result = tauri::async_runtime::block_on(git_clone(
             bare.to_str().unwrap().to_string(),
@@ -3825,6 +4250,83 @@ mod clone_fetch_channel_tests {
 
         let _ = std::fs::remove_dir_all(&bare);
         let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    /// How the process-wide registry holds exactly `dir`, if it does.
+    fn opened_via(dir: &std::path::Path) -> Option<crate::repo_registry::Via> {
+        let path = crate::repo_registry::plain_path(dir);
+        crate::repo_registry::global()
+            .list()
+            .into_iter()
+            .find(|e| e.path == path)
+            .map(|e| e.via)
+    }
+
+    #[test]
+    fn git_clone_writes_and_opens_only_under_a_picked_parent() {
+        use crate::repo_registry::Via;
+        let source = crate::worktree::test_support::TempRepo::new();
+        let parent = source.sandbox.join("parent");
+        std::fs::create_dir(&parent).unwrap();
+        let clone = |url: &std::path::Path, name: &str| {
+            tauri::async_runtime::block_on(git_clone(
+                url.to_str().unwrap().to_string(),
+                parent.join(name).to_str().unwrap().to_string(),
+                collecting_channel().0,
+            ))
+        };
+
+        let err = clone(&source.path, "new").unwrap_err();
+        assert!(err.contains("was not picked in this session"), "{err}");
+        assert!(!parent.join("new").exists());
+
+        crate::commands::repo_registry::remember_parent(&parent).unwrap();
+        clone(&source.path, "new").unwrap();
+        assert_eq!(opened_via(&parent.join("new")), Some(Via::Clone));
+
+        // A failed clone opens nothing, even over an empty folder.
+        std::fs::create_dir(parent.join("failed")).unwrap();
+        clone(&source.sandbox.join("absent"), "failed").unwrap_err();
+        assert_eq!(opened_via(&parent.join("failed")), None);
+    }
+
+    #[test]
+    fn gh_fork_writes_and_opens_only_under_a_picked_parent() {
+        use crate::repo_registry::Via;
+        let source = crate::worktree::test_support::TempRepo::new();
+        let parent = source.sandbox.join("parent");
+        std::fs::create_dir(&parent).unwrap();
+        let given = parent.to_str().unwrap();
+        // Stands for `gh`: clones what the URL names into its working folder.
+        let gh = |url: &str, cwd: &str| {
+            Command::new(git_binary())
+                .args(["clone", "-q", "--", url])
+                .current_dir(cwd)
+                .output()
+        };
+        let never = |_: &str, _: &str| -> std::io::Result<std::process::Output> {
+            panic!("gh was started")
+        };
+        let url = source.path.to_str().unwrap();
+
+        let err = gh_fork_inner(url, given, never).unwrap_err();
+        assert!(err.contains("was not picked in this session"), "{err}");
+
+        crate::commands::repo_registry::remember_parent(&parent).unwrap();
+        assert!(gh_fork_inner("--help/x", given, never).is_err());
+        for name in [".GIT", "git~1"] {
+            let err = gh_fork_inner(&format!("https://h/o/{name}"), given, never).unwrap_err();
+            assert!(err.contains("reserved by Git"), "{err}");
+        }
+        assert!(gh_fork_inner("https://h/..", given, never).is_err());
+        gh_fork_inner("/gitwand-nope/failed", given, gh).unwrap_err();
+        assert_eq!(opened_via(&parent.join("failed")), None);
+
+        let dest = gh_fork_inner(url, given, gh).unwrap();
+        assert_eq!(dest, format!("{given}/repo"));
+        assert_eq!(opened_via(&parent.join("repo")), Some(Via::Clone));
+        // Already there: `gh` could only clone elsewhere.
+        assert!(gh_fork_inner(url, given, never).is_err());
     }
 
     /// A repository whose tracked files are the inside of a git folder,
@@ -3877,19 +4379,43 @@ mod clone_fetch_channel_tests {
     }
 
     #[test]
+    fn local_addresses_of_submodules() {
+        for (url, local) in [
+            ("https://h/a.git", false),
+            ("git@h:a/b.git", false),
+            ("ssh://git@h/a", false),
+            ("/a/b", true),
+            ("a/b:c", true),
+            ("file:///a", true),
+            ("File://h/a", true),
+            ("C:/a", cfg!(windows)),
+        ] {
+            assert_eq!(is_local_url(url), local, "{url}");
+        }
+        for (url, depth) in [
+            ("https://h/a/b.git", 2),
+            ("https://h", 0),
+            ("git@h:a/b/", 2),
+            ("h:a", 1),
+        ] {
+            assert_eq!(url_depth(url), depth, "{url}");
+        }
+    }
+
+    #[test]
     fn submodules_and_worktrees_refuse_a_git_folder_name() {
         let repo = TempRepo::new();
         repo.write("a.txt", "1");
         repo.commit_all("c1");
         let err = tauri::async_runtime::block_on(git_submodule_add(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             repo.cwd(),
             "sub/.git".to_string(),
         ))
         .unwrap_err();
         assert!(err.contains("reserved by Git"), "{err}");
         let err = tauri::async_runtime::block_on(git_worktree_add(
-            repo.cwd(),
+            crate::repo_registry::RepoDir::opened_for_test(&repo.path),
             repo.path.join("wt/.GIT").to_string_lossy().into_owned(),
             "main".to_string(),
             Some("b".to_string()),
@@ -3935,10 +4461,10 @@ mod clone_fetch_channel_tests {
     }
 }
 
-/// True for a folder name git could take for its own `.git`: any case, the
-/// Windows spellings of the same folder (trailing dots and spaces, `git~1`,
-/// an alternate stream), and the invisible characters HFS+ ignores.
-pub(crate) fn is_git_folder_name(name: &str) -> bool {
+/// A folder name without what a disk ignores in it: its case, the Windows
+/// spellings of the same folder (trailing dots and spaces, an alternate
+/// stream) and the invisible characters HFS+ ignores.
+fn plain_folder_name(name: &str) -> String {
     let visible: String = name
         .chars()
         .filter(|c| {
@@ -3946,13 +4472,19 @@ pub(crate) fn is_git_folder_name(name: &str) -> bool {
         })
         .collect();
     let base = visible.split(':').next().unwrap_or_default();
-    let base = base.trim_end_matches(['.', ' ']).to_lowercase();
+    base.trim_end_matches(['.', ' ']).to_lowercase()
+}
+
+/// True for a folder name git could take for its own `.git`, in any spelling,
+/// `git~1` (its short name on Windows) included.
+pub(crate) fn is_git_folder_name(name: &str) -> bool {
+    let base = plain_folder_name(name);
     base == ".git" || base == "git~1"
 }
 
-/// Refuse to create a submodule or a worktree named like a git folder: the
+/// Refuse to create a submodule named like a git folder: the
 /// plain folders beside it would become its working tree.
-pub(crate) fn check_new_folder_name(path: &str) -> Result<(), String> {
+fn check_new_folder_name(path: &str) -> Result<(), String> {
     match std::path::Path::new(path).file_name() {
         Some(n) if is_git_folder_name(&n.to_string_lossy()) => {
             Err(format!("This folder name is reserved by Git: {path}"))
@@ -3962,7 +4494,7 @@ pub(crate) fn check_new_folder_name(path: &str) -> Result<(), String> {
 }
 
 /// Refuse a destination that is, or is inside, a git folder.
-fn check_clone_destination(dest: &str) -> Result<(), String> {
+pub(crate) fn check_clone_destination(dest: &str) -> Result<(), String> {
     let reserved = std::path::Path::new(dest).components().any(|c| match c {
         std::path::Component::Normal(n) => is_git_folder_name(&n.to_string_lossy()),
         _ => false,
@@ -3974,8 +4506,35 @@ fn check_clone_destination(dest: &str) -> Result<(), String> {
     }
 }
 
+/// True for a spelling of `.config`: git reads `~/.config/git/config`, and
+/// runs what it says in every repository.
+pub(crate) fn is_config_folder_name(name: &str) -> bool {
+    // APFS reads the one letter `U+FB01` as `fi`.
+    let base = plain_folder_name(name).replace('\u{fb01}', "fi");
+    base == ".config" || base == "config~1"
+}
+
+/// True for a spelling of `git`, the folder of git's settings in `~/.config`.
+pub(crate) fn is_git_settings_folder_name(name: &str) -> bool {
+    plain_folder_name(name) == "git"
+}
+
 #[tauri::command]
 pub(crate) async fn gh_fork(url: String, parent_dir: String) -> Result<String, String> {
+    gh_fork_inner(&url, &parent_dir, |url, parent| {
+        hidden_cmd("gh")
+            .args(["repo", "fork", url, "--clone", "--remote-name=upstream"])
+            .current_dir(parent)
+            .output()
+    })
+}
+
+/// `fork` runs `gh` for a URL in a folder (a stand-in in the tests).
+fn gh_fork_inner(
+    url: &str,
+    parent_dir: &str,
+    fork: impl FnOnce(&str, &str) -> std::io::Result<std::process::Output>,
+) -> Result<String, String> {
     let url_trim = url.trim();
     let parent_trim = parent_dir.trim();
     if url_trim.is_empty() {
@@ -3985,20 +4544,21 @@ pub(crate) async fn gh_fork(url: String, parent_dir: String) -> Result<String, S
         return Err("Empty destination".to_string());
     }
 
+    // Never let gh parse the URL as an option, as in `git_clone`.
+    if url_trim.starts_with('-') {
+        return Err("Invalid URL".to_string());
+    }
+
     let repo_name = repo_name_from_url(url_trim)
         .ok_or_else(|| "Could not derive repo name from URL".to_string())?;
-    check_clone_destination(&format!("{parent_trim}/{repo_name}"))?;
+    let dest = format!("{}/{}", parent_trim.trim_end_matches('/'), repo_name);
+    let target = crate::commands::repo_registry::clone_destination(&dest)?;
+    let parent = target
+        .parent()
+        .map(crate::worktree::hooks::display_path)
+        .ok_or_else(|| "Invalid destination".to_string())?;
 
-    let output = hidden_cmd("gh")
-        .args([
-            "repo",
-            "fork",
-            url_trim,
-            "--clone",
-            "--remote-name=upstream",
-        ])
-        .current_dir(parent_trim)
-        .output()
+    let output = fork(url_trim, &parent)
         .map_err(|e| format!("Failed to spawn gh: {} (is GitHub CLI installed?)", e))?;
 
     if !output.status.success() {
@@ -4014,22 +4574,41 @@ pub(crate) async fn gh_fork(url: String, parent_dir: String) -> Result<String, S
         return Err(detail);
     }
 
-    Ok(format!(
-        "{}/{}",
-        parent_trim.trim_end_matches('/'),
-        repo_name
-    ))
+    crate::commands::repo_registry::register_clone(&target);
+    Ok(dest)
 }
 
 // ─── Git hooks ─────────────────────────────────────────────
 
+/// The pre-commit hook's text, `None` when there is none (a linked worktree
+/// has no hooks folder of its own). Its own command because `RepoDir::file`
+/// never gives a file of the git folder: this one path, and no other.
 #[tauri::command]
-pub(crate) async fn git_hook_list(cwd: String) -> Result<Vec<HookEntry>, String> {
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
+pub(crate) async fn git_hook_read_pre_commit(cwd: RepoDir) -> Result<Option<String>, String> {
+    let hook = safe_repo_path(cwd.as_str(), ".git/hooks/pre-commit")?;
+    if !hook.is_file() {
+        return Ok(None);
     }
-    let repo = PathBuf::from(&cwd);
-    let hooks_dir = repo.join(".git").join("hooks");
+    std::fs::read_to_string(&hook)
+        .map(Some)
+        .map_err(|e| format!("Failed to read the pre-commit hook: {e}"))
+}
+
+/// The hooks folder, which may be a link inside the repository only.
+fn hooks_dir(cwd: &RepoDir) -> Result<PathBuf, String> {
+    safe_repo_path(cwd.as_str(), ".git/hooks")
+}
+
+fn check_hook_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.contains(['/', '\\', '.']) {
+        return Err(format!("Invalid hook name: {}", name));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn git_hook_list(cwd: RepoDir) -> Result<Vec<HookEntry>, String> {
+    let hooks_dir = hooks_dir(&cwd)?;
 
     if !hooks_dir.exists() {
         return Ok(Vec::new());
@@ -4071,7 +4650,10 @@ pub(crate) async fn git_hook_list(cwd: String) -> Result<Vec<HookEntry>, String>
         #[cfg(not(unix))]
         let executable = true;
 
-        let preview = std::fs::read_to_string(&path)
+        // A link out of the repository is listed, but what it holds is not
+        // shown.
+        let preview = safe_repo_path(cwd.as_str(), &format!(".git/hooks/{fname}"))
+            .and_then(|p| std::fs::read_to_string(p).map_err(|e| e.to_string()))
             .unwrap_or_default()
             .lines()
             .find(|l| !l.trim().is_empty())
@@ -4104,18 +4686,12 @@ pub(crate) async fn git_hook_list(cwd: String) -> Result<Vec<HookEntry>, String>
 
 #[tauri::command]
 pub(crate) async fn git_hook_toggle(
-    cwd: String,
+    cwd: RepoDir,
     name: String,
     enabled: bool,
 ) -> Result<(), String> {
-    if name.contains('/') || name.contains('\\') || name.contains('.') {
-        return Err(format!("Invalid hook name: {}", name));
-    }
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
-    let repo = PathBuf::from(&cwd);
-    let hooks_dir = repo.join(".git").join("hooks");
+    check_hook_name(&name)?;
+    let hooks_dir = hooks_dir(&cwd)?;
 
     let enabled_path = hooks_dir.join(&name);
     let disabled_path = hooks_dir.join(format!("{}.disabled", name));
@@ -4136,23 +4712,20 @@ pub(crate) async fn git_hook_toggle(
 
 #[tauri::command]
 pub(crate) async fn git_hook_create(
-    cwd: String,
+    cwd: RepoDir,
     name: String,
     content: String,
 ) -> Result<(), String> {
-    if name.contains('/') || name.contains('\\') || name.contains('.') {
-        return Err(format!("Invalid hook name: {}", name));
-    }
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
-    let repo = PathBuf::from(&cwd);
-    let hooks_dir = repo.join(".git").join("hooks");
+    check_hook_name(&name)?;
+    let hooks_dir = hooks_dir(&cwd)?;
 
     std::fs::create_dir_all(&hooks_dir)
         .map_err(|e| format!("Failed to create hooks directory: {}", e))?;
 
-    let hook_path = hooks_dir.join(&name);
+    let hook_path = writable(
+        safe_repo_path(cwd.as_str(), &format!(".git/hooks/{name}"))?,
+        &name,
+    )?;
 
     let script = if content.starts_with("#!") {
         content.clone()
@@ -4177,15 +4750,9 @@ pub(crate) async fn git_hook_create(
 }
 
 #[tauri::command]
-pub(crate) async fn git_hook_delete(cwd: String, name: String) -> Result<(), String> {
-    if name.contains('/') || name.contains('\\') || name.contains('.') {
-        return Err(format!("Invalid hook name: {}", name));
-    }
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
-    let repo = PathBuf::from(&cwd);
-    let hooks_dir = repo.join(".git").join("hooks");
+pub(crate) async fn git_hook_delete(cwd: RepoDir, name: String) -> Result<(), String> {
+    check_hook_name(&name)?;
+    let hooks_dir = hooks_dir(&cwd)?;
 
     let enabled_path = hooks_dir.join(&name);
     let disabled_path = hooks_dir.join(format!("{}.disabled", name));
@@ -4275,17 +4842,16 @@ fn detect_agent_tool(worktree_path: &str) -> Option<String> {
 }
 
 #[tauri::command]
-pub(crate) async fn agent_session_list(cwd: String) -> Result<Vec<AgentSession>, String> {
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
-    let path = PathBuf::from(&cwd);
+pub(crate) async fn agent_session_list(cwd: RepoDir) -> Result<Vec<AgentSession>, String> {
+    let path = PathBuf::from(cwd.as_str());
     let worktrees = list_worktrees(&path.to_string_lossy())?;
 
     let mut cwds_cache: HashMap<String, HashSet<String>> = HashMap::new();
 
     let sessions: Vec<AgentSession> = worktrees
         .into_iter()
+        // Another repository may be at a place this one still lists.
+        .filter(|wt| wt.is_main || cwd.has_worktree(Path::new(&wt.path)))
         .filter_map(|wt| {
             let tool = detect_agent_tool(&wt.path)?;
 
@@ -4350,11 +4916,7 @@ pub(crate) async fn agent_session_list(cwd: String) -> Result<Vec<AgentSession>,
 }
 
 #[tauri::command]
-pub(crate) async fn agent_session_launch(cwd: String, tool: String) -> Result<(), String> {
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
-    let path = PathBuf::from(&cwd);
+pub(crate) async fn agent_session_launch(cwd: RepoDir, tool: String) -> Result<(), String> {
     let binary = match tool.as_str() {
         "cursor" => "cursor",
         "windsurf" => "windsurf",
@@ -4362,7 +4924,7 @@ pub(crate) async fn agent_session_launch(cwd: String, tool: String) -> Result<()
     };
 
     hidden_cmd(binary)
-        .current_dir(&path)
+        .current_dir(cwd.as_str())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -4375,7 +4937,7 @@ pub(crate) async fn agent_session_launch(cwd: String, tool: String) -> Result<()
 // ─── Shortlog ────────────────────────────────────────────────
 
 #[tauri::command]
-pub(crate) async fn git_shortlog(cwd: String) -> Result<Vec<ShortlogEntry>, String> {
+pub(crate) async fn git_shortlog(cwd: RepoDir) -> Result<Vec<ShortlogEntry>, String> {
     let output = git_cmd()
         // `--all` (not HEAD): count every author's commits across all branches,
         // independent of the checked-out branch — matches the dashboard's
@@ -4388,7 +4950,7 @@ pub(crate) async fn git_shortlog(cwd: String) -> Result<Vec<ShortlogEntry>, Stri
             "--exclude=refs/gitwand/snapshots/*",
             "--all",
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git shortlog: {}", e))?;
 
@@ -4412,7 +4974,7 @@ pub(crate) async fn git_shortlog(cwd: String) -> Result<Vec<ShortlogEntry>, Stri
 /// ignored. Keyed by raw email; the frontend folds these into the same merged
 /// identities the contributor cards use.
 #[tauri::command]
-pub(crate) async fn git_author_line_stats(cwd: String) -> Result<Vec<AuthorLineStat>, String> {
+pub(crate) async fn git_author_line_stats(cwd: RepoDir) -> Result<Vec<AuthorLineStat>, String> {
     let output = git_cmd()
         .args([
             "log",
@@ -4424,7 +4986,7 @@ pub(crate) async fn git_author_line_stats(cwd: String) -> Result<Vec<AuthorLineS
             "--numstat",
             "--pretty=format:%x00%ae",
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git log --numstat: {}", e))?;
 
@@ -4487,12 +5049,12 @@ pub(crate) async fn git_author_line_stats(cwd: String) -> Result<Vec<AuthorLineS
 /// with no resolvable author are omitted.
 #[tauri::command]
 pub(crate) async fn git_branch_top_authors(
-    cwd: String,
+    cwd: RepoDir,
     branches: Vec<String>,
     default_branch: Option<String>,
 ) -> Result<Vec<BranchTopAuthor>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let base = resolve_default_branch(&cwd, default_branch.as_deref());
+        let base = resolve_default_branch(cwd.as_str(), default_branch.as_deref());
         let results: Vec<BranchTopAuthor> = branches
             .into_par_iter()
             .filter_map(|branch| {
@@ -4501,7 +5063,8 @@ pub(crate) async fn git_branch_top_authors(
                 // full history when that range is empty (the base branch itself,
                 // or a branch with nothing ahead of base).
                 let range = format!("{}..{}", base, branch);
-                let top = shortlog_top(&cwd, &range).or_else(|| shortlog_top(&cwd, &branch))?;
+                let top = shortlog_top(cwd.as_str(), &range)
+                    .or_else(|| shortlog_top(cwd.as_str(), &branch))?;
                 Some(BranchTopAuthor {
                     branch,
                     name: top.name,
@@ -4535,19 +5098,58 @@ fn shortlog_top(cwd: &str, revspec: &str) -> Option<ShortlogEntry> {
 
 // ─── Git exec / autocomplete ─────────────────────────────────
 
+/// The names of the repository's remotes.
+pub(crate) fn remote_names(cwd: &str) -> Result<Vec<String>, String> {
+    let out = git_cmd()
+        .arg("remote")
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("Failed to list the remotes: {e}"))?;
+    let names = String::from_utf8_lossy(&out.stdout);
+    Ok(names.lines().map(str::to_string).collect())
+}
+
+/// Refuses a remote that is not one of the repository's, by its name: git
+/// would also take an address, a folder or a program to run (`ext::…`). A
+/// listed name is refused too when git would read it as an option.
+fn listed_remote(cwd: &str, name: &str) -> Result<(), String> {
+    let reads_as_name = !name.is_empty() && !name.starts_with('-');
+    if reads_as_name && remote_names(cwd)?.iter().any(|n| n == name) {
+        return Ok(());
+    }
+    Err(format!(
+        "not a remote of this repository: {}",
+        shown_remote(name)
+    ))
+}
+
+/// What a refusal may repeat of `given`: a plain name. Anything else may be an
+/// address, with a password or a token anywhere in it.
+fn shown_remote(given: &str) -> &str {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-/".contains(c);
+    if given.chars().all(plain) {
+        given
+    } else {
+        "it is an address, not a name"
+    }
+}
+
 // Async + spawn_blocking: a synchronous Tauri command runs on the webview main
 // thread, so a slow `git` invocation (e.g. `status` on a large repo, ~1.3s)
 // freezes the UI. Offloading the blocking process spawn keeps the UI responsive.
 #[tauri::command]
-pub(crate) async fn git_exec(cwd: String, args: Vec<String>) -> Result<TerminalResult, String> {
+pub(crate) async fn git_exec(cwd: RepoDir, args: Vec<String>) -> Result<TerminalResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if args.is_empty() {
-            return Err("No arguments provided".to_string());
+        crate::git::exec::check_exec(&args, || remote_names(cwd.as_str()))?;
+        // Without a repository `git diff` compares any two files it is given.
+        let is_diff = args.iter().any(|a| a == "diff");
+        if is_diff && crate::repo_registry::repo_root_of(Path::new(cwd.as_str())).is_none() {
+            return Err(format!("not a git repository: {}", cwd.as_str()));
         }
 
         let output = git_cmd()
             .args(&args)
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output()
             .map_err(|e| format!("Failed to execute git command: {}", e))?;
 
@@ -4562,7 +5164,7 @@ pub(crate) async fn git_exec(cwd: String, args: Vec<String>) -> Result<TerminalR
 }
 
 #[tauri::command]
-pub(crate) async fn git_autocomplete(cwd: String, partial: String) -> Result<Vec<String>, String> {
+pub(crate) async fn git_autocomplete(cwd: RepoDir, partial: String) -> Result<Vec<String>, String> {
     let mut suggestions = Vec::new();
 
     if !partial.contains(' ') {
@@ -4617,7 +5219,7 @@ pub(crate) async fn git_autocomplete(cwd: String, partial: String) -> Result<Vec
                 "refs/heads/",
                 "refs/tags/",
             ])
-            .current_dir(&cwd)
+            .current_dir(cwd.as_str())
             .output();
 
         if let Ok(out) = output {
@@ -4635,25 +5237,20 @@ pub(crate) async fn git_autocomplete(cwd: String, partial: String) -> Result<Vec
 
 // ─── Git config ────────────────────────────────────────────
 
+/// Sets the git every command runs (see `choose_git`). An error says why the
+/// default one is used instead.
 #[tauri::command]
 pub(crate) async fn set_git_config(git_path: String) -> Result<(), String> {
-    let mut binary = GIT_BINARY
-        .get_or_init(|| Mutex::new("git".to_string()))
-        .lock()
-        .unwrap();
-    *binary = if git_path.trim().is_empty() {
-        "git".to_string()
-    } else {
-        git_path.trim().to_string()
-    };
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || crate::git::cmd::choose_git(&git_path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 // ─── Conflicted files ──────────────────────────────────────
 
 #[tauri::command]
-pub(crate) async fn get_conflicted_files(cwd: String) -> Result<Vec<String>, String> {
-    let _repo = repo_lock::read(&cwd);
+pub(crate) async fn get_conflicted_files(cwd: RepoDir) -> Result<Vec<String>, String> {
+    let _repo = repo_lock::read(cwd.as_str());
     // `-z` => NUL-terminated, verbatim paths; `core.quotePath=false` too, so a
     // non-ASCII name matches the one `git status` gives ("café.txt", not
     // `"caf\303\251.txt"`), whatever the user's config.
@@ -4666,7 +5263,7 @@ pub(crate) async fn get_conflicted_files(cwd: String) -> Result<Vec<String>, Str
             "-z",
             "--diff-filter=U",
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git: {}", e))?;
 
@@ -4734,8 +5331,15 @@ fn collect_tree_conflicts(cwd: &str) -> Result<Vec<crate::types::TreeConflict>, 
         let has_base = m1 != "000000";
         let has_ours = m2 != "000000";
         let has_theirs = m3 != "000000";
-        // Only markerless tree conflicts: at least one side missing.
-        if has_ours && has_theirs {
+        let kind = if m2 == "160000" || m3 == "160000" {
+            Some("submodule")
+        } else if m2 == "120000" || m3 == "120000" {
+            Some("symlink")
+        } else {
+            None
+        };
+        // At least one side missing, or no text to merge.
+        if has_ours && has_theirs && kind.is_none() {
             continue;
         }
         result.push(crate::types::TreeConflict {
@@ -4744,6 +5348,7 @@ fn collect_tree_conflicts(cwd: &str) -> Result<Vec<crate::types::TreeConflict>, 
             has_base,
             has_ours,
             has_theirs,
+            kind,
         });
     }
     Ok(result)
@@ -4751,9 +5356,9 @@ fn collect_tree_conflicts(cwd: &str) -> Result<Vec<crate::types::TreeConflict>, 
 
 #[tauri::command]
 pub(crate) async fn get_tree_conflicts(
-    cwd: String,
+    cwd: RepoDir,
 ) -> Result<Vec<crate::types::TreeConflict>, String> {
-    collect_tree_conflicts(&cwd)
+    collect_tree_conflicts(cwd.as_str())
 }
 
 // ─── Tree conflict resolution ────────────────────────────────
@@ -4831,11 +5436,11 @@ fn apply_tree_resolution(cwd: &str, path: &str, choice: &str) -> Result<(), Stri
 
 #[tauri::command]
 pub(crate) async fn resolve_tree_conflict(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     choice: String,
 ) -> Result<(), String> {
-    apply_tree_resolution(&cwd, &path, &choice)
+    apply_tree_resolution(cwd.as_str(), &path, &choice)
 }
 
 // ─── Conflict markers left on disk ───────────────────────────
@@ -4880,30 +5485,33 @@ fn has_marker_line(bytes: &[u8], size: usize) -> bool {
 
 /// Those of `paths`, named from the root of the checkout as
 /// `get_conflicted_files` does, whose file on disk still holds conflict markers.
-/// In their bytes: `git diff --check` skips a file declared `-diff`, as lockfiles and
+/// From a sub-folder the root has to be opened too: an error otherwise. In their
+/// bytes: `git diff --check` skips a file declared `-diff`, as lockfiles and
 /// snapshots often are. A file that is there and cannot be read is an error,
 /// not a file without markers.
 #[tauri::command]
 pub(crate) async fn leftover_conflict_markers(
-    cwd: String,
+    cwd: RepoDir,
     paths: Vec<String>,
 ) -> Result<Vec<String>, String> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
-    let _repo = repo_lock::read(&cwd);
-    let top = crate::combined::replay::toplevel(&cwd)?;
+    let _repo = repo_lock::read(cwd.as_str());
+    let top = RepoDir::parse(&crate::combined::replay::toplevel(cwd.as_str())?)?;
     let mut left = Vec::new();
     for path in paths {
-        safe_repo_entry(&top, &path)?;
-        match std::path::Path::new(&top).join(&path).symlink_metadata() {
+        safe_repo_entry(top.as_str(), &path)?;
+        match std::path::Path::new(top.as_str())
+            .join(&path)
+            .symlink_metadata()
+        {
             // Neither a link nor a submodule holds markers of its own.
             Ok(m) if !m.is_file() => continue,
             Ok(_) => {}
             Err(e) if matches!(e.kind(), NotFound | NotADirectory) => continue,
             Err(e) => return Err(format!("{path}: {e}")),
         }
-        let bytes =
-            std::fs::read(safe_repo_path(&top, &path)?).map_err(|e| format!("{path}: {e}"))?;
-        if has_marker_line(&bytes, conflict_marker_size(&top, &path)?) {
+        let bytes = std::fs::read(top.file(&path)?).map_err(|e| format!("{path}: {e}"))?;
+        if has_marker_line(&bytes, conflict_marker_size(top.as_str(), &path)?) {
             left.push(path);
         }
     }
@@ -4921,6 +5529,17 @@ fn read_stage_blob(cwd: &str, stage: u8, path: &str) -> Vec<u8> {
         Ok(o) if o.status.success() => o.stdout,
         _ => Vec::new(),
     }
+}
+
+/// Whether .gitattributes declares `path` as `binary`. An attribute that cannot
+/// be read is one that is not set.
+fn declared_binary(cwd: &str, path: &str) -> bool {
+    git_cmd()
+        .args(["check-attr", "-z", "binary", "--", path])
+        .current_dir(cwd)
+        .output()
+        // <path> NUL <attribute> NUL <value> NUL
+        .is_ok_and(|o| o.status.success() && o.stdout.split(|b| *b == 0).nth(2) == Some(b"set"))
 }
 
 /// Reconstruct a content conflict from the index stages. Sync so it is unit-testable
@@ -4995,15 +5614,16 @@ fn reconstruct_conflict_impl(cwd: &str, path: &str) -> Result<ReconstructedConfl
     Ok(ReconstructedConflict {
         content,
         wt_matches_side,
+        declared_binary: declared_binary(cwd, path),
     })
 }
 
 #[tauri::command]
 pub(crate) async fn reconstruct_conflict(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
 ) -> Result<ReconstructedConflict, String> {
-    reconstruct_conflict_impl(&cwd, &path)
+    reconstruct_conflict_impl(cwd.as_str(), &path)
 }
 
 // ─── Git remote info ─────────────────────────────────────────
@@ -5022,7 +5642,8 @@ const FORGE_AUTH_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_
 /// `hidden_cmd` means this picks up the same `GH_TOKEN`/`GITLAB_TOKEN`
 /// ambient-env fallback the rest of the app already relies on (#149), so it
 /// works even when the CLI's own keychain lookup would hang.
-fn detect_provider_via_cli_auth(cwd: &str, host: &str) -> &'static str {
+/// `glab` and `gh` are the programs to run, stand-ins in the tests.
+fn detect_provider_via_cli_auth(cwd: &str, host: &str, [glab, gh]: [&str; 2]) -> &'static str {
     let authenticated_for_host = |bin: &str| -> bool {
         let mut cmd = hidden_cmd(bin);
         cmd.args(["auth", "status", "--hostname", host])
@@ -5043,9 +5664,9 @@ fn detect_provider_via_cli_auth(cwd: &str, host: &str) -> &'static str {
         combined.contains(host)
     };
 
-    if authenticated_for_host("glab") {
+    if authenticated_for_host(glab) {
         "gitlab"
-    } else if authenticated_for_host("gh") {
+    } else if authenticated_for_host(gh) {
         "github"
     } else {
         "unknown"
@@ -5053,78 +5674,80 @@ fn detect_provider_via_cli_auth(cwd: &str, host: &str) -> &'static str {
 }
 
 #[tauri::command]
-pub(crate) async fn git_remote_info(cwd: String) -> Result<RemoteInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let output = git_cmd()
-            .args(["remote", "-v"])
-            .current_dir(&cwd)
-            .output()
-            .map_err(|e| format!("Failed to get remote info: {}", e))?;
+pub(crate) async fn git_remote_info(cwd: RepoDir) -> Result<RemoteInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || remote_info(cwd.as_str(), ["glab", "gh"]))
+        .await
+        .map_err(|e| e.to_string())?
+}
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        // Prefer `origin` (the canonical remote) over whatever sorts first.
-        // `git remote -v` lists remotes alphabetically, so a `fork` remote
-        // would otherwise shadow `origin` and make every origin-targeted
-        // operation (unpushed-tag detection, PR lookups, connectivity probe…)
-        // point at the wrong repository.
-        let mut first: Option<(String, String)> = None;
-        let mut origin: Option<(String, String)> = None;
-        for line in stdout.lines() {
-            if !line.contains("(fetch)") {
-                continue;
-            }
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() < 2 {
-                continue;
-            }
-            let name = parts[0].to_string();
-            let url = parts[1].to_string();
-            if name == "origin" {
-                origin = Some((name, url));
-                break;
-            }
-            if first.is_none() {
-                first = Some((name, url));
+fn remote_info(cwd: &str, clis: [&str; 2]) -> Result<RemoteInfo, String> {
+    let output = git_cmd()
+        .args(["remote", "-v"])
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("Failed to get remote info: {}", e))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // Prefer `origin` (the canonical remote) over whatever sorts first.
+    // `git remote -v` lists remotes alphabetically, so a `fork` remote
+    // would otherwise shadow `origin` and make every origin-targeted
+    // operation (unpushed-tag detection, PR lookups, connectivity probe…)
+    // point at the wrong repository.
+    let mut first: Option<(String, String)> = None;
+    let mut origin: Option<(String, String)> = None;
+    for line in stdout.lines() {
+        if !line.contains("(fetch)") {
+            continue;
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let name = parts[0].to_string();
+        let url = parts[1].to_string();
+        if name == "origin" {
+            origin = Some((name, url));
+            break;
+        }
+        if first.is_none() {
+            first = Some((name, url));
+        }
+    }
+
+    if let Some((name, url)) = origin.or(first) {
+        let mut provider = detect_provider(&url);
+        if provider == "unknown" {
+            if let Some(host) = extract_remote_host(&url) {
+                provider = detect_provider_via_cli_auth(cwd, &host, clis);
             }
         }
 
-        if let Some((name, url)) = origin.or(first) {
-            let mut provider = detect_provider(&url);
-            if provider == "unknown" {
-                if let Some(host) = extract_remote_host(&url) {
-                    provider = detect_provider_via_cli_auth(&cwd, &host);
-                }
-            }
+        let (owner, repo) = parse_remote_owner_repo(&url);
 
-            let (owner, repo) = parse_remote_owner_repo(&url);
+        return Ok(RemoteInfo {
+            name,
+            url,
+            provider: provider.to_string(),
+            owner,
+            repo,
+        });
+    }
 
-            return Ok(RemoteInfo {
-                name,
-                url,
-                provider: provider.to_string(),
-                owner,
-                repo,
-            });
-        }
-
-        Err("No remote found".to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    Err("No remote found".to_string())
 }
 
 // ─── Git user ────────────────────────────────────────────────
 
 #[tauri::command]
-pub(crate) async fn git_get_user(cwd: String) -> Result<serde_json::Value, String> {
+pub(crate) async fn git_get_user(cwd: RepoDir) -> Result<serde_json::Value, String> {
     let name_out = git_cmd()
         .args(["config", "user.name"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git config: {}", e))?;
     let email_out = git_cmd()
         .args(["config", "user.email"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git config: {}", e))?;
     let name = String::from_utf8_lossy(&name_out.stdout).trim().to_string();
@@ -5140,94 +5763,42 @@ pub(crate) async fn git_get_user(cwd: String) -> Result<serde_json::Value, Strin
 ///
 /// Precedence: pnpm > Cargo > go.work > nx > turbo > npm/yarn
 #[tauri::command]
-pub(crate) async fn detect_monorepo(cwd: String) -> Result<MonorepoInfo, String> {
-    let cwd_path = std::path::Path::new(&cwd);
-
-    // ── 1. pnpm ──────────────────────────────────────────────────────────
-    let pnpm_ws = cwd_path.join("pnpm-workspace.yaml");
-    if pnpm_ws.exists() {
-        let content = std::fs::read_to_string(&pnpm_ws).unwrap_or_default();
-        let packages = find_workspace_packages(&cwd, &content, "pnpm");
-        return Ok(MonorepoInfo {
+pub(crate) async fn detect_monorepo(cwd: RepoDir) -> Result<MonorepoInfo, String> {
+    // `None` when there is no such file, or none this repository shows.
+    let read = |name: &str| {
+        shown_file(&cwd, Path::new(name))
+            .map(|path| std::fs::read_to_string(path).unwrap_or_default())
+    };
+    let found = |manager: &str, packages| {
+        Ok(MonorepoInfo {
             is_monorepo: true,
-            manager: "pnpm".to_string(),
+            manager: manager.to_string(),
             packages,
-        });
-    }
+        })
+    };
 
-    // ── 2. Cargo workspace ───────────────────────────────────────────────
-    let cargo_toml = cwd_path.join("Cargo.toml");
-    if cargo_toml.exists() {
-        let content = std::fs::read_to_string(&cargo_toml).unwrap_or_default();
-        if content.contains("[workspace]") {
-            let packages = find_workspace_packages(&cwd, &content, "cargo");
-            return Ok(MonorepoInfo {
-                is_monorepo: true,
-                manager: "cargo".to_string(),
-                packages,
-            });
-        }
+    if let Some(content) = read("pnpm-workspace.yaml") {
+        return found("pnpm", find_workspace_packages(&cwd, &content, "pnpm"));
     }
-
-    // ── 3. go.work ───────────────────────────────────────────────────────
-    let go_work = cwd_path.join("go.work");
-    if go_work.exists() {
-        let content = std::fs::read_to_string(&go_work).unwrap_or_default();
-        let packages = find_workspace_packages(&cwd, &content, "go");
-        return Ok(MonorepoInfo {
-            is_monorepo: true,
-            manager: "go".to_string(),
-            packages,
-        });
+    if let Some(content) = read("Cargo.toml").filter(|c| c.contains("[workspace]")) {
+        return found("cargo", find_workspace_packages(&cwd, &content, "cargo"));
     }
-
-    // ── 4. nx ────────────────────────────────────────────────────────────
-    let nx_json = cwd_path.join("nx.json");
-    if nx_json.exists() {
-        let content = std::fs::read_to_string(&nx_json).unwrap_or_default();
-        let packages = find_workspace_packages(&cwd, &content, "nx");
-        return Ok(MonorepoInfo {
-            is_monorepo: true,
-            manager: "nx".to_string(),
-            packages,
-        });
+    if let Some(content) = read("go.work") {
+        return found("go", find_workspace_packages(&cwd, &content, "go"));
     }
-
-    // ── 5. turbo ─────────────────────────────────────────────────────────
-    let turbo_json = cwd_path.join("turbo.json");
-    if turbo_json.exists() {
+    if let Some(content) = read("nx.json") {
+        return found("nx", find_workspace_packages(&cwd, &content, "nx"));
+    }
+    if read("turbo.json").is_some() {
         // turbo defers workspace layout to package.json
-        let pkg_json = cwd_path.join("package.json");
-        let pkg_content = if pkg_json.exists() {
-            std::fs::read_to_string(&pkg_json).unwrap_or_default()
-        } else {
-            String::new()
-        };
-        let packages = find_workspace_packages(&cwd, &pkg_content, "turbo");
-        return Ok(MonorepoInfo {
-            is_monorepo: true,
-            manager: "turbo".to_string(),
-            packages,
-        });
+        let content = read("package.json").unwrap_or_default();
+        return found("turbo", find_workspace_packages(&cwd, &content, "turbo"));
     }
-
-    // ── 6. npm / yarn (package.json workspaces) ──────────────────────────
-    let pkg_json = cwd_path.join("package.json");
-    if pkg_json.exists() {
-        let content = std::fs::read_to_string(&pkg_json).unwrap_or_default();
-        if content.contains("\"workspaces\"") {
-            let packages = find_workspace_packages(&cwd, &content, "npm");
-            if !packages.is_empty() {
-                return Ok(MonorepoInfo {
-                    is_monorepo: true,
-                    manager: if cwd_path.join("yarn.lock").exists() {
-                        "yarn".to_string()
-                    } else {
-                        "npm".to_string()
-                    },
-                    packages,
-                });
-            }
+    if let Some(content) = read("package.json").filter(|c| c.contains("\"workspaces\"")) {
+        let packages = find_workspace_packages(&cwd, &content, "npm");
+        if !packages.is_empty() {
+            let yarn = shown_file(&cwd, Path::new("yarn.lock")).is_some();
+            return found(if yarn { "yarn" } else { "npm" }, packages);
         }
     }
 
@@ -5240,44 +5811,85 @@ pub(crate) async fn detect_monorepo(cwd: String) -> Result<MonorepoInfo, String>
 
 // ─── Read .gitwandrc ─────────────────────────────────────────
 
+/// Raw text of the repository's GitWand config (`gitwandrc_text`).
 #[tauri::command]
-pub(crate) async fn read_gitwandrc(cwd: String) -> String {
-    read_gitwandrc_text(std::path::Path::new(&cwd))
+pub(crate) async fn read_gitwandrc(cwd: RepoDir) -> Result<String, String> {
+    gitwandrc_text(Path::new(cwd.as_str()), |name| {
+        match cwd.file(name) {
+            // Many homes hold one, which says nothing about GitWand.
+            Err(e) if name == "package.json" && e.starts_with(UNTRACKED) => Ok(None),
+            file => file.map(Some),
+        }
+    })
+}
+
+/// `gitwandrc_text` of a main worktree, where a config that cannot be read, or
+/// that `read_gitwandrc` refuses, counts as none: its hooks, its `worktree.dir`
+/// and its includes are then absent, and a worktree is made without them.
+pub(crate) fn read_gitwandrc_text(root: &std::path::Path) -> String {
+    let open = |name: &str| crate::repo_registry::file_of_main_worktree(root, name).map(Some);
+    gitwandrc_text(root, open).unwrap_or_default()
+}
+
+/// A configuration that is there and that GitWand does not use.
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct RefusedConfig {
+    /// `.gitwandrc` or `.gitwandrc.json`.
+    pub file: String,
+    /// `"outside"` (a link out of the repository), `"untracked"` (in a
+    /// home-level one) or `"unreadable"`.
+    pub reason: String,
+}
+
+/// The config of a main worktree that `read_gitwandrc_text` counts as none
+/// although it is there. Never a `package.json`: that one says nothing about
+/// GitWand by being there.
+pub(crate) fn refused_gitwandrc(root: &std::path::Path) -> Option<RefusedConfig> {
+    let file = [".gitwandrc", ".gitwandrc.json"]
+        .into_iter()
+        .find(|name| root.join(name).symlink_metadata().is_ok())?;
+    let reason = match crate::repo_registry::file_of_main_worktree(root, file) {
+        Ok(path) if std::fs::read_to_string(&path).is_ok() => return None,
+        Err(e) if e.starts_with(UNTRACKED) => "untracked",
+        Err(e) if e.starts_with("path escapes cwd") => "outside",
+        _ => "unreadable",
+    };
+    Some(RefusedConfig {
+        file: file.to_string(),
+        reason: reason.to_string(),
+    })
 }
 
 /// Raw text of a directory's GitWand config: `.gitwandrc`, then
 /// `.gitwandrc.json`, then the `gitwand` object of `package.json`. Empty when
-/// none exists.
-pub(crate) fn read_gitwandrc_text(cwd_path: &std::path::Path) -> String {
-    // 1. .gitwandrc
-    let rc_path = cwd_path.join(".gitwandrc");
-    if rc_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&rc_path) {
-            return content;
+/// none exists; one that is there but cannot be read is an error, or a caller
+/// that writes the config back would lose what it holds. `open` gives the path
+/// of one that is there, or `None` to pass it over.
+fn gitwandrc_text(
+    root: &std::path::Path,
+    open: impl Fn(&str) -> Result<Option<PathBuf>, String>,
+) -> Result<String, String> {
+    use std::io::ErrorKind;
+    for name in [".gitwandrc", ".gitwandrc.json", "package.json"] {
+        // The link itself: one that leads nowhere is there.
+        let found = root.join(name).symlink_metadata();
+        if found.is_err_and(|e| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
+        {
+            continue;
+        }
+        let Some(path) = open(name)? else {
+            continue;
+        };
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("Failed to read {name}: {e}"))?;
+        if name != "package.json" {
+            return Ok(text);
+        }
+        if let Some(config) = find_json_key_value_start(&text, "gitwand") {
+            return Ok(config);
         }
     }
-
-    // 2. .gitwandrc.json
-    let rc_json_path = cwd_path.join(".gitwandrc.json");
-    if rc_json_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&rc_json_path) {
-            return content;
-        }
-    }
-
-    // 3. "gitwand" dans package.json
-    let pkg_path = cwd_path.join("package.json");
-    if pkg_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&pkg_path) {
-            // Parser manuellement pour éviter une dépendance serde_json supplémentaire
-            // On cherche "gitwand": { ... } et on retourne l'objet brut
-            if let Some(start) = find_json_key_value_start(&content, "gitwand") {
-                return start;
-            }
-        }
-    }
-
-    String::new()
+    Ok(String::new())
 }
 
 // ─── Shell exec ──────────────────────────────────────────────
@@ -5289,17 +5901,14 @@ pub(crate) fn read_gitwandrc_text(cwd_path: &std::path::Path) -> String {
 /// localStorage. It runs through `/bin/sh -c`, so the user has full shell
 /// access, which is intentional (same model as git hooks).
 #[tauri::command]
-pub(crate) async fn shell_exec(cwd: String, command: String) -> Result<String, String> {
-    if cwd.trim().is_empty() {
-        return Err("cwd must not be empty".to_string());
-    }
+pub(crate) async fn shell_exec(cwd: RepoDir, command: String) -> Result<String, String> {
     if command.trim().is_empty() {
         return Err("command must not be empty".to_string());
     }
     let output = hidden_cmd("/bin/sh")
         .arg("-c")
         .arg(&command)
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to spawn shell: {}", e))?;
 
@@ -5357,14 +5966,14 @@ pub(crate) async fn gh_current_user() -> Result<String, String> {
 // caller (e.g. parity probes); not worth it. Documented here so future
 // readers don't think it's missing the prefix by accident.
 #[tauri::command]
-pub(crate) async fn pr_files(cwd: String, number: i64) -> Result<Vec<String>, String> {
-    if let Some(r) = crate::commands::github_api::with_rest_pr(&cwd, |tok| {
-        crate::commands::github_api::rest_pr_files(&cwd, number, tok)
+pub(crate) async fn pr_files(cwd: RepoDir, number: i64) -> Result<Vec<String>, String> {
+    if let Some(r) = crate::commands::github_api::with_rest_pr(cwd.as_str(), |tok| {
+        crate::commands::github_api::rest_pr_files(cwd.as_str(), number, tok)
     }) {
         return r;
     }
     // The base repo, not `gh`'s remote-name guess (#298).
-    let mut cmd = crate::commands::gh::gh_base_cmd(&cwd)?;
+    let mut cmd = crate::commands::gh::gh_base_cmd(cwd.as_str())?;
     cmd.args([
         "pr",
         "view",
@@ -5375,7 +5984,7 @@ pub(crate) async fn pr_files(cwd: String, number: i64) -> Result<Vec<String>, St
         "[.files[].path]",
     ]);
     let output = cmd
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run gh pr view: {}", e))?;
     if !output.status.success() {
@@ -5397,13 +6006,15 @@ pub(crate) async fn pr_files(cwd: String, number: i64) -> Result<Vec<String>, St
 
 #[tauri::command]
 pub(crate) async fn git_merge_base(
-    cwd: String,
+    cwd: RepoDir,
     ref1: String,
     ref2: String,
 ) -> Result<String, String> {
+    check_revision(&ref1)?;
+    check_revision(&ref2)?;
     let output = git_cmd()
         .args(["merge-base", &ref1, &ref2])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("git merge-base failed: {}", e))?;
     if !output.status.success() {
@@ -5585,16 +6196,17 @@ fn try_open_linux(mut cmd: std::process::Command, label: &str) -> Result<(), Str
 
 #[tauri::command]
 pub(crate) async fn open_in_editor(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     editor: String,
 ) -> Result<(), String> {
+    // Without `\\?\`, which few Windows editors understand.
+    let full_path = crate::worktree::hooks::display_path(&cwd.file(&path)?);
     let editor_cmd = if editor.trim().is_empty() {
         "code".to_string()
     } else {
         editor.trim().to_string()
     };
-    let full_path = std::path::Path::new(&cwd).join(&path);
     hidden_cmd(&editor_cmd)
         .arg(&full_path)
         .spawn()
@@ -5604,11 +6216,11 @@ pub(crate) async fn open_in_editor(
 
 // ─── Reveal in the OS file manager (Files view, v3.11.2) ─────
 
-/// What `reveal_in_file_manager` opens, after `safe_repo_path`: a path that
+/// What `reveal_in_file_manager` opens, after `RepoDir::file`: a path that
 /// exists inside the repo. A symlink leading out of the repo canonicalizes
 /// outside it and is refused like any other escape.
-fn reveal_target(cwd: &str, path: &str) -> Result<std::path::PathBuf, String> {
-    let full = safe_repo_path(cwd, path)?;
+fn reveal_target(cwd: &RepoDir, path: &str) -> Result<std::path::PathBuf, String> {
+    let full = cwd.file(path)?;
     if !full.exists() {
         return Err(format!("Path not found: {}", path));
     }
@@ -5637,7 +6249,7 @@ fn strip_forge_tokens(cmd: &mut std::process::Command) -> &mut std::process::Com
 /// through the same opener chain as `open_url` (AppImage-safe env, exit
 /// status checked).
 #[tauri::command]
-pub(crate) async fn reveal_in_file_manager(cwd: String, path: String) -> Result<(), String> {
+pub(crate) async fn reveal_in_file_manager(cwd: RepoDir, path: String) -> Result<(), String> {
     let target = reveal_target(&cwd, &path)?;
 
     #[cfg(target_os = "macos")]
@@ -5833,8 +6445,11 @@ mod tree_conflict_tests {
     #[test]
     fn gitignore_append_creates_the_file_when_absent() {
         let repo = TempRepo::new();
-        tauri::async_runtime::block_on(git_add_to_gitignore(repo.cwd(), "build/".to_string()))
-            .expect("git_add_to_gitignore failed");
+        tauri::async_runtime::block_on(git_add_to_gitignore(
+            RepoDir::opened_for_test(&repo.path),
+            "build/".to_string(),
+        ))
+        .expect("git_add_to_gitignore failed");
 
         let content = std::fs::read_to_string(repo.path.join(".gitignore")).unwrap();
         assert_eq!(content, "build/\n");
@@ -5845,8 +6460,11 @@ mod tree_conflict_tests {
         let repo = TempRepo::new();
         repo.write(".gitignore", "node_modules/\nbuild/\n");
 
-        tauri::async_runtime::block_on(git_add_to_gitignore(repo.cwd(), "build/".to_string()))
-            .expect("git_add_to_gitignore failed");
+        tauri::async_runtime::block_on(git_add_to_gitignore(
+            RepoDir::opened_for_test(&repo.path),
+            "build/".to_string(),
+        ))
+        .expect("git_add_to_gitignore failed");
 
         let content = std::fs::read_to_string(repo.path.join(".gitignore")).unwrap();
         assert_eq!(content, "node_modules/\nbuild/\n", "entry already present");
@@ -5857,8 +6475,11 @@ mod tree_conflict_tests {
         let repo = TempRepo::new();
         repo.write(".gitignore", "node_modules/");
 
-        tauri::async_runtime::block_on(git_add_to_gitignore(repo.cwd(), "build/".to_string()))
-            .expect("git_add_to_gitignore failed");
+        tauri::async_runtime::block_on(git_add_to_gitignore(
+            RepoDir::opened_for_test(&repo.path),
+            "build/".to_string(),
+        ))
+        .expect("git_add_to_gitignore failed");
 
         let content = std::fs::read_to_string(repo.path.join(".gitignore")).unwrap();
         assert_eq!(content, "node_modules/\nbuild/\n");
@@ -5868,7 +6489,7 @@ mod tree_conflict_tests {
     fn gitignore_append_rejects_a_path_carrying_a_newline() {
         let repo = TempRepo::new();
         let err = tauri::async_runtime::block_on(git_add_to_gitignore(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             "build/\n*.key".to_string(),
         ))
         .expect_err("a multi-line entry must be refused");
@@ -6041,7 +6662,7 @@ mod tree_conflict_tests {
         let _ = repo.git(&["merge", "--no-edit", "topic"]);
 
         for cwd in [repo.path.clone(), repo.path.join("sub")] {
-            let cwd = cwd.to_str().unwrap().to_string();
+            let cwd = RepoDir::opened_for_test(&cwd);
             let named = tauri::async_runtime::block_on(get_conflicted_files(cwd)).unwrap();
             assert_eq!(named, files);
         }
@@ -6184,8 +6805,9 @@ mod tree_conflict_tests {
         repo.git_ok(&["remote", "add", "fork", "git@github.com:someone/fork.git"]);
         repo.git_ok(&["remote", "add", "origin", "git@github.com:owner/repo.git"]);
 
-        let info = tauri::async_runtime::block_on(git_remote_info(repo.cwd()))
-            .expect("git_remote_info failed");
+        let info =
+            tauri::async_runtime::block_on(git_remote_info(RepoDir::opened_for_test(&repo.path)))
+                .expect("git_remote_info failed");
         assert_eq!(
             info.name, "origin",
             "origin must win over an alphabetically-earlier remote"
@@ -6197,31 +6819,49 @@ mod tree_conflict_tests {
         let repo = TempRepo::new();
         repo.git_ok(&["remote", "add", "upstream", "git@github.com:up/stream.git"]);
 
-        let info = tauri::async_runtime::block_on(git_remote_info(repo.cwd()))
-            .expect("git_remote_info failed");
+        let info =
+            tauri::async_runtime::block_on(git_remote_info(RepoDir::opened_for_test(&repo.path)))
+                .expect("git_remote_info failed");
         assert_eq!(info.name, "upstream", "the only remote is the answer");
     }
 
+    // Self-hosted GitLab issue #168: a remote host with no recognizable
+    // substring (unlike "gitlab.example.com") falls through `detect_provider`
+    // and is asked to `glab`/`gh auth status --hostname`. Stand-ins answer
+    // here: the real ones would read the user's accounts.
     #[test]
-    fn git_remote_info_degrades_to_unknown_when_cli_auth_probe_finds_nothing() {
-        // Self-hosted GitLab issue #168: a remote host with no recognizable
-        // substring (unlike "gitlab.example.com") falls through
-        // `detect_provider` and hits the `glab`/`gh auth status --hostname`
-        // fallback. In this sandboxed test env neither CLI is authenticated
-        // for the made-up host below, so the fallback must degrade to
-        // "unknown" rather than erroring, hanging, or silently claiming a
-        // provider it never confirmed.
+    #[cfg(unix)]
+    fn git_remote_info_asks_the_forge_clis_about_an_unknown_host() {
+        use std::os::unix::fs::PermissionsExt;
         let repo = TempRepo::new();
-        repo.git_ok(&[
-            "remote",
-            "add",
-            "origin",
-            "git@definitely-not-a-real-forge-host.invalid:acme/checkout.git",
-        ]);
+        let host = "definitely-not-a-real-forge-host.invalid";
+        let url = format!("git@{host}:acme/checkout.git");
+        repo.git_ok(&["remote", "add", "origin", &url]);
+        let log = repo.path.join("asked");
+        let cli = |name: &str, last: &str| {
+            let path = repo.path.join(name);
+            let script = format!("#!/bin/sh\necho {name} $* >> '{}'\n{last}\n", log.display());
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path.to_str().unwrap().to_string()
+        };
+        let no = cli("no", "exit 1");
+        // Ignores the host and answers for its default one.
+        let other = cli("other", "echo Logged in to github.com");
+        let yes = cli("yes", "echo Logged in to $4");
+        let cwd = repo.path.to_str().unwrap();
+        let ask = |glab: &str, gh: &str| remote_info(cwd, [glab, gh]).unwrap().provider;
 
-        let info = tauri::async_runtime::block_on(git_remote_info(repo.cwd()))
-            .expect("git_remote_info failed");
-        assert_eq!(info.provider, "unknown");
+        // Neither knows it, nor when they are not installed: no error, and no
+        // provider claimed.
+        assert_eq!(ask(&no, &other), "unknown");
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            format!("no auth status --hostname {host}\nother auth status --hostname {host}\n")
+        );
+        assert_eq!(ask("/nowhere/glab", "/nowhere/gh"), "unknown");
+        assert_eq!(ask(&yes, &yes), "gitlab");
+        assert_eq!(ask(&no, &yes), "github");
     }
 
     #[test]
@@ -6236,9 +6876,11 @@ mod tree_conflict_tests {
         // A tag that lives on origin must NOT be reported as unpushed.
         repo.git_ok(&["tag", "v1.0.0"]);
         repo.git_ok(&["push", "-q", "origin", "v1.0.0"]);
-        let unpushed =
-            tauri::async_runtime::block_on(git_unpushed_tags(repo.cwd(), "origin".to_string()))
-                .expect("git_unpushed_tags failed");
+        let unpushed = tauri::async_runtime::block_on(git_unpushed_tags(
+            RepoDir::opened_for_test(&repo.path),
+            "origin".to_string(),
+        ))
+        .expect("git_unpushed_tags failed");
         assert!(
             unpushed.is_empty(),
             "v1.0.0 is on origin, expected none unpushed, got {:?}",
@@ -6247,9 +6889,11 @@ mod tree_conflict_tests {
 
         // A local-only tag IS unpushed.
         repo.git_ok(&["tag", "v2.0.0"]);
-        let unpushed2 =
-            tauri::async_runtime::block_on(git_unpushed_tags(repo.cwd(), "origin".to_string()))
-                .expect("git_unpushed_tags failed");
+        let unpushed2 = tauri::async_runtime::block_on(git_unpushed_tags(
+            RepoDir::opened_for_test(&repo.path),
+            "origin".to_string(),
+        ))
+        .expect("git_unpushed_tags failed");
         assert_eq!(
             unpushed2,
             vec!["v2.0.0".to_string()],
@@ -6360,16 +7004,13 @@ mod tree_conflict_tests {
         // Fire both --set-upstream pushes concurrently. The sleeping hook keeps
         // both in-flight until after they've read the (feat-less) advertisement,
         // so both attempt a create. Exactly one wins.
-        let (ca, cb) = (
-            a.to_str().unwrap().to_string(),
-            b.to_str().unwrap().to_string(),
-        );
+        let (ca, cb) = (RepoDir::opened_for_test(&a), RepoDir::opened_for_test(&b));
         let (ra, rb) = std::thread::scope(|s| {
-            let ta = s.spawn(|| {
-                tauri::async_runtime::block_on(git_push(ca.clone(), Some(true), None, None, None))
+            let ta = s.spawn(move || {
+                tauri::async_runtime::block_on(git_push(ca, Some(true), None, None, None))
             });
-            let tb = s.spawn(|| {
-                tauri::async_runtime::block_on(git_push(cb.clone(), Some(true), None, None, None))
+            let tb = s.spawn(move || {
+                tauri::async_runtime::block_on(git_push(cb, Some(true), None, None, None))
             });
             (ta.join().unwrap().unwrap(), tb.join().unwrap().unwrap())
         });
@@ -6399,15 +7040,15 @@ mod tree_conflict_tests {
 
         // Recovery: fetch populates the tracking ref, retry becomes a no-op
         // update (identical SHA) and succeeds.
-        let loser_cwd = loser_dir.to_str().unwrap().to_string();
+        let loser_cwd = || RepoDir::opened_for_test(loser_dir);
         tauri::async_runtime::block_on(git_fetch(
-            loser_cwd.clone(),
+            loser_cwd(),
             tauri::ipc::Channel::new(|_| Ok(())),
             None,
         ))
         .expect("git_fetch failed");
         let retry =
-            tauri::async_runtime::block_on(git_push(loser_cwd, Some(true), None, None, None))
+            tauri::async_runtime::block_on(git_push(loser_cwd(), Some(true), None, None, None))
                 .expect("retry git_push command failed");
         assert!(
             retry.success,
@@ -6443,11 +7084,10 @@ mod tree_conflict_tests {
 
         let repo = clone_with_identical_feat(&bare, "same");
         let feat_sha = remote_sha(&repo, "HEAD");
-        let cwd = repo.to_str().unwrap().to_string();
 
         let (r1, r2) = std::thread::scope(|s| {
-            let c1 = cwd.clone();
-            let c2 = cwd.clone();
+            let c1 = RepoDir::opened_for_test(&repo);
+            let c2 = RepoDir::opened_for_test(&repo);
             let t1 = s.spawn(move || {
                 tauri::async_runtime::block_on(git_push(c1, Some(true), None, None, None))
             });
@@ -6526,14 +7166,19 @@ mod tree_conflict_tests {
 
         // fetch → retry (non-force) must stay rejected, remote preserved.
         tauri::async_runtime::block_on(git_fetch(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             tauri::ipc::Channel::new(|_| Ok(())),
             None,
         ))
         .unwrap();
-        let retry =
-            tauri::async_runtime::block_on(git_push(repo.cwd(), Some(true), None, None, None))
-                .unwrap();
+        let retry = tauri::async_runtime::block_on(git_push(
+            RepoDir::opened_for_test(&repo.path),
+            Some(true),
+            None,
+            None,
+            None,
+        ))
+        .unwrap();
         assert!(
             !retry.success,
             "non-fast-forward retry must stay rejected, not clobber"
@@ -6585,9 +7230,6 @@ mod interactive_rebase_tests {
             repo.git(&["config", "commit.gpgsign", "false"]);
             repo
         }
-        fn cwd(&self) -> String {
-            self.path.to_str().unwrap().to_string()
-        }
         fn git(&self, args: &[&str]) -> std::process::Output {
             Command::new(git_binary())
                 .args(args)
@@ -6626,7 +7268,12 @@ mod interactive_rebase_tests {
         base: &str,
         todo: Vec<String>,
     ) -> Result<InteractiveRebaseResult, String> {
-        tauri::async_runtime::block_on(git_interactive_rebase(repo.cwd(), base.to_string(), todo))
+        tauri::async_runtime::block_on(git_interactive_rebase(
+            RepoDir::opened_for_test(&repo.path),
+            base.to_string(),
+            todo,
+            None,
+        ))
     }
 
     #[test]
@@ -6735,9 +7382,6 @@ mod default_branch_setting_tests {
             repo.commit_all("base");
             repo
         }
-        fn cwd(&self) -> String {
-            self.path.to_str().unwrap().to_string()
-        }
         fn write(&self, rel: &str, content: &str) {
             std::fs::write(self.path.join(rel), content).unwrap();
         }
@@ -6769,8 +7413,11 @@ mod default_branch_setting_tests {
         // Previously: hardcoded "main" fallback -> `%(ahead-behind:main)` ->
         // `fatal: failed to find 'main'` -> Err(...) surfaced to the UI as a
         // notification (#136). Must now succeed.
-        let branches = tauri::async_runtime::block_on(git_branches(repo.cwd(), None))
-            .expect("git_branches must not fail when the mainline isn't main/master");
+        let branches = tauri::async_runtime::block_on(git_branches(
+            RepoDir::opened_for_test(&repo.path),
+            None,
+        ))
+        .expect("git_branches must not fail when the mainline isn't main/master");
         assert!(branches.iter().any(|b| b.name == "trunk"));
     }
 
@@ -6808,9 +7455,11 @@ mod default_branch_setting_tests {
 
         // With "trunk" configured explicitly (Settings > Git > Default Branch),
         // feature's ahead-count relative to trunk must be 1.
-        let branches =
-            tauri::async_runtime::block_on(git_branches(repo.cwd(), Some("trunk".to_string())))
-                .expect("git_branches with a configured default branch must succeed");
+        let branches = tauri::async_runtime::block_on(git_branches(
+            RepoDir::opened_for_test(&repo.path),
+            Some("trunk".to_string()),
+        ))
+        .expect("git_branches with a configured default branch must succeed");
         let feature = branches
             .iter()
             .find(|b| b.name == "feature")
@@ -6830,8 +7479,11 @@ mod default_branch_setting_tests {
         // `%(refname:short)` renders as the bare "origin".
         repo.git_ok(&["remote", "set-head", "origin", "trunk"]);
 
-        let branches = tauri::async_runtime::block_on(git_branches(repo.cwd(), None))
-            .expect("git_branches must succeed");
+        let branches = tauri::async_runtime::block_on(git_branches(
+            RepoDir::opened_for_test(&repo.path),
+            None,
+        ))
+        .expect("git_branches must succeed");
         assert!(
             !branches
                 .iter()
@@ -6854,8 +7506,11 @@ mod default_branch_setting_tests {
         repo.git_ok(&["push", "-q", "upstream", "trunk"]);
         repo.git_ok(&["fetch", "-q", "upstream"]);
 
-        let branches = tauri::async_runtime::block_on(git_branches(repo.cwd(), None))
-            .expect("git_branches must succeed");
+        let branches = tauri::async_runtime::block_on(git_branches(
+            RepoDir::opened_for_test(&repo.path),
+            None,
+        ))
+        .expect("git_branches must succeed");
         let up = branches
             .iter()
             .find(|b| b.name == "upstream/trunk")
@@ -6881,7 +7536,7 @@ mod default_branch_setting_tests {
         repo.commit_all("feature work");
 
         let authors = tauri::async_runtime::block_on(git_branch_top_authors(
-            repo.cwd(),
+            RepoDir::opened_for_test(&repo.path),
             vec!["feature".to_string()],
             None,
         ))
@@ -6938,9 +7593,6 @@ mod stash_and_tag_date_tests {
             repo.git_ok(&["config", "tag.gpgsign", "false"]);
             repo
         }
-        fn cwd(&self) -> String {
-            self.path.to_str().unwrap().to_string()
-        }
         fn git(&self, args: &[&str]) -> std::process::Output {
             Command::new(git_binary())
                 .args(args)
@@ -6974,7 +7626,10 @@ mod stash_and_tag_date_tests {
         repo.write("é t.txt", "v2\n");
         repo.write("untracked.txt", "u\n");
         repo.git_ok(&["stash", "push", "-q", "-u", "-m", "s"]);
-        let show = || tauri::async_runtime::block_on(git_stash_show(repo.cwd(), 0)).unwrap();
+        let show = || {
+            tauri::async_runtime::block_on(git_stash_show(RepoDir::opened_for_test(&repo.path), 0))
+                .unwrap()
+        };
         let clean = show();
         assert!(clean.contains("diff --git a/é t.txt b/é t.txt"), "{clean}");
         assert!(clean.contains("untracked.txt"), "{clean}");
@@ -6995,8 +7650,9 @@ mod stash_and_tag_date_tests {
         repo.write("a.txt", "v3\n");
         repo.git_ok(&["stash", "push", "-q", "-m", "second stash"]);
 
-        let entries = tauri::async_runtime::block_on(git_stash_list(repo.cwd()))
-            .expect("git_stash_list must succeed on a repo with stashes");
+        let entries =
+            tauri::async_runtime::block_on(git_stash_list(RepoDir::opened_for_test(&repo.path)))
+                .expect("git_stash_list must succeed on a repo with stashes");
 
         assert_eq!(entries.len(), 2, "both stashes must be listed");
         let re = Regex::new(STRICT_ISO).unwrap();
@@ -7029,7 +7685,9 @@ mod stash_and_tag_date_tests {
         repo.write("a.txt", "v2\n");
         repo.git_ok(&["stash", "push", "-q", "-m", "anchored"]);
 
-        let entries = tauri::async_runtime::block_on(git_stash_list(repo.cwd())).unwrap();
+        let entries =
+            tauri::async_runtime::block_on(git_stash_list(RepoDir::opened_for_test(&repo.path)))
+                .unwrap();
         assert_eq!(entries.len(), 1);
 
         // The reported date must equal git's own iso-strict rendering of the
@@ -7064,8 +7722,9 @@ mod stash_and_tag_date_tests {
         repo.git_ok(&["tag", "-a", "v1.0.0", "-m", "release 1.0.0"]);
         repo.git_ok(&["tag", "lightweight"]);
 
-        let tags = tauri::async_runtime::block_on(git_list_tags(repo.cwd()))
-            .expect("git_list_tags must succeed");
+        let tags =
+            tauri::async_runtime::block_on(git_list_tags(RepoDir::opened_for_test(&repo.path)))
+                .expect("git_list_tags must succeed");
         assert_eq!(tags.len(), 2, "both tags must be listed");
 
         let re = Regex::new(STRICT_ISO).unwrap();
@@ -7135,6 +7794,10 @@ mod snapshot_hook_tests {
             self.path.to_str().unwrap().to_string()
         }
 
+        fn opened(&self) -> RepoDir {
+            RepoDir::opened_for_test(&self.path)
+        }
+
         fn git(&self, args: &[&str]) -> std::process::Output {
             let out = Command::new(git_binary())
                 .args(args)
@@ -7176,7 +7839,7 @@ mod snapshot_hook_tests {
         repo.write("a.txt", "unsaved work\n");
 
         tauri::async_runtime::block_on(git_discard(
-            repo.cwd(),
+            repo.opened(),
             vec!["a.txt".to_string()],
             false,
             None,
@@ -7204,7 +7867,7 @@ mod snapshot_hook_tests {
         repo.commit_all("c2");
 
         tauri::async_runtime::block_on(git_reset_to_commit(
-            repo.cwd(),
+            repo.opened(),
             "HEAD~1".to_string(),
             "hard".to_string(),
             None,
@@ -7231,7 +7894,7 @@ mod snapshot_hook_tests {
         repo.write("b.txt", "local edit\n");
 
         tauri::async_runtime::block_on(git_reset_to_commit(
-            repo.cwd(),
+            repo.opened(),
             "HEAD~1".to_string(),
             "keep".to_string(),
             Some(false),
@@ -7253,7 +7916,7 @@ mod snapshot_hook_tests {
         let head_before = repo.git(&["rev-parse", "HEAD"]).stdout;
 
         let err = tauri::async_runtime::block_on(git_reset_to_commit(
-            repo.cwd(),
+            repo.opened(),
             "HEAD~1".to_string(),
             "keep".to_string(),
             Some(false),
@@ -7275,7 +7938,7 @@ mod snapshot_hook_tests {
         repo.write("a.txt", "v1\n");
         repo.commit_all("c1");
         let err = tauri::async_runtime::block_on(git_reset_to_commit(
-            repo.cwd(),
+            repo.opened(),
             "HEAD".to_string(),
             "bogus".to_string(),
             Some(false),
@@ -7303,7 +7966,7 @@ mod snapshot_hook_tests {
         repo.commit_all("c1");
         repo.git(&["branch", "other"]);
 
-        tauri::async_runtime::block_on(git_switch_branch(repo.cwd(), "other".to_string(), None))
+        tauri::async_runtime::block_on(git_switch_branch(repo.opened(), "other".to_string(), None))
             .expect("switch failed");
 
         let snaps = list_snapshots_inner(&repo.cwd()).unwrap();
@@ -7322,7 +7985,7 @@ mod snapshot_hook_tests {
         repo.write("a.txt", "unsaved work\n");
 
         tauri::async_runtime::block_on(git_discard(
-            repo.cwd(),
+            repo.opened(),
             vec!["a.txt".to_string()],
             false,
             Some(false),
@@ -7343,7 +8006,7 @@ mod snapshot_hook_tests {
         repo.git(&["add", "-A"]);
 
         let res = tauri::async_runtime::block_on(git_reset_to_commit(
-            repo.cwd(),
+            repo.opened(),
             "HEAD".to_string(),
             "mixed".to_string(),
             None,
@@ -7392,8 +8055,8 @@ mod merge_no_ff_tests {
             repo.git_ok(&["config", "commit.gpgsign", "false"]);
             repo
         }
-        fn cwd(&self) -> String {
-            self.path.to_str().unwrap().to_string()
+        fn opened(&self) -> RepoDir {
+            RepoDir::opened_for_test(&self.path)
         }
         fn git(&self, args: &[&str]) -> std::process::Output {
             Command::new(git_binary())
@@ -7442,9 +8105,10 @@ mod merge_no_ff_tests {
         make_fast_forwardable(&repo);
 
         let result = tauri::async_runtime::block_on(git_merge(
-            repo.cwd(),
+            repo.opened(),
             "feature".to_string(),
             Some(true),
+            None,
         ))
         .expect("merge must succeed");
 
@@ -7462,9 +8126,10 @@ mod merge_no_ff_tests {
         make_fast_forwardable(&repo);
 
         let result = tauri::async_runtime::block_on(git_merge(
-            repo.cwd(),
+            repo.opened(),
             "feature".to_string(),
             Some(false),
+            None,
         ))
         .expect("merge must succeed");
 
@@ -7525,7 +8190,7 @@ mod operation_action_tests {
 
 #[cfg(test)]
 mod reveal_tests {
-    use super::{reveal_target, strip_forge_tokens, FORGE_TOKEN_VARS};
+    use super::{reveal_target, strip_forge_tokens, RepoDir, FORGE_TOKEN_VARS};
 
     #[test]
     fn strip_forge_tokens_removes_every_forge_token_from_the_child_env() {
@@ -7571,7 +8236,7 @@ mod reveal_tests {
     #[test]
     fn reveal_target_resolves_an_existing_path_inside_the_repo() {
         let repo = temp_repo("ok");
-        let cwd = repo.to_string_lossy().to_string();
+        let cwd = RepoDir::opened_for_test(&repo);
         let target = reveal_target(&cwd, "src/a.rs").unwrap();
         assert!(target.ends_with("src/a.rs"));
         assert!(target.is_absolute());
@@ -7581,7 +8246,7 @@ mod reveal_tests {
     #[test]
     fn reveal_target_refuses_paths_outside_the_repo() {
         let repo = temp_repo("escape");
-        let cwd = repo.to_string_lossy().to_string();
+        let cwd = RepoDir::opened_for_test(&repo);
         let err = reveal_target(&cwd, "../").unwrap_err();
         assert!(err.contains("path escapes cwd"), "{err}");
         #[cfg(unix)]
@@ -7596,7 +8261,7 @@ mod reveal_tests {
     #[test]
     fn reveal_target_reports_a_missing_path() {
         let repo = temp_repo("missing");
-        let cwd = repo.to_string_lossy().to_string();
+        let cwd = RepoDir::opened_for_test(&repo);
         assert_eq!(
             reveal_target(&cwd, "src/gone.rs").unwrap_err(),
             "Path not found: src/gone.rs"
@@ -7669,7 +8334,7 @@ mod git_push_force_tests {
 
     fn force_push(repo: &TempRepo, lease: Option<(&str, &str)>) -> GitPushPullResult {
         tauri::async_runtime::block_on(git_push(
-            repo.path.to_str().unwrap().to_string(),
+            RepoDir::opened_for_test(&repo.path),
             None,
             Some(true),
             lease.map(|l| l.0.to_string()),
@@ -7768,7 +8433,7 @@ mod git_push_force_tests {
         let local = repo.git(&["rev-parse", "HEAD"]);
         let publish = |sha: &str| {
             tauri::async_runtime::block_on(git_push(
-                repo.path.to_str().unwrap().to_string(),
+                RepoDir::opened_for_test(&repo.path),
                 Some(true),
                 Some(true),
                 Some("fresh".to_string()),
@@ -7955,7 +8620,7 @@ mod push_branch_tests {
 
     fn push(repo: &TempRepo, branch: &str, lease: &str) -> Result<GitPushPullResult, String> {
         tauri::async_runtime::block_on(git_push_branch(
-            repo.path.to_str().unwrap().to_string(),
+            RepoDir::opened_for_test(&repo.path),
             branch.to_string(),
             lease.to_string(),
         ))
@@ -8062,5 +8727,62 @@ mod push_branch_tests {
         repo.git(&["config", "branch.only-merge.merge", "refs/heads/only-merge"]);
         let err = push(&repo, "only-merge", &"0".repeat(40)).err().unwrap();
         assert_eq!(err, "only-merge has no upstream");
+    }
+}
+
+/// `get_conflicted_files` names paths exactly as `git status` does: with the
+/// default `core.quotePath=true`, `git diff --name-only` prints `"caf\303\251.txt"`,
+/// which no caller could match against the status list.
+#[cfg(test)]
+mod conflicted_files_tests {
+    use super::*;
+    use crate::git::git_binary;
+    use crate::worktree::test_support::TempRepo;
+
+    fn conflicted_repo(names: &[&str]) -> TempRepo {
+        let repo = TempRepo::new();
+        for n in names {
+            repo.write(n, "base\n");
+        }
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "base"]);
+        repo.git(&["checkout", "-q", "-b", "side"]);
+        for n in names {
+            repo.write(n, "side\n");
+        }
+        repo.git(&["commit", "-q", "-am", "side"]);
+        repo.git(&["checkout", "-q", "main"]);
+        for n in names {
+            repo.write(n, "main\n");
+        }
+        repo.git(&["commit", "-q", "-am", "main"]);
+        let merge = std::process::Command::new(git_binary())
+            .args(["merge", "side"])
+            .current_dir(&repo.path)
+            .output()
+            .unwrap();
+        assert!(!merge.status.success(), "the merge must conflict");
+        repo
+    }
+
+    fn conflicted(repo: &TempRepo) -> Vec<String> {
+        let cwd = RepoDir::opened_for_test(&repo.path);
+        let mut files = tauri::async_runtime::block_on(get_conflicted_files(cwd)).unwrap();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn names_a_non_ascii_conflicted_path_unquoted() {
+        let repo = conflicted_repo(&["café.txt", "plain.txt"]);
+        repo.git(&["config", "core.quotePath", "true"]);
+        assert_eq!(conflicted(&repo), vec!["café.txt", "plain.txt"]);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn names_a_path_git_would_c_quote_exactly() {
+        let repo = conflicted_repo(&["a\"b.txt", "sp ace.txt"]);
+        assert_eq!(conflicted(&repo), vec!["a\"b.txt", "sp ace.txt"]);
     }
 }

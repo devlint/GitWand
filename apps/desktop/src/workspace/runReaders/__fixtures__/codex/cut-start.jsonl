@@ -1,0 +1,5 @@
+ed_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"tail of a replay","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":800,"cache_write_input_tokens":0,"output_tokens":60,"reasoning_output_tokens":10}}
+{"type":"gitwand/turn-exit","code":0}

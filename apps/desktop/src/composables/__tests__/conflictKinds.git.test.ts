@@ -45,8 +45,8 @@ vi.mock("@/utils/backend", async (importOriginal) => ({
     run(cwd, "status", "--porcelain=v2", "-z", "--untracked-files=no").stdout.toString().split("\0")
       .filter((r) => r.startsWith("u "))
       .map((r) => r.slice(2).split(" "))
-      .map((p) => ({ code: p[0], hasBase: +p[2] > 0, hasOurs: +p[3] > 0, hasTheirs: +p[4] > 0, path: p.slice(9).join(" ") }))
-      .filter((c) => !(c.hasOurs && c.hasTheirs)),
+      .map((p) => ({ code: p[0], hasBase: +p[2] > 0, hasOurs: +p[3] > 0, hasTheirs: +p[4] > 0, kind: [p[3], p[4]].includes("160000") ? "submodule" as const : [p[3], p[4]].includes("120000") ? "symlink" as const : null, path: p.slice(9).join(" ") }))
+      .filter((c) => !(c.hasOurs && c.hasTheirs) || c.kind),
   gitRepoState: async () => ({ state: "clean" }),
   readGitwandrc: async () => "",
   readFile: async (cwd: string, p: string) => strict(readFileSync(join(cwd, p))),
@@ -56,10 +56,6 @@ vi.mock("@/utils/backend", async (importOriginal) => ({
       throw new Error(`refusing to write through a symlink: ${p}`);
     writeFileSync(join(cwd, p), content);
   },
-  gitExec: async (cwd: string, args: string[]) => {
-    const r = run(cwd, ...args);
-    return { stdout: r.stdout.toString(), stderr: r.stderr.toString(), exitCode: r.status ?? -1 };
-  },
   // The dev-server's own: the parity tests hold it to the command.
   leftoverConflictMarkers: async (cwd: string, paths: string[]) =>
     leftoverConflictMarkers(cwd, paths, { git: "git", check: () => {}, fileOf: (p: string) => join(cwd, p) }),
@@ -68,6 +64,9 @@ vi.mock("@/utils/backend", async (importOriginal) => ({
   gitStage: async (cwd: string, paths: string[]) => void git(cwd, "--literal-pathspecs", "add", "--", ...paths),
   resolveTreeConflict: async (cwd: string, p: string, choice: string) => {
     if (choice === "delete") return void git(cwd, "rm", "-q", "-f", "--", p);
+    // `checkout` leaves a submodule where it is (submodule_side in commands/ops.rs).
+    const stage = git(cwd, "ls-files", "-s", "--", p).split("\n").find((l) => l.includes(` ${choice === "ours" ? 2 : 3}\t`));
+    if (stage?.startsWith("160000")) return void git(cwd, "update-index", "--cacheinfo", `160000,${stage.split(" ")[1]},${p}`);
     git(cwd, "checkout", `--${choice}`, "--", p);
     git(cwd, "add", "--", p);
   },
@@ -82,7 +81,12 @@ vi.mock("@/utils/backend", async (importOriginal) => ({
       const r = run(cwd, "merge-file", "-p", "--diff3", ...labels, ...names.map(([n]) => join(dir, n)));
       if (r.status === 255) throw new Error(`git merge-file error: ${r.stderr}`);
       const wt = existsSync(join(cwd, p)) ? readFileSync(join(cwd, p)) : Buffer.alloc(0);
-      return { content: strict(r.stdout), wtMatchesSide: [ours, theirs].some((s) => s.length > 0 && wt.equals(s)) };
+      const attr = run(cwd, "check-attr", "-z", "binary", "--", p).stdout.toString().split("\0")[2];
+      return {
+        content: strict(r.stdout),
+        wtMatchesSide: [ours, theirs].some((s) => s.length > 0 && wt.equals(s)),
+        declaredBinary: attr === "set",
+      };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -97,6 +101,8 @@ import { useConflictSave } from "../useConflictSave";
 import { useCustomAutomations } from "../useCustomAutomations";
 import { useGitWand } from "../useGitWand";
 import { t } from "../useI18n";
+import { createResidual } from "../../workspace/useResidual";
+import { createTaskUpdate } from "../../workspace/useTaskUpdate";
 
 type Side = "base" | "ours" | "theirs";
 interface Kind {
@@ -114,6 +120,10 @@ const KINDS: Record<string, Kind> = {
   "latin1 text": { file: "a.txt", sides: { base: latin1("é1\n"), ours: latin1("é2\n"), theirs: latin1("é3\n") } },
   "a binary": {
     file: "a.png",
+    sides: { base: Buffer.from([0x89, 0, 1]), ours: Buffer.from([0x89, 0, 2]), theirs: Buffer.from([0x89, 0, 3]) },
+  },
+  "a binary, its name accented": {
+    file: "été.png",
     sides: { base: Buffer.from([0x89, 0, 1]), ours: Buffer.from([0x89, 0, 2]), theirs: Buffer.from([0x89, 0, 3]) },
   },
   "a binary readable as UTF-8 (NUL and ASCII)": { file: "a.dat", sides: { base: "a\0b1", ours: "a\0b2", theirs: "a\0b3" } },
@@ -553,6 +563,168 @@ describe("ordinary files", () => {
   });
 });
 
+/** Integration mode: a task's worktree, updated from its target (topic), then what is left decided there. */
+function integration(repo: string) {
+  const gw = useGitWand({ rememberFolders: false, snapshotOnSave: false });
+  const stage = async (cwd: string, paths: string[]) => void git(cwd, "add", "--", ...paths);
+  const update = (after: () => void = () => {}) =>
+    createTaskUpdate(() => repo, {
+      fetch: async () => ({ success: true, message: "" }),
+      standing: async () => ({ behind: 1 }) as never,
+      repoState: async () => ({ state: merging(repo) ? "merge" : "clean" }) as never,
+      status: async () => ({ branch: "main", staged: [], unstaged: [], untracked: [], conflicted: unmerged(repo) }),
+      merge: async () => {
+        run(repo, "merge", "topic");
+        after();
+        return { success: true, conflicts: true, message: "" } as never;
+      },
+      stage,
+      continueMerge: async () => void git(repo, "merge", "--continue"),
+      snapshot: async () => null,
+      session: gw,
+      applyPredicateFor: () => undefined,
+    }).update({ plan: { ref: "topic", fetchRemote: null } as never, agent: null, anyway: false, estimate: 1 });
+  const residual = createResidual(() => repo, {
+    session: gw,
+    stage,
+    operation: async (_cwd, action) => void git(repo, "merge", `--${action}`),
+    applyPredicateFor: () => undefined,
+    confirm: async () => true,
+    refresh: async () => {},
+    refreshSnapshot: async () => {},
+  });
+  return { gw, update, residual };
+}
+
+describe.each(Object.entries(KINDS))("Integration mode, %s", (_name, kind) => {
+  it("the update leaves it untouched and in conflict, and names it", async () => {
+    const repo = repoOf(kind);
+    let before: string | null = null;
+    const out = await integration(repo).update(() => {
+      kind.after?.(join(repo, kind.file));
+      before = onDisk(repo, kind.file);
+    });
+    expect(out).toMatchObject({ kind: "residual", files: expect.arrayContaining([kind.file]) });
+    expect(unmerged(repo)).toContain(kind.file);
+    expect(unmerged(repo)).not.toContain("ok.ts");
+    expect(onDisk(repo, kind.file)).toBe(before);
+    expect(merging(repo)).toBe(true);
+    expectTargetsUntouched(repo);
+  });
+
+  it("a decision that is not one of its own leaves it untouched; the file beside it is settled", async () => {
+    const repo = repoOf(kind);
+    run(repo, "merge", "topic");
+    kind.after?.(join(repo, kind.file));
+    const before = onDisk(repo, kind.file);
+    const { gw, residual } = integration(repo);
+    await residual.sync(unmerged(repo));
+    expect(gw.unsavedPaths.value).toEqual([]);
+    await residual.acceptProposal(kind.file);
+    await residual.resolveFileBulk(kind.file, "theirs");
+    await residual.resolveHunk(kind.file, 0, "theirs");
+    await residual.resolveHunk("ok.ts", 0, "theirs");
+    expect(unmerged(repo)).toContain(kind.file);
+    expect(unmerged(repo)).not.toContain("ok.ts");
+    expect(onDisk(repo, kind.file)).toBe(before);
+    expect(residual.unsaved.value).toEqual([]);
+    expect(gw.unsavedPaths.value).toEqual([]);
+    // Git refuses to finish a merge with a file in conflict.
+    await residual.finish();
+    expect(residual.error.value).not.toBeNull();
+    expect(merging(repo)).toBe(true);
+    expectTargetsUntouched(repo);
+  });
+});
+
+describe("Integration mode, settled there", () => {
+  it.each([
+    "latin1 text", "a binary, its name accented", "deleted on our side", "a submodule",
+    "a link, its target changed on both sides", "a link to nothing", "a link out of the repository",
+  ])("%s: their version, then Finish", async (name) => {
+    const kind = KINDS[name];
+    const repo = repoOf(kind);
+    const { update, residual } = integration(repo);
+    await update();
+    await residual.sync(unmerged(repo));
+    await residual.resolveTree(kind.file, "theirs");
+    expect(residual.error.value).toBeNull();
+    expect(unmerged(repo)).toEqual([]);
+    await residual.finish();
+    expect(merging(repo)).toBe(false);
+    expect(git(repo, "rev-parse", `HEAD:${kind.file}`)).toBe(git(repo, "rev-parse", `topic:${kind.file}`));
+    expectTargetsUntouched(repo);
+  });
+
+  const edited = KINDS["edited by hand, no marker left"];
+  const rebuilt = async (kind: Kind) => {
+    const repo = repoOf(kind);
+    run(repo, "merge", "topic");
+    kind.after?.(join(repo, kind.file));
+    const i = integration(repo);
+    await i.residual.sync(unmerged(repo));
+    await i.residual.reconstruct(kind.file);
+    return { repo, ...i };
+  };
+
+  it("a conflict rebuilt counts as unsaved work only once something is decided in it", async () => {
+    const two = { base: "a\n1\n2\n3\n4\nb\n", ours: "a2\n1\n2\n3\n4\nb2\n", theirs: "a3\n1\n2\n3\n4\nb3\n" };
+    const { repo, gw, residual } = await rebuilt({ ...edited, sides: two });
+    expect(residual.unsaved.value).toEqual([]);
+    expect(gw.unsavedPaths.value).toEqual([]);
+    await residual.resolveHunk("a.txt", 0, "theirs");
+    expect(residual.unsaved.value).toEqual(["a.txt"]);
+    expect(gw.unsavedPaths.value).toEqual(["a.txt"]);
+    expect(readFileSync(join(repo, "a.txt"), "utf-8")).toBe("by hand\n");
+    await residual.resolveHunk("a.txt", 0, "theirs");
+    expect(unmerged(repo)).toEqual(["ok.ts"]);
+    expect(git(repo, "show", ":a.txt")).toBe(two.theirs.trim());
+    expect(residual.unsaved.value).toEqual([]);
+  });
+
+  it("a conflict rebuilt without any conflict in its text is settled", async () => {
+    const merged = { base: "a\n1\n2\n3\nb\n", ours: "a2\n1\n2\n3\nb\n", theirs: "a\n1\n2\n3\nb3\n" };
+    const { repo, residual } = await rebuilt({
+      file: "a.txt",
+      sides: merged,
+      // Merged by git: put back in conflict, as when the modes of the two sides differ.
+      after: (p) => {
+        const cwd = join(p, "..");
+        const sha = (rev: string) => git(cwd, "rev-parse", `${rev}:a.txt`);
+        const lines = [`100644 ${sha("main~1")} 1`, `100644 ${sha("main")} 2`, `100755 ${sha("topic")} 3`].map((l) => `${l}\ta.txt\n`);
+        const zero = `0 ${"0".repeat(40)}\ta.txt\n`;
+        execFileSync("git", ["update-index", "--index-info"], { cwd, env: ENV, input: zero + lines.join("") });
+        writeFileSync(p, "by hand\n");
+      },
+    });
+    expect(residual.error.value).toBeNull();
+    expect(unmerged(repo)).toEqual(["ok.ts"]);
+    expect(git(repo, "show", ":a.txt")).toBe("a2\n1\n2\n3\nb3");
+  });
+
+  it("a file that became a link is neither written nor staged, and stays unsaved", async () => {
+    const repo = repoOf(null);
+    run(repo, "merge", "topic");
+    const { gw, residual } = integration(repo);
+    await residual.sync(unmerged(repo));
+    writeFileSync(join(repo, "work"), "not committed\n");
+    rmSync(join(repo, "ok.ts"));
+    symlinkSync("work", join(repo, "ok.ts"));
+    await residual.resolveHunk("ok.ts", 0, "theirs");
+    expect(residual.error.value).toContain("symlink");
+    expect(readFileSync(join(repo, "work"), "utf-8")).toBe("not committed\n");
+    expect(unmerged(repo)).toEqual(["ok.ts"]);
+    expect(residual.unsaved.value).toEqual(["ok.ts"]);
+    expect(gw.unsavedPaths.value).toEqual(["ok.ts"]);
+  });
+
+  it("an ordinary file with an accented name is settled by the update", async () => {
+    const repo = repoOf({ file: "café.ts", sides: { base: "const a = 1;\n", ours: "const a  = 1;\n", theirs: "const   a = 1;\n" } });
+    expect(await integration(repo).update()).toMatchObject({ kind: "updated", resolvedFiles: 2 });
+    expect(merging(repo)).toBe(false);
+  });
+});
+
 describe("a custom automation, run from the merge editor", () => {
   const rule = (command: string, trigger = "ok.ts") => ({ id: "r", name: "build", enabled: true, trigger, command, commitMessage: "build {file}" });
   const start = (kind: Kind | null) => {
@@ -640,6 +812,14 @@ describe("a custom automation, run from the merge editor", () => {
     await stops(s, rule("echo built >a.snap", "*.snap"), "a.snap", ["b.snap"]);
   });
 
+  it("without a commit message, runs whatever else is in conflict, and commits nothing", async () => {
+    const { repo, head, before } = start(KINDS["latin1 text"]);
+    expect(await executeRule(repo, { ...rule("echo built >ok.ts; echo done"), commitMessage: "" }, "ok.ts")).toEqual({ output: "done\n" });
+    expect(readFileSync(join(repo, "ok.ts"), "utf-8")).toBe("built\n");
+    expect(git(repo, "rev-parse", "HEAD")).toBe(head);
+    expect(git(repo, "ls-files", "-s")).toBe(before);
+  });
+
   it("commits what the command rebuilt: text, a binary, a deletion", async () => {
     const lock: Kind = {
       file: "bun.lockb",
@@ -660,13 +840,5 @@ describe("a custom automation, run from the merge editor", () => {
     await executeRule(gone.repo, rule("rm ok.ts"), "ok.ts");
     expect(merging(gone.repo)).toBe(false);
     expect(run(gone.repo, "show", "HEAD:ok.ts").status).not.toBe(0);
-  });
-
-  it("without a commit message, runs whatever else is in conflict, and commits nothing", async () => {
-    const { repo, head, before } = start(KINDS["latin1 text"]);
-    expect(await executeRule(repo, { ...rule("echo built >ok.ts; echo done"), commitMessage: "" }, "ok.ts")).toEqual({ output: "done\n" });
-    expect(readFileSync(join(repo, "ok.ts"), "utf-8")).toBe("built\n");
-    expect(git(repo, "rev-parse", "HEAD")).toBe(head);
-    expect(git(repo, "ls-files", "-s")).toBe(before);
   });
 });

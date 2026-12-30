@@ -54,6 +54,7 @@ pub(crate) enum AiCli {
     Claude,
     Codex,
     Opencode,
+    Vibe,
     Copilot,
     Antigravity,
 }
@@ -545,7 +546,7 @@ fn ai_env_context_with(
                 }
             }
         }
-        AiCli::Copilot | AiCli::Antigravity => {}
+        AiCli::Vibe | AiCli::Copilot | AiCli::Antigravity => {}
     }
     ctx
 }
@@ -611,6 +612,9 @@ fn ai_env_allowed_for(cli: AiCli, key: &str, ctx: &AiEnvContext) -> bool {
                         | "XAI_API_KEY"
                 )
         }
+        // Vibe finds its config, its auth file and its sessions through
+        // `VIBE_HOME`; its login is an account sign-in or a key it stores itself.
+        AiCli::Vibe => key == "VIBE_HOME",
         // GH_TOKEN is not forwarded: it is the user's forge token, usually with
         // repo scopes. Copilot authenticates through its own `/login` keychain
         // entry or a dedicated COPILOT_GITHUB_TOKEN.
@@ -943,13 +947,16 @@ fn parse_claude_caps(help: &str) -> ClaudeCaps {
 /// its own process group, killed as a whole; on Windows `taskkill /T /F`
 /// kills the tree. The reader thread is never waited on past a short grace
 /// period either: if something still holds the pipe, it is left behind.
-fn stdout_within(cmd: std::process::Command, timeout: std::time::Duration) -> Option<String> {
+pub(crate) fn stdout_within(
+    cmd: std::process::Command,
+    timeout: std::time::Duration,
+) -> Option<String> {
     output_within(cmd, timeout, false)
 }
 
 /// `stdout_within`, with stderr read into the same text when `with_stderr`
 /// (a CLI printing its `--help` there, like agy).
-fn output_within(
+pub(crate) fn output_within(
     mut cmd: std::process::Command,
     timeout: std::time::Duration,
     with_stderr: bool,
@@ -1086,7 +1093,12 @@ fn help_has_flag(help: &str, flag: &str) -> bool {
 /// identity (path, size, mtime), so `agy update` / `copilot update` in place
 /// is seen at once. `None` when the probe itself failed or timed out (not
 /// cached): the caller says so rather than ask for an update.
-fn help_mentions(binary: &str, cli: AiCli, help_args: &[&str], flags: &[&str]) -> Option<bool> {
+pub(crate) fn help_mentions(
+    binary: &str,
+    cli: AiCli,
+    help_args: &[&str],
+    flags: &[&str],
+) -> Option<bool> {
     use std::sync::Mutex;
     type Key = ((String, u64, Option<std::time::SystemTime>), String);
     // A "missing" answer is kept 5 minutes only: an update behind a shim
@@ -1166,7 +1178,7 @@ fn kill_tree(child: &mut std::process::Child) {
 }
 /// Identity of a binary for the capability cache: path, size and mtime, so an
 /// upgraded CLI in place is probed again.
-fn binary_identity(binary: &str) -> (String, u64, Option<std::time::SystemTime>) {
+pub(crate) fn binary_identity(binary: &str) -> (String, u64, Option<std::time::SystemTime>) {
     let meta = std::fs::metadata(binary).ok();
     (
         binary.to_string(),
@@ -1236,7 +1248,7 @@ const STALE_RUN_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 6
 /// the next run tries again. Unit tests use a per-process directory under the
 /// temp dir, so they neither touch the real cache nor collide with another
 /// user's or process's test run.
-fn ai_runs_base() -> Result<PathBuf, String> {
+pub(crate) fn ai_runs_base() -> Result<PathBuf, String> {
     use std::sync::Mutex;
     static BASE: Mutex<Option<PathBuf>> = Mutex::new(None);
     #[cfg(not(test))]
@@ -1319,8 +1331,18 @@ pub(crate) struct AiRunDir {
     path: PathBuf,
 }
 
+#[cfg(test)]
+thread_local!(static RUN_DIRS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) });
+
+/// The run folders this thread made since the last call: the other tests
+/// share the folder they are in.
+#[cfg(test)]
+pub(crate) fn run_dirs_made_here() -> Vec<PathBuf> {
+    RUN_DIRS.take()
+}
+
 impl AiRunDir {
-    fn create(base: &std::path::Path, git_repo: bool) -> Result<AiRunDir, String> {
+    pub(crate) fn create(base: &std::path::Path, git_repo: bool) -> Result<AiRunDir, String> {
         let path = base.join(format!("run-{}", random_token()));
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
@@ -1336,6 +1358,8 @@ impl AiRunDir {
             )
         })?;
         let dir = AiRunDir { path };
+        #[cfg(test)]
+        RUN_DIRS.with_borrow_mut(|made| made.push(dir.path.clone()));
         if git_repo {
             let ok = git_cmd()
                 .args(["init", "-q"])
@@ -1353,7 +1377,7 @@ impl AiRunDir {
         Ok(dir)
     }
 
-    fn path(&self) -> &std::path::Path {
+    pub(crate) fn path(&self) -> &std::path::Path {
         &self.path
     }
 }
@@ -1938,6 +1962,41 @@ pub(crate) fn resolve_antigravity_binary() -> Option<String> {
         }
     }
     None
+}
+
+/// Locate Mistral's Vibe CLI (`vibe`). Its installer goes through
+/// `uv tool install mistral-vibe`, whose shims land in `~/.local/bin`
+/// (`%USERPROFILE%\.local\bin` on Windows) unless `UV_TOOL_BIN_DIR` says otherwise.
+pub(crate) fn resolve_vibe_binary() -> Option<String> {
+    let which_cmd = if cfg!(windows) { "where" } else { "which" };
+    if let Ok(out) = hidden_cmd(which_cmd).arg("vibe").output() {
+        if out.status.success() {
+            let raw = String::from_utf8_lossy(&out.stdout);
+            let first = raw.lines().next().unwrap_or("").trim();
+            if !first.is_empty() && std::path::Path::new(first).exists() {
+                return Some(first.to_string());
+            }
+        }
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = std::env::var_os("UV_TOOL_BIN_DIR").filter(|d| !d.is_empty()) {
+        let dir = PathBuf::from(dir);
+        candidates.push(dir.join("vibe.exe"));
+        candidates.push(dir.join("vibe"));
+    }
+    if let Some(h) = dirs::home_dir() {
+        candidates.push(h.join(".local/bin/vibe.exe"));
+        candidates.push(h.join(".local/bin/vibe"));
+    }
+    candidates.push(PathBuf::from("/opt/homebrew/bin/vibe"));
+    candidates.push(PathBuf::from("/usr/local/bin/vibe"));
+    candidates.push(PathBuf::from("/usr/bin/vibe"));
+
+    candidates
+        .into_iter()
+        .find(|c| c.exists())
+        .map(|c| c.to_string_lossy().to_string())
 }
 
 /// Detect Antigravity CLI presence and version. Same privacy stance as the
@@ -3056,6 +3115,14 @@ mod env_isolation_tests {
             .collect();
         // No managed settings: the machine running the tests may have some.
         ai_env_context_with(cli, &|k| map.get(k).cloned(), &[])
+    }
+
+    #[test]
+    fn vibe_gets_its_home_and_no_key_or_forge_token() {
+        assert!(allowed(AiCli::Vibe, "VIBE_HOME"));
+        for k in ["MISTRAL_API_KEY", "GH_TOKEN", "ANTHROPIC_API_KEY"] {
+            assert!(!allowed(AiCli::Vibe, k), "{k} leaked");
+        }
     }
 
     #[test]

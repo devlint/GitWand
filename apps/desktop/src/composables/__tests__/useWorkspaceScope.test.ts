@@ -4,7 +4,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Mock the backend IPC layer — no real Tauri / git.
 vi.mock("../../utils/backend", () => ({
   workspaceRead: vi.fn(),
-  workspaceWrite: vi.fn(),
   pathExists: vi.fn(),
 }));
 
@@ -20,11 +19,10 @@ vi.mock("../useLogs", () => ({
   useLogs: () => ({ pushLog }),
 }));
 
-import { workspaceRead, workspaceWrite, pathExists } from "../../utils/backend";
+import { workspaceRead, pathExists } from "../../utils/backend";
 import { useWorkspaceScope, SCOPE_STORAGE_PREFIX } from "../useWorkspaceScope";
 
 const mockRead = vi.mocked(workspaceRead);
-const mockWrite = vi.mocked(workspaceWrite);
 const mockPathExists = vi.mocked(pathExists);
 
 const REPO = "/repos/monorepo";
@@ -49,7 +47,6 @@ describe("useWorkspaceScope", () => {
 
     expect(activeScope.value).toBe("packages/core");
     expect(stored()).toBe("packages/core");
-    expect(mockWrite).not.toHaveBeenCalled();
   });
 
   it("clearScope resets activeScope and records the whole repo, without touching the repo", async () => {
@@ -60,7 +57,6 @@ describe("useWorkspaceScope", () => {
     expect(activeScope.value).toBeNull();
     // An empty value, not a missing key: the scope was decided, it is the whole repo.
     expect(stored()).toBe("");
-    expect(mockWrite).not.toHaveBeenCalled();
   });
 
   it("loadScope restores the locally persisted scope when the path still exists", async () => {
@@ -100,8 +96,23 @@ describe("useWorkspaceScope", () => {
     expect(pushLog.mock.calls[0][1]).toContain("scope.invalidNotice");
     // The stale scope is dropped locally so the notice does not fire again.
     expect(stored()).toBe("");
-    expect(mockWrite).not.toHaveBeenCalled();
   });
+
+  it.each(["repo-not-opened: /repos/monorepo", "cwd does not resolve: /repos/monorepo", new Error("IPC timeout")])(
+    "a check that failed (%s) says nothing of the scope: it stays saved, and is back the next time",
+    async (err) => {
+      localStorage.setItem(SCOPE_STORAGE_PREFIX + REPO, "packages/core");
+      mockPathExists.mockRejectedValueOnce(err);
+      const { loadScope, activeScope } = useWorkspaceScope();
+      await loadScope(REPO);
+      expect(activeScope.value).toBeNull();
+      expect(stored()).toBe("packages/core");
+      expect(pushLog).not.toHaveBeenCalled();
+      mockPathExists.mockResolvedValue(true);
+      await loadScope(REPO);
+      expect(activeScope.value).toBe("packages/core");
+    },
+  );
 
   it("loadScope yields whole repo when nothing is persisted anywhere", async () => {
     mockRead.mockRejectedValue(new Error("No workspace file found"));
@@ -111,7 +122,6 @@ describe("useWorkspaceScope", () => {
 
     expect(activeScope.value).toBeNull();
     expect(mockPathExists).not.toHaveBeenCalled();
-    expect(mockWrite).not.toHaveBeenCalled();
   });
 
   it("migrates a scope from an older .gitwand-workspace.json once, leaving the file untouched", async () => {
@@ -123,7 +133,6 @@ describe("useWorkspaceScope", () => {
 
     expect(activeScope.value).toBe("packages/core");
     expect(stored()).toBe("packages/core");
-    expect(mockWrite).not.toHaveBeenCalled();
 
     // Next open reads the local value only.
     mockRead.mockClear();

@@ -37,14 +37,6 @@ import {
 //
 // Auth: managed by `glab auth login` — no token is ever passed via IPC.
 
-/** Detect if `glab` CLI is installed in the context of a given repo. */
-export async function detectGlab(cwd: string): Promise<boolean> {
-  if (isTauri()) {
-    return tauriInvoke<boolean>("detect_glab", { cwd });
-  }
-  return false;
-}
-
 /** Raw shape of the Rust `PullRequest` struct as it crosses IPC — snake_case,
  *  since that struct has no `#[serde(rename_all = "camelCase")]`. */
 interface RawGlPullRequest {
@@ -120,7 +112,7 @@ export async function glGetMr(cwd: string, iid: number): Promise<PullRequestDeta
     url: raw.url, additions: raw.additions, deletions: raw.deletions,
     changedFiles: raw.changed_files, comments: raw.comments,
     reviewComments: raw.review_comments, labels: raw.labels, reviewers: raw.reviewers,
-    mergeable: raw.mergeable, checksStatus: raw.checks_status,
+    mergeable: raw.mergeable, mergeStateStatus: "", checksStatus: raw.checks_status,
     canMerge: raw.can_merge ?? null, headSha: raw.head_sha ?? "",
     autoMerge: raw.autoMerge ?? CLOSED_AUTO_MERGE,
     autoMergeSupport: raw.autoMergeSupport ?? UNSUPPORTED_AUTO_MERGE,

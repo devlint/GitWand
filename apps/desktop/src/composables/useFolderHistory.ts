@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { nameFromPath } from "../utils/paths";
 
 export interface FolderEntry {
   path: string;
@@ -34,12 +35,6 @@ function save(entries: FolderEntry[]) {
   } catch {
     // localStorage might not be available
   }
-}
-
-/** Extract display name from a path. */
-function nameFromPath(path: string): string {
-  const trimmed = path.replace(/\/+$/, "");
-  return trimmed.split("/").pop() ?? path;
 }
 
 const history = ref<FolderEntry[]>(load());

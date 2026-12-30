@@ -5,7 +5,8 @@
  * it in its overlay chrome; the workspace shell mounts one per task, hidden
  * (`shown: false`) when the task is not selected.
  */
-import { ref, onBeforeUnmount, watch, nextTick, computed, onActivated, watchEffect } from "vue";
+import { focusIsNowhere, focusIsVisible } from "../../utils/focusVisible";
+import { ref, onBeforeUnmount, watch, nextTick, computed, onActivated, watchEffect, defineAsyncComponent } from "vue";
 import {
   useTerminalSessions,
   resolveTerminalShortcut,
@@ -17,8 +18,13 @@ import { useSettings } from "../../composables/useSettings";
 import { attachTerminal, openSession } from "../../composables/terminalOutput";
 import { clipboardReadText, clipboardWriteText, openExternalUrl } from "../../utils/backend";
 import { DomTerminal, IS_MAC } from "../../utils/vt/DomTerminal";
+import { tabMark } from "../../utils/agentStatus";
+import { tabStatusText, tw } from "../../utils/workspaceStrings";
+import { startAgentStatus, applyTitleToTab, applyOscToTab } from "../../composables/useAgentStatus";
+import { waitFor } from "../../utils/waitFor";
 import AiSparkle from "../AiSparkle.vue";
 import AgentIcon from "../AgentIcon.vue";
+import type { RunRecord } from "../../workspace/runRecords";
 
 const props = withDefaults(
   defineProps<{
@@ -36,19 +42,35 @@ const props = withDefaults(
      * it never moves the focus on its own.
      */
     keepFocus?: boolean;
+    /** Workspace: the "+" menu offers "Run in background…" (never on the main task). */
+    runs?: boolean;
+    /** No "+": the tabs there are the last ones. */
+    noNew?: boolean;
+    /** Workspace: an agent opened here starts with its task's guardrails. */
+    guarded?: boolean;
   }>(),
-  { shown: true, classicMenu: false, keepFocus: false },
+  { shown: true, classicMenu: false, keepFocus: false, runs: false, noNew: false, guarded: false },
 );
 const emit = defineEmits<{
   "launch-error": [type: TerminalTabType, err: unknown];
   "open-sessions": [];
   "new-ai-task": [];
   "tabs-mousedown": [e: MouseEvent];
+  "new-run": [];
+  "new-action-run": [];
+  /** A file a background run changed, relative to the task: Files mode shows it. */
+  "open-file": [rel: string];
+  /** Continue an ended run: asks the launch form for the next instruction. */
+  continue: [record: RunRecord];
 }>();
+// A background run's tab shows its steps, not a terminal; loaded on first use.
+const RunView = defineAsyncComponent(() => import("../../workspace/RunView.vue"));
 const { t } = useI18n();
+
 const { settings } = useSettings();
 
 const sessions = useTerminalSessions();
+void startAgentStatus();
 const tabs = computed(() => sessions.tabsFor(props.scope));
 const activeId = computed(() => sessions.activeTabId(props.scope));
 const rootRef = ref<HTMLElement | null>(null);
@@ -88,7 +110,7 @@ function selectDropdownItem(action: () => void) {
 /** "+" → a new shell or agent tab in this scope; a spawn failure goes up. */
 async function newTab(type: TerminalTabType = "shell") {
   try {
-    await openSession(props.scope, props.cwd, type === "shell" ? undefined : type);
+    await openSession(props.scope, props.cwd, type === "shell" ? undefined : type, undefined, props.guarded);
   } catch (err) {
     emit("launch-error", type, err);
   }
@@ -120,6 +142,28 @@ async function pasteInto(tabId: number) {
   if (entry) entry.term.paste(text);
   else sendInput(tab, text);
 }
+
+/**
+ * Pastes `text` into a tab's terminal (bracketed paste honoured), never submits
+ * it and never writes to the PTY directly. Waits briefly for the terminal to be
+ * mounted; false when the tab is gone, dead, has no session, never mounts, or
+ * its app has not turned bracketed paste on (the text would then be submitted).
+ */
+async function pasteText(tabId: number, text: string): Promise<boolean> {
+  const usable = () => {
+    const t = tabs.value.find((x) => x.id === tabId);
+    return t?.alive && t.sessionId >= 0;
+  };
+  if (!usable()) return false;
+  const entry = await waitFor(() => terms.get(tabId), 2000);
+  // Fail closed without bracketed paste: the newlines would submit lines.
+  if (!entry?.term.bracketedPaste || !usable()) return false;
+  entry.term.paste(text);
+  entry.term.focus();
+  return true;
+}
+
+defineExpose({ pasteText });
 
 function onContextMenu(e: MouseEvent, tab: TerminalTab) {
   // Paste-on-right-click wins: paste straight into the PTY, no menu.
@@ -273,6 +317,8 @@ function refitAll() {
 const mounting = new Set<number>();
 
 async function mountTab(tab: TerminalTab) {
+  // A background run has no terminal: RunView draws it.
+  if (tab.type === "run") return;
   if (terms.has(tab.id) || mounting.has(tab.id)) return;
   mounting.add(tab.id);
   try {
@@ -302,9 +348,11 @@ async function mountTab(tab: TerminalTab) {
       if (tab.readOnly) return;
       sendInput(tab, data);
     });
-    term.onTitleChange((title: string) =>
-      sessions.setTitleFromShell(props.scope, tab.id, title),
-    );
+    term.onTitleChange((title: string) => {
+      sessions.setTitleFromShell(props.scope, tab.id, title);
+      applyTitleToTab(props.scope, tab.id, title, term.replaying);
+    });
+    term.onProgramStatus((r) => applyOscToTab(props.scope, tab.id, r, undefined, term.replaying));
 
     // Copy-on-select — mirror the selection to the clipboard as soon as it is
     // made (opt-in via settings). Empty selections (a plain click clears it) are
@@ -334,8 +382,12 @@ async function mountTab(tab: TerminalTab) {
     // it buffered while no terminal showed this tab. The first output from the
     // child means it has booted: kick the PTY size so a TUI that latched 80×24
     // at boot snaps to full — counted only once a kick really resized.
-    entry.detach = attachTerminal(tab.id, (chunk) => {
-      term.write(chunk);
+    // A hidden host (unselected task, Files mode) has no size to fit to: a
+    // reattached session's replay is laid out at the size it was drawn for,
+    // not at the emulator's 80×24 (a later resize does not reflow it).
+    if (!term.fit() && tab.replaySize) term.resize(tab.replaySize.cols, tab.replaySize.rows);
+    entry.detach = attachTerminal(tab.id, (chunk, replay) => {
+      term.write(chunk, { replay });
       if (!kicked.has(tab.id) && kickResize(tab)) kicked.add(tab.id);
     });
 
@@ -350,7 +402,8 @@ async function mountTab(tab: TerminalTab) {
     // so a running child (TUI) redraws.
     refitWhenSized(tab.id, el);
     // A tab the user just started (launcher, "+", Cmd/Ctrl+T) is typed to next.
-    if (props.keepFocus && props.shown && !tab.readOnly && activeId.value === tab.id && mayTakeFocus()) {
+    // A read-only one (a new task's setup) takes only a focus nobody has: the launcher it replaces had it.
+    if (props.keepFocus && props.shown && (!tab.readOnly || focusIsNowhere()) && activeId.value === tab.id && mayTakeFocus()) {
       term.focus();
     }
   } finally {
@@ -446,11 +499,15 @@ function onFocusOut() {
  * Whether the surface may move the keyboard focus to a terminal: not over a
  * modal, and not away from a text field in use (anywhere: a field of the
  * shell, or this surface's rename and search fields). A terminal's own input
- * is not such a field.
+ * is not such a field. Nor away from a control that marks itself
+ * `data-keeps-focus` (the host's own roving-focus group, e.g. a mode bar).
  */
 function mayTakeFocus(): boolean {
   if (document.querySelector("[role=dialog], [role=alertdialog]")) return false;
   const el = document.activeElement as HTMLElement | null;
+  // Only a keyboard-reached focus is kept: a mouse click on the group's button
+  // (it takes the focus on Windows / Linux) leaves the terminal free to type to.
+  if (el?.closest("[data-keeps-focus]") && focusIsVisible(el)) return false;
   if (!el || el.classList.contains("gw-vt-input")) return true;
   return !(el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
 }
@@ -494,6 +551,7 @@ watch(
 );
 
 // Inline search bar state — one shared bar, operates on the active tab's SearchAddon.
+const activeIsRun = computed(() => tabs.value.find((t) => t.id === activeId.value)?.type === "run");
 const searchVisible = ref(false);
 const searchQuery = ref("");
 const searchHasResult = ref(true);
@@ -504,6 +562,7 @@ const searchShortcut = IS_MAC ? "⌘F" : "Ctrl+F";
 const searchKeyShortcuts = IS_MAC ? "Meta+F" : "Control+F";
 
 function openSearch() {
+  if (activeIsRun.value) return;
   searchVisible.value = true;
   nextTick(() => searchInputRef.value?.focus());
 }
@@ -584,7 +643,7 @@ onBeforeUnmount(() => {
         v-for="tab in tabs"
         :key="tab.id"
         class="tp__tab"
-        :class="{ 'tp__tab--active': tab.id === activeId }"
+        :class="{ 'tp__tab--active': tab.id === activeId, 'tp__tab--exited': tab.status === 'exited' }"
         @click="selectTab(tab)"
         @dblclick="startRename(tab)"
       >
@@ -599,7 +658,16 @@ onBeforeUnmount(() => {
           <svg v-if="tab.type === 'shell' || tab.type === 'setup'" class="tp__tab-icon tp__tab-icon--shell" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
           </svg>
-          <AgentIcon v-else class="tp__tab-icon" :agent="tab.type" />
+          <AgentIcon v-else class="tp__tab-icon" :agent="tab.type === 'run' ? (tab.agentSeen ?? 'claude') : tab.type" />
+          <svg v-if="tab.type === 'run'" class="tp__tab-run" width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <span
+            v-if="tabMark(tab.status)"
+            class="tp__status"
+            :class="'tp__status--' + tabMark(tab.status)"
+            role="img"
+            :aria-label="tabStatusText(tab)"
+            v-tooltip="tabStatusText(tab)"
+          />
           {{ tab.title }}
           <span v-if="tab.hasUnread && tab.id !== activeId" class="tp__unread" />
         </span>
@@ -611,7 +679,7 @@ onBeforeUnmount(() => {
         >×</span>
       </button>
 
-      <div class="tp__new-wrap">
+      <div v-if="!noNew" class="tp__new-wrap">
         <button
           class="tp__new"
           v-tooltip="t('terminal.newTab')"
@@ -654,6 +722,25 @@ onBeforeUnmount(() => {
             <AgentIcon class="tp__menu-icon" agent="antigravity" />
             {{ t('terminal.menuAntigravity') }}
           </button>
+          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => newTab('vibe'))">
+            <AgentIcon class="tp__menu-icon" agent="vibe" />
+            {{ t('terminal.menuVibe') }}
+          </button>
+          <template v-if="runs">
+            <div class="gw-menu__separator" role="separator"></div>
+            <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('new-run'))">
+              <svg class="tp__menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="6 4 20 12 6 20 6 4"/>
+              </svg>
+              {{ tw('run.menuItem') }}
+            </button>
+            <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('new-action-run'))">
+              <svg class="tp__menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M13 2 4 14h7l-1 8 9-12h-7z"/>
+              </svg>
+              {{ tw('action.menuItem') }}
+            </button>
+          </template>
           <template v-if="classicMenu">
             <div class="gw-menu__separator" role="separator"></div>
             <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('open-sessions'))">
@@ -693,14 +780,24 @@ onBeforeUnmount(() => {
         <button class="tp__search-close" @click="closeSearch" v-tooltip="t('terminal.searchClose')" :aria-label="t('terminal.searchClose')">×</button>
       </div>
       <div class="tp__hosts">
-        <div
-          v-for="tab in tabs"
-          :key="tab.id"
-          class="tp__host"
-          :ref="(el) => { if (el) hostRefs[tab.id] = el as HTMLElement; }"
-          v-show="tab.id === activeId"
-          @contextmenu="onContextMenu($event, tab)"
-        />
+        <template v-for="tab in tabs" :key="tab.id">
+          <div v-if="tab.type === 'run'" v-show="tab.id === activeId" class="tp__host tp__host--run">
+            <RunView
+              :scope="props.scope"
+              :tab="tab"
+              :shown="props.shown && tab.id === activeId"
+              @open-file="emit('open-file', $event)"
+              @continue="emit('continue', $event)"
+            />
+          </div>
+          <div
+            v-else
+            class="tp__host"
+            :ref="(el) => { if (el) hostRefs[tab.id] = el as HTMLElement; }"
+            v-show="tab.id === activeId"
+            @contextmenu="onContextMenu($event, tab)"
+          />
+        </template>
         <!-- No open tabs → keep the dark terminal surface with a hint. -->
         <div v-if="!tabs.length" class="tp__empty">
           {{ t('terminal.emptyHint') }}
@@ -709,7 +806,7 @@ onBeforeUnmount(() => {
         <!-- Floating search affordance — bottom-right, semi-transparent until
              hovered. Hidden while the search bar is already open. -->
         <button
-          v-if="tabs.length && !searchVisible"
+          v-if="tabs.length && !searchVisible && !activeIsRun"
           class="tp__search-fab"
           v-tooltip="t('terminal.searchOpen', searchShortcut)"
           :aria-label="t('terminal.ctxSearch')"
@@ -842,6 +939,16 @@ onBeforeUnmount(() => {
   /* Same surface as the active tab, so tab and terminal read as one sheet. */
   background-color: var(--bg-base, var(--color-bg));
   border-radius: 0px var(--radius-sm) var(--radius-sm) var(--radius-sm);
+}
+/* A background run draws itself edge to edge (RunView has its own padding). */
+.tp__host--run {
+  padding: 0;
+  overflow: hidden;
+}
+.tp__tab-run {
+  flex-shrink: 0;
+  margin-left: -3px;
+  opacity: 0.7;
 }
 
 /* Floating search affordance — bottom-right of the terminal surface. Semi-
@@ -1045,6 +1152,43 @@ onBeforeUnmount(() => {
 
 .tp__tab-icon--shell {
   opacity: 0.6;
+}
+
+.tp__status {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+/* Shapes differ as well as colours: the meaning is not carried by colour alone. */
+.tp__status--working {
+  border-radius: 50%;
+  background: var(--color-text-subtle);
+  animation: tp-status-pulse 1.4s ease-in-out infinite;
+}
+.tp__status--blocked {
+  background: var(--color-accent);
+  transform: rotate(45deg);
+}
+.tp__status--yourTurn {
+  border-radius: 50%;
+  border: 2px solid var(--color-accent);
+  opacity: 0.8;
+}
+.tp__status--exited {
+  width: 6px;
+  height: 2px;
+  background: var(--color-text-subtle);
+}
+.tp__tab--exited {
+  color: var(--color-text-subtle);
+}
+@keyframes tp-status-pulse {
+  50% { opacity: 0.3; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tp__status--working { animation: none; }
 }
 
 .tp__unread {

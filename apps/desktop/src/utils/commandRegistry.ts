@@ -38,6 +38,13 @@ export interface CommandRegistryEntry {
    * answering exactly as it does today.
    */
   cliPathOnly?: string;
+  /**
+   * The command writes a commit or a tag, says who would, or starts an agent
+   * that may: its wrapper sends
+   * the project's identity and its Rust side takes it, or the commit would be
+   * by whoever git's config names.
+   */
+  identity?: true;
 }
 
 export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
@@ -47,15 +54,26 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   // same branch through helpers (`gh_list_prs_inner` and friends), and finding
   // them means following call chains this audit did not undertake. Treat an
   // absent `cliPathOnly` on a forge command as "not checked", not as "agrees".
+  agent_permission_answer: { route: "/api/agent-permission-answer" },
+  agent_permissions_attach: { route: "/api/agent-permissions-attach" },
+  agent_permissions_detach: { route: "/api/agent-permissions-detach" },
+  agent_permissions_pending: { route: "/api/agent-permissions-pending" },
   ai_allowed_endpoints: { route: "/api/ai-allowed-endpoints" },
   ai_api_key_hint: { route: "/api/ai-api-key" },
   ai_api_key_set: { route: "/api/ai-api-key" },
   ai_http_request: { route: "/api/ai-http-request" },
   ai_revoke_endpoint: { route: "/api/ai-revoke-endpoint" },
+  app_menu_add_quit: {
+    desktopOnly:
+      "Adds Quit to the native macOS menu, which dev:web does not have.",
+  },
   antigravity_cli_prompt: { route: "/api/antigravity-cli-prompt" },
   antigravity_list_models: { route: "/api/antigravity-models" },
   claude_cli_login: { route: "/api/claude-cli-login" },
   claude_cli_prompt: { route: "/api/claude-cli-prompt" },
+  claude_hooks_install: { route: "/api/claude-hooks-install" },
+  claude_hooks_remove: { route: "/api/claude-hooks-remove" },
+  claude_hooks_status: { route: "/api/claude-hooks-status" },
   codex_cli_prompt: { route: "/api/codex-cli-prompt" },
   codex_list_models: { route: "/api/codex-models" },
   copilot_cli_prompt: { route: "/api/copilot-cli-prompt" },
@@ -79,6 +97,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
       "The dev-server always shells out to the `gh` CLI and covers github.com origins only; the Rust command uses the REST API whenever a token is configured, so the two run different code.",
   },
   gh_check_annotations: { route: "/api/gh-check-annotations" },
+  gh_job_log_tail: { route: "/api/gh-job-log-tail" },
   gh_create_pr: { route: "/api/gh-create-pr" },
   gh_current_user: { route: "/api/gh-current-user" },
   gh_disable_auto_merge: {
@@ -152,10 +171,25 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
     cliPathOnly:
       "The dev-server always shells out to the `gh` CLI; the Rust command uses the REST API whenever a token is configured, so the two run different code.",
   },
+  gh_my_prs: {
+    route: "/api/gh-my-prs",
+    cliPathOnly:
+      "The dev-server covers github.com origins only; the Rust command also reads GitHub Enterprise hosts through `gh`.",
+  },
+  gh_task_prs: {
+    route: "/api/gh-task-prs",
+    cliPathOnly:
+      "The dev-server covers github.com origins only; the Rust command also reads GitHub Enterprise hosts through `gh`.",
+  },
   gh_pr_checks: { route: "/api/gh-pr-checks" },
   gh_pr_comments: { route: "/api/gh-pr-comments" },
   gh_pr_count: { route: "/api/gh-pr-count" },
   gh_pr_detail: { route: "/api/gh-pr-detail" },
+  gh_pr_ready: {
+    route: "/api/gh-pr-ready",
+    cliPathOnly:
+      "The dev-server always shells out to the `gh` CLI; the Rust command uses the REST API whenever a token is configured, so the two run different code.",
+  },
   gh_pr_diff: { route: "/api/gh-pr-diff" },
   gh_pr_issue_comments: { route: "/api/gh-pr-issue-comments" },
   gh_pr_review_threads: { route: "/api/gh-pr-review-threads" },
@@ -167,7 +201,8 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   },
   gh_request_reviewers: { route: "/api/gh-request-reviewers" },
   gh_set_review_thread_resolved: { route: "/api/gh-set-review-thread-resolved" },
-  git_amend_commit: { route: "/api/git-amend-commit" },
+  git_ahead_behind: { route: "/api/git-ahead-behind" },
+  git_amend_commit: { route: "/api/git-amend-commit", identity: true },
   git_author_line_stats: { route: "/api/git-author-line-stats" },
   git_blame: { route: "/api/git-blame" },
   git_branch_merged: { route: "/api/git-branch-merged" },
@@ -175,13 +210,15 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   git_branches: { route: "/api/git-branches" },
   git_check_embedded_repo: { route: "/api/git-check-embedded-repo" },
   git_checkout_commit: { route: "/api/git-checkout-commit" },
-  git_cherry_pick: { route: "/api/git-cherry-pick" },
+  git_cherry_pick: { route: "/api/git-cherry-pick", identity: true },
   git_clone: { route: "/api/git-clone" },
   git_combined_diff: { route: "/api/git-combined-diff" },
-  git_commit: { route: "/api/git-commit" },
+  git_commit_fixup: { route: "/api/git-commit-fixup", identity: true },
+  git_rebase_autosquash: { route: "/api/git-rebase-autosquash", identity: true },
+  git_commit: { route: "/api/git-commit", identity: true },
   git_commit_submodule_changes: { route: "/api/git-commit-submodule-changes" },
   git_create_branch: { route: "/api/git-create-branch" },
-  git_create_tag: { route: "/api/git-create-tag" },
+  git_create_tag: { route: "/api/git-create-tag", identity: true },
   git_delete_branch: { route: "/api/git-delete-branch" },
   git_delete_remote_branch: { route: "/api/git-delete-remote-branch" },
   git_delete_remote_tag: { route: "/api/git-delete-remote-tag" },
@@ -196,40 +233,47 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   git_file_log: { route: "/api/git-file-log" },
   git_file_log_pickaxe: { route: "/api/git-file-log-pickaxe" },
   git_file_log_range: { route: "/api/git-file-log-range" },
+  git_committer_ident: { route: "/api/git-committer-ident", identity: true },
+  identity_commits: { route: "/api/identity-commits", identity: true },
+  identity_rewrite: { route: "/api/identity-rewrite", identity: true },
+  identity_use_in_repo: { route: "/api/identity-use-in-repo", identity: true },
+  repo_identity_key: { route: "/api/repo-identity-key" },
   git_get_user: { route: "/api/git-get-user" },
   git_hook_create: { route: "/api/git-hook-create" },
   git_hook_delete: { route: "/api/git-hook-delete" },
   git_hook_list: { route: "/api/git-hook-list" },
+  git_hook_read_pre_commit: { route: "/api/git-hook-read-pre-commit" },
   git_hook_toggle: { route: "/api/git-hook-toggle" },
-  git_interactive_rebase: { route: "/api/git-interactive-rebase" },
+  git_interactive_rebase: { route: "/api/git-interactive-rebase", identity: true },
   git_list_tags: { route: "/api/git-list-tags" },
   git_log: { route: "/api/git-log" },
-  git_merge: { route: "/api/git-merge" },
+  git_merge: { route: "/api/git-merge", identity: true },
   git_merge_base: { route: "/api/git-merge-base" },
-  git_operation_action: { route: "/api/git-operation-action" },
-  git_pull: { route: "/api/git-pull" },
+  git_operation_action: { route: "/api/git-operation-action", identity: true },
+  git_pull: { route: "/api/git-pull", identity: true },
   git_push: { route: "/api/git-push" },
   git_push_branch: { route: "/api/git-push-branch" },
   git_push_tags: { route: "/api/git-push-tags" },
-  git_rebase_onto: { route: "/api/git-rebase-onto" },
+  git_rebase_onto: { route: "/api/git-rebase-onto", identity: true },
   git_remote_info: { route: "/api/git-remote-info" },
+  git_remote_is_address: { route: "/api/git-remote-is-address" },
   git_rename_branch: { route: "/api/git-rename-branch" },
   git_repo_state: { route: "/api/git-repo-state" },
   git_reset_to_commit: { route: "/api/git-reset-to-commit" },
-  git_restack: { route: "/api/git-restack" },
+  git_restack: { route: "/api/git-restack", identity: true },
   git_rev_count: { route: "/api/git-rev-count" },
   git_bisect_status: { route: "/api/git-bisect-status" },
   git_bisect_start: { route: "/api/git-bisect-start" },
   git_bisect_mark: { route: "/api/git-bisect-mark" },
   git_bisect_reset: { route: "/api/git-bisect-reset" },
   git_refs_fingerprint: { route: "/api/git-refs-fingerprint" },
-  git_revert_commit: { route: "/api/git-revert-commit" },
+  git_revert_commit: { route: "/api/git-revert-commit", identity: true },
   git_shortlog: { route: "/api/git-shortlog" },
   git_show: { route: "/api/git-show" },
-  git_split_commit: { route: "/api/git-split-commit" },
+  git_split_commit: { route: "/api/git-split-commit", identity: true },
   git_stage: { route: "/api/git-stage" },
   git_stage_patch: { route: "/api/git-stage-patch" },
-  git_stash: { route: "/api/git-stash" },
+  git_stash: { route: "/api/git-stash", identity: true },
   git_stash_apply: { route: "/api/git-stash-apply" },
   git_stash_clear: { route: "/api/git-stash-clear" },
   git_stash_drop: { route: "/api/git-stash-drop" },
@@ -277,8 +321,6 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   gl_disable_auto_merge: { route: "/api/gl-disable-auto-merge" },
   gl_enable_auto_merge: { route: "/api/gl-enable-auto-merge" },
   gl_list_issues: { route: "/api/gl-list-issues" },
-  list_dir: { route: "/api/list-dir" },
-  list_repo_tree: { route: "/api/list-repo-tree" },
   list_repo_dir: { route: "/api/list-repo-dir" },
   path_exists: { route: "/api/path-exists" },
   pr_files: {
@@ -286,6 +328,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
     cliPathOnly:
       "The dev-server always shells out to the `gh` CLI; the Rust command uses the REST API whenever a token is configured, so the two run different code.",
   },
+  predict_merge: { route: "/api/predict-merge" },
   preview_cherry_pick: { route: "/api/preview-cherry-pick" },
   preview_merge: { route: "/api/preview-merge" },
   preview_rebase: { route: "/api/preview-rebase" },
@@ -301,6 +344,9 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   resolve_tree_conflict: { route: "/api/resolve-tree-conflict" },
   scan_secrets: { route: "/api/scan-secrets" },
   scratch_worktree_create: { route: "/api/scratch-worktree-create" },
+  snapshot_capture_turn: { route: "/api/snapshot-capture-turn" },
+  snapshot_compare: { route: "/api/snapshot-compare" },
+  snapshot_compare_many: { route: "/api/snapshot-compare-many" },
   snapshot_create: { route: "/api/snapshot-create" },
   snapshot_list: { route: "/api/snapshot-list" },
   snapshot_prune: { route: "/api/snapshot-prune" },
@@ -312,34 +358,78 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   stack_set_parent: { route: "/api/stack-set-parent" },
   stack_status: { route: "/api/stack-status" },
   stack_unset: { route: "/api/stack-unset" },
+  task_archive: { route: "/api/task-archive" },
+  task_changes: { route: "/api/task-changes" },
+  task_dismiss_pr: { route: "/api/task-dismiss-pr" },
+  task_file_diff: { route: "/api/task-file-diff" },
+  task_forget: { route: "/api/task-forget" },
+  task_rename: { route: "/api/task-rename" },
+  task_restore: { route: "/api/task-restore" },
+  tasks_sync: { route: "/api/tasks-sync" },
   telemetry_get_state: { route: "/api/telemetry-state" },
   telemetry_set_enabled: { route: "/api/telemetry-state" },
+  telemetry_track_ui: {
+    desktopOnly:
+      "Sends an analytics event; dev:web sends no telemetry, so the wrapper returns before any call and there is nothing for a route to stand in for.",
+  },
+  quit_confirm_update: {
+    desktopOnly: "The native question before an update is installed; dev:web has no updater.",
+  },
+  quit_update_failed: {
+    desktopOnly: "Restarts the Windows app after an install that failed; dev:web has no updater.",
+  },
+  quit_update_installing: {
+    desktopOnly: "Stops the sessions before the Windows installer ends the app; dev:web has no updater.",
+  },
+  quit_unsaved_set: {
+    desktopOnly:
+      "Tells Rust what the native question asked on quit must list; dev:web has no window to quit, and closing its tab is the browser's own question.",
+  },
+  // `packagedOnly`: the native windows. Without them the page is the trust
+  // root in dev:web, and its picker's answer is taken as the user's.
+  repo_admission_check: { route: "/api/repo-admission-check" },
+  repo_admit_listed: { route: "/api/repo-admit-listed" },
+  repo_open_dialog: { route: "/api/repo-open" },
+  repo_pick_parent_dialog: { route: "/api/repo-pick-parent" },
+  repo_registry_forget: { route: "/api/repo-registry-forget" },
+  repo_registry_list: { route: "/api/repo-registry" },
+  run_agent_info: { route: "/api/run-agent-info" },
+  run_actions_list: { route: "/api/run-actions-list" },
+  run_bot_create: { route: "/api/run-bot-create" },
+  run_bots_list: { route: "/api/run-bots-list" },
+  run_send: { route: "/api/run-send" },
+  run_start: { route: "/api/run-start", identity: true },
+  run_stop: { route: "/api/run-stop" },
+  terminal_attach: { route: "/api/terminal-attach" },
   terminal_close: { route: "/api/terminal-close" },
-  terminal_open: { route: "/api/terminal-open" },
+  terminal_list: { route: "/api/terminal-list" },
+  terminal_open: { route: "/api/terminal-open", identity: true },
   terminal_resize: { route: "/api/terminal-resize" },
+  terminal_stop: { route: "/api/terminal-stop" },
   terminal_write: { route: "/api/terminal-write" },
+  tray_set_tasks: { route: "/api/tray-set-tasks" },
   watch_repo_stop: { route: "/api/watch-repo-stop" },
-  workspace_fetch_all: { route: "/api/workspace-fetch-all" },
-  workspace_issues_all: { route: "/api/workspace-issues-all" },
   workspace_prs_all: { route: "/api/workspace-prs-all" },
-  workspace_pull_all: { route: "/api/workspace-pull-all" },
   workspace_read: { route: "/api/workspace-read" },
-  workspace_status_all: { route: "/api/workspace-status-all" },
   workspace_wip_all: { route: "/api/workspace-wip-all" },
-  workspace_write: { route: "/api/workspace-write" },
+  guardrails_events: { route: "/api/guardrails-events" },
+  guardrails_get: { route: "/api/guardrails-get" },
+  guardrails_set: { route: "/api/guardrails-set" },
+  guardrails_set_defaults: { route: "/api/guardrails-set-defaults" },
   worktree_hooks_trust: { route: "/api/worktree-hooks-trust" },
   worktree_hooks_trust_set: { route: "/api/worktree-hooks-trust-set" },
   worktree_create: { route: "/api/worktree-create" },
   worktree_guard: { route: "/api/worktree-guard" },
   worktree_merge_back_check: { route: "/api/worktree-merge-back-check" },
   // Best-effort mirror: the dev process sweep is `devStopProcessesIn`.
-  worktree_merge_back_prepare: { route: "/api/worktree-merge-back-prepare" },
+  worktree_merge_back_prepare: { route: "/api/worktree-merge-back-prepare", identity: true },
   worktree_merge_back_squash: { route: "/api/worktree-merge-back-squash" },
   worktree_merge_back_fast_forward: { route: "/api/worktree-merge-back-fast-forward" },
   snapshot_restore_as_worktree: { route: "/api/snapshot-restore-as-worktree" },
   // Best-effort mirror: the dev process sweep is `devStopProcessesIn`.
   worktree_remove_prepare: { route: "/api/worktree-remove-prepare" },
   worktree_remove: { route: "/api/worktree-remove" },
+  worktree_agent_lock: { route: "/api/worktree-agent-lock" },
   worktree_unlock: { route: "/api/worktree-unlock" },
   worktree_resolve_base: { route: "/api/worktree-resolve-base" },
   worktree_run_hook: { route: "/api/worktree-run-hook" },
@@ -441,13 +531,9 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
     desktopOnly:
       "GAP: reads MCP client config files by absolute path. Possible from Node, simply not implemented.",
   },
-  mcp_read_config: {
-    desktopOnly:
-      "GAP: reads MCP client config files by absolute path. Possible from Node, simply not implemented.",
-  },
   mcp_install_server: {
     desktopOnly:
-      "GAP: writes MCP client config files by absolute path. Possible from Node, simply not implemented.",
+      "Asks in a native window before it writes the MCP clients' config files: a browser page has none to ask with.",
   },
   mcp_uninstall_server: {
     desktopOnly:
@@ -490,10 +576,6 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   gh_pr_edit: {
     desktopOnly:
       "GAP: no dev-server route for editing a PR's title or body; the wrapper throws \"requires Tauri\".",
-  },
-  gh_pr_ready: {
-    desktopOnly:
-      "GAP: no dev-server route for marking a draft PR ready; the wrapper throws \"requires Tauri\".",
   },
 
   // ── Azure DevOps ──
@@ -614,10 +696,6 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   // each of these, and dev-server.mjs serves no gl-* MR route beyond the two
   // auto-merge ones. `gl_merge_mr` is the case AGENTS.md § IPC cites: its
   // broken glab flag survived because nothing under dev:web ran it.
-  detect_glab: {
-    desktopOnly:
-      "GAP: no dev-server route for detecting the glab CLI; the wrapper answers false, so GitLab UI never shows under dev:web.",
-  },
   gl_add_reaction: {
     desktopOnly:
       "GAP: no dev-server mock for adding an award emoji to a GitLab MR note.",

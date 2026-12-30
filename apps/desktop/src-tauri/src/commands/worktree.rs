@@ -1,8 +1,10 @@
 //! v3.13.0 — Tauri commands of the worktree service (`crate::worktree`).
 //!
-//! Thin: validate paths with `safe_repo_path`, then run the service off the
-//! UI thread.
+//! Thin: the repository is a `RepoDir` (a folder the user opened), a worktree's
+//! path one the service finds in that repository's list; the service runs off
+//! the UI thread.
 
+use crate::repo_registry::RepoDir;
 use crate::worktree::{base, settings};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -11,8 +13,10 @@ use std::time::Duration;
 /// How long a base fetch may take before GitWand falls back (spec §5.2).
 pub(crate) const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 
-fn canonical_cwd(cwd: &str) -> Result<PathBuf, String> {
-    crate::git::safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))
+/// The opened folder as a canonical path (with `\\?\` on Windows, like the
+/// paths the service compares it with).
+fn canonical_cwd(cwd: &RepoDir) -> Result<PathBuf, String> {
+    crate::git::safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))
 }
 
 #[derive(Serialize, Debug)]
@@ -22,7 +26,7 @@ pub struct WorktreeBaseInfo {
     pub dir: String,
 }
 
-pub(crate) fn resolve_base_info(cwd: &str) -> Result<WorktreeBaseInfo, String> {
+pub(crate) fn resolve_base_info(cwd: &RepoDir) -> Result<WorktreeBaseInfo, String> {
     let root = canonical_cwd(cwd)?;
     let main = super::worktree_trust::main_worktree_root(&root.to_string_lossy())?;
     let s = settings::read_settings(&main);
@@ -35,15 +39,80 @@ pub(crate) fn resolve_base_info(cwd: &str) -> Result<WorktreeBaseInfo, String> {
 /// The base a new worktree would start from, fetched now, and the default
 /// directory (spec §10.1).
 #[tauri::command]
-pub(crate) async fn worktree_resolve_base(cwd: String) -> Result<WorktreeBaseInfo, String> {
+pub(crate) async fn worktree_resolve_base(cwd: RepoDir) -> Result<WorktreeBaseInfo, String> {
     tauri::async_runtime::spawn_blocking(move || resolve_base_info(&cwd))
         .await
         .map_err(|e| format!("worktree base resolution failed: {e}"))?
 }
 
+/// Where a new task starts, as the New task dialog sends it. Absent: the
+/// default base.
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(crate) enum SourceArg {
+    /// `mode` is `"new"` (a `task/<name>` branch cut from `ref`) or `"work"`
+    /// (a worktree on `ref`: a local branch, or `<remote>/<branch>`).
+    Branch {
+        #[serde(rename = "ref")]
+        branch_ref: String,
+        mode: String,
+    },
+    /// Work on the head of PR `number` (GitHub).
+    Pr { number: i64 },
+}
+
+/// The source the service acts on and records. A PR is resolved here, where
+/// the forge is: its head branch of `origin`, or a fork's, fetched into the
+/// local `pr-<n>` (refused first when that branch is open in another worktree).
+fn resolve_source(
+    main: &std::path::Path,
+    source: SourceArg,
+) -> Result<crate::worktree::record::TaskSource, String> {
+    use crate::worktree::record::TaskSource;
+    match source {
+        SourceArg::Branch { branch_ref, mode } => {
+            if mode != "new" && mode != "work" {
+                return Err(format!("Unknown branch mode: {mode}"));
+            }
+            Ok(TaskSource {
+                kind: "branch".into(),
+                branch_ref,
+                mode: Some(mode),
+                number: None,
+                fork: false,
+            })
+        }
+        SourceArg::Pr { number } => {
+            if number <= 0 {
+                return Err(format!("Not a pull request number: {number}"));
+            }
+            // A fork's PR moves `pr-<n>` before the worktree exists: refuse
+            // up front, when another worktree has it, rather than halfway.
+            crate::worktree::create::refuse_if_open(main, &format!("pr-{number}"))?;
+            match super::gh::pr_task_start(&main.to_string_lossy(), number)? {
+                super::github_api::PrTaskStart::SameRepo { branch } => Ok(TaskSource {
+                    kind: "pr".into(),
+                    branch_ref: format!("origin/{branch}"),
+                    mode: None,
+                    number: Some(number),
+                    fork: false,
+                }),
+                super::github_api::PrTaskStart::Fork { local } => Ok(TaskSource {
+                    kind: "pr".into(),
+                    branch_ref: local,
+                    mode: None,
+                    number: Some(number),
+                    fork: true,
+                }),
+            }
+        }
+    }
+}
+
 /// Creates a worktree through the worktree service (spec §5, §10.1). Does
 /// not run `setup`: the frontend opens the setup tab with
-/// `worktree_run_hook` once it knows the user's trust answer.
+/// `worktree_run_hook` once it knows the user's trust answer. `source` is
+/// where the task starts from (a branch, or a PR); absent, the default base.
 ///
 /// `confirmed_dir`: the folder the user accepted after a
 /// `worktree-dir-unconfirmed` refusal. `path_from_settings`: `path` was filled
@@ -51,12 +120,13 @@ pub(crate) async fn worktree_resolve_base(cwd: String) -> Result<WorktreeBaseInf
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn worktree_create(
-    cwd: String,
+    cwd: RepoDir,
     name: String,
     base: Option<String>,
     branch: Option<String>,
     path: Option<String>,
     kind: String,
+    source: Option<SourceArg>,
     confirmed_dir: Option<String>,
     path_from_settings: Option<bool>,
 ) -> Result<crate::worktree::create::CreatedWorktree, String> {
@@ -66,18 +136,27 @@ pub(crate) async fn worktree_create(
         "manual" => crate::worktree::record::Kind::Manual,
         other => return Err(format!("Unknown worktree kind: {other}")),
     };
-    let req = crate::worktree::create::CreateRequest {
-        name,
-        base,
-        branch,
-        path,
-        kind,
-    };
     let consent = settings::DirConsent {
         confirmed: confirmed_dir,
         path_from_settings: path_from_settings.unwrap_or(false),
     };
     tauri::async_runtime::spawn_blocking(move || {
+        crate::worktree::create::check_place(&root, path.as_deref(), &consent)?;
+        let source = match source {
+            None => None,
+            Some(arg) => {
+                let main = super::worktree_trust::main_worktree_root(&root.to_string_lossy())?;
+                Some(resolve_source(std::path::Path::new(&main), arg)?)
+            }
+        };
+        let req = crate::worktree::create::CreateRequest {
+            name,
+            base,
+            branch,
+            path,
+            kind,
+            source,
+        };
         crate::worktree::create::create_worktree_in(&root, req, &consent, FETCH_TIMEOUT)
     })
     .await
@@ -86,11 +165,13 @@ pub(crate) async fn worktree_create(
 
 /// Runs the repository's `setup` or `teardown` hook for `path` in a PTY session streamed on
 /// `on_output`, like `terminal_open` (spec §5.4). Refuses unless the hooks
-/// still hash to `hash` and that hash is trusted for the repo.
-#[tauri::command]
+/// still hash to `hash` and that hash is trusted for the repo. `teardown` is
+/// stopped past its limit (`teardown_limit`): a removal waits for it.
+#[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn worktree_run_hook(
-    cwd: String,
+    page: crate::page::Page,
+    cwd: RepoDir,
     path: String,
     hook: String,
     hash: String,
@@ -113,9 +194,28 @@ pub(crate) fn worktree_run_hook(
         cols,
         rows,
     )?;
-    let (on_chunk, on_exit) =
-        super::terminal::event_sinks(move |event| on_output.send(event).is_ok());
-    super::terminal::spawn_session(spec, on_chunk, on_exit)
+    let limit = (hook == crate::worktree::hooks::Hook::Teardown).then(|| {
+        let config = super::worktree_trust::main_worktree_root(&root.to_string_lossy())
+            .map(|main| super::ops::read_gitwandrc_text(&main))
+            .unwrap_or_default();
+        crate::worktree::hooks::teardown_limit(&config)
+    });
+    let spec = super::terminal::SpawnSpec {
+        shown: Some(path),
+        ..spec
+    };
+    let id = super::terminal::spawn_session_for(
+        Some(&page),
+        spec,
+        Box::new(move |event| on_output.send(event).is_ok()),
+    )?;
+    if let Some(limit) = limit {
+        if let Err(e) = super::terminal::limit_session(id, limit) {
+            super::terminal::close_session_ids(&[id]);
+            return Err(e);
+        }
+    }
+    Ok(id)
 }
 
 /// How long `url` may run (spec §10.1).
@@ -125,7 +225,7 @@ const URL_TIMEOUT: Duration = Duration::from_secs(10);
 /// non-empty line of its output; `None` when the repo defines no `url`.
 #[tauri::command]
 pub(crate) async fn worktree_url(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     hash: String,
 ) -> Result<Option<String>, String> {
@@ -168,7 +268,7 @@ fn worktree_arg(path: &str) -> Result<PathBuf, String> {
 /// What GitWand may do to a worktree (spec §7.1).
 #[tauri::command]
 pub(crate) async fn worktree_guard(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
 ) -> Result<crate::worktree::guard::GuardReport, String> {
     let root = canonical_cwd(&cwd)?;
@@ -183,7 +283,7 @@ pub(crate) async fn worktree_guard(
 /// Removal steps 1–3 (spec §7.2): guards, stop the processes, snapshot.
 #[tauri::command]
 pub(crate) async fn worktree_remove_prepare(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     kill_foreign: bool,
 ) -> Result<crate::worktree::remove::Prepared, String> {
@@ -203,7 +303,7 @@ pub(crate) async fn worktree_remove_prepare(
 /// or the user chose "Remove anyway".
 #[tauri::command]
 pub(crate) async fn worktree_remove(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     opts: crate::worktree::remove::RemoveOptions,
 ) -> Result<crate::worktree::remove::RemoveOutcome, String> {
@@ -223,7 +323,7 @@ pub(crate) async fn worktree_remove(
 
 /// `git worktree unlock`: the only action offered on a locked worktree.
 #[tauri::command]
-pub(crate) async fn worktree_unlock(cwd: String, path: String) -> Result<(), String> {
+pub(crate) async fn worktree_unlock(cwd: RepoDir, path: String) -> Result<(), String> {
     let root = canonical_cwd(&cwd)?;
     let worktree = worktree_arg(&path)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -247,7 +347,7 @@ pub(crate) async fn worktree_unlock(cwd: String, path: String) -> Result<(), Str
 /// whether the main checkout can take the work now.
 #[tauri::command]
 pub(crate) async fn worktree_merge_back_check(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     target: Option<String>,
 ) -> Result<crate::worktree::merge_back::MergeBackCheck, String> {
@@ -266,10 +366,12 @@ pub(crate) async fn worktree_merge_back_check(
 /// commands.
 #[tauri::command]
 pub(crate) async fn worktree_merge_back_prepare(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     target: String,
+    identity: Option<super::identity::CommitIdentity>,
 ) -> Result<crate::worktree::merge_back::Prepared, String> {
+    let identity = super::identity::identity_args(identity.as_ref())?;
     let root = canonical_cwd(&cwd)?;
     let worktree =
         crate::git::safe_repo_path(path.trim(), ".").map_err(|e| format!("invalid path: {e}"))?;
@@ -277,7 +379,7 @@ pub(crate) async fn worktree_merge_back_prepare(
         // Same lock as the scratch merge-back: no other GitWand write to the
         // repo while the task is committed and both sides snapshotted.
         let _repo = crate::git::repo_lock::write(&root.to_string_lossy());
-        crate::worktree::merge_back::prepare(&root, &worktree, &target, |wt| {
+        crate::worktree::merge_back::prepare(&root, &worktree, &target, &identity, |wt| {
             super::worktree_processes::stop_processes_in(&root, wt, false)
         })
     })
@@ -288,7 +390,7 @@ pub(crate) async fn worktree_merge_back_prepare(
 /// Squash mode: `git merge --squash <task>` in the main checkout.
 #[tauri::command]
 pub(crate) async fn worktree_merge_back_squash(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     target: String,
 ) -> Result<crate::worktree::merge_back::StepResult, String> {
@@ -305,7 +407,7 @@ pub(crate) async fn worktree_merge_back_squash(
 /// Rebase mode, last step: `git merge --ff-only <task>` in the main checkout.
 #[tauri::command]
 pub(crate) async fn worktree_merge_back_fast_forward(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     target: String,
 ) -> Result<crate::worktree::merge_back::StepResult, String> {
@@ -323,7 +425,7 @@ pub(crate) async fn worktree_merge_back_fast_forward(
 /// (spec §9). Does not run `setup`: the frontend does, as after any creation.
 #[tauri::command]
 pub(crate) async fn snapshot_restore_as_worktree(
-    cwd: String,
+    cwd: RepoDir,
     id: String,
     name: Option<String>,
     confirmed_dir: Option<String>,
@@ -335,6 +437,7 @@ pub(crate) async fn snapshot_restore_as_worktree(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let _repo = crate::git::repo_lock::write(&root.to_string_lossy());
+        crate::worktree::create::check_place(&root, None, &consent)?;
         crate::worktree::restore::restore_as_worktree(
             &root,
             &id,
@@ -345,4 +448,56 @@ pub(crate) async fn snapshot_restore_as_worktree(
     })
     .await
     .map_err(|e| format!("restore as worktree failed: {e}"))?
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+    use crate::worktree::test_support::TempRepo;
+
+    #[test]
+    fn the_dialog_payload_deserializes() {
+        let b: SourceArg =
+            serde_json::from_str(r#"{"kind":"branch","ref":"origin/x","mode":"work"}"#).unwrap();
+        assert!(matches!(b, SourceArg::Branch { ref branch_ref, ref mode }
+            if branch_ref == "origin/x" && mode == "work"));
+        let p: SourceArg = serde_json::from_str(r#"{"kind":"pr","number":7}"#).unwrap();
+        assert!(matches!(p, SourceArg::Pr { number: 7 }));
+        assert!(serde_json::from_str::<SourceArg>(r#"{"kind":"tag","ref":"v1"}"#).is_err());
+    }
+
+    #[test]
+    fn a_branch_source_is_recorded_as_given_and_a_bad_mode_is_refused() {
+        let repo = TempRepo::new();
+        let ok = resolve_source(
+            &repo.path,
+            SourceArg::Branch {
+                branch_ref: "origin/x".into(),
+                mode: "new".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(ok.kind, "branch");
+        assert_eq!(ok.mode.as_deref(), Some("new"));
+        let err = resolve_source(
+            &repo.path,
+            SourceArg::Branch {
+                branch_ref: "x".into(),
+                mode: "both".into(),
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("both"), "{err}");
+    }
+
+    #[test]
+    fn a_pr_whose_branch_is_open_elsewhere_is_refused_before_any_fetch() {
+        let repo = TempRepo::new();
+        // `pr-7` open in the main checkout: no network, no forge needed to refuse.
+        repo.git(&["checkout", "-q", "-b", "pr-7"]);
+        let err = resolve_source(&repo.path, SourceArg::Pr { number: 7 }).unwrap_err();
+        assert_eq!(err, "pr-7 is already checked out in the main checkout");
+        let err = resolve_source(&repo.path, SourceArg::Pr { number: 0 }).unwrap_err();
+        assert!(err.contains("Not a pull request number"), "{err}");
+    }
 }

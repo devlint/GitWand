@@ -18,15 +18,16 @@ use std::time::{Duration, Instant};
 
 use super::terminal::{close_session_ids, recorded_sessions_under, sessions_under};
 use crate::process_tree::{self, ProcInfo};
+use crate::repo_registry::RepoDir;
 
 #[tauri::command]
 pub(crate) async fn worktree_stop_processes(
-    cwd: String,
+    cwd: RepoDir,
     path: String,
     kill_foreign: bool,
 ) -> Result<Vec<ProcInfo>, String> {
     let repo =
-        crate::git::safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
+        crate::git::safe_repo_path(cwd.as_str(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
     // The single audited path guard (AGENTS.md); `linked_worktree` then
     // narrows it to a worktree git lists for this repository.
     let worktree =
@@ -153,7 +154,8 @@ pub(crate) fn still_running(worktree: &Path) -> Vec<ProcInfo> {
 }
 
 /// `worktree`, canonical, when it is a linked worktree of `repo`: never the
-/// main worktree, never a path git does not list.
+/// main worktree, never a path git does not list, nor one where another
+/// repository is now.
 pub(crate) fn linked_worktree(repo: &Path, worktree: &Path) -> Result<PathBuf, String> {
     let refuse = || {
         format!(
@@ -177,11 +179,11 @@ pub(crate) fn linked_worktree(repo: &Path, worktree: &Path) -> Result<PathBuf, S
         .filter_map(|block| block.lines().find_map(|l| l.strip_prefix("worktree ")))
         .filter_map(|p| Path::new(p).canonicalize().ok())
         .any(|p| p == canon);
-    if linked {
-        Ok(canon)
-    } else {
-        Err(refuse())
+    if !linked {
+        return Err(refuse());
     }
+    crate::worktree::guard::check_still_linked(repo, &canon)?;
+    Ok(canon)
 }
 
 /// SIGTERM, then SIGKILL after `KILL_AFTER` for those still alive. Pids
@@ -222,7 +224,7 @@ fn terminate(_pids: &[u32]) {}
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::commands::terminal::{spawn_session, SpawnKind, SpawnSpec};
+    use crate::commands::terminal::{spawn_session, split_sink, SpawnKind, SpawnSpec};
     use std::collections::{HashMap, HashSet};
 
     struct Repo {
@@ -385,18 +387,23 @@ mod tests {
         spawn_session(
             SpawnSpec {
                 cwd: r.linked.clone(),
+                shown: None,
+                identity: None,
                 kind: SpawnKind::Command {
                     command: "set -m; sleep 300 </dev/null >/dev/null 2>&1 & echo BG:$!".into(),
                     shell: Some("/bin/sh".into()),
                 },
                 env: HashMap::new(),
+                guarded: false,
                 cols: 80,
                 rows: 24,
             },
-            Box::new(move |c| tx.send(c).is_ok()),
-            Box::new(move |code| {
-                let _ = etx.send(code);
-            }),
+            split_sink(
+                move |c| tx.send(c).is_ok(),
+                move |code| {
+                    let _ = etx.send(code);
+                },
+            ),
         )
         .unwrap();
         erx.recv_timeout(Duration::from_secs(10))
@@ -425,16 +432,18 @@ mod tests {
         let id = spawn_session(
             SpawnSpec {
                 cwd: r.linked.clone(),
+                shown: None,
+                identity: None,
                 kind: SpawnKind::Command {
                     command: "sleep 300 & sleep 300".into(),
                     shell: Some("/bin/sh".into()),
                 },
                 env: HashMap::new(),
+                guarded: false,
                 cols: 80,
                 rows: 24,
             },
-            Box::new(|_| true),
-            Box::new(|_| {}),
+            split_sink(|_| true, |_| {}),
         )
         .unwrap();
         let _ = id;

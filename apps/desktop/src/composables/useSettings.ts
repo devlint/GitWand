@@ -504,6 +504,24 @@ export interface AppSettings {
    * project (useSupportPrompt: at most twice, local thresholds). Default: true.
    */
   supportPrompt: boolean;
+  /** Background runs: the turn limit a run starts with (1-200; each run may change it). */
+  runMaxTurns: number;
+  /** Background runs: the dollar limit offered with an API key (0.01-100; a subscription login has none). */
+  runMaxBudgetUsd: number;
+  /** Personal Actions (background runs, slice 5). Read and written through `workspace/personalActions.ts`. */
+  runActions: PersonalRunAction[];
+}
+
+/** A personal Action (v4 background runs, slice 5): a saved run form. Validated when read (`workspace/personalActions.ts`). */
+export interface PersonalRunAction {
+  id: string;                  // crypto.randomUUID()
+  name: string;                // 1-60 characters; unique (case-insensitive) among personal Actions
+  instruction: string;         // 1-16,000 characters; may use the variables
+  agent: string;               // a run agent id; an unknown id reads as "claude"
+  level: "read" | "write";
+  maxTurns: number | null;     // null: settings.runMaxTurns
+  maxBudgetUsd: number | null; // null: the form's login rule
+  startWithoutAsking: boolean; // off by default
 }
 
 export type TerminalMode = "floating" | "fullscreen" | "bottom";
@@ -618,6 +636,9 @@ export const defaultAppSettings: AppSettings = {
   gravatarEnabled:                   false,
   workspacePreview:                  false,
   supportPrompt:                     true,
+  runMaxTurns:                       30,
+  runMaxBudgetUsd:                   2,
+  runActions:                        [],
 };
 
 const SETTINGS_KEY = "gitwand-settings";

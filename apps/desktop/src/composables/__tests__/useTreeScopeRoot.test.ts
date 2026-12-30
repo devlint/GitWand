@@ -12,12 +12,11 @@ vi.mock("../../utils/backend", () => ({
   workspaceRead: vi.fn(async () => {
     throw new Error("no workspace file");
   }),
-  workspaceWrite: vi.fn(async () => {}),
 }));
 
 import { pathExists } from "../../utils/backend";
 import { useTreeScopeRoot } from "../useTreeScopeRoot";
-import { useWorkspaceScope } from "../useWorkspaceScope";
+import { SCOPE_STORAGE_PREFIX, useWorkspaceScope } from "../useWorkspaceScope";
 
 let scope: EffectScope | null = null;
 function setup(repo = "/repo") {
@@ -70,13 +69,20 @@ describe("useTreeScopeRoot", () => {
     expect(s.goneScope.value).toBeNull();
   });
 
-  it("treats a failed existence check as gone", async () => {
-    vi.mocked(pathExists).mockRejectedValue(new Error("ipc down"));
-    useWorkspaceScope().activeScope.value = "gone";
-    const { s } = setup();
-    await s.onRootError();
-    expect(useWorkspaceScope().activeScope.value).toBeNull();
-  });
+  it.each(["repo-not-opened: /repo", "cwd does not resolve: /repo", new Error("ipc down")])(
+    "a check that failed (%s) does not say the folder is gone: the scope stays, in storage too",
+    async (err) => {
+      vi.mocked(pathExists).mockResolvedValueOnce(true);
+      localStorage.setItem(`${SCOPE_STORAGE_PREFIX}/repo`, "src");
+      await useWorkspaceScope().loadScope("/repo");
+      vi.mocked(pathExists).mockRejectedValue(err);
+      const { s } = setup();
+      await s.onRootError();
+      expect(useWorkspaceScope().activeScope.value).toBe("src");
+      expect(s.goneScope.value).toBeNull();
+      expect(localStorage.getItem(`${SCOPE_STORAGE_PREFIX}/repo`)).toBe("src");
+    },
+  );
 
   it("never clears the scope of a repo switched to while the check was in flight", async () => {
     const check = deferred<boolean>();

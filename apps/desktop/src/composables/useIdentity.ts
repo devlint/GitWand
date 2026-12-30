@@ -3,18 +3,23 @@
  *
  * Allows users to maintain several named git identities (Perso, Pro, Client…)
  * and select which one is active globally or per-repo. Each repo remembers its
- * own choice (`identityOverrideByRepo`). The resolved identity is passed to
- * `gitCommit()` (see `commitIdentityFor`), which injects `-c user.name=…
- * -c user.email=…` (and `user.signingkey` when the profile has one) for that
- * commit only (git_commit in ops.rs / the dev-server route).
+ * own choice (`identityOverrideByRepo`). `utils/backend.ts` gives the resolved
+ * identity (`commitIdentityFor`) to every command that writes a commit, which
+ * passes it to git as `-c user.name=… -c user.email=…` (and `user.signingkey`
+ * when the profile has one) for that command only (`identity_args` in
+ * commands/identity.rs / dev-identity.mjs).
  *
  * Resolution order:
- *   identityOverrideByRepo[cwd] > activeIdentityId > null (use git global config)
+ *   the project's own choice > activeIdentityId > null (use git global config)
+ *
+ * The project's choice is kept under its main worktree (`repoIdentityKey`), so
+ * every worktree of a repository, a task's included, commits as the same person.
  *
  * State persisted in AppSettings via localStorage.
  */
 
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
+import { repoIdentityKey } from "../utils/backend";
 import { loadSettings, normaliseCwd, saveSettings, settingsRevision, type IdentityProfile } from "./useSettings";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
@@ -36,32 +41,61 @@ export function findIdentity(id: string): IdentityProfile | undefined {
   return loadSettings().identities.find((p) => p.id === id);
 }
 
-/**
- * Resolve the active identity for a repo path.
- * Returns null when no override is set (git global config is used).
- */
-export function resolveIdentity(cwd?: string): IdentityProfile | null {
-  const s = loadSettings();
-  const repoId = cwd ? repoIdentityId(cwd) : null;
-  if (repoId) return s.identities.find((p) => p.id === repoId) ?? null;
-  if (s.activeIdentityId) {
-    const found = s.identities.find((p) => p.id === s.activeIdentityId);
-    if (found) return found;
-  }
-  return null;
+/** What the settings used to keep a project's choice under: the path as it was opened. */
+function oldKeys(mainRoot: string, cwd: string): string[] {
+  return [normaliseCwd(mainRoot), normaliseCwd(cwd)];
 }
 
 /**
- * The identity explicitly chosen for this repo, or null when the repo follows
- * the global default. A dangling id (profile since deleted) counts as null.
+ * The key of the project `cwd` belongs to. A choice kept under an old key moves
+ * to it the first time, the main worktree's before the one of `cwd`. A folder
+ * without a main worktree keeps its own path: an identity never stops a commit.
  */
-export function repoIdentityId(cwd: string): string | null {
+async function identityKey(cwd: string): Promise<string> {
+  let repo: { key: string; mainRoot: string };
+  try {
+    repo = await repoIdentityKey(cwd);
+  } catch {
+    return normaliseCwd(cwd);
+  }
   const s = loadSettings();
-  const id = s.identityOverrideByRepo[normaliseCwd(cwd)];
+  const kept = s.identityOverrideByRepo;
+  const old = oldKeys(repo.mainRoot, cwd).filter((k) => k !== repo.key && kept[k] !== undefined);
+  if (old.length) {
+    kept[repo.key] ??= kept[old[0]];
+    for (const k of old) delete kept[k];
+    saveSettings(s);
+  }
+  return repo.key;
+}
+
+/** The profile chosen under `key`, or null. A dangling id (profile since deleted) counts as null. */
+function chosenId(key: string): string | null {
+  const s = loadSettings();
+  const id = s.identityOverrideByRepo[key];
   return id && s.identities.some((p) => p.id === id) ? id : null;
 }
 
-/** What `gitCommit()` takes for a commit in this repo, trimmed. */
+function resolveKey(key: string | null): IdentityProfile | null {
+  const s = loadSettings();
+  const id = (key && chosenId(key)) || s.activeIdentityId;
+  return s.identities.find((p) => p.id === id) ?? null;
+}
+
+/**
+ * The identity used in a folder's project, or the global default without one.
+ * Null when neither is set (git's own config is used).
+ */
+export async function resolveIdentity(cwd?: string): Promise<IdentityProfile | null> {
+  return resolveKey(cwd ? await identityKey(cwd) : null);
+}
+
+/** The identity chosen for this project, or null when it follows the global default. */
+export async function repoIdentityId(cwd: string): Promise<string | null> {
+  return chosenId(await identityKey(cwd));
+}
+
+/** What a command that writes a commit takes, trimmed. */
 export interface CommitIdentity {
   name: string;
   email: string;
@@ -70,12 +104,13 @@ export interface CommitIdentity {
 
 /**
  * The identity a commit in `cwd` is made with, or null to use git's own
- * config. Every commit call site goes through this, so the profile's signing
+ * config. Every command that writes one goes through this, so the profile's signing
  * key travels with its name and email: an overridden email signed with the
  * global key shows as Unverified on the forges.
  */
-export function commitIdentityFor(cwd: string): CommitIdentity | null {
-  const p = resolveIdentity(cwd);
+export async function commitIdentityFor(cwd: string): Promise<CommitIdentity | null> {
+  if (!allIdentities().length) return null;
+  const p = await resolveIdentity(cwd);
   if (!p) return null;
   const name = p.gitName.trim();
   const email = p.gitEmail.trim();
@@ -122,42 +157,50 @@ export function setActiveIdentity(id: string | null): void {
   saveSettings(s);
 }
 
-/** Set a per-repo identity override (null removes the override). */
-export function setRepoIdentity(cwd: string, id: string | null): void {
+/** Choose the identity of a folder's project (null: it follows the global default). */
+export async function setRepoIdentity(cwd: string, id: string | null): Promise<void> {
+  const key = await identityKey(cwd);
   const s = loadSettings();
-  const key = normaliseCwd(cwd);
-  if (id === null) {
-    delete s.identityOverrideByRepo[key];
-  } else {
-    s.identityOverrideByRepo[key] = id;
-  }
+  if (id === null) delete s.identityOverrideByRepo[key];
+  else s.identityOverrideByRepo[key] = id;
   saveSettings(s);
 }
 
 // ─── composable ──────────────────────────────────────────────────────────────
 
 export function useIdentity(cwd?: () => string) {
+  // The project's key once known; the path as opened, what most keys are, until then.
+  const key = ref<string | null>(null);
+  if (cwd) {
+    watch(
+      cwd,
+      async (path) => {
+        key.value = path ? normaliseCwd(path) : null;
+        if (!path) return;
+        const found = await identityKey(path);
+        if (cwd() === path) key.value = found;
+      },
+      { immediate: true },
+    );
+  }
+
+  // Each reads the settings, which are not reactive: the revision says they changed.
   const identities = computed(() => {
-    // Depend on the settings revision so add/update/remove reflect immediately.
     void settingsRevision.value;
     return allIdentities();
   });
   const activeIdentity = computed(() => {
-    // Same as above — resolveIdentity() reads localStorage directly and has
-    // no reactive dependency of its own.
     void settingsRevision.value;
-    return resolveIdentity(cwd?.());
+    return resolveKey(key.value);
   });
-
-  /** Id chosen for the current repo, null when it follows the global default. */
+  /** Id chosen for the current project, null when it follows the global default. */
   const repoOverrideId = computed(() => {
     void settingsRevision.value;
-    const path = cwd?.();
-    return path ? repoIdentityId(path) : null;
+    return key.value ? chosenId(key.value) : null;
   });
   const globalDefault = computed(() => {
     void settingsRevision.value;
-    return resolveIdentity();
+    return resolveKey(null);
   });
 
   return {
@@ -165,7 +208,6 @@ export function useIdentity(cwd?: () => string) {
     activeIdentity,
     repoOverrideId,
     globalDefault,
-    resolve:         (path?: string) => resolveIdentity(path),
     add:             addIdentity,
     update:          updateIdentity,
     remove:          removeIdentity,

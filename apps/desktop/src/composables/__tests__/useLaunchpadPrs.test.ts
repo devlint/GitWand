@@ -3,10 +3,10 @@ import { _resetPinsForTesting, useLaunchpadPins } from "../useLaunchpadPins";
 
 const listPRs = vi.fn();
 vi.mock("../forge/useForge", () => ({
-  forgeForRepo: vi.fn(async (cwd: string) => ({
-    name: cwd.includes("gl") ? "gitlab" : cwd.includes("bb") ? "bitbucket" : "github",
-    listPRs,
-  })),
+  forgeForRepo: vi.fn(async (cwd: string) => {
+    if (cwd.includes("refused")) throw new Error(`Not opened: ${cwd}`);
+    return { name: cwd.includes("gl") ? "gitlab" : cwd.includes("bb") ? "bitbucket" : "github", listPRs };
+  }),
   isForgeConnected: vi.fn((forge: string) => forge !== "bitbucket"), // bb NOT connected
 }));
 
@@ -49,6 +49,23 @@ describe("useLaunchpadPrs multi-forge", () => {
     const errored = lp.repos.value.find((r) => r.error);
     expect(errored).toBeTruthy();
     expect(lp.error.value).toBeNull(); // top-level error stays null
+  });
+
+  it("one refused repository of three: two load, the third says why and has no forge", async () => {
+    const lp = useLaunchpadPrs();
+    await lp.refresh([
+      { path: "/repo-gh", name: "gh" },
+      { path: "/refused", name: "no" },
+      { path: "/repo-gl", name: "gl" },
+    ]);
+    expect(lp.error.value).toBeNull();
+    expect(lp.repos.value.map((r) => [r.repoName, r.forge, r.prs.length, r.error])).toEqual([
+      ["gh", "github", 1, null],
+      ["no", undefined, 0, "Not opened: /refused"],
+      ["gl", "gitlab", 1, null],
+    ]);
+    expect(lp.needsConnection.value).toEqual([]);
+    expect(listPRs.mock.calls.map((c) => c[0])).toEqual(["/repo-gh", "/repo-gl"]);
   });
 });
 

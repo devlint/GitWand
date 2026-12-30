@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, defineAsyncComponent } from "vue";
+import { ref, computed, onActivated, onDeactivated, onMounted, defineAsyncComponent } from "vue";
 import { gitListTags, gitDeleteTag, gitPushTags, gitDeleteRemoteTag, gitRemoteInfo, gitRetagTo, gitForcePushTag, gitUnpushedTags, type GitTag } from "../utils/backend";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import { useI18n } from "../composables/useI18n";
 import BaseModal from "./BaseModal.vue";
 import AiSparkle from "./AiSparkle.vue";
@@ -11,6 +12,8 @@ const ReleaseNotesModal = defineAsyncComponent(() => import("./ReleaseNotesModal
 
 const props = defineProps<{
   cwd: string;
+  /** Hides both "new tag" buttons (the workspace has no tag dialog); classic leaves it unset. */
+  hideCreate?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -44,6 +47,11 @@ const retagDialog = ref<{
   forcePush: boolean;
 } | null>(null);
 
+useTypedDraft(() => {
+  const d = retagDialog.value;
+  return !!d?.isAnnotated && isTyped(d.message, tags.value.find((tag) => tag.name === d.name)?.message);
+});
+
 // ─── Load ────────────────────────────────────────────────
 async function load() {
   loading.value = true;
@@ -67,6 +75,13 @@ async function load() {
   }
 }
 
+// Kept alive in the workspace's pane (v4): shown again after being hidden, read the list again
+// (an agent may have changed it). Not on the first show: the mount reads it.
+let wasHidden = false;
+onDeactivated(() => (wasHidden = true));
+onActivated(() => {
+  if (wasHidden) void load();
+});
 onMounted(load);
 
 // ─── Computed ────────────────────────────────────────────
@@ -191,7 +206,7 @@ async function pushAllTags() {
     <!-- Toolbar -->
     <template #toolbar>
       <div class="tp-toolbar">
-        <button class="bm-btn bm-btn--ghost tp-btn-sm" @click="emit('create-tag')">
+        <button v-if="!hideCreate" class="bm-btn bm-btn--ghost tp-btn-sm" @click="emit('create-tag')">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
           </svg>
@@ -237,7 +252,7 @@ async function pushAllTags() {
         <circle cx="5.5" cy="5.5" r="1" fill="currentColor"/>
       </svg>
       <p class="tp-empty-text">{{ t('tags.empty') }}</p>
-      <button class="bm-btn bm-btn--primary" @click="emit('create-tag')">{{ t('tags.newTag') }}</button>
+      <button v-if="!hideCreate" class="bm-btn bm-btn--primary" @click="emit('create-tag')">{{ t('tags.newTag') }}</button>
     </div>
 
     <!-- Tag list -->

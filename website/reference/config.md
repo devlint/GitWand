@@ -277,6 +277,7 @@ Since v3.13, a `worktree` section tells GitWand how to prepare a new worktree an
 | `include` | array of `string` or `{ "path", "mode": "copy" \| "symlink" }` | none | Ignored files and folders copied (or linked) from the main checkout into each new worktree. A bare string means `copy`. |
 | `setup` | string | none | Runs after a worktree is created |
 | `teardown` | string | none | Runs before a worktree is removed. A non-zero exit keeps the worktree. |
+| `teardownTimeout` | number | `60` | Seconds `teardown` may run, from 5 to 3600. Past it, GitWand stops the command and keeps the worktree. |
 | `url` | string | none | Prints the environment's address; its first non-empty line is shown on the worktree |
 
 **`include`** only processes ignored paths: a tracked path is skipped with a warning, a missing one silently, and a path that resolves outside the repository is refused. On Windows, a symlink that cannot be created falls back to a copy. If a `.worktreeinclude` file exists at the repository root (`.gitignore` syntax), its entries are added in copy mode.

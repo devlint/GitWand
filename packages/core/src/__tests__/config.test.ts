@@ -604,6 +604,12 @@ describe("v3.13 — worktree config", () => {
     expect(cfg?.worktree).toEqual({ include: [{ path: "ok", mode: "copy" }] });
   });
 
+  it("keeps the teardown's limit within its bounds", () => {
+    const limit = (teardownTimeout: unknown) => parseGitwandrc(JSON.stringify({ worktree: { teardownTimeout } }))?.worktree?.teardownTimeout;
+    expect([120, 7.9, 0, -3, 1e12].map(limit)).toEqual([120, 7, 5, 5, 3600]);
+    expect(["120", null, [60]].map(limit)).toEqual([undefined, undefined, undefined]);
+  });
+
   it("omits worktree when nothing valid remains", () => {
     expect(parseGitwandrc(JSON.stringify({ worktree: { setup: "" } }))?.worktree).toBeUndefined();
     expect(parseGitwandrc(JSON.stringify({ worktree: "bin/setup" }))?.worktree).toBeUndefined();

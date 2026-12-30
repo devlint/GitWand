@@ -1,0 +1,8 @@
+{"type":"gitwand/user","text":"Create world.txt containing hi."}
+{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"file_change","changes":[{"path":"/repo/world.txt","kind":"add"}],"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"file_change","changes":[{"path":"/repo/world.txt","kind":"add"}],"status":"failed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"I could not create world.txt: the sandbox refuses writes.","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":800,"cache_write_input_tokens":0,"output_tokens":60,"reasoning_output_tokens":10}}
+{"type":"gitwand/turn-exit","code":0}

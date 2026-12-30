@@ -49,8 +49,9 @@ const visible = (dir: string) =>
 
 /**
  * After `run()` failed with `err`: when that is a refusal, asks and runs again
- * with the folder confirmed. Null when the user cancelled; any other error,
- * or a refusal nobody can be asked about, is thrown.
+ * with the folder confirmed. Null when the user cancelled; any other error is
+ * thrown. So is, in words, a refusal nobody can be asked about, or one of a
+ * folder already confirmed in this attempt.
  */
 export async function retryWithConsent<T>(
   err: unknown,
@@ -58,12 +59,14 @@ export async function retryWithConsent<T>(
   run: (confirmedDir: string) => Promise<T>,
   ask: ((options: ConfirmOptions) => Promise<boolean>) | null,
 ): Promise<T | null> {
-  let confirmed: string | null = null;
+  const confirmed = new Set<string>();
   for (;;) {
     const dir = unconfirmedDir(err);
-    if (dir === null || dir === confirmed) throw err;
+    if (dir === null) throw err;
+    const refused = () => new Error(t("worktree.dirRefused", visible(dir)));
+    if (confirmed.has(dir)) throw refused();
     if (!isAccepted(repoRoot, dir)) {
-      if (!ask) throw err;
+      if (!ask) throw refused();
       const yes = await ask({
         title: t("worktree.dirTitle"),
         message: t("worktree.dirMessage", visible(dir)),
@@ -72,7 +75,7 @@ export async function retryWithConsent<T>(
       if (!yes) return null;
       accept(repoRoot, dir);
     }
-    confirmed = dir;
+    confirmed.add(dir);
     try {
       return await run(dir);
     } catch (e) {

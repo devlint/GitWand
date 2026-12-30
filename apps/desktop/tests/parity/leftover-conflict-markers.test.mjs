@@ -30,9 +30,9 @@ describe("parity: leftover-conflict-markers", () => {
   });
 
   /** What both answer: the paths, or `{ error }`. */
-  async function check(cwd, paths) {
-    const rust = runProbe("command-parity", { command: "leftover_conflict_markers", args: { cwd, paths } });
-    const res = await dev.fetch("/api/leftover-conflict-markers", {
+  async function check(cwd, paths, server = dev, env = undefined) {
+    const rust = runProbe("command-parity", { command: "leftover_conflict_markers", args: { cwd, paths } }, env);
+    const res = await server.fetch("/api/leftover-conflict-markers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cwd, paths }),
@@ -150,6 +150,17 @@ describe("parity: leftover-conflict-markers", () => {
     expect(await check(join(cwd, "sub"), names)).toEqual(names);
   });
 
+  it("from a sub-folder opened alone: an error, not a file without markers", async () => {
+    const sub = join(conflict(TEXTS), "sub");
+    const env = { GITWAND_DEV_OPEN_REPOS: sub };
+    const alone = await startDevServer({ env });
+    try {
+      expect(await check(sub, ["sub/été.txt"], alone, env)).toEqual({ error: expect.stringContaining("repo-not-opened") });
+    } finally {
+      await alone.stop();
+    }
+  });
+
   it("a binary, an absent file or folder, a folder and a link hold none", async () => {
     const cwd = conflict({ ...TEXTS, "bun.lockb": (s) => Buffer.from([0, 1, 2, s.length, 255, 10, 60]) });
     rmSync(join(cwd, "sub"), { recursive: true });
@@ -167,8 +178,8 @@ describe("parity: leftover-conflict-markers", () => {
     expect(await check(cwd, ["a.txt"])).toHaveProperty("error");
   });
 
-  it("nothing outside the repository", async () => {
+  it("nothing outside the repository, nor in .git", async () => {
     const cwd = conflict(TEXTS);
-    for (const path of ["../x", ".."]) expect(await check(cwd, [path]), path).toHaveProperty("error");
+    for (const path of ["../x", ".git/config", ".."]) expect(await check(cwd, [path]), path).toHaveProperty("error");
   });
 });

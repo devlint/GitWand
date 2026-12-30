@@ -156,9 +156,9 @@ fn locate(cwd: &str, rel: &str) -> Result<Place, String> {
 
 /// No folder on the way may pass for a git folder, and a `.git` file must lead
 /// into the git folder of the repository around it, where git puts those of
-/// submodules and worktrees. The target may hold files named like those of a
+/// submodules and worktrees, unless `is_open` accepts that checkout. The target may hold files named like those of a
 /// git folder, as long as git uses its `.git`.
-fn judge(place: &Place) -> Result<EmbeddedRepo, String> {
+fn judge(place: &Place, is_open: impl Fn(&Path) -> bool) -> Result<EmbeddedRepo, String> {
     let mut dir = place.from.clone();
     let below = place
         .target
@@ -187,7 +187,7 @@ fn judge(place: &Place) -> Result<EmbeddedRepo, String> {
                 let is_inside = around
                     .as_ref()
                     .is_some_and(|own| git_dir != *own && git_dir.starts_with(own));
-                if !is_inside {
+                if !is_inside && !is_open(&dir) {
                     return Ok(EmbeddedRepo::Refused);
                 }
                 git_dir
@@ -200,22 +200,34 @@ fn judge(place: &Place) -> Result<EmbeddedRepo, String> {
 }
 
 /// Looks at `rel`, listed from the opened `cwd`, before git runs there. The
-/// opened folder itself is the user's choice and is not judged.
-pub(crate) fn check_embedded_repo(cwd: &str, rel: &str) -> Result<EmbeddedRepo, String> {
-    judge(&locate(cwd, rel)?)
+/// opened folder itself is the user's choice and is not judged. `is_open` is
+/// the registry's word on a folder, asked first: git is not run, even to look,
+/// in one that is not open. For `RepoDir::embedded_repo` and `submodule` only.
+pub(crate) fn check_embedded_repo(
+    cwd: &str,
+    rel: &str,
+    is_open: impl Fn(&Path) -> bool,
+) -> Result<Embedded, String> {
+    let place = locate(cwd, rel)?;
+    let is_open_there = is_open(&place.target);
+    let state = if is_open_there {
+        judge(&place, is_open)?
+    } else {
+        EmbeddedRepo::Refused
+    };
+    Ok(Embedded {
+        dir: place.target,
+        is_open: is_open_there,
+        state,
+    })
 }
 
-/// The folder of a submodule, for a command that runs git there: `None` when it
-/// is not initialised, an error when it is refused.
-pub(crate) fn submodule_dir(cwd: &str, rel: &str) -> Result<Option<PathBuf>, String> {
-    let place = locate(cwd, rel)?;
-    match judge(&place)? {
-        EmbeddedRepo::Ok => Ok(Some(place.target)),
-        EmbeddedRepo::NotInitialized => Ok(None),
-        EmbeddedRepo::Refused => Err(format!(
-            "submodule not opened: git would find another repository at {rel}"
-        )),
-    }
+/// What `check_embedded_repo` found.
+pub(crate) struct Embedded {
+    pub dir: PathBuf,
+    /// Whether the registry covers it: without that, nothing else was looked at.
+    pub is_open: bool,
+    pub state: EmbeddedRepo,
 }
 
 /// `(name, key, value)` of each `submodule.<name>.<key>` of `.gitmodules`.
@@ -322,7 +334,12 @@ mod tests {
     use crate::worktree::test_support::{git_at, TempRepo};
 
     fn check(repo: &TempRepo, rel: &str) -> EmbeddedRepo {
-        check_embedded_repo(repo.path.to_str().unwrap(), rel).unwrap()
+        look(&repo.path, rel).unwrap()
+    }
+
+    /// With the registry's word left out: it has its own tests.
+    fn look(cwd: &Path, rel: &str) -> Result<EmbeddedRepo, String> {
+        judge(&locate(cwd.to_str().unwrap(), rel)?, |_| false)
     }
 
     /// `tests/parity/submodule-open.test.mjs` runs what this prevents.
@@ -344,7 +361,7 @@ mod tests {
         for rel in ["notes", "missing", "missing/below", "README.md"] {
             assert_eq!(check(&repo, rel), EmbeddedRepo::NotInitialized, "{rel}");
         }
-        assert!(check_embedded_repo(repo.path.to_str().unwrap(), "../out").is_err());
+        assert!(look(&repo.path, "../out").is_err());
     }
 
     #[test]
@@ -367,10 +384,7 @@ mod tests {
         );
         repo.write("dir/m/.git", &gitdir(&module));
         let dir = repo.path.join("dir");
-        assert_eq!(
-            check_embedded_repo(dir.to_str().unwrap(), "m"),
-            Ok(EmbeddedRepo::Ok)
-        );
+        assert_eq!(look(&dir, "m"), Ok(EmbeddedRepo::Ok));
         // Not elsewhere, nor to a module from another nested repository.
         repo.write("out/.git", &gitdir(&other.path.join(".git")));
         repo.write("nested/m/.git", &gitdir(&module));

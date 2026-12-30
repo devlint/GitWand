@@ -8,6 +8,7 @@
 import { ref, watch } from "vue";
 import type { GitLogEntry } from "../utils/backend";
 import { useI18n } from "../composables/useI18n";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import BaseModal from "./BaseModal.vue";
 
 const { t } = useI18n();
@@ -23,6 +24,11 @@ const emit = defineEmits<{
 
 const summary = ref("");
 const description = ref("");
+/** The description as it was. */
+const bodyOf = (entry: GitLogEntry) => (entry.body ? entry.body.replace(/\\n/g, "\n").trim() : "");
+useTypedDraft(
+  () => props.entry !== null && (isTyped(summary.value, props.entry.message) || isTyped(description.value, bodyOf(props.entry))),
+);
 const summaryEl = ref<HTMLTextAreaElement | null>(null);
 
 // Pré-remplir quand l'entrée change
@@ -31,9 +37,7 @@ watch(
   (entry) => {
     if (!entry) return;
     summary.value = entry.message;
-    description.value = entry.body
-      ? entry.body.replace(/\\n/g, "\n").trim()
-      : "";
+    description.value = bodyOf(entry);
     setTimeout(() => summaryEl.value?.focus(), 50);
   },
   { immediate: true },

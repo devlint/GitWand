@@ -13,6 +13,7 @@
 //! interpolation (see AGENTS.md).
 
 use crate::git::{git_cmd, repo_lock, safe_repo_path};
+use crate::repo_registry::RepoDir;
 use crate::types::{ScratchMergeBackOutcome, ScratchWorktree};
 use crate::worktree::forget::forget;
 use crate::worktree::record::{self, Kind, WorktreeRecord};
@@ -87,6 +88,8 @@ fn validate_scratch_path(cwd: &Path, scratch_path: &str) -> Result<PathBuf, Stri
         ));
     }
 
+    crate::worktree::guard::check_still_linked(cwd, &candidate)?;
+
     // Either the gitwand-scratch-* convention, or an AI task the worktree
     // service created (v3.13: `<repo>.worktrees/<name>` on `task/<name>`).
     if !name.starts_with("gitwand-scratch-") && recorded_task(cwd, &candidate).is_none() {
@@ -150,16 +153,16 @@ fn source_config_key(branch: &str) -> String {
 /// checkout. Returns the created scratch descriptor.
 #[tauri::command]
 pub(crate) async fn scratch_worktree_create(
-    cwd: String,
+    cwd: RepoDir,
     source_branch: Option<String>,
     name: Option<String>,
 ) -> Result<ScratchWorktree, String> {
-    scratch_worktree_create_impl(cwd, source_branch, name)
+    scratch_worktree_create_impl(cwd.as_str().to_string(), source_branch, name)
 }
 
 /// Synchronous core of `scratch_worktree_create` (git work is blocking; the
 /// async command is a thin shim so tests can call this without a runtime).
-fn scratch_worktree_create_impl(
+pub(crate) fn scratch_worktree_create_impl(
     cwd: String,
     source_branch: Option<String>,
     name: Option<String>,
@@ -171,6 +174,9 @@ fn scratch_worktree_create_impl(
     // An explicit source is "Resolve in scratch": the scratch starts from the
     // branch being merged, which merge-back is meant to bring along.
     let (base_ref, from_head) = match source_branch {
+        Some(b) if b.trim().starts_with('-') => {
+            return Err(format!("source ref does not resolve: {b}"));
+        }
         Some(b) if !b.trim().is_empty() => (b, false),
         _ => match git_in(&repo_root, &["symbolic-ref", "--short", "-q", "HEAD"]) {
             Ok(b) if !b.is_empty() => (b, true),
@@ -230,6 +236,9 @@ fn scratch_worktree_create_impl(
         }
     };
     let scratch_path = scratch_dir.to_string_lossy().to_string();
+    let registry = crate::repo_registry::global();
+    let target = registry.new_folder(&scratch_path, true)?;
+    registry.check_new_worktree(std::path::Path::new(&cwd), &target)?;
 
     // Reuse the exact git-worktree add invocation pattern from
     // commands::ops::git_worktree_add: `worktree add -b <new> <path> <base>`.
@@ -326,14 +335,14 @@ fn scratch_worktree_create_impl(
 /// the scratch afterwards is reported as `cleanup_warning`, not as an error.
 #[tauri::command]
 pub(crate) async fn scratch_worktree_merge_back(
-    cwd: String,
+    cwd: RepoDir,
     scratch_path: String,
     snapshots_enabled: Option<bool>,
     cleanup: Option<bool>,
 ) -> Result<ScratchMergeBackOutcome, String> {
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     scratch_worktree_merge_back_inner(
-        cwd,
+        cwd.as_str().to_string(),
         scratch_path,
         snapshots_enabled,
         cleanup.unwrap_or(true),
@@ -343,7 +352,8 @@ pub(crate) async fn scratch_worktree_merge_back(
 /// The worktree service's guards (spec §7.1), for the scratch paths:
 /// nothing merges back into or discards an untouchable worktree. A
 /// worktree whose teardown must run first is refused when this path
-/// would remove it: the removal flow runs teardown, these do not.
+/// would remove it: the removal flow runs teardown, these do not. So is one
+/// whose config is not used: the removal dialog says it, these do not.
 fn guard_scratch(repo_root: &Path, scratch: &Path, removes: bool) -> Result<(), String> {
     let report = crate::worktree::guard::guard(repo_root, scratch)?;
     crate::worktree::guard::refuse_untouchable(&report, scratch)?;
@@ -352,6 +362,12 @@ fn guard_scratch(repo_root: &Path, scratch: &Path, removes: bool) -> Result<(), 
             "teardown: this worktree has a teardown hook; remove it from the removal dialog so teardown runs."
                 .to_string(),
         );
+    }
+    if let (true, Some(refused)) = (removes, &report.refused_config) {
+        return Err(format!(
+            "teardown: {} is not used, so no teardown runs; remove this worktree from the removal dialog.",
+            refused.file
+        ));
     }
     Ok(())
 }
@@ -693,6 +709,14 @@ fn remove_scratch(
     if recorded.is_some() {
         if let Ok(common) = record::common_dir(repo_root) {
             let _ = record::remove(&common, scratch);
+            // Keep the task as archived (its worktree is gone). Not worth
+            // failing a removal that happened: the registry catches up on
+            // the next sync.
+            if removed.is_ok() {
+                if let Err(e) = crate::worktree::tasks::archive(&common, scratch, true, None) {
+                    eprintln!("task registry not updated: {e}");
+                }
+            }
         }
     }
     removed
@@ -702,10 +726,10 @@ fn remove_scratch(
 /// dangling worktree registration.
 #[tauri::command]
 pub(crate) async fn scratch_worktree_discard(
-    cwd: String,
+    cwd: RepoDir,
     scratch_path: String,
 ) -> Result<(), String> {
-    scratch_worktree_discard_impl(cwd, scratch_path)
+    scratch_worktree_discard_impl(cwd.as_str().to_string(), scratch_path)
 }
 
 pub(crate) fn scratch_worktree_discard_impl(
@@ -1032,6 +1056,7 @@ mod tests {
                 branch: None,
                 path: None,
                 kind: Kind::Task,
+                source: None,
             },
             std::time::Duration::from_secs(20),
         )
@@ -1039,6 +1064,19 @@ mod tests {
         let err = scratch_worktree_discard_impl(repo.cwd(), created.path.clone()).unwrap_err();
         assert!(err.starts_with("teardown:"), "{err}");
         assert!(Path::new(&created.path).exists());
+
+        // The config is no longer used: only the removal dialog says so.
+        #[cfg(unix)]
+        {
+            let other = TempRepo::new();
+            let out = Path::new(&other.cwd()).join("rc");
+            let rc = Path::new(&repo.cwd()).join(".gitwandrc");
+            std::fs::rename(&rc, &out).unwrap();
+            std::os::unix::fs::symlink(&out, &rc).unwrap();
+            let err = scratch_worktree_discard_impl(repo.cwd(), created.path.clone()).unwrap_err();
+            assert!(err.contains(".gitwandrc is not used"), "{err}");
+            assert!(Path::new(&created.path).exists());
+        }
     }
 
     #[test]
@@ -1960,5 +1998,34 @@ mod tests {
                 .status
                 .success()
         );
+    }
+
+    #[test]
+    fn removing_a_recorded_scratch_archives_its_task() {
+        use crate::worktree::create::{create_worktree, CreateRequest};
+        use crate::worktree::tasks::{self, TaskState};
+        let repo = TempRepo::new();
+        repo.write("file.txt", "original\n");
+        repo.commit_all("base");
+        let c = create_worktree(
+            &repo.path,
+            CreateRequest {
+                name: "Agent Job".into(),
+                base: None,
+                branch: None,
+                path: None,
+                kind: Kind::Task,
+                source: None,
+            },
+            std::time::Duration::from_secs(20),
+        )
+        .unwrap();
+        remove_scratch(&repo.path, Path::new(&c.path), Some(&c.branch), false).unwrap();
+        let common = record::common_dir(&repo.path).unwrap();
+        let all = tasks::load(&common).unwrap();
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert_eq!(all[0].state, TaskState::Archived);
+        assert!(all[0].removed);
+        assert_eq!(all[0].name.as_deref(), Some("Agent Job"));
     }
 }

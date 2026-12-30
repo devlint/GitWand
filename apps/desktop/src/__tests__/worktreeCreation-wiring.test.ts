@@ -29,7 +29,9 @@ describe("worktree creation wiring", () => {
   });
 
   it("both interfaces register the dialog that asks about a folder set by the repository", () => {
-    expect(appVue).toMatch(/registerCreationConfirm\(askConfirm\)/);
-    expect(read("../workspace/WorkspaceBody.vue")).toMatch(/registerCreationConfirm\(confirm\)/);
+    expect(appVue).toMatch(/registerCreationConfirm\(askConfirmLater\)/);
+    // Stays until closed: it says that no setup or teardown runs.
+    expect(appVue).toMatch(/registerCreationWarning\(\(text\) => showDetailToast\(text, null, 0, /);
+    expect(read("../workspace/WorkspaceBody.vue")).toMatch(/registerCreationConfirm\(confirmLater\)/);
   });
 });

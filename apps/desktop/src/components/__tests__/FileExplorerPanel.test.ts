@@ -78,12 +78,11 @@ vi.mock("../../utils/backend", () => ({
   ]),
   openInEditor: vi.fn(async () => {}),
   revealInFileManager: vi.fn(async () => {}),
-  clipboardWriteText: vi.fn(async () => {}),
+  clipboardWriteText: vi.fn(async () => true),
   pathExists: vi.fn(async () => false),
   workspaceRead: vi.fn(async () => {
     throw new Error("no workspace file");
   }),
-  workspaceWrite: vi.fn(async () => {}),
   getGitDiff: vi.fn(async (_cwd: string, path: string, staged: boolean) => ({
     path: staged ? `${path}@index` : path,
     hunks: [HUNK],
@@ -314,6 +313,23 @@ async function typeIntoEditor(text: string) {
   await settle(5);
 }
 
+describe("FileExplorerPanel — default size", () => {
+  const panel = () => container.querySelector<HTMLElement>(".fe")!;
+
+  it("mounted where nothing can be measured: half the width and the whole height, then measured once shown", async () => {
+    const { state } = mountPanel([], { keepAlive: true });
+    await nextTick();
+    expect([panel().style.width, panel().style.height]).toEqual(["50%", "100%"]);
+    Object.defineProperty(container, "offsetWidth", { value: 1000 });
+    Object.defineProperty(container, "offsetHeight", { value: 700 });
+    state.shown = false;
+    await nextTick();
+    state.shown = true;
+    await nextTick();
+    expect([panel().style.width, panel().style.height]).toEqual(["500px", "700px"]);
+  });
+});
+
 describe("FileExplorerPanel — editor wiring", () => {
   it("mounts an editor holding the file's content", async () => {
     mountPanel();
@@ -369,6 +385,48 @@ describe("FileExplorerPanel — editor wiring", () => {
 
     const after = await liveView();
     expect(after.view.state.facet(libs.EditorView.editable), "now unlocked").toBe(true);
+  });
+
+  it("a repo with no tab shows a disabled Edit, and its first file opens locked", async () => {
+    const { state } = mountPanel();
+    await openTab("a.ts");
+    const button = (title: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".fe__action-btn")).find((b) => b.title === title);
+    button(en.files.toolbarEdit)!.click(); // unlocked: the button now reads Lock
+    await settle(5);
+    expect(button(en.files.toolbarLock)).toBeTruthy();
+
+    state.repoPath = OTHER; // no tab there
+    await settle(5);
+    expect(button(en.files.toolbarLock), "nothing to lock without a tab").toBeUndefined();
+    expect(button(en.files.toolbarEdit)?.disabled).toBe(true);
+    expect(button(en.files.toolbarUndo)?.disabled).toBe(true);
+
+    await useFileExplorer().openTab(OTHER, OTHER, "b.ts", true);
+    await loadCodeMirror();
+    await detectLanguageExtension("b.ts");
+    for (let i = 0; i < 200 && !editorDoc()?.includes("const b = 2;"); i++) await settle(1);
+    expect(editorDoc()).toContain("const b = 2;");
+    const { libs, view } = await liveView();
+    expect(view.state.facet(libs.EditorView.editable), "opens locked, as Edit said").toBe(false);
+    expect(button(en.files.toolbarEdit)?.disabled).toBe(false);
+  });
+
+  it("a switch through a repo with no tab keeps the lock as it was", async () => {
+    const { state } = mountPanel();
+    await openTab("a.ts");
+    const button = (title: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".fe__action-btn")).find((b) => b.title === title);
+    button(en.files.toolbarEdit)!.click(); // unlocked
+    await settle(5);
+
+    state.repoPath = OTHER; // no tab there, nothing opened
+    await settle(5);
+    state.repoPath = REPO;
+    await untilEditorShows("a.ts", files["a.ts"]);
+    const { libs, view } = await liveView();
+    expect(view.state.facet(libs.EditorView.editable), "still unlocked").toBe(true);
+    expect(button(en.files.toolbarLock)).toBeTruthy();
   });
 
   it("a theme swap keeps the document and does not throw", async () => {
@@ -506,6 +564,17 @@ describe("FileExplorerPanel — context menu (v3.11.2)", () => {
     menuItem(en.filesView.ctxCopyPath).click();
     await settle();
     expect(clipboardWriteText).toHaveBeenCalledWith("a.ts");
+  });
+
+  it("logs a Copy path that reports failure (false) without throwing", async () => {
+    vi.mocked(clipboardWriteText).mockResolvedValueOnce(false);
+    await openMenuOn("a.ts");
+    menuItem(en.filesView.ctxCopyPath).click();
+    await settle();
+    expect(lastLog()).toMatchObject({
+      level: "error",
+      message: en.filesView.copyPathFailed.replace("{0}", "a.ts").replace("{1}", ""),
+    });
   });
 
   it("logs a failed Copy path instead of rejecting unhandled", async () => {

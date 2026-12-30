@@ -1,4 +1,5 @@
 import { reactive } from "vue";
+import { countDrafts, isTyped } from "../utils/unsavedWork";
 import { normaliseCwd } from "./useSettings";
 
 /*
@@ -17,17 +18,25 @@ export interface ReleaseNotesDraft {
   from: string;
   to: string;
   markdown: string;
+  /** The text as generated, or as last copied: only edits made since are lost on quit. */
+  kept: string;
   error: string | null;
 }
 
 const drafts = reactive(new Map<string, ReleaseNotesDraft>());
 const generatingCwds = reactive(new Set<string>());
+countDrafts(() => [...drafts.values()].filter((d) => isTyped(d.markdown, d.kept)).length);
 
 /** The repo's draft, created empty on first access. `from === ""` means not initialised yet. */
 export function getReleaseNotesDraft(cwd: string): ReleaseNotesDraft {
   const key = normaliseCwd(cwd);
-  if (!drafts.has(key)) drafts.set(key, { from: "", to: "HEAD", markdown: "", error: null });
+  if (!drafts.has(key)) drafts.set(key, { from: "", to: "HEAD", markdown: "", kept: "", error: null });
   return drafts.get(key)!;
+}
+
+/** The notes as generated, or copied out: nothing of them is lost on quit. */
+export function setReleaseNotes(cwd: string, markdown: string): void {
+  Object.assign(getReleaseNotesDraft(cwd), { markdown, kept: markdown });
 }
 
 /** True while the repo's draft is being generated. */

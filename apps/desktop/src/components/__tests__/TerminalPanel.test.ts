@@ -17,16 +17,17 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue";
+import { createApp, defineComponent, h, nextTick, reactive, ref, type App } from "vue";
 
 vi.mock("../../utils/backend", () => ({
   terminalOpen: vi.fn(async () => 42),
   terminalWrite: vi.fn(async () => {}),
   terminalResize: vi.fn(async () => {}),
   terminalClose: vi.fn(async () => {}),
+  terminalAttach: vi.fn(async () => {}),
   worktreeRunHook: vi.fn(async () => 7),
   clipboardReadText: vi.fn(async () => ""),
-  clipboardWriteText: vi.fn(async () => {}),
+  clipboardWriteText: vi.fn(async () => true),
   openExternalUrl: vi.fn(async () => {}),
   aiApiKeyHint: vi.fn(async () => null),
   aiApiKeySet: vi.fn(async () => {}),
@@ -39,7 +40,8 @@ import { vTooltip } from "../../directives/tooltip";
 import { useTerminalSessions, simulateChunkForTab, __resetForTests } from "../../composables/useTerminalSessions";
 import { routeOutput, openSession, __resetOutputForTests } from "../../composables/terminalOutput";
 import { useSettings } from "../../composables/useSettings";
-import { terminalClose, terminalOpen, terminalResize, terminalWrite } from "../../utils/backend";
+import { onStatusChange, type StatusChange } from "../../composables/useAgentStatus";
+import { terminalAttach, terminalClose, terminalOpen, terminalResize, terminalWrite } from "../../utils/backend";
 
 const REPO = "/repo";
 
@@ -87,7 +89,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mountPanel() {
+function mountPanel(props: Record<string, unknown> = {}) {
   const events: Array<[string, ...unknown[]]> = [];
   const on = (name: string) => (...args: unknown[]) => {
     events.push([name, ...args]);
@@ -96,6 +98,7 @@ function mountPanel() {
     setup: () => () =>
       h(TerminalPanel, {
         repoPath: REPO,
+        ...props,
         onClose: on("close"),
         onOpenSessions: on("open-sessions"),
         onNewAiTask: on("new-ai-task"),
@@ -140,6 +143,27 @@ describe("TerminalPanel", () => {
     expect(hosts()[0].textContent).toContain("hello");
   });
 
+  it("replayed output answers nothing; its title and OSC 7501 changes are flagged as replayed", async () => {
+    const changes: StatusChange[] = [];
+    const off = onStatusChange((c) => changes.push(c));
+    try {
+      mountPanel();
+      const tab = await openSession(REPO, REPO, "claude");
+      await settle();
+      routeOutput(tab.id, "\x1b[c\x1b]0;⠂ Working on it\x07\x1b]7501;state=blocked:app=codex\x07", true);
+      expect(terminalWrite).not.toHaveBeenCalled();
+      expect(tab.status).toBe("blocked");
+      expect(changes.map((c) => [c.source, c.replay])).toEqual([["title", true], ["osc", true]]);
+      await settle();
+      expect(terminalWrite).not.toHaveBeenCalled();
+      routeOutput(tab.id, "\x1b[c");
+      await settle();
+      expect(vi.mocked(terminalWrite).mock.calls.map((c) => c[1])).toEqual(["\x1b[?62;22c"]);
+    } finally {
+      off();
+    }
+  });
+
   it("keeps output written before the terminal mounted", async () => {
     const tab = await openSession(REPO, REPO);
     routeOutput(tab.id, "early");
@@ -174,7 +198,7 @@ describe("TerminalPanel", () => {
     expect(useTerminalSessions().tabsFor(REPO)).toHaveLength(0);
   });
 
-  it("the + menu lists Shell, Claude Code, Codex, OpenCode, Antigravity", async () => {
+  it("the + menu lists Shell, Claude Code, Codex, OpenCode, Antigravity, Vibe", async () => {
     const { events } = mountPanel();
     container.querySelector<HTMLElement>(".tp__new")!.click();
     await settle();
@@ -190,6 +214,7 @@ describe("TerminalPanel", () => {
       en.terminal.menuCodex,
       en.terminal.menuOpenCode,
       en.terminal.menuAntigravity,
+      en.terminal.menuVibe,
     ]);
     // The menu opens the session itself, in the panel's repo; a failed spawn
     // goes up as launch-error.
@@ -211,6 +236,20 @@ describe("TerminalPanel", () => {
     container.querySelectorAll<HTMLElement>(".tp__menu-item")[2].click();
     await settle();
     expect(events).toEqual([["launch-error", "codex", err]]);
+  });
+
+  it("of a folder that may no longer be used: what runs can be seen and stopped, nothing new started", async () => {
+    mountPanel({ noNew: true });
+    await openSession(REPO, REPO);
+    await settle();
+    expect(container.querySelector(".tp__new, .tp__menu")).toBeNull();
+    routeOutput(useTerminalSessions().tabsFor(REPO)[0].id, "still here");
+    paint();
+    expect(hosts()[0].textContent).toContain("still here");
+    tabButtons()[0].querySelector<HTMLElement>(".tp__close")!.click();
+    await settle();
+    expect(tabButtons()).toHaveLength(0);
+    expect(terminalClose).toHaveBeenCalledTimes(1);
   });
 
   it("shows the empty hint when the scope has no tab", async () => {
@@ -245,6 +284,26 @@ describe("TerminalSurface — first-output resize kick", () => {
     routeOutput(tab.id, "more");
     // 40×3 cells: the kick shrinks by one row first.
     expect(vi.mocked(terminalResize)).toHaveBeenCalledWith(42, 40, 2);
+  });
+});
+
+describe("TerminalSurface — a restored session's replay", () => {
+  it("is laid out at the session's size when the host has no size to fit", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(0);
+    // 100 columns of output: an 80-column emulator would wrap it.
+    vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts) => opts.onReplay?.("x".repeat(100)));
+    const sessions = useTerminalSessions();
+    await sessions.attachSession(
+      REPO,
+      { id: 9, cwd: REPO, kind: "shell", alive: true, exitCode: null, cols: 120, rows: 30 },
+      { type: "shell" },
+      (id, chunk, replay) => routeOutput(id, chunk, replay),
+    );
+    mountPanel();
+    await settle();
+    const rows = [...hosts()[0].querySelectorAll<HTMLElement>(".gw-vt-row")];
+    expect(rows).toHaveLength(30);
+    expect(rows[0].textContent!.trimEnd()).toBe("x".repeat(100));
   });
 });
 
@@ -467,5 +526,38 @@ describe("TerminalPanel — the classic panel does not move the keyboard focus",
     await settle();
     expect(container.querySelector(".tp__search-input")).toBeNull();
     expect(document.activeElement?.classList.contains("gw-vt-input")).toBe(false);
+  });
+});
+
+describe("TerminalSurface — pasteText never submits", () => {
+  function mountSurface() {
+    const surface = ref<InstanceType<typeof TerminalSurface> | null>(null);
+    const Wrapper = defineComponent({
+      setup: () => () => h(TerminalSurface, { ref: surface, scope: REPO, cwd: REPO, shown: true }),
+    });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    app = createApp(Wrapper);
+    app.directive("tooltip", vTooltip);
+    app.mount(container);
+    return surface;
+  }
+  const flush = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    await settle();
+  };
+
+  it("refuses without bracketed paste, pastes bracketed once the app turns it on", async () => {
+    const surface = mountSurface();
+    const tab = await openSession(REPO, REPO);
+    await settle();
+    expect(await surface.value!.pasteText(tab.id, "fix a\nfix b")).toBe(false);
+    await flush();
+    expect(terminalWrite).not.toHaveBeenCalled();
+    routeOutput(tab.id, "\x1b[?2004h");
+    paint();
+    expect(await surface.value!.pasteText(tab.id, "fix a\nfix b")).toBe(true);
+    await flush();
+    expect(vi.mocked(terminalWrite).mock.calls.map((c) => c[1]).join("")).toBe("\x1b[200~fix a\rfix b\x1b[201~");
   });
 });

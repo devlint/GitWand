@@ -18,6 +18,7 @@ import { lstatSync, existsSync, readdirSync, readFileSync, realpathSync, statSyn
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveBin } from "./dev-bin.mjs";
+import { identityArgs } from "./dev-identity.mjs";
 
 /** The git dev-server.mjs spawns (`resolveBin`), not whatever is first on PATH. */
 const GIT = resolveBin("git");
@@ -381,6 +382,52 @@ function gitOut(dir, args) {
   fail(trimmed(out.stderr));
 }
 
+/**
+ * Mirror of `canonical_key`: `.`/`..` folded (`resolve`), then the nearest
+ * existing ancestor's real path with the missing components appended, so a
+ * path compares the same whether it exists or not. Absolute paths only, as in
+ * Rust (where a relative one is a debug assertion): `resolve` would read a
+ * relative one against the dev-server's own directory.
+ */
+export function snapshotCanonicalKey(path) {
+  let existing = resolve(path);
+  const missing = [];
+  for (;;) {
+    try {
+      return join(realpathSync.native(existing), ...missing.slice().reverse());
+    } catch {
+      const parent = dirname(existing);
+      if (parent === existing) return resolve(path);
+      missing.push(basename(existing));
+      existing = parent;
+    }
+  }
+}
+
+/**
+ * Mirror of `linked_git_dir`: the `<common>/worktrees/<name>` whose `gitdir`
+ * points at `<path>/.git`, never found by running git in `path` (its folder
+ * may be gone, moved, or hold another repository). null when none.
+ */
+export function snapshotLinkedGitDir(common, path) {
+  const want = snapshotCanonicalKey(join(path, ".git"));
+  let names;
+  try {
+    names = readdirSync(join(common, "worktrees"));
+  } catch {
+    return null;
+  }
+  for (const name of names) {
+    const dir = join(common, "worktrees", name);
+    try {
+      // Relative (git >= 2.48 `--relative-paths`) means relative to this
+      // `worktrees/<name>` directory, not to the process.
+      const recorded = readFileSync(join(dir, "gitdir"), "utf-8").trim();
+      if (snapshotCanonicalKey(resolve(dir, recorded)) === want) return dir;
+    } catch { /* not a worktree record */ }
+  }
+  return null;
+}
 /** Nothing is at the worktree's place. As `RestackRefusal::detail` too. */
 const MISSING = "missing";
 /** What is there does not lead to the worktree, or cannot be read. */
@@ -1256,7 +1303,8 @@ function currentBranch(repo) {
 /** Runs the previewed restack (spec §5.4, D5): re-plans and refuses as `plan`
  *  does, or on a stale preview; writes the pending record once every check
  *  passed; one `git rebase --update-refs`. Never finalizes. */
-function runRestack(repo, configuredTrunk, layer, hints, previewed, version) {
+function runRestack(repo, configuredTrunk, layer, hints, previewed, version, identity) {
+  const as = identityArgs(identity);
   const p = plan(repo, configuredTrunk, layer, hints, version);
   if (p.refusal) fail(p.refusal.message);
   const moving = p.moving.map((m) => m.branch);
@@ -1306,7 +1354,7 @@ function runRestack(repo, configuredTrunk, layer, hints, previewed, version) {
     if (msg !== null) fail(rebaseFailed(repo, p.top, null, msg));
   }
 
-  const r = spawnSync(GIT, ["rebase", "--update-refs", "--onto", p.onto_sha, p.upstream_sha, p.top], {
+  const r = spawnSync(GIT, [...as, "rebase", "--update-refs", "--onto", p.onto_sha, p.upstream_sha, p.top], {
     cwd: repo,
     encoding: "utf-8",
     maxBuffer: Infinity,
@@ -1648,7 +1696,7 @@ export function devStackRestackPlan(cwd, branch, configuredTrunk, mergedParents)
   return plan(cwd, optString(configuredTrunk), branch, mergedParentHints(mergedParents, "stack_restack_plan"), gitVersion());
 }
 
-export function devGitRestack(cwd, branch, configuredTrunk, mergedParents, previewed) {
+export function devGitRestack(cwd, branch, configuredTrunk, mergedParents, previewed, identity) {
   return runRestack(
     cwd,
     optString(configuredTrunk),
@@ -1656,6 +1704,7 @@ export function devGitRestack(cwd, branch, configuredTrunk, mergedParents, previ
     mergedParentHints(mergedParents, "git_restack"),
     previewedRestack(previewed, "git_restack"),
     gitVersion(),
+    identity,
   );
 }
 

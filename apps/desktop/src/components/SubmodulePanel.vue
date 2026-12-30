@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref, onActivated, onDeactivated, onMounted } from "vue";
 import {
   gitSubmoduleList,
   gitSubmoduleUpdate,
@@ -115,6 +115,13 @@ function statusLabel(status: SubmoduleEntry["status"]): string {
 
 const uninitCount = () => submodules.value.filter(s => s.status === "uninitialized").length;
 
+// Kept alive in the workspace's pane (v4): shown again after being hidden, read the list again
+// (an agent may have changed it). Not on the first show: the mount reads it.
+let wasHidden = false;
+onDeactivated(() => (wasHidden = true));
+onActivated(() => {
+  if (wasHidden) void loadSubmodules();
+});
 onMounted(() => {
   void loadSubmodules();
   // Refresh the update check on open so badges reflect the current remote state.

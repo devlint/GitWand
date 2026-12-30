@@ -88,8 +88,7 @@ const API_BASE: &str = "https://api.github.com";
 /// Settings > Accounts. Ambient env tokens are intentionally ignored here so
 /// existing `gh` users are unaffected (see module docs).
 pub(crate) fn settings_github_token() -> Option<String> {
-    let entry = keyring::Entry::new(GH_SERVICE, GH_ACCOUNT).ok()?;
-    let tok = entry.get_password().ok()?;
+    let tok = crate::keychain::read(GH_SERVICE, GH_ACCOUNT).ok()?;
     let tok = tok.trim().to_string();
     if tok.is_empty() {
         None
@@ -351,11 +350,8 @@ fn owner_repo(cwd: &str) -> Result<(String, String), String> {
             if !output.status.success() {
                 return Err("No 'origin' remote found in this repo.".to_string());
             }
-            let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            return Err(format!(
-                "Could not parse GitHub owner/repo from remote URL: {}",
-                redact_url_userinfo(&url)
-            ));
+            // The address is not repeated: it may hold a password or a token.
+            return Err("The address of 'origin' is not a GitHub repository.".to_string());
         }
     };
     // `with_rest` sends Enterprise origins to `gh` (`token_for_repo`), but the
@@ -372,23 +368,6 @@ fn owner_repo(cwd: &str) -> Result<(String, String), String> {
         .split_once('/')
         .ok_or_else(|| "Could not parse GitHub owner/repo from origin".to_string())?;
     Ok((owner.to_string(), name.to_string()))
-}
-
-/// `url` without the `user[:password]@` of a `scheme://` URL, which can carry
-/// a token (`https://oauth2:glpat-…@host/…`): safe to show in an error.
-fn redact_url_userinfo(url: &str) -> String {
-    match url.split_once("://") {
-        Some((scheme, rest)) => {
-            let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-            let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-            if path.is_empty() && !rest.contains('/') {
-                format!("{}://{}", scheme, host)
-            } else {
-                format!("{}://{}/{}", scheme, host, path)
-            }
-        }
-        None => url.to_string(),
-    }
 }
 
 /// Current branch name (`git rev-parse --abbrev-ref HEAD`).
@@ -801,6 +780,24 @@ fn json_to_pr(pr: &serde_json::Value) -> PullRequest {
         checks_rollup: String::new(),
         comment_count: ji(pr, "comments"),
         auto_merge: rest_pr_auto_merge_state(pr),
+        cross_repo: rest_pr_cross_repo(pr),
+    }
+}
+
+/// Whether a REST pull-request object's head is in another repository than its
+/// base (a fork's PR). A deleted fork (`head.repo` null) was one too.
+fn rest_pr_cross_repo(pr: &serde_json::Value) -> bool {
+    let full_name = |side: &str| {
+        pr.get(side)
+            .and_then(|s| s.get("repo"))
+            .and_then(|r| r.get("full_name"))
+            .and_then(|n| n.as_str())
+            .map(str::to_lowercase)
+    };
+    match (full_name("head"), full_name("base")) {
+        (Some(h), Some(b)) => h != b,
+        (None, Some(_)) => pr.get("head").is_some_and(|h| h.get("repo").is_some()),
+        _ => false,
     }
 }
 
@@ -844,6 +841,7 @@ fn json_to_detail(pr: &serde_json::Value) -> PullRequestDetail {
         labels: jlogins(pr, "labels", "name"),
         reviewers: jlogins(pr, "requested_reviewers", "login"),
         mergeable,
+        merge_state_status: js(pr, "mergeable_state").to_uppercase(),
         checks_status: String::new(),
         // Filled in by rest_pr_detail via an explicit repo lookup — the pulls
         // response does not embed `permissions` on the nested base repo.
@@ -1977,22 +1975,38 @@ pub(crate) fn rest_create_pr(
     Ok(json_to_pr(&created))
 }
 
-pub(crate) fn rest_merge_pr(
-    cwd: &str,
-    number: i64,
-    method: &str,
-    token: &str,
-) -> Result<(), String> {
+/// The body of `PUT .../merge`. `sha` makes GitHub refuse (409) a PR whose
+/// head is no longer that commit.
+fn rest_merge_payload(method: &str, pin: Option<&str>) -> serde_json::Value {
     let merge_method = match method {
         "squash" => "squash",
         "rebase" => "rebase",
         _ => "merge",
     };
+    let mut payload = serde_json::json!({ "merge_method": merge_method });
+    if let Some(sha) = pin {
+        payload["sha"] = serde_json::Value::String(sha.to_string());
+    }
+    payload
+}
+
+pub(crate) fn rest_merge_pr(
+    cwd: &str,
+    number: i64,
+    method: &str,
+    pin: Option<&str>,
+    keep_branch: bool,
+    token: &str,
+) -> Result<(), String> {
     // Resolve the base repo (where the merge happens) and the head branch.
     let (repo, pr) = get_base_pr_json(cwd, number, token)?;
-    let cleanup = head_branch_to_delete(&pr);
+    let cleanup = if keep_branch {
+        None
+    } else {
+        head_branch_to_delete(&pr)
+    };
 
-    let payload = serde_json::json!({ "merge_method": merge_method });
+    let payload = rest_merge_payload(method, pin);
     let url = format!("{}/repos/{}/pulls/{}/merge", API_BASE, repo, number);
     api_json("PUT", &url, token, Some(&payload.to_string()))?;
 
@@ -2197,33 +2211,33 @@ pub(crate) fn branch_pr_from_rest_json(v: &serde_json::Value) -> Option<crate::t
         merged_at,
         url: js(v, "html_url"),
         merge_commit_oid,
+        is_draft: v.get("draft").and_then(|x| x.as_bool()).unwrap_or(false),
     })
 }
 
 /// The PR list URL for `branch` pushed by `owner`, in the base repo `repo`.
-/// A merged PR is a closed one, so `merged` lists `closed` (100 per page: the
-/// merged PR can sit behind many closed ones).
+/// A merged PR is a closed one, so `merged` and `closed` list `closed` (100 per
+/// page: the merged PR can sit behind many closed ones).
 fn branch_pr_url(repo: &str, owner: &str, branch: &str, state: &str) -> String {
     format!(
         "{}/repos/{}/pulls?state={}&head={}&per_page=100",
         API_BASE,
         repo,
-        if state == "merged" { "closed" } else { "open" },
+        if state == "open" { "open" } else { "closed" },
         enc_nwo(&format!("{}:{}", owner, branch)),
     )
 }
 
 /// The PR of `branch` in the base repo (the fork's parent for a fork), by REST.
-/// `merged` lists closed PRs and keeps the newest merged one; `open` takes the
-/// first. The head filter names the `origin` owner: that is where the branch
-/// is pushed.
+/// `merged` and `closed` list closed PRs, then `pick_branch_pr` chooses (the
+/// newest merged one; the first that did not merge). The head filter names the
+/// `origin` owner: that is where the branch is pushed.
 pub(crate) fn rest_branch_pr(
     cwd: &str,
     branch: &str,
     state: &str,
     token: &str,
 ) -> Result<Option<crate::types::BranchPr>, String> {
-    let merged = state == "merged";
     let (owner, _) = owner_repo(cwd)?;
     let repo = base_owner_repo(cwd, token)?;
     let url = branch_pr_url(&repo, &owner, branch, state);
@@ -2232,11 +2246,7 @@ pub(crate) fn rest_branch_pr(
         .as_array()
         .map(|a| a.iter().filter_map(branch_pr_from_rest_json).collect())
         .unwrap_or_default();
-    Ok(if merged {
-        super::gh::newest_merged(prs)
-    } else {
-        prs.into_iter().next()
-    })
+    Ok(super::gh::pick_branch_pr(prs, state))
 }
 
 /// The PATCH payload that retargets a PR.
@@ -2344,13 +2354,59 @@ pub(crate) fn rest_checkout_pr(cwd: &str, number: i64, token: &str) -> Result<()
 }
 
 /// Fetch `pull/<number>/head` from `fetch_target` and check it out as the
-/// local branch `pr-<number>`. The fetch lands in `FETCH_HEAD`, then the
-/// branch is created there or moved forward to it; it is never rewritten. A
-/// `pr-<number>` holding commits the PR does not have (the PR was
+/// local branch `pr-<number>` (see [`prepare_pr_branch`]), in `cwd`.
+fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), String> {
+    // Whether `pr-<n>` was there before: a branch this call creates and then
+    // cannot check out (a dirty tree) is removed again, so a failed checkout
+    // leaves nothing behind, as the former `checkout -b` did.
+    let local_ref = format!("refs/heads/pr-{number}");
+    let existed = git_cmd()
+        .args(["show-ref", "--verify", "--quiet", &local_ref])
+        .current_dir(cwd)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(true);
+    let local = prepare_pr_branch(cwd, fetch_target, number)?;
+    let out = git_cmd()
+        // `--`: if the branch is gone by now, never the file of that name.
+        .args(["checkout", &local, "--"])
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("git checkout failed: {e}"))?;
+    if !out.status.success() {
+        if !existed {
+            // `branch -D` also drops the branch's config section (the PR head record).
+            let _ = git_cmd()
+                .args(["branch", "-D", "--", &local])
+                .current_dir(cwd)
+                .output();
+        }
+        return Err(format!(
+            "git checkout {} failed: {}",
+            local,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Fetch `pull/<number>/head` from `fetch_target` into the local branch
+/// `pr-<number>`, whose name it returns. The fetch lands in `FETCH_HEAD`, then
+/// the branch is created there or moved forward to it; it is never rewritten.
+/// A `pr-<number>` holding commits the PR does not have (the PR was
 /// force-pushed, or the branch came from another PR with that number — the
 /// fork's own, before #262) is refused with what to do, rather than a raw
 /// `non-fast-forward` from the fetch.
-fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), String> {
+///
+/// The branch is not checked out: the caller does that, in `cwd`
+/// (`checkout_pr_head`) or in a new worktree (a v4 task). A `pr-<number>`
+/// checked out in `cwd` is fast-forwarded in place; one checked out in
+/// another worktree makes the move fail, which a task's caller refuses first.
+pub(crate) fn prepare_pr_branch(
+    cwd: &str,
+    fetch_target: &str,
+    number: i64,
+) -> Result<String, String> {
     let git = |args: &[&str]| {
         git_cmd()
             .args(args)
@@ -2383,15 +2439,15 @@ fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), St
         return Err(fail("git rev-parse FETCH_HEAD", &pinned));
     }
     let fetched = String::from_utf8_lossy(&pinned.stdout).trim().to_string();
-    // Best effort: the checkout itself has succeeded by then. A missing
+    // Best effort: the branch itself has been prepared by then. A missing
     // record only makes the next checkout read `pr-<n>` ahead as local work.
-    let record = || -> Result<(), String> {
+    let record = || -> Result<String, String> {
         match git(&["config", &head_key, &fetched]) {
             Ok(out) if out.status.success() => {}
-            Ok(out) => eprintln!("[checkout_pr_head] {}", fail("git config", &out)),
-            Err(e) => eprintln!("[checkout_pr_head] {e}"),
+            Ok(out) => eprintln!("[prepare_pr_branch] {}", fail("git config", &out)),
+            Err(e) => eprintln!("[prepare_pr_branch] {e}"),
         }
-        Ok(())
+        Ok(local.clone())
     };
     let exists = git(&["show-ref", "--verify", "--quiet", &local_ref])?
         .status
@@ -2405,7 +2461,7 @@ fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), St
         let ff = ancestor(&local_ref, &fetched)?;
         // The PR head recorded at the last checkout. `pr-<n>` ahead of a PR
         // that has not moved back since is local work (commits, a merge of
-        // main, commits pushed to the PR meanwhile): checked out as it is.
+        // main, commits pushed to the PR meanwhile): used as it is.
         // Ahead of a PR whose head moved back is the PR rewound: treated as
         // diverged below. No record (a checkout before this): local work.
         let recorded = git(&["config", "--get", &head_key])?;
@@ -2415,12 +2471,7 @@ fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), St
         let unchanged =
             recorded.is_empty() || recorded == fetched || ancestor(&recorded, &fetched)?;
         if !ff && unchanged && ancestor(fetched.as_str(), &local_ref)? {
-            let checkout = git(&["checkout", &local, "--"])?;
-            return if checkout.status.success() {
-                record()
-            } else {
-                Err(fail(&format!("git checkout {}", local), &checkout))
-            };
+            return record();
         }
         if !ff {
             return Err(format!(
@@ -2444,18 +2495,56 @@ fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), St
         if !mv.status.success() {
             return Err(fail(&format!("git branch -f {}", local), &mv));
         }
-        let checkout = git(&["checkout", &local, "--"])?;
-        return if checkout.status.success() {
-            record()
-        } else {
-            Err(fail(&format!("git checkout {}", local), &checkout))
-        };
+        return record();
     }
-    let checkout = git(&["checkout", "-b", &local, fetched.as_str()])?;
-    if !checkout.status.success() {
-        return Err(fail(&format!("git checkout -b {}", local), &checkout));
+    let create = git(&["branch", &local, fetched.as_str()])?;
+    if !create.status.success() {
+        return Err(fail(&format!("git branch {}", local), &create));
     }
     record()
+}
+
+/// Where a v4 task on a PR works.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PrTaskStart {
+    /// The PR's head is a branch of `origin`: work on `origin/<branch>`.
+    SameRepo { branch: String },
+    /// A fork's (or another repository's) PR: the local `pr-<n>`, prepared.
+    Fork { local: String },
+}
+
+/// Resolves PR `number`'s head the way [`rest_checkout_pr`] does (the base
+/// repository, which for a fork is the parent), then: a head branch in `origin`
+/// itself is returned as is; anything else is fetched into `pr-<n>`.
+pub(crate) fn rest_pr_task_start(
+    cwd: &str,
+    number: i64,
+    token: &str,
+) -> Result<PrTaskStart, String> {
+    let (owner, repo) = owner_repo(cwd)?;
+    let origin = format!("{}/{}", owner, repo);
+    let (pr_repo, pr) = get_pr_json(cwd, number, token)?;
+    let head_ref = jnested(&pr, "head", "ref");
+    let head_repo = pr
+        .get("head")
+        .and_then(|h| h.get("repo"))
+        .and_then(|r| r.get("full_name"))
+        .and_then(|n| n.as_str())
+        .unwrap_or("");
+    // Same repository only when the PR's repo is `origin` itself: when the
+    // local repository is a fork, the parent's branches are not in `origin`.
+    if !head_ref.is_empty()
+        && pr_repo.eq_ignore_ascii_case(&origin)
+        && head_repo.eq_ignore_ascii_case(&pr_repo)
+    {
+        return Ok(PrTaskStart::SameRepo { branch: head_ref });
+    }
+    let fetch_target = if pr_repo.eq_ignore_ascii_case(&origin) {
+        "origin".to_string()
+    } else {
+        format!("https://github.com/{}.git", pr_repo)
+    };
+    prepare_pr_branch(cwd, &fetch_target, number).map(|local| PrTaskStart::Fork { local })
 }
 
 // ─── Reactions ──────────────────────────────────────────────────────────────
@@ -2801,10 +2890,7 @@ fn github_device_poll_inner(device_code: String) -> Result<GithubDevicePoll, Str
     }
 
     // Persist to keychain so the REST path activates.
-    let entry = keyring::Entry::new(GH_SERVICE, GH_ACCOUNT)
-        .map_err(|e| format!("keyring init failed: {}", e))?;
-    entry
-        .set_password(&token)
+    crate::keychain::write(GH_SERVICE, GH_ACCOUNT, &token)
         .map_err(|e| format!("Failed to store GitHub token: {}", e))?;
 
     // Resolve the login for display (non-fatal if it fails).
@@ -3024,6 +3110,27 @@ pub(crate) fn rest_pr_attachment_urls(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn rest_merge_payload_includes_sha() {
+        let p = rest_merge_payload("squash", Some("a".repeat(40).as_str()));
+        assert_eq!(p["merge_method"], "squash");
+        assert_eq!(p["sha"], "a".repeat(40));
+        let q = rest_merge_payload("merge", None);
+        assert!(q.get("sha").is_none());
+    }
+
+    #[test]
+    fn detail_reads_merge_state_status() {
+        let v = serde_json::json!({"number":1,"mergeable_state":"blocked"});
+        assert_eq!(json_to_detail(&v).merge_state_status, "BLOCKED");
+        assert_eq!(
+            json_to_detail(&serde_json::json!({"number":1})).merge_state_status,
+            ""
+        );
+    }
+
     #[test]
     fn rest_json_maps_head_sha_and_base_ref() {
         let v = json!({"number":812,"base":{"ref":"step-1"},"head":{"sha":"bbb","ref":"step-2"},"merged_at":null,"html_url":"u"});
@@ -3043,6 +3150,39 @@ mod tests {
         assert_eq!(
             branch_pr_from_rest_json(&open).unwrap().merge_commit_oid,
             None
+        );
+    }
+
+    #[test]
+    fn rest_json_reads_draft_and_defaults_to_false() {
+        let d = json!({"number":1,"base":{"ref":"m"},"head":{"sha":"h"},"merged_at":null,"draft":true,"html_url":"u"});
+        assert!(branch_pr_from_rest_json(&d).unwrap().is_draft);
+        let n = json!({"number":1,"base":{"ref":"m"},"head":{"sha":"h"},"merged_at":null,"html_url":"u"});
+        assert!(!branch_pr_from_rest_json(&n).unwrap().is_draft);
+    }
+
+    #[test]
+    fn rest_closed_lists_closed_and_closed_filter_skips_merged() {
+        assert!(branch_pr_url("o/r", "me", "b", "closed").contains("state=closed&"));
+        let prs: Vec<crate::types::BranchPr> = [
+            json!({"number":5,"base":{"ref":"m"},"head":{"sha":"a"},"merged_at":"2026-11-20T00:00:00Z","html_url":"u"}),
+            json!({"number":4,"base":{"ref":"m"},"head":{"sha":"b"},"merged_at":null,"html_url":"u"}),
+        ]
+        .iter()
+        .filter_map(branch_pr_from_rest_json)
+        .collect();
+        // The same choice as `rest_branch_pr` makes.
+        assert_eq!(
+            super::super::gh::pick_branch_pr(prs.clone(), "closed").map(|p| p.number),
+            Some(4)
+        );
+        assert_eq!(
+            super::super::gh::pick_branch_pr(prs.clone(), "merged").map(|p| p.number),
+            Some(5)
+        );
+        assert_eq!(
+            super::super::gh::pick_branch_pr(prs, "open").map(|p| p.number),
+            Some(5)
         );
     }
 
@@ -3085,7 +3225,6 @@ mod tests {
         );
     }
 
-    use super::*;
     use serde_json::json;
 
     // ─── Signed attachment URLs (#302) ───────────────────────────────────────
@@ -3343,6 +3482,31 @@ mod tests {
         assert_eq!(out.author, "alice");
         assert_eq!(out.branch, "feat");
         assert_eq!(out.base, "main");
+    }
+
+    #[test]
+    fn json_to_pr_flags_a_head_in_another_repository() {
+        let fork = json!({
+            "number": 1, "state": "open",
+            "head": {"ref": "f", "repo": {"full_name": "me/app"}},
+            "base": {"ref": "main", "repo": {"full_name": "Org/app"}},
+        });
+        assert!(json_to_pr(&fork).cross_repo);
+        let same = json!({
+            "number": 2, "state": "open",
+            "head": {"ref": "f", "repo": {"full_name": "org/APP"}},
+            "base": {"ref": "main", "repo": {"full_name": "Org/app"}},
+        });
+        assert!(!json_to_pr(&same).cross_repo);
+        // A deleted fork: the head repo is null.
+        let gone = json!({
+            "number": 3, "state": "open",
+            "head": {"ref": "f", "repo": null},
+            "base": {"ref": "main", "repo": {"full_name": "Org/app"}},
+        });
+        assert!(json_to_pr(&gone).cross_repo);
+        // Nothing to compare (a bare payload): not a fork.
+        assert!(!json_to_pr(&json!({"number": 4, "state": "open"})).cross_repo);
     }
 
     #[test]
@@ -3610,7 +3774,7 @@ mod with_rest_pr_tests {
 
 #[cfg(test)]
 mod checkout_pr_head_tests {
-    use super::checkout_pr_head;
+    use super::{checkout_pr_head, prepare_pr_branch};
     use crate::worktree::test_support::{git_at, TempRepo};
 
     /// `repo` with a bare `origin` carrying `refs/pull/7/head` at a commit of
@@ -3628,6 +3792,17 @@ mod checkout_pr_head_tests {
 
     fn cwd(repo: &TempRepo) -> &str {
         repo.path.to_str().unwrap()
+    }
+
+    #[test]
+    fn a_failed_checkout_leaves_no_new_branch_behind() {
+        let (repo, _bare, _head) = with_pr7();
+        // An untracked file the PR also adds: git refuses to overwrite it.
+        std::fs::write(repo.path.join("pr.txt"), "mine\n").unwrap();
+        let err = checkout_pr_head(cwd(&repo), "origin", 7).unwrap_err();
+        assert!(err.contains("git checkout pr-7 failed"), "{err}");
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]), "main");
+        assert_eq!(repo.git(&["branch", "--list", "pr-7"]), "");
     }
 
     #[test]
@@ -3714,6 +3889,52 @@ mod checkout_pr_head_tests {
         assert_eq!(repo.git(&["rev-parse", "HEAD"]), b);
     }
 
+    /// The task path prepares the branch and leaves the checkout alone.
+    #[test]
+    fn prepare_creates_the_branch_without_checking_it_out() {
+        let (repo, _bare, head) = with_pr7();
+        let local = prepare_pr_branch(cwd(&repo), "origin", 7).unwrap();
+        assert_eq!(local, "pr-7");
+        assert_eq!(repo.git(&["rev-parse", "pr-7"]), head);
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]), "main");
+        // No upstream: pushing to a fork is not supported.
+        assert!(!repo
+            .git(&["config", "--list"])
+            .contains("branch.pr-7.merge"));
+    }
+
+    #[test]
+    fn prepare_moves_a_branch_forward_and_refuses_a_diverged_one() {
+        let (repo, _bare, _head) = with_pr7();
+        prepare_pr_branch(cwd(&repo), "origin", 7).unwrap();
+        repo.git(&["checkout", "-q", "-b", "next", "pr-7"]);
+        let next = repo.commit("pr.txt", "2\n", "pr 2");
+        repo.git(&["push", "-q", "origin", "next:refs/pull/7/head"]);
+        repo.git(&["checkout", "-q", "main"]);
+        prepare_pr_branch(cwd(&repo), "origin", 7).unwrap();
+        assert_eq!(repo.git(&["rev-parse", "pr-7"]), next);
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]), "main");
+
+        repo.git(&["checkout", "-q", "-b", "side8", "main"]);
+        repo.commit("s.txt", "s\n", "PR 8");
+        repo.git(&["push", "-q", "origin", "side8:refs/pull/8/head"]);
+        repo.git(&["checkout", "-q", "-b", "pr-8", "main"]);
+        let other = repo.commit("o.txt", "o\n", "another PR 8");
+        repo.git(&["checkout", "-q", "main"]);
+        let err = prepare_pr_branch(cwd(&repo), "origin", 8).unwrap_err();
+        assert!(err.contains("have diverged"), "{err}");
+        assert_eq!(repo.git(&["rev-parse", "pr-8"]), other);
+    }
+
+    /// A fork's PR lives on the parent: fetched by URL, no remote needed.
+    #[test]
+    fn prepare_fetches_from_a_repository_that_is_not_a_remote() {
+        let (repo, bare, head) = with_pr7();
+        repo.git(&["remote", "remove", "origin"]);
+        let local = prepare_pr_branch(cwd(&repo), bare.to_str().unwrap(), 7).unwrap();
+        assert_eq!(repo.git(&["rev-parse", &local]), head);
+    }
+
     /// The user's own commits on `pr-7` (ahead of the PR): checked out as
     /// they are, never refused or rewritten.
     #[test]
@@ -3740,23 +3961,28 @@ mod checkout_pr_head_tests {
     }
 }
 
+/// The refusal goes to the interface and its reports: the address of `origin`
+/// may hold a password or a token anywhere.
 #[cfg(test)]
-mod redact_url_tests {
-    use super::redact_url_userinfo;
+mod gh_origin_tests {
+    use crate::worktree::test_support::TempRepo;
 
     #[test]
-    fn a_remote_url_shows_without_its_credentials() {
-        assert_eq!(
-            redact_url_userinfo("https://oauth2:glpat-SECRET@gitlab.example/team/app.git"),
-            "https://gitlab.example/team/app.git"
-        );
-        assert_eq!(
-            redact_url_userinfo("https://github.com/me/app.git"),
-            "https://github.com/me/app.git"
-        );
-        assert_eq!(
-            redact_url_userinfo("git@host:me/app.git"),
-            "git@host:me/app.git"
-        );
+    fn an_origin_that_is_not_understood_is_not_repeated() {
+        for address in [
+            "https://user:s3cret@127.0.0.1:9/x",
+            "https://127.0.0.1:9/?private_token=s3cret",
+            "s3cret@127.0.0.1/x",
+        ] {
+            // Its own repository each: the origin of one is cached.
+            let repo = TempRepo::new();
+            repo.git(&["remote", "add", "origin", address]);
+            let refused = super::owner_repo(repo.path.to_str().unwrap()).err();
+            assert_eq!(
+                refused.as_deref(),
+                Some("The address of 'origin' is not a GitHub repository."),
+                "{address}"
+            );
+        }
     }
 }

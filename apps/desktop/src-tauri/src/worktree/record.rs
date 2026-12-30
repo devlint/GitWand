@@ -23,6 +23,31 @@ pub(crate) struct WorktreeRecord {
     pub kind: Kind,
     /// The main checkout's branch when the worktree was created.
     pub source_branch: Option<String>,
+    /// Where the task was started from, when it was not the default base.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<TaskSource>,
+}
+
+/// Where a task starts, as the dialog chose it (see the v4 "new task from a
+/// branch or a PR" spec). The record keeps it so the interface can say "PR
+/// #123" or "on feature/x".
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TaskSource {
+    /// `"branch"` or `"pr"`.
+    pub kind: String,
+    /// The branch the task is cut from (`mode == "new"`) or works on: a local
+    /// branch, or `<remote>/<branch>`. For a PR, the branch it works on.
+    #[serde(rename = "ref")]
+    pub branch_ref: String,
+    /// Branches only: `"new"` (a `task/<name>` branch cut from it) or `"work"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// PRs only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<i64>,
+    /// PRs only: the head lives in a fork (nothing to push to).
+    #[serde(default)]
+    pub fork: bool,
 }
 
 /// Serializes read-modify-write of the file within this process.
@@ -57,6 +82,17 @@ pub(crate) fn record_key(raw: &str, windows: bool) -> String {
             .to_lowercase()
     } else {
         raw.to_string()
+    }
+}
+
+/// Which repository a main worktree is, for what the settings keep by
+/// repository: `root` comes canonical from `main_worktree_root`.
+pub(crate) fn repo_key(root: &Path) -> String {
+    let key = record_key(&root.to_string_lossy(), cfg!(windows));
+    if cfg!(windows) {
+        key.replace('\\', "/")
+    } else {
+        key
     }
 }
 
@@ -136,6 +172,7 @@ mod tests {
             created_at: 1,
             kind: Kind::Manual,
             source_branch: Some("main".into()),
+            source: None,
         }
     }
 

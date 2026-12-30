@@ -17,6 +17,7 @@ import {
   type IssueDetail,
   type IssueComment,
 } from "../utils/backend";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 
 export const ISSUE_PANEL_KEY = Symbol("issuePanel");
 
@@ -28,6 +29,7 @@ export function useIssuePanel(cwd: Ref<string>) {
   const error = ref<string | null>(null);
 
   const newComment = ref("");
+  useTypedDraft(() => isTyped(newComment.value));
   const posting = ref(false);
   const mutating = ref(false);
 

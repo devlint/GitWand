@@ -6,7 +6,9 @@
 //! Plain functions over paths; the Tauri commands live in
 //! `commands/worktree.rs`.
 
+pub(crate) mod agent_lock;
 pub(crate) mod base;
+pub(crate) mod changes;
 pub(crate) mod create;
 pub(crate) mod forget;
 pub(crate) mod guard;
@@ -18,6 +20,7 @@ pub(crate) mod remove;
 pub(crate) mod restore;
 pub(crate) mod settings;
 pub(crate) mod slug;
+pub(crate) mod tasks;
 
 #[cfg(test)]
 pub(crate) mod test_support;

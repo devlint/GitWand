@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createWorktreeCreation, type WorktreeCreationDeps } from "../useWorktreeCreation";
 import type { CreatedWorktree, HookTrustStatus } from "../../utils/backend";
 import type { HookTrustDecision } from "../useWorktreeHookTrust";
+import { t } from "../useI18n";
 
 const created: CreatedWorktree = {
   path: "/wt/x",
@@ -22,7 +23,7 @@ const status = (setup: string | null, url: string | null = null): HookTrustStatu
 });
 
 function deps(decision: HookTrustDecision, exitCode: number | null = 0) {
-  const calls = { create: 0, runSetup: 0, url: 0, restore: 0 };
+  const calls = { create: 0, runSetup: 0, url: 0, restore: 0, warned: [] as string[] };
   const d: WorktreeCreationDeps = {
     ensureTrusted: async () => decision,
     create: async () => {
@@ -42,11 +43,40 @@ function deps(decision: HookTrustDecision, exitCode: number | null = 0) {
       return created;
     },
     confirm: () => null,
+    warn: (text) => void calls.warned.push(text),
   };
   return { d, calls };
 }
 
 describe("useWorktreeCreation", () => {
+  it.each([
+    ["outside", "worktree.configOutside"],
+    ["untracked", "worktree.configUntracked"],
+    ["unreadable", "worktree.configUnreadable"],
+  ] as const)("says that a refused configuration (%s) was not used, once the worktree is made", async (reason, key) => {
+    const refusedConfig = { file: ".gitwandrc", reason };
+    const { d, calls } = deps({ choice: "run", status: { ...status(null), refusedConfig } });
+    const flow = createWorktreeCreation(d);
+    const text = t("worktree.configRefused", ".gitwandrc", t(key));
+    expect(text).toContain(".gitwandrc");
+    expect(text).toContain("teardown");
+    await flow.create("/repo", { name: "x", kind: "task" });
+    expect(calls.warned).toEqual([text]);
+    await flow.restore("/repo", "1-ab");
+    await flow.retrySetup("/repo", "/repo", "/wt/x", "x");
+    expect(calls.warned).toEqual([text, text, text]);
+  });
+
+  it("says nothing of a configuration when there is none, or when nothing was made", async () => {
+    const quiet = deps({ choice: "run", status: { ...status(null), refusedConfig: null } });
+    await createWorktreeCreation(quiet.d).create("/repo", { name: "x", kind: "task" });
+    expect(quiet.calls.warned).toEqual([]);
+    const failing = deps({ choice: "run", status: { ...status(null), refusedConfig: { file: ".gitwandrc", reason: "outside" } } });
+    failing.d.create = async () => Promise.reject(new Error("no"));
+    await expect(createWorktreeCreation(failing.d).create("/repo", { name: "x", kind: "task" })).rejects.toThrow("no");
+    expect(failing.calls.warned).toEqual([]);
+  });
+
   it("cancel at the trust prompt creates nothing", async () => {
     const { d, calls } = deps({ choice: "cancel", status: status("up") });
     const flow = createWorktreeCreation(d);
@@ -167,13 +197,30 @@ describe("a folder the repository's settings chose", () => {
   it("fails when nobody can be asked, and passes other errors on", async () => {
     const { d, ask, flow } = refusing(() => "/a");
     d.confirm = () => null;
-    await expect(flow.create("/repo", { name: "x", kind: "task" })).rejects.toBe("worktree-dir-unconfirmed: /a");
+    await expect(flow.create("/repo", { name: "x", kind: "task" })).rejects.toThrow(t("worktree.dirRefused", "/a"));
     d.confirm = () => ask;
     d.create = async () => {
       throw new Error("already exists");
     };
     await expect(flow.create("/repo", { name: "x", kind: "task" })).rejects.toThrow("already exists");
     expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("refused again once confirmed: says so in words, and asks again only for another folder", async () => {
+    const { d, ask, flow } = refusing(() => "/a");
+    d.create = vi.fn(async () => Promise.reject("worktree-dir-unconfirmed: /a"));
+    const err = await flow.create("/repo", { name: "x", kind: "task" }).catch((e) => String(e.message));
+    expect(err).toBe(t("worktree.dirRefused", "/a"));
+    expect(err).not.toContain("unconfirmed");
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(d.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("two folders that send to each other: each is asked about once, then it ends", async () => {
+    const { d, ask, flow } = refusing(() => "/a");
+    d.create = vi.fn((_cwd, req) => Promise.reject(`worktree-dir-unconfirmed: ${req.confirmedDir === "/a" ? "/b" : "/a"}`));
+    await expect(flow.create("/repo", { name: "x", kind: "task" })).rejects.toThrow(t("worktree.dirRefused", "/a"));
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 
   it("shows the characters that could disguise it", async () => {

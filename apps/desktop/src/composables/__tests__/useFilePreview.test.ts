@@ -15,6 +15,7 @@ import {
   PREVIEW_MAX_BYTES,
   type PreviewLoaders,
   type PreviewTarget,
+  type TaskChangeRef,
 } from "../useFilePreview";
 import { WATCH_DEBOUNCE_MS, type FileStatusInfo, type TreeWatcher } from "../useLazyRepoTree";
 import type { FileAtRevision, GitDiff, RepoChangeEvent } from "../../utils/backend";
@@ -345,5 +346,156 @@ describe("useFilePreview — races and refresh", () => {
     vi.advanceTimersByTime(WATCH_DEBOUNCE_MS * 2);
     await flush();
     expect(l.readFile).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("useFilePreview — since start (v4 Files mode)", () => {
+  const TC: TaskChangeRef = { mergeBase: "abc123", deleted: false };
+  const taskTarget = (status: FileStatusInfo | null, tc: TaskChangeRef = TC): PreviewTarget => ({
+    kind: "file", path: "a.ts", size: 10, symlink: false, status, taskChange: tc,
+  });
+
+  it("plan_with_task_change_is_since_start", async () => {
+    const t = taskTarget(null);
+    expect(planPreview(t, "since-start")).toEqual({ kind: "since-start", mergeBase: "abc123", oldPath: undefined, canUncommitted: false });
+    const p = run(ref(t), loaders({ getSinceStart: vi.fn(async () => DIFF) }));
+    expect(p.side.value).toBe("since-start");
+    expect(p.plan.value?.kind).toBe("since-start");
+  });
+
+  it("since_start_with_uncommitted_can_switch_to_worktree", () => {
+    const t = taskTarget(st({ unstaged: true }));
+    expect(planPreview(t, "since-start")).toMatchObject({ kind: "since-start", canUncommitted: true });
+    expect(planPreview(t, "worktree")).toEqual({ kind: "diff", staged: false, canSwitch: false });
+  });
+
+  it("committed_only_file_cannot_switch", async () => {
+    const t = taskTarget(null);
+    expect(planPreview(t, "since-start")).toMatchObject({ canUncommitted: false });
+    expect(planPreview(t, "worktree")).toMatchObject({ kind: "since-start", canUncommitted: false });
+  });
+
+  it("commit_then_edit_ends_on_since_start", async () => {
+    const target = ref<PreviewTarget | null>(taskTarget(st({ unstaged: true })));
+    const getSinceStart = vi.fn(async () => DIFF);
+    const p = run(target, loaders({ getSinceStart }));
+    await flush();
+    p.side.value = "worktree"; // the user picks Uncommitted
+    await flush();
+    expect(p.plan.value).toMatchObject({ kind: "diff" });
+    const before = getSinceStart.mock.calls.length;
+    target.value = taskTarget(null); // the agent commits
+    await flush();
+    expect(p.side.value).toBe("since-start");
+    // Forcing the side back gives the same plan: one load, not two.
+    expect(getSinceStart).toHaveBeenCalledTimes(before + 1);
+    target.value = taskTarget(st({ unstaged: true })); // then edits again
+    await flush();
+    expect(p.side.value).toBe("since-start");
+    expect(p.plan.value).toMatchObject({ kind: "since-start", canUncommitted: true });
+  });
+
+  it("side_survives_a_new_task_change_object_and_resets_on_presence_or_path", async () => {
+    const target = ref<PreviewTarget | null>(taskTarget(st({ unstaged: true })));
+    const p = run(target, loaders({ getSinceStart: vi.fn(async () => DIFF) }));
+    await flush();
+    p.side.value = "worktree";
+    target.value = taskTarget(st({ unstaged: true }), { mergeBase: "abc123", deleted: false }); // new object
+    await flush();
+    expect(p.side.value).toBe("worktree");
+    target.value = taskTarget(st({ unstaged: true }), { mergeBase: "def456", deleted: false }); // new mergeBase
+    await flush();
+    expect(p.side.value).toBe("worktree");
+    target.value = fileTarget("a.ts", st({ unstaged: true })); // presence flips off
+    await flush();
+    expect(p.side.value).toBe("worktree");
+    target.value = taskTarget(st({ unstaged: true })); // and on again
+    await flush();
+    expect(p.side.value).toBe("since-start");
+    p.side.value = "worktree";
+    target.value = { ...taskTarget(st({ unstaged: true })), path: "b.ts" };
+    await flush();
+    expect(p.side.value).toBe("since-start");
+  });
+
+  it("a conflicted task file plans as conflicted", () => {
+    expect(planPreview(taskTarget(st({ conflicted: true })), "since-start")).toEqual({ kind: "conflicted" });
+  });
+
+  it("a task change without getSinceStart plans the classic diff, with no user-visible error", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const l = loaders();
+    const p = run(ref(taskTarget(st({ unstaged: true }))), l);
+    await flush();
+    expect(p.side.value).toBe("worktree");
+    expect(p.plan.value).toEqual({ kind: "diff", staged: false, canSwitch: false });
+    expect(l.getDiff).toHaveBeenCalledWith("/repo", "a.ts", false);
+    expect(p.body.value).toEqual({ kind: "diff", diff: DIFF });
+    expect(err).toHaveBeenCalledTimes(1);
+    err.mockRestore();
+  });
+
+  it("a new mergeBase on the same path reloads and drops the older in-flight response", async () => {
+    let resolveFirst!: (d: GitDiff) => void;
+    const first = new Promise<GitDiff>((r) => { resolveFirst = r; });
+    const second: GitDiff = { ...DIFF, path: "second" };
+    const getSinceStart = vi.fn().mockReturnValueOnce(first).mockResolvedValueOnce(second);
+    const target = ref<PreviewTarget | null>(taskTarget(null, { mergeBase: "aaa", deleted: false }));
+    const p = run(target, loaders({ getSinceStart }));
+    await flush();
+    target.value = taskTarget(null, { mergeBase: "bbb", deleted: false });
+    await flush();
+    expect(getSinceStart).toHaveBeenLastCalledWith("/repo", "a.ts", "bbb", undefined);
+    resolveFirst(DIFF);
+    await flush();
+    expect(p.body.value).toEqual({ kind: "diff", diff: second });
+  });
+
+  it("a truncated since-start diff shows the too-large placeholder", async () => {
+    const big = 6 * 1024 * 1024;
+    const l = loaders({ getSinceStart: vi.fn(async () => ({ ...DIFF, hunks: [], truncatedFromBytes: big })) });
+    const p = run(ref(taskTarget(null)), l);
+    await flush();
+    expect(p.body.value).toEqual({ kind: "placeholder", reason: "too-large", size: big });
+  });
+
+  it("since_start_loads_through_getSinceStart", async () => {
+    const getSinceStart = vi.fn(async () => DIFF);
+    const l = loaders({ getSinceStart });
+    const p = run(ref(taskTarget(null, { mergeBase: "abc123", oldPath: "old.ts", deleted: false })), l);
+    await flush();
+    expect(getSinceStart).toHaveBeenCalledWith("/repo", "a.ts", "abc123", "old.ts");
+    expect(l.getDiff).not.toHaveBeenCalled();
+    expect(p.body.value).toEqual({ kind: "diff", diff: DIFF });
+  });
+
+  it("a file deleted since the base shows its diff without reading the file", async () => {
+    const l = loaders({ getSinceStart: vi.fn(async () => DIFF) });
+    const p = run(ref(taskTarget(null, { mergeBase: "abc123", deleted: true })), l);
+    await flush();
+    expect(l.readFile).not.toHaveBeenCalled();
+    expect(p.body.value).toEqual({ kind: "diff", diff: DIFF });
+  });
+
+  it("stale_since_start_response_is_dropped", async () => {
+    let resolveFirst!: (d: GitDiff) => void;
+    const first = new Promise<GitDiff>((r) => { resolveFirst = r; });
+    const second: GitDiff = { ...DIFF, path: "b.ts" };
+    const getSinceStart = vi.fn()
+      .mockReturnValueOnce(first)
+      .mockResolvedValueOnce(second);
+    const target = ref<PreviewTarget | null>(taskTarget(null));
+    const p = run(target, loaders({ getSinceStart }));
+    await flush();
+    target.value = { ...taskTarget(null), path: "b.ts" };
+    await flush();
+    resolveFirst(DIFF);
+    await flush();
+    expect(p.body.value).toEqual({ kind: "diff", diff: second });
+  });
+
+  it("a target without taskChange keeps today's default side", () => {
+    const p = run(ref(fileTarget("a.ts", st({ unstaged: true }))), loaders());
+    expect(p.side.value).toBe("worktree");
   });
 });

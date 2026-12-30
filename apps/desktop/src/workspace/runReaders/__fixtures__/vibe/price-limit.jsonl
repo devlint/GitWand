@@ -1,0 +1,5 @@
+{"type":"gitwand/agent","login":"apiKey"}
+{"id":"message-userH","sessionId":"00000000-0000-4000-8000-000000000001","turnId":"turn-fixture0006","inputEntryId":null,"createdAt":1797602627103,"updatedAt":1797602627103,"generationStatus":"completed","relatedEntryId":null,"type":"message","role":"user","content":[{"type":"text","text":"Keep going."}],"source":"turn_start","userDisplayContent":null,"outcome":null}
+{"id":"assistant-fixtureH1","sessionId":"00000000-0000-4000-8000-000000000001","turnId":"turn-fixture0006","inputEntryId":"message-userH","createdAt":1797602627103,"updatedAt":1797602627103,"generationStatus":"completed","relatedEntryId":null,"type":"message","role":"assistant","content":[{"type":"text","text":"Working on it."}],"source":"harness","userDisplayContent":null,"outcome":{"type":"committed"}}
+{"type":"gitwand/vibe-end","outcome":"price_limit","stopReason":"max_price","error":null,"sessionId":"00000000-0000-4000-8000-000000000001","usage":{"input":1200,"output":80,"cachedInput":0},"costUsd":1,"steps":5}
+{"type":"gitwand/turn-exit","code":3}

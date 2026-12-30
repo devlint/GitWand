@@ -10,7 +10,7 @@
  * same stale one.
  */
 import { ref, watch, type Ref } from "vue";
-import { fetchPushRemote, forcePushTarget } from "./useBranchUpdatePrompt";
+import { fetchPushRemote, forcePushTarget, linkedToRemotes } from "./useBranchUpdatePrompt";
 
 /** Trunks a force push always confirms, under their local or remote name. */
 export const PROTECTED_TRUNKS = new Set(["main", "master"]);
@@ -45,6 +45,8 @@ export interface ForcePushDeps {
   refresh: () => Promise<unknown>;
   /** Online check before the decision's fetch (false: give up, it reported why). */
   requireOnline: () => Promise<boolean>;
+  /** The branch is linked to an address, not to a remote: nothing was fetched or pushed, say why. */
+  couldNotCheck: () => void;
   /** Push with force and this lease (null: the backend's fallback). */
   push: (leaseSha: string | null) => Promise<unknown>;
 }
@@ -70,16 +72,22 @@ export function useForcePush(deps: ForcePushDeps) {
     try {
       // Offline: say so now rather than after the fetch times out.
       if (!(await deps.requireOnline())) return;
+      // Before any fetch, and for a publish too: see `linkedToRemotes`.
+      if (!(await linkedToRemotes(cwd))) {
+        if (deps.folderPath.value === cwd && deps.currentBranch() === branch) deps.couldNotCheck();
+        return;
+      }
       await deps.fetch().catch(() => null);
       // The fetch moved remote-tracking refs: the header and log follow it,
       // whether or not the push goes ahead.
       void deps.refresh().catch(() => null);
       const publishing = deps.publishing();
-      if (!publishing) await fetchPushRemote(cwd);
-      const target = await forcePushTarget(cwd, publishing ? { publishBranch: branch } : {});
+      const checked = publishing || (await fetchPushRemote(cwd));
+      const target = checked ? await forcePushTarget(cwd, publishing ? { publishBranch: branch } : {}) : null;
       // The lease is for this repo and this branch only: a switch meanwhile
       // is the user's own action, and drops the request.
       if (deps.folderPath.value !== cwd || deps.currentBranch() !== branch) return;
+      if (!checked) return deps.couldNotCheck();
       // A push started meanwhile (Push clicked during the fetch): this one
       // would overlap it, on a tip it is about to move.
       if (deps.isPushing.value) return;

@@ -15,3 +15,15 @@ export function withoutSignature(description: string): string {
   }
   return description;
 }
+
+/**
+ * The message holds words of the user's: more than the signature, a commit
+ * type ("feat:") or one of `starts` untouched: their templates, what the AI wrote.
+ */
+export function isTypedMessage(summary: string, description: string, starts: readonly { subject: string; body: string }[] = []): boolean {
+  const subject = summary.trim();
+  const bodyOf = (text: string) => withoutSignature(text.trim()).trim();
+  const body = bodyOf(description);
+  if (!body && (!subject || /^[a-z]+:$/.test(subject))) return false;
+  return !starts.some((s) => s.subject.replace("${cursor}", "").trim() === subject && bodyOf(s.body) === body);
+}

@@ -1,4 +1,4 @@
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, type Ref } from "vue";
 import { whenIdle } from "../utils/idleSchedule";
 import {
   type RepoStats,
@@ -62,14 +62,15 @@ import {
   evaluateAutoForcePush,
   isForcePushRemoteMoved,
   forcePushRejectionLine,
+  linkedToRemotes,
 } from "./useBranchUpdatePrompt";
 import { t } from "./useI18n";
 import { resolveConflictOperation } from "../utils/conflictOperation";
 import { useWorkspaceScope } from "./useWorkspaceScope";
 import { useSettings } from "./useSettings";
 import { useUndoToast } from "./useUndoToast";
-import { commitIdentityFor } from "./useIdentity";
-import { COMMIT_SIGNATURE } from "../utils/commitSignature";
+import { COMMIT_SIGNATURE, isTypedMessage } from "../utils/commitSignature";
+import { useTypedDraft } from "../utils/unsavedWork";
 
 export type ViewMode =
   | "dashboard"
@@ -107,11 +108,25 @@ export interface RepoFileEntry {
   oldPath?: string;
 }
 
+/** Options of a `useGitRepo` instance; the defaults are v3's behaviour. */
+export interface GitRepoOptions {
+  confirm?: ConfirmFn;
+  /**
+   * An instance beside a workspace task (v4 Git Tree pane). It ONLY skips the
+   * fetch on open, the classic monorepo scope (no pathspec, no watch) and the
+   * force-push divergence probe/preference (no gitwand:fpp:* key read or
+   * written). It does NOT disable mutating operations: commit, push, pull,
+   * fetch, stage... stay callable; the caller must not expose them. Default
+   * false.
+   */
+  readOnly?: boolean;
+}
+
 /**
  * Main composable for the Git repository view.
  * Manages repo status, file changes, diff, log, staging, committing, push/pull.
  */
-export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
+export function useGitRepo(opts: GitRepoOptions = {}) {
   const folderPath = ref<string | null>(null);
   const status = ref<GitStatus | null>(null);
   const selectedFilePath = ref<string | null>(null);
@@ -150,7 +165,12 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
   );
 
   // ── Monorepo scope (v2.21.0) ────────────────────────────────────────────
-  const { activeScope } = useWorkspaceScope();
+  // Read-only: a scope that is never set, so every read (pathspecs, rev
+  // counts, the hidden badge) sees the whole repo and its watch never fires.
+  const readOnly = opts.readOnly;
+  const activeScope: Ref<string | null> = readOnly
+    ? ref<string | null>(null)
+    : useWorkspaceScope().activeScope;
   const { settings } = useSettings();
   /** Total commits across all refs, ignoring scope. Drives the hidden badge. */
   const totalUnscopedCount = ref(0);
@@ -209,91 +229,95 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
     return `gitwand:fpp:${path}:${branch}`;
   }
 
-  // Persist forcePushPreferred to localStorage so it survives app reloads.
-  // An auto-detected preference is stored as `auto:<sha>` so a restart keeps
-  // the lease it was judged against; an explicit one stays "1".
-  watch([forcePushPreferred, autoForcePushSha], ([val, sha]) => {
-    const key = forcePushKey();
-    if (!key) return;
-    if (val) localStorage.setItem(key, sha ? `auto:${sha}` : "1");
-    else localStorage.removeItem(key);
-  });
-
-  // Restore from localStorage when status (and thus branch) becomes known.
-  watch(
-    () => status.value?.branch,
-    (branch) => {
-      if (!branch) return;
+  // Read-only: no divergence probe, and the stored gitwand:fpp:* preference
+  // is neither restored nor written.
+  if (!readOnly) {
+    // Persist forcePushPreferred to localStorage so it survives app reloads.
+    // An auto-detected preference is stored as `auto:<sha>` so a restart keeps
+    // the lease it was judged against; an explicit one stays "1".
+    watch([forcePushPreferred, autoForcePushSha], ([val, sha]) => {
       const key = forcePushKey();
-      const stored = key ? localStorage.getItem(key) : null;
-      const autoSha = stored?.startsWith("auto:") ? stored.slice(5) : null;
+      if (!key) return;
+      if (val) localStorage.setItem(key, sha ? `auto:${sha}` : "1");
+      else localStorage.removeItem(key);
+    });
+
+    // Restore from localStorage when status (and thus branch) becomes known.
+    watch(
+      () => status.value?.branch,
+      (branch) => {
+        if (!branch) return;
+        const key = forcePushKey();
+        const stored = key ? localStorage.getItem(key) : null;
+        const autoSha = stored?.startsWith("auto:") ? stored.slice(5) : null;
+        settingAutoForcePush = true;
+        try {
+          forcePushPreferred.value = stored === "1" || !!autoSha;
+          autoForcePushSha.value = autoSha || null;
+        } finally {
+          settingAutoForcePush = false;
+        }
+      },
+    );
+
+    // Diverged because local history was rewritten (a rebase from the CLI, a
+    // flow that doesn't flag it…): prefer force push without relying on every
+    // rewriting entry point to set the flag. The verdict is re-evaluated on every
+    // status refresh — origin/<branch> can move under us (auto-fetch) and a
+    // verdict about the old tip says nothing about the new one — and an
+    // auto-detected preference is dropped as soon as the probe turns negative or
+    // `@{upstream}` is no longer the sha it was judged against. Explicit
+    // preferences (reset, rebase run in-app) are never revoked here.
+    let forcePushProbeSeq = 0;
+    watch(status, async (s) => {
+      const seq = ++forcePushProbeSeq;
+      const path = folderPath.value;
+      if (!s || !path || !s.branch) return;
+      const diverged = s.ahead > 0 && s.behind > 0;
+      const startPreferred = forcePushPreferred.value;
+      const startAutoSha = autoForcePushSha.value;
+      // Nothing to judge or invalidate: not diverged and no auto record.
+      if (!diverged && startAutoSha === null) return;
+      const verdict = await evaluateAutoForcePush(path, s.branch, {
+        preferred: startPreferred,
+        autoSha: startAutoSha,
+      });
+      // The answer is only good for the exact repo / branch / divergence it was
+      // asked about, and only if nothing newer or the user changed the state.
+      const cur = status.value;
+      if (
+        seq !== forcePushProbeSeq ||
+        folderPath.value !== path ||
+        !cur ||
+        cur.branch !== s.branch ||
+        cur.ahead !== s.ahead ||
+        cur.behind !== s.behind ||
+        forcePushPreferred.value !== startPreferred ||
+        autoForcePushSha.value !== startAutoSha
+      ) {
+        return;
+      }
       settingAutoForcePush = true;
       try {
-        forcePushPreferred.value = stored === "1" || !!autoSha;
-        autoForcePushSha.value = autoSha || null;
-      } finally {
-        settingAutoForcePush = false;
-      }
-    },
-  );
-
-  // Diverged because local history was rewritten (a rebase from the CLI, a
-  // flow that doesn't flag it…): prefer force push without relying on every
-  // rewriting entry point to set the flag. The verdict is re-evaluated on every
-  // status refresh — origin/<branch> can move under us (auto-fetch) and a
-  // verdict about the old tip says nothing about the new one — and an
-  // auto-detected preference is dropped as soon as the probe turns negative or
-  // `@{upstream}` is no longer the sha it was judged against. Explicit
-  // preferences (reset, rebase run in-app) are never revoked here.
-  let forcePushProbeSeq = 0;
-  watch(status, async (s) => {
-    const seq = ++forcePushProbeSeq;
-    const path = folderPath.value;
-    if (!s || !path || !s.branch) return;
-    const diverged = s.ahead > 0 && s.behind > 0;
-    const startPreferred = forcePushPreferred.value;
-    const startAutoSha = autoForcePushSha.value;
-    // Nothing to judge or invalidate: not diverged and no auto record.
-    if (!diverged && startAutoSha === null) return;
-    const verdict = await evaluateAutoForcePush(path, s.branch, {
-      preferred: startPreferred,
-      autoSha: startAutoSha,
-    });
-    // The answer is only good for the exact repo / branch / divergence it was
-    // asked about, and only if nothing newer or the user changed the state.
-    const cur = status.value;
-    if (
-      seq !== forcePushProbeSeq ||
-      folderPath.value !== path ||
-      !cur ||
-      cur.branch !== s.branch ||
-      cur.ahead !== s.ahead ||
-      cur.behind !== s.behind ||
-      forcePushPreferred.value !== startPreferred ||
-      autoForcePushSha.value !== startAutoSha
-    ) {
-      return;
-    }
-    settingAutoForcePush = true;
-    try {
-      if (verdict.action === "set") {
-        if (diverged) {
-          forcePushPreferred.value = true;
-          autoForcePushSha.value = verdict.upstream;
-        } else if (verdict.upstream !== startAutoSha) {
-          // Not diverged: a "set" here would flip every plain ahead-only branch.
-          // The only thing to do is drop a record for an upstream that moved.
+        if (verdict.action === "set") {
+          if (diverged) {
+            forcePushPreferred.value = true;
+            autoForcePushSha.value = verdict.upstream;
+          } else if (verdict.upstream !== startAutoSha) {
+            // Not diverged: a "set" here would flip every plain ahead-only branch.
+            // The only thing to do is drop a record for an upstream that moved.
+            forcePushPreferred.value = false;
+            autoForcePushSha.value = null;
+          }
+        } else if (verdict.action === "clear") {
           forcePushPreferred.value = false;
           autoForcePushSha.value = null;
         }
-      } else if (verdict.action === "clear") {
-        forcePushPreferred.value = false;
-        autoForcePushSha.value = null;
+      } finally {
+        settingAutoForcePush = false;
       }
-    } finally {
-      settingAutoForcePush = false;
-    }
-  });
+    });
+  }
 
   // Commit editor state
   const commitSummary = ref("");
@@ -312,6 +336,17 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
   }
 
   const commitDescription = ref(getCommitSignatureDefault());
+  /** The message as the AI wrote it. */
+  const generatedMessage = ref({ subject: "", body: "" });
+  const messageTyped = () =>
+    isTypedMessage(commitSummary.value, commitDescription.value, [...(settings.value.commitTemplates ?? []), generatedMessage.value]);
+  useTypedDraft(messageTyped);
+  /** Fills the message from the AI. `translated`: it says what was there, still the user's if they typed it. */
+  function setGeneratedMessage(subject: string, body: string, translated = false) {
+    generatedMessage.value = translated && messageTyped() ? { subject: "", body: "" } : { subject, body };
+    commitSummary.value = subject;
+    commitDescription.value = body;
+  }
   const isCommitting = ref(false);
   const isPushing = ref(false);
   const isPulling = ref(false);
@@ -340,7 +375,10 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
    *  loads, the previous one's are still shown (#301 files lines by it). */
   const commitDiffsHash = ref<string | null>(null);
   /** The one way to set the commit diffs: the diffs and the commit they
-   *  belong to move together, and only for the commit still selected. */
+   *  belong to move together, and only for the commit still selected.
+   *  The workspace pane's `clearSelectedCommit` (src/workspace/useTreePaneRepo.ts)
+   *  writes the same three refs by hand (kept out of the main chunk for its
+   *  budget) and must follow if this grows a field. */
   function setCommitDiffs(hash: string | null, diffs: GitDiff[]) {
     if (hash !== null && selectedCommitHash.value !== hash) return;
     commitDiffs.value = diffs;
@@ -541,8 +579,11 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
     try {
       // When a monorepo scope is active, scope the status to the sub-tree so
       // repoStats reflects only the scoped changes. None → libgit2 fast path.
-      status.value = await getGitStatus(cwd, activeScope.value ?? undefined);
+      const read = await getGitStatus(cwd, activeScope.value ?? undefined);
+      // Closed, or another repository opened meanwhile.
+      if (folderPath.value === cwd) status.value = read;
     } catch (err: any) {
+      if (folderPath.value !== cwd) return;
       error.value = `git status: ${err?.message ?? err}`;
     }
   }
@@ -613,7 +654,7 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
   }
 
   /**
-   * Open a repository folder.
+   * Open a repository folder. A read-only instance does not fetch.
    */
   async function openRepo(path: string) {
     loading.value = true;
@@ -638,7 +679,7 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
     }
 
     // Background fetch then refresh status — awaited so UI updates before user interacts
-    fetchRemote();
+    if (!readOnly) fetchRemote();
     loadWorktrees();
   }
 
@@ -740,16 +781,24 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
     await loadDiff(path, staged);
   }
 
+  /** The side `diff` was read from. */
+  let shownStaged = false;
+
   /**
    * Load diff for a file.
    */
   async function loadDiff(path: string, staged: boolean) {
     if (!folderPath.value) return;
     try {
-      diff.value = await getGitDiff(folderPath.value, path, staged);
+      const read = await getGitDiff(folderPath.value, path, staged);
+      diff.value = read;
+      shownStaged = staged;
     } catch (err: any) {
+      // Read again in vain (a disk that went away): a hunk may be open in it.
+      if (diff.value?.path === path && shownStaged === staged) return;
       // No diff (new file, etc.) — show empty
       diff.value = { path, hunks: [] };
+      shownStaged = staged;
     }
   }
 
@@ -1292,7 +1341,8 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
    * Commit staged changes with the current message.
    */
   async function commit(trailers = "") {
-    if (!folderPath.value || !canCommit.value) return;
+    const cwd = folderPath.value;
+    if (!cwd || !canCommit.value) return;
     isCommitting.value = true;
     try {
       const desc = commitDescription.value.trim();
@@ -1303,7 +1353,7 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
       // git trailer convention: one blank line before the trailer block.
       const trailerBlock = trailers.trim();
       if (trailerBlock) fullMessage += `\n\n${trailerBlock}`;
-      const hash = await gitCommit(folderPath.value, fullMessage, commitIdentityFor(folderPath.value));
+      const hash = await gitCommit(cwd, fullMessage);
       lastCommitHash.value = hash;
       commitSummary.value = "";
       commitDescription.value = getCommitSignatureDefault();
@@ -1356,7 +1406,8 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
     return (
       message.startsWith("push: ") ||
       message.startsWith(t("header.forcePushRemoteMoved")) ||
-      message.startsWith(t("header.forcePushUnmapped"))
+      message.startsWith(t("header.forcePushUnmapped")) ||
+      message.startsWith(t("header.pushToAddress"))
     );
   }
 
@@ -1379,6 +1430,14 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
       // this covers both a genuine first publish and a branch that exists on
       // the remote but lost its tracking config.
       const publish = needsUpstream.value;
+      // No upstream because the branch is linked to an address (a fork's):
+      // publishing would send it to origin instead, and link it there.
+      const cwd = folderPath.value;
+      if (publish && !(await linkedToRemotes(cwd))) {
+        if (folderPath.value === cwd) error.value = t("header.pushToAddress");
+        return;
+      }
+      if (folderPath.value !== cwd) return;
       // A force push leases the remote tip it was judged against (by the user,
       // or by the divergence probe), so it is refused if the remote moved since.
       // `undefined`: no decision was made, the auto-detected lease applies
@@ -2066,6 +2125,7 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
     stagedFingerprint,
     commitSummary,
     commitDescription,
+    setGeneratedMessage,
     canCommit,
     canPush,
     canPull,

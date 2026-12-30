@@ -35,6 +35,9 @@ pub struct GuardReport {
     /// The repo defines `teardown` and this worktree is recorded: removal
     /// waits for teardown, or for the user to skip or override it.
     pub teardown_required: bool,
+    /// The repo's config is there and not used, so a teardown it may define
+    /// does not run. `None` when this worktree is not recorded.
+    pub refused_config: Option<crate::commands::ops::RefusedConfig>,
     /// The checked-out branch, `None` when detached.
     pub branch: Option<String>,
     /// The reason given to `git worktree lock --reason`, if any.
@@ -64,9 +67,62 @@ pub(crate) struct Listed {
     pub locked: Option<String>,
 }
 
+/// Every linked worktree of `repo` (never the main one), as one `git
+/// worktree list --porcelain` prints them: paths as git spells them.
+pub(crate) fn linked(repo: &Path) -> Result<Vec<Listed>, String> {
+    let out = crate::git::git_cmd()
+        .args(["worktree", "list", "--porcelain"])
+        .current_dir(repo)
+        .output()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut all = Vec::new();
+    for block in text.split("\n\n").skip(1) {
+        let mut path = None;
+        let mut branch = None;
+        let mut locked = None;
+        for line in block.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                path = Some(PathBuf::from(p));
+            } else if let Some(b) = line.strip_prefix("branch ") {
+                branch = Some(b.strip_prefix("refs/heads/").unwrap_or(b).to_string());
+            } else if line == "locked" {
+                locked = Some(String::new());
+            } else if let Some(r) = line.strip_prefix("locked ") {
+                locked = Some(r.to_string());
+            }
+        }
+        if let Some(path) = path {
+            all.push(Listed {
+                path,
+                branch,
+                locked,
+            });
+        }
+    }
+    Ok(all)
+}
+
+/// Refuses the place of a listed worktree whose folder is there and is not (or
+/// no longer) this repository's: git, hooks and signals would reach another
+/// repository, that nobody opened.
+pub(crate) fn check_still_linked(repo: &Path, worktree: &Path) -> Result<(), String> {
+    if crate::repo_registry::is_worktree_of(repo, worktree) {
+        return Ok(());
+    }
+    Err(format!(
+        "Not a linked worktree of this repository: {}. Git still lists it, but its folder belongs \
+         to another repository now, or lost its link to this one.",
+        crate::worktree::hooks::display_path(worktree)
+    ))
+}
+
 /// `worktree`'s porcelain entry (canonical while it exists) when it is a
 /// linked worktree of `repo`: never the main worktree, never a path git
-/// does not list.
+/// does not list, nor one where another repository is now.
 pub(crate) fn listed(repo: &Path, worktree: &Path) -> Result<Listed, String> {
     let refuse = || {
         format!(
@@ -77,41 +133,22 @@ pub(crate) fn listed(repo: &Path, worktree: &Path) -> Result<Listed, String> {
     // A worktree whose directory is gone (a teardown may delete it) is
     // still listed by git until pruned: matched on its raw path then.
     let canon = worktree.canonicalize().ok();
-    let out = crate::git::git_cmd()
-        .args(["worktree", "list", "--porcelain"])
-        .current_dir(repo)
-        .output()
-        .map_err(|e| format!("cannot run git: {e}"))?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    for block in text.split("\n\n").skip(1) {
-        let mut path = None;
-        let mut branch = None;
-        let mut locked = None;
-        for line in block.lines() {
-            if let Some(p) = line.strip_prefix("worktree ") {
-                path = match &canon {
-                    Some(_) => Path::new(p).canonicalize().ok(),
-                    None => Some(PathBuf::from(p)),
-                };
-            } else if let Some(b) = line.strip_prefix("branch ") {
-                branch = Some(b.strip_prefix("refs/heads/").unwrap_or(b).to_string());
-            } else if line == "locked" {
-                locked = Some(String::new());
-            } else if let Some(r) = line.strip_prefix("locked ") {
-                locked = Some(r.to_string());
-            }
-        }
-        let wanted = canon.as_deref().unwrap_or(worktree);
+    let wanted = canon.as_deref().unwrap_or(worktree);
+    for l in linked(repo)? {
+        let path = match &canon {
+            Some(_) => l.path.canonicalize().ok(),
+            None => Some(l.path),
+        };
         if path.as_deref() == Some(wanted) {
+            if canon.is_some() {
+                check_still_linked(repo, wanted)?;
+            }
             return Ok(Listed {
                 // Without Windows' `\\?\` prefix, which git does not take
                 // as a worktree path.
                 path: PathBuf::from(crate::worktree::hooks::display_path(wanted)),
-                branch,
-                locked,
+                branch: l.branch,
+                locked: l.locked,
             });
         }
     }
@@ -152,7 +189,12 @@ pub(crate) fn record_for(repo: &Path, path: &Path) -> Option<WorktreeRecord> {
 }
 
 pub(crate) fn guard(repo: &Path, worktree: &Path) -> Result<GuardReport, String> {
-    let entry = listed(repo, worktree)?;
+    let mut entry = listed(repo, worktree)?;
+    // A lock a crashed GitWand left (its pid is dead) is lifted before the
+    // verdict: a stale GitWand lock never outlives a launch.
+    if crate::worktree::agent_lock::lift_if_stale(repo, &entry) {
+        entry.locked = None;
+    }
     let rec = record_for(repo, &entry.path);
     let recorded = rec.is_some();
     let owned = recorded || legacy_owned(repo, &entry.path, entry.branch.as_deref());
@@ -170,14 +212,14 @@ pub(crate) fn guard(repo: &Path, worktree: &Path) -> Result<GuardReport, String>
         reasons.push("other-tool".to_string());
     }
 
-    let teardown_required = recorded && {
+    let (mut teardown_required, mut refused_config) = (false, None);
+    if recorded {
         let main = crate::commands::worktree_trust::main_worktree_root(&repo.to_string_lossy())?;
-        crate::commands::worktree_trust::hooks_from_rc_text(
-            &crate::commands::ops::read_gitwandrc_text(&main),
-        )
-        .teardown
-        .is_some()
-    };
+        let text = crate::commands::ops::read_gitwandrc_text(&main);
+        let hooks = crate::commands::worktree_trust::hooks_from_rc_text(&text);
+        teardown_required = hooks.teardown.is_some();
+        refused_config = crate::commands::ops::refused_gitwandrc(&main);
+    }
 
     Ok(GuardReport {
         untouchable: !reasons.is_empty(),
@@ -185,6 +227,7 @@ pub(crate) fn guard(repo: &Path, worktree: &Path) -> Result<GuardReport, String>
         owned,
         recorded,
         teardown_required,
+        refused_config,
         branch: entry.branch,
         lock_reason: entry.locked.filter(|r| !r.is_empty()),
         ignored: None,
@@ -280,6 +323,7 @@ mod tests {
                 created_at: 1,
                 kind: Kind::Task,
                 source_branch: Some("main".into()),
+                source: None,
             },
         )
         .unwrap();
@@ -297,6 +341,48 @@ mod tests {
         assert!(refuse_untouchable(&g, &wt)
             .unwrap_err()
             .starts_with("untouchable:"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guard_lifts_a_dead_gitwand_lock_and_keeps_a_live_one() {
+        use crate::worktree::agent_lock::reason;
+        let repo = TempRepo::new();
+        let dead_wt = add(&repo, "wt/dead", "dead");
+        let live_wt = add(&repo, "wt/live", "live");
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let dead = child.id();
+        child.wait().unwrap();
+        let live = unsafe { libc::getppid() } as u32;
+        for (wt, pid) in [(&dead_wt, dead), (&live_wt, live)] {
+            repo.git(&[
+                "worktree",
+                "lock",
+                "--reason",
+                &reason(pid),
+                wt.to_str().unwrap(),
+            ]);
+        }
+        let g = guard(&repo.path, &dead_wt).unwrap();
+        assert!(!g.untouchable, "{:?}", g.reasons);
+        assert_eq!(g.lock_reason, None);
+        assert_eq!(listed(&repo.path, &dead_wt).unwrap().locked, None);
+        let g = guard(&repo.path, &live_wt).unwrap();
+        assert_eq!(g.reasons, vec!["locked"]);
+        assert_eq!(g.lock_reason, Some(reason(live)));
+    }
+
+    #[test]
+    fn linked_lists_every_linked_worktree_once() {
+        let repo = TempRepo::new();
+        let a = add(&repo, "wt/a", "a");
+        let b = add(&repo, "wt/b", "b");
+        repo.git(&["worktree", "lock", "--reason", "busy", b.to_str().unwrap()]);
+        let all = linked(&repo.path).unwrap();
+        let paths: Vec<PathBuf> = all.iter().map(|l| l.path.canonicalize().unwrap()).collect();
+        assert_eq!(paths, vec![a, b]);
+        assert_eq!(all[0].branch.as_deref(), Some("a"));
+        assert_eq!(all[1].locked.as_deref(), Some("busy"));
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! `/api/git-tracked-ignored` and `/api/git-untrack-paths` in `dev-server.mjs`.
 
 use crate::git::*;
+use crate::repo_registry::RepoDir;
 use serde::Serialize;
 use std::io::Write;
 use std::process::Stdio;
@@ -49,11 +50,11 @@ pub(crate) fn cap_paths(all: Vec<String>) -> TrackedIgnored {
 /// Tracked paths matching an ignore rule (`.gitignore` at any level,
 /// `.git/info/exclude`, `core.excludesFile`).
 #[tauri::command]
-pub(crate) async fn git_tracked_ignored(cwd: String) -> Result<TrackedIgnored, String> {
-    let _repo = repo_lock::read(&cwd);
+pub(crate) async fn git_tracked_ignored(cwd: RepoDir) -> Result<TrackedIgnored, String> {
+    let _repo = repo_lock::read(cwd.as_str());
     let output = git_cmd()
         .args(["ls-files", "-z", "-c", "-i", "--exclude-standard"])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .output()
         .map_err(|e| format!("Failed to run git ls-files: {}", e))?;
     if !output.status.success() {
@@ -107,12 +108,12 @@ pub(crate) fn validate_pathspec(p: &str) -> Result<(), String> {
 /// from being read as a glob. `--ignore-unmatch` keeps a stale selection (a
 /// path already untracked since the list was computed) from failing the batch.
 #[tauri::command]
-pub(crate) async fn git_untrack_paths(cwd: String, paths: Vec<String>) -> Result<(), String> {
+pub(crate) async fn git_untrack_paths(cwd: RepoDir, paths: Vec<String>) -> Result<(), String> {
     if paths.is_empty() {
         return Ok(());
     }
     // The repo itself goes through the shared guard (absolute, resolves).
-    safe_repo_path(&cwd, ".")?;
+    safe_repo_path(cwd.as_str(), ".")?;
     let mut stdin_buf: Vec<u8> = Vec::new();
     for p in &paths {
         validate_pathspec(p)?;
@@ -120,7 +121,7 @@ pub(crate) async fn git_untrack_paths(cwd: String, paths: Vec<String>) -> Result
         stdin_buf.push(0);
     }
 
-    let _repo = repo_lock::write(&cwd);
+    let _repo = repo_lock::write(cwd.as_str());
     let mut child = git_cmd()
         .args([
             "--literal-pathspecs",
@@ -131,7 +132,7 @@ pub(crate) async fn git_untrack_paths(cwd: String, paths: Vec<String>) -> Result
             "--pathspec-from-file=-",
             "--pathspec-file-nul",
         ])
-        .current_dir(&cwd)
+        .current_dir(cwd.as_str())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -180,8 +181,8 @@ mod tests {
             repo.git(&["config", "commit.gpgsign", "false"]);
             repo
         }
-        fn cwd(&self) -> String {
-            self.0.to_string_lossy().to_string()
+        fn opened(&self) -> RepoDir {
+            RepoDir::opened_for_test(&self.0)
         }
         fn git(&self, args: &[&str]) -> String {
             let out = Command::new("git")
@@ -250,10 +251,10 @@ mod tests {
         repo.write("build/out.js", "x\n");
         repo.write("sub/deep/app.log", "log\n");
         repo.commit_all("init");
-        assert_eq!(run(git_tracked_ignored(repo.cwd())).unwrap().total, 0);
+        assert_eq!(run(git_tracked_ignored(repo.opened())).unwrap().total, 0);
 
         repo.write(".gitignore", "build/\n*.log\n");
-        let r = run(git_tracked_ignored(repo.cwd())).unwrap();
+        let r = run(git_tracked_ignored(repo.opened())).unwrap();
         assert_eq!(r.total, 2);
         assert!(!r.truncated);
         let mut paths = r.paths.clone();
@@ -270,7 +271,7 @@ mod tests {
         repo.commit_all("init");
         repo.write("pkg/.gitignore", "gen.txt\n");
         repo.write(".git/info/exclude", "secret.env\n");
-        let mut paths = run(git_tracked_ignored(repo.cwd())).unwrap().paths;
+        let mut paths = run(git_tracked_ignored(repo.opened())).unwrap().paths;
         paths.sort();
         assert_eq!(paths, vec!["pkg/gen.txt", "secret.env"]);
     }
@@ -282,7 +283,7 @@ mod tests {
         repo.write(".gitignore", "*.log\n");
         repo.commit_all("init");
         repo.write("never-added.log", "l\n");
-        let r = run(git_tracked_ignored(repo.cwd())).unwrap();
+        let r = run(git_tracked_ignored(repo.opened())).unwrap();
         assert_eq!(r.total, 0);
         assert!(r.paths.is_empty());
     }
@@ -294,7 +295,7 @@ mod tests {
         repo.write("日本語/ログ.log", "l\n");
         repo.commit_all("init");
         repo.write(".gitignore", "*.log\n");
-        let mut paths = run(git_tracked_ignored(repo.cwd())).unwrap().paths;
+        let mut paths = run(git_tracked_ignored(repo.opened())).unwrap().paths;
         paths.sort();
         assert_eq!(paths, vec!["dossier é/mon fichier.log", "日本語/ログ.log"]);
     }
@@ -309,7 +310,7 @@ mod tests {
         repo.write(".gitignore", "*.log\n");
 
         run(git_untrack_paths(
-            repo.cwd(),
+            repo.opened(),
             vec!["a b.log".into(), "[x]-star.log".into()],
         ))
         .unwrap();
@@ -321,7 +322,7 @@ mod tests {
         assert!(staged.contains("D\0[x]-star.log\0"), "{staged:?}");
         assert!(!staged.contains("keep.txt"));
         // And the notice would now be gone.
-        assert_eq!(run(git_tracked_ignored(repo.cwd())).unwrap().total, 0);
+        assert_eq!(run(git_tracked_ignored(repo.opened())).unwrap().total, 0);
     }
 
     #[test]
@@ -331,9 +332,9 @@ mod tests {
         repo.write("two.log", "2\n");
         repo.commit_all("init");
         repo.write(".gitignore", "*.log\n");
-        run(git_untrack_paths(repo.cwd(), vec!["*.log".into()])).unwrap();
+        run(git_untrack_paths(repo.opened(), vec!["*.log".into()])).unwrap();
         // `*.log` names no tracked file, so nothing is untracked.
-        assert_eq!(run(git_tracked_ignored(repo.cwd())).unwrap().total, 2);
+        assert_eq!(run(git_tracked_ignored(repo.opened())).unwrap().total, 2);
     }
 
     #[test]
@@ -343,13 +344,17 @@ mod tests {
         repo.commit_all("init");
         repo.write(".gitignore", "*.log\n");
         assert!(run(git_untrack_paths(
-            repo.cwd(),
+            repo.opened(),
             vec!["gone.log".into(), "a.log".into()]
         ))
         .is_ok());
-        assert!(run(git_untrack_paths(repo.cwd(), vec!["../etc/passwd".into()])).is_err());
-        assert!(run(git_untrack_paths(repo.cwd(), vec!["".into()])).is_err());
-        assert!(run(git_untrack_paths(repo.cwd(), vec![])).is_ok());
+        assert!(run(git_untrack_paths(
+            repo.opened(),
+            vec!["../etc/passwd".into()]
+        ))
+        .is_err());
+        assert!(run(git_untrack_paths(repo.opened(), vec!["".into()])).is_err());
+        assert!(run(git_untrack_paths(repo.opened(), vec![])).is_ok());
     }
 
     #[test]
@@ -399,22 +404,19 @@ mod tests {
         for bad in [abs, "../x".to_string(), "sub/../../x".to_string()] {
             // The bad path rides with a good one: the batch fails as a whole.
             let r = run(git_untrack_paths(
-                repo.cwd(),
+                repo.opened(),
                 vec!["a.log".into(), bad.clone()],
             ));
             assert!(r.is_err(), "{bad:?} should be refused");
         }
-        assert_eq!(run(git_tracked_ignored(repo.cwd())).unwrap().total, 1);
+        assert_eq!(run(git_tracked_ignored(repo.opened())).unwrap().total, 1);
     }
 
     #[test]
     fn untrack_rejects_a_relative_or_missing_cwd() {
-        assert!(run(git_untrack_paths("relative/dir".into(), vec!["a".into()])).is_err());
-        assert!(run(git_untrack_paths(
-            "/definitely/not/a/gitwand/repo".into(),
-            vec!["a".into()]
-        ))
-        .is_err());
+        for cwd in ["relative/dir", "/definitely/not/a/gitwand/repo"] {
+            assert!(RepoDir::parse(cwd).is_err(), "{cwd}");
+        }
     }
 
     #[cfg(unix)]
@@ -429,13 +431,13 @@ mod tests {
             .unwrap();
         repo.commit_all("init");
         repo.write(".gitignore", "*.log\n");
-        let mut listed = run(git_tracked_ignored(repo.cwd())).unwrap().paths;
+        let mut listed = run(git_tracked_ignored(repo.opened())).unwrap().paths;
         listed.sort();
         assert_eq!(listed, vec!["dangling.log", "link.log"]);
 
-        run(git_untrack_paths(repo.cwd(), listed)).unwrap();
+        run(git_untrack_paths(repo.opened(), listed)).unwrap();
 
-        assert_eq!(run(git_tracked_ignored(repo.cwd())).unwrap().total, 0);
+        assert_eq!(run(git_tracked_ignored(repo.opened())).unwrap().total, 0);
         // The links are still there, the target untouched.
         assert!(repo
             .0
@@ -464,12 +466,12 @@ mod tests {
         }
         repo.commit_all("init");
         repo.write(".gitignore", "gen/\n");
-        let all = run(git_tracked_ignored(repo.cwd())).unwrap();
+        let all = run(git_tracked_ignored(repo.opened())).unwrap();
         assert_eq!(all.total, n);
         assert_eq!(all.paths.len(), TRACKED_IGNORED_CAP);
         assert!(all.truncated);
         let full: Vec<String> = (0..n).map(name).collect();
-        run(git_untrack_paths(repo.cwd(), full)).unwrap();
-        assert_eq!(run(git_tracked_ignored(repo.cwd())).unwrap().total, 0);
+        run(git_untrack_paths(repo.opened(), full)).unwrap();
+        assert_eq!(run(git_tracked_ignored(repo.opened())).unwrap().total, 0);
     }
 }

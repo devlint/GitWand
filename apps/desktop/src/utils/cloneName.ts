@@ -6,7 +6,7 @@
  * Cloning a repository under such a name would make every plain folder beside
  * it a working tree of that repository, whose `config` can name commands.
  * Mirrors `is_git_folder_name` in `commands/ops.rs` and `isGitFolderName` in
- * `dev-server.mjs`; the backend is the one that refuses.
+ * `devRepoRegistry.mjs`; the backend is the one that refuses.
  */
 export function isGitFolderName(name: string): boolean {
   const base = name

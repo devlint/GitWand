@@ -1,6 +1,6 @@
 [package]
 name = "gitwand-desktop"
-version = "3.15.6"
+version = "4.0.0"
 description = "GitWand Desktop — standalone merge conflict resolution"
 authors = ["Laurent Guitton <lb.guitton@gmail.com>"]
 license = "MIT"
@@ -51,13 +51,14 @@ telemetry = ["dep:tauri-plugin-aptabase"]
 tauri = { version = "2", features = ["devtools"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
-tauri-plugin-shell = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-clipboard-manager = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip: a file of another program is written back with its numbers as
+# they were (`~/.claude.json` holds some); the default may change a last digit.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 dirs = "5"
 sha2 = "0.10"
 base64 = "0.22"
@@ -95,10 +96,11 @@ toml = "1"
 # Don't loosen this below 0.20.4 without checking the GHSA again.
 git2 = { version = "0.20.4", default-features = false, features = ["vendored-libgit2"] }
 
-# OS keychain access for storing forge credentials (Bitbucket App Passwords,
-# future multi-account tokens). Uses Keychain on macOS, libsecret on Linux,
-# Windows Credential Manager on Windows.
-keyring = "2"
+# OS keychain access for forge tokens and the AI API key (src/keychain.rs, the
+# only module that uses it). The API crate, plus one store per platform further
+# down: the all-in-one `keyring` 4 opens its store once and keeps a failure
+# until the app restarts, and its own docs send an app like this one here.
+keyring-core = "1.1"
 
 # Anonymous launch telemetry via Aptabase (privacy-first analytics for
 # desktop/Tauri apps). Replaced the previous Umami ping: Umami Cloud
@@ -114,6 +116,9 @@ tauri-plugin-aptabase = { version = "1.0.0", optional = true }
 
 # Anonymous install ID generation (v4 random UUID, stored on first launch).
 uuid = { version = "1", features = ["v4"] }
+
+# Random bearer token for the loopback agent-hook endpoint (already compiled via uuid).
+getrandom = "0.4"
 
 # Secrets scanner (v3.5.0) — linear-time regex engine (no catastrophic
 # backtracking), a security plus since it also compiles user-supplied
@@ -134,7 +139,44 @@ libc = "0.2"
 # attributes). Already in the graph (0.61, through tauri/tokio):
 # only the features are new.
 [target.'cfg(windows)'.dependencies]
+# keyring-core's store: the Credential Manager.
+windows-native-keyring-store = "1.1"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+# v4 agent status: the tray menu of waiting and working tasks
+# (commands/agent_tray.rs). macOS and Windows only, so Linux links no
+# libappindicator / libayatana (the tray is not shipped there in this slice).
+# The images under icons/tray/ are decoded at compile time (`include_image!`):
+# no PNG decoder (`image-png`) is linked.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+
+# The questions a page can start (commands/native_prompt.rs): the plugin above
+# them cannot make "Cancel" the default button and tell it from a closed window.
+# All already in the graph, at these versions, through tauri and
+# tauri-plugin-dialog: no new crate.
+[target.'cfg(target_os = "macos")'.dependencies]
+# keyring-core's store: the login keychain, where keyring 2 already wrote (the
+# `protected` one is another keychain, which needs entitlements).
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSAccessibilityProtocols", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+
+[target.'cfg(windows)'.dependencies.rfd]
+version = "0.16"
+default-features = false
+features = ["common-controls-v6"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
+# keyring-core's store: the Secret Service (GNOME Keyring, KWallet). async-io,
+# like the notifications' zbus: with zbus's `tokio` feature a blocking call
+# would panic inside an async command.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
 
 [dev-dependencies]
 # tokio is already in the tree (tauri depends on it) — this entry only makes
@@ -142,6 +184,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 # known worker count and prove the AI commands never occupy it (issue #196).
 # Dev-only: nothing here reaches the shipped binary or the release profile.
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time"] }
+# The mock runtime (`tauri::test`), to send a real `invoke` to a command whose
+# argument is a `RepoDir` (repo_registry.rs). A feature of the crate already
+# used, which pulls nothing; dev-only like the entry above.
+tauri = { version = "2", features = ["test"] }
 
 # ─── Release profile (P2.4) ──────────────────────────────────
 #

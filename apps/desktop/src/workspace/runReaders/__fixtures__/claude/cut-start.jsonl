@@ -1,0 +1,3 @@
+ing","cwd":"/repo","session_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"still readable"}]}}
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"usage":{"input_tokens":1,"output_tokens":2}}

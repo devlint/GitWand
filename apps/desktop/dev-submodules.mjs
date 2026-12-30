@@ -82,7 +82,7 @@ function locate(cwd, rel, { safeRepoPath }) {
 }
 
 /** Mirrors `judge`. */
-function judge({ from, target, around }, GIT) {
+function judge({ from, target, around }, GIT, isOpen) {
   let dir = from;
   let found = "refused";
   for (const name of relative(from, target).split(sep).filter(Boolean)) {
@@ -96,24 +96,18 @@ function judge({ from, target, around }, GIT) {
       found = "not-initialized";
       continue;
     }
-    if (own.kind === "file" && !(around !== null && own.gitDir.startsWith(around + sep))) return "refused";
+    if (own.kind === "file" && !(around !== null && own.gitDir.startsWith(around + sep)) && !isOpen(dir)) return "refused";
     around = commonDir(own.gitDir);
     found = "ok";
   }
   return found;
 }
 
-/** Mirrors `check_embedded_repo`: `"ok"`, `"not-initialized"` or `"refused"`. */
-export const checkEmbeddedRepo = (cwd, rel, { safeRepoPath, GIT }) => judge(locate(cwd, rel, { safeRepoPath }), GIT);
-
-/** Mirrors `submodule_dir`: `null` when it is not initialised, throws when it is refused. */
-export function submoduleDir(cwd, rel, { safeRepoPath, GIT }) {
+/** Mirrors `check_embedded_repo`: `{ dir, isOpen, state }`, `state` being `"ok"`, `"not-initialized"` or `"refused"`. */
+export function checkEmbeddedRepo(cwd, rel, isOpen, { safeRepoPath, GIT }) {
   const place = locate(cwd, rel, { safeRepoPath });
-  const answer = judge(place, GIT);
-  if (answer === "refused") {
-    throw new Error(`submodule not opened: git would find another repository at ${rel}`);
-  }
-  return answer === "ok" ? place.target : null;
+  const isOpenThere = isOpen(place.target);
+  return { dir: place.target, isOpen: isOpenThere, state: isOpenThere ? judge(place, GIT, isOpen) : "refused" };
 }
 
 /** Mirrors `gitmodules_entries`: `[name, key, value]` of each `submodule.<name>.<key>`. */

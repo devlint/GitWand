@@ -5,7 +5,7 @@
  * their folder is gone, and no other. Each side gets its own repository.
  */
 
-import { describe, it, beforeAll, afterAll, expect } from "vitest";
+import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,23 +16,12 @@ import { fixtureClean } from "./fixtures.mjs";
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf-8", stdio: "pipe" }).trim();
 
 describe("parity: git-worktree-prune", () => {
-  /** @type {Awaited<ReturnType<typeof startDevServer>>} */
-  let dev;
-
-  beforeAll(async () => {
-    dev = await startDevServer();
-  }, 15_000);
-
-  afterAll(async () => {
-    await dev?.stop();
-  });
-
   const sides = {
-    rust: async (cwd, paths) => {
-      const r = runProbe("git-worktree-prune", { cwd, paths });
+    rust: async ({ env }, cwd, paths) => {
+      const r = runProbe("command-parity", { command: "git_worktree_prune", args: { cwd, paths } }, env);
       return r.ok ? null : r.error;
     },
-    node: async (cwd, paths) => {
+    node: async ({ dev }, cwd, paths) => {
       const res = await dev.fetch("/api/git-worktree-prune", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -47,13 +36,21 @@ describe("parity: git-worktree-prune", () => {
     const held = {};
     for (const [side, prune] of Object.entries(sides)) {
       const cwd = fixtureClean();
+      // Only this repository is opened: the harness opens the temporary folder.
+      const env = { GITWAND_DEV_OPEN_REPOS: cwd };
+      const at = { env, dev: side === "node" ? await startDevServer({ env }) : null };
       const trees = `${cwd}.wt`;
       const add = (name) => {
         const path = join(trees, name);
         git(cwd, "worktree", "add", "-q", "-b", name, path);
         return path;
       };
-      await steps({ cwd, trees, add, prune: (...paths) => prune(cwd, paths) });
+      const from = (dir, ...paths) => prune(at, dir, paths);
+      try {
+        await steps({ cwd, trees, add, from, prune: (...paths) => from(cwd, ...paths) });
+      } finally {
+        await at.dev?.stop();
+      }
       const list = git(cwd, "worktree", "list", "--porcelain");
       held[side] = [...list.matchAll(/^branch refs\/heads\/(.*)$/gm)].map((m) => m[1]).sort();
     }
@@ -138,5 +135,28 @@ describe("parity: git-worktree-prune", () => {
       }
     });
     expect(held).toEqual(["main"]);
+  });
+
+  it("refuses a folder inside the repository and a relative path, and forgets nothing", async () => {
+    const held = await both(async ({ cwd, add, prune, from }) => {
+      const gone = add("gone");
+      rmSync(gone, { recursive: true });
+      const inside = join(cwd, "inside");
+      mkdirSync(inside);
+      expect(await from(inside, gone)).toBe(
+        `worktrees are forgotten from the repository or one of its worktrees, not from a folder in it: ${inside}`,
+      );
+      expect(await prune(gone, "gone")).toBe("the worktree path must be absolute: gone");
+    });
+    expect(held).toEqual(["gone", "main"]);
+  });
+
+  it("works from another worktree of the repository", async () => {
+    const held = await both(async ({ add, from }) => {
+      const [there, gone] = ["there", "gone"].map(add);
+      rmSync(gone, { recursive: true });
+      expect(await from(there, gone)).toBeNull();
+    });
+    expect(held).toEqual(["main", "there"]);
   });
 });

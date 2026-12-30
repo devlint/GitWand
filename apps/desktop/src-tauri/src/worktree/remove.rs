@@ -13,6 +13,7 @@ use crate::git::snapshot::{create_snapshot_full, SnapshotBase, SnapshotMeta, Sna
 use crate::process_tree::ProcInfo;
 use crate::worktree::guard::{self, refuse_untouchable};
 use crate::worktree::record::{self, Kind};
+use crate::worktree::tasks;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -154,6 +155,22 @@ pub(crate) fn remove_worktree(
     let rec = guard::record_for(repo, &path);
     let main = crate::commands::worktree_trust::main_worktree_root(&repo.to_string_lossy())?;
 
+    // The registry archives the task (removed, with the snapshot to restore
+    // it from) before the worktree goes: a sync landing mid-removal then
+    // finds it archived, name and all, instead of dropping an active entry
+    // whose path is no longer listed. Put back if the removal fails. A
+    // registry failure never fails a removal.
+    let common = record::common_dir(&main);
+    let archived = common
+        .clone()
+        .and_then(|c| tasks::archive(&c, &path, true, opts.snapshot_id.clone()));
+    let undo = |e: String| -> String {
+        if let (Ok(c), Ok(done)) = (&common, &archived) {
+            let _ = tasks::unarchive(c, done);
+        }
+        e
+    };
+
     if path.exists() {
         let left = running(&path);
         if !left.is_empty() {
@@ -161,10 +178,10 @@ pub(crate) fn remove_worktree(
                 .iter()
                 .map(|p| format!("{} ({})", p.name, p.pid))
                 .collect();
-            return Err(format!(
+            return Err(undo(format!(
                 "processes: still running in this worktree: {}",
                 names.join(", ")
-            ));
+            )));
         }
         let force = opts
             .snapshot_id
@@ -176,7 +193,7 @@ pub(crate) fn remove_worktree(
             args.push("--force");
         }
         args.push(&path_arg);
-        git(&main, &args).map_err(|e| format!("git worktree remove failed: {e}"))?;
+        git(&main, &args).map_err(|e| undo(format!("git worktree remove failed: {e}")))?;
     } else {
         // A teardown deleted the directory.
         let _ = crate::worktree::forget::forget(&main, &path);
@@ -209,9 +226,14 @@ pub(crate) fn remove_worktree(
         }
     }
     if rec.is_some() {
-        if let Err(e) = record::common_dir(&main).and_then(|c| record::remove(&c, &path)) {
+        if let Err(e) = common.clone().and_then(|c| record::remove(&c, &path)) {
             outcome.warnings.push(format!("record kept: {e}"));
         }
+    }
+    if let Err(e) = archived {
+        outcome
+            .warnings
+            .push(format!("task registry not updated: {e}"));
     }
     Ok(outcome)
 }
@@ -255,6 +277,7 @@ mod tests {
                 created_at: 1,
                 kind: Kind::Task,
                 source_branch: Some("main".into()),
+                source: None,
             },
         )
         .unwrap();

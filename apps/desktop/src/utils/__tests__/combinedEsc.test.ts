@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 /**
- * App's Escape ladder (`onGlobalKeydown`): which overlay one Esc closes, and
- * when the combined diff view may take it.
+ * When the combined diff view may take Escape (`escapeStack`).
  */
 import { describe, it, expect, afterEach } from "vitest";
-import { escLayer, combinedEscAllowed } from "../combinedEsc";
+import { combinedEscAllowed } from "../combinedEsc";
 
 afterEach(() => { document.body.innerHTML = ""; });
 
@@ -26,18 +25,6 @@ function view(): HTMLElement {
   document.body.appendChild(v);
   return v;
 }
-
-describe("escLayer", () => {
-  it("closes one thing, topmost first: panels before the combined view", () => {
-    const all = { commandLog: true, help: true, switchStash: true, stash: true, combined: true };
-    expect(escLayer(all)).toBe("commandLog");
-    expect(escLayer({ ...all, commandLog: false })).toBe("help");
-    expect(escLayer({ ...all, commandLog: false, help: false })).toBe("switchStash");
-    expect(escLayer({ combined: true, stash: true })).toBe("stash");
-    expect(escLayer({ combined: true })).toBe("combined");
-    expect(escLayer({})).toBeNull();
-  });
-});
 
 describe("combinedEscAllowed", () => {
   it("is false when the view is not on screen", () => {

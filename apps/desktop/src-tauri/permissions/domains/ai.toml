@@ -1,0 +1,31 @@
+# Generated from map/domains.mjs: do not edit. From apps/desktop:
+#   node --experimental-strip-types scripts/ipc-permissions.mjs
+
+[[permission]]
+identifier = "ai"
+description = "AI"
+commands.allow = [
+  "ai_allowed_endpoints",
+  "ai_api_key_hint",
+  "ai_api_key_set",
+  "ai_http_request",
+  "ai_revoke_endpoint",
+  "antigravity_cli_prompt",
+  "antigravity_list_models",
+  "claude_cli_login",
+  "claude_cli_prompt",
+  "codex_cli_prompt",
+  "codex_list_models",
+  "copilot_cli_prompt",
+  "copilot_list_models",
+  "detect_antigravity_cli",
+  "detect_claude_cli",
+  "detect_codex_cli",
+  "detect_copilot_cli",
+  "detect_opencode_cli",
+  "mcp_detect_configs",
+  "mcp_install_server",
+  "mcp_uninstall_server",
+  "opencode_cli_prompt",
+  "opencode_list_models",
+]

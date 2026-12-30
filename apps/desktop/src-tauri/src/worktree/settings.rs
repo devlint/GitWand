@@ -3,6 +3,7 @@
 //! `packages/core/src/config.ts`: an invalid entry is dropped.
 
 use super::hooks::{display_path, renamed_without_verbatim, strip_verbatim};
+use crate::repo_registry::kept_in;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,12 +88,27 @@ pub(crate) fn read_settings(main_root: &Path) -> WorktreeSettings {
 }
 
 /// Where new worktrees go: an absolute `dir` as is, a relative one under the
-/// main worktree, otherwise the sibling `<main>.worktrees`.
+/// main worktree, otherwise the sibling `<main>.worktrees`. A submodule's main root is in the
+/// superproject's git folder: its worktrees go beside the outermost one, in
+/// `<super>-<sub>.worktrees`.
 pub(crate) fn worktrees_dir(main_root: &Path, s: &WorktreeSettings) -> PathBuf {
     match &s.dir {
         Some(d) if Path::new(d).is_absolute() => PathBuf::from(d),
         Some(d) => main_root.join(d),
         None => {
+            if let Some((outermost, checkout)) = kept_in(main_root) {
+                let below = checkout.strip_prefix(&outermost).unwrap_or(&checkout);
+                let names: Vec<_> = outermost
+                    .file_name()
+                    .into_iter()
+                    .chain(below.iter())
+                    .map(|n| n.to_string_lossy())
+                    .collect();
+                let beside = outermost.parent().unwrap_or(&outermost);
+                return PathBuf::from(display_path(
+                    &beside.join(format!("{}.worktrees", names.join("-"))),
+                ));
+            }
             let name = main_root
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
@@ -232,7 +248,8 @@ pub(crate) fn checked_dir(
         _ => &dir,
     };
     let default = s.dir.is_none() && place == dir;
-    // A submodule's default folder is in the git folder of the repository above.
+    // The default folder may already be in one when the repository itself is;
+    // the registry says whether it can be used.
     if in_git_folder(&path) && !(default && in_git_folder(&dir)) {
         return Err(format!(
             "The worktree folder set by this repository is in a git folder: {}",
@@ -454,17 +471,31 @@ mod tests {
             .contains("in a git folder"));
     }
 
-    /// A submodule's main root is in the git folder of the repository above.
+    /// A submodule's main root is in the git folder of the repository above:
+    /// its default folder is beside that repository, and needs no question.
     #[test]
-    fn the_default_folder_of_a_submodule_keeps_working() {
+    fn a_submodule_keeps_its_default_folder_and_never_uses_a_git_folder() {
+        let lib = TempRepo::new();
         let repo = TempRepo::new();
-        let root = repo.path.join(".git/modules/sub");
-        std::fs::create_dir_all(&root).unwrap();
+        let url = lib.path.to_str().unwrap();
+        let allow = "protocol.file.allow=always";
+        repo.git(&["-c", allow, "submodule", "add", "-q", url, "libs/sub"]);
+        let root = repo.path.join(".git/modules/libs/sub");
         let none = WorktreeSettings::default();
-        let path = repo.path.join(".git/modules/sub.worktrees/x");
+        let dir = repo.sandbox.join("repo-libs-sub.worktrees");
+        assert_eq!(checked_dir(&root, &none, None, None), Ok(dir.clone()));
+        let path = dir.join("x");
         assert_eq!(checked_dir(&root, &none, Some(&path), None), Ok(path));
-        let hooks = repo.path.join(".git/hooks/x");
-        assert!(checked_dir(&root, &none, Some(&hooks), None).is_err());
+        assert_eq!(PathBuf::from(shown_dir(&root, &none)), dir);
+        for inside in [".git/hooks/x", ".git/modules/libs/sub.worktrees/x"] {
+            let p = repo.path.join(inside);
+            let folder = display_path(p.parent().unwrap());
+            let err = checked_dir(&root, &none, Some(&p), Some(&folder)).unwrap_err();
+            assert!(err.contains("is in a git folder"), "{inside}: {err}");
+        }
+        // A relative setting starts from the main root, a git folder here.
+        let err = checked_dir(&root, &with_dir("wt"), None, None).unwrap_err();
+        assert!(err.contains("is in a git folder"), "{err}");
     }
 
     /// The user's own link, not one of the repository's.

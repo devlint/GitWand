@@ -104,7 +104,7 @@ describe("parity: read-gitwandrc CORS", () => {
     expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
   });
 
-  it("an origin not in ALLOWED_ORIGINS gets no access-control-allow-origin header (proves the fix reuses corsHeaders, not a hardcoded *)", async () => {
+  it("an origin not in ALLOWED_ORIGINS is refused, with no access-control-allow-origin header", async () => {
     const cwd = mkTempRepo("gw-rc-cors-disallowed-");
     writeFileSync(join(cwd, ".gitwandrc"), "{}", "utf-8");
 
@@ -114,7 +114,7 @@ describe("parity: read-gitwandrc CORS", () => {
       body: JSON.stringify({ cwd }),
     });
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(403);
     expect(res.headers.get("access-control-allow-origin")).toBeNull();
   });
 });

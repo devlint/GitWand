@@ -66,4 +66,10 @@ describe("glGetMr, auto-merge support passthrough", () => {
     const detail = await glGetMr("/repo", 3);
     expect(detail.autoMergeSupport).toEqual({ supported: false, reason: null });
   });
+
+  it("gives an empty mergeStateStatus (GitLab has none; GitHub's merge-state blocks never apply)", async () => {
+    tauriInvoke.mockResolvedValue({ number: 3, title: "t" });
+    const detail = await glGetMr("/repo", 3);
+    expect(detail.mergeStateStatus).toBe("");
+  });
 });

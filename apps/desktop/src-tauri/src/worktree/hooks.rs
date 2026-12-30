@@ -235,6 +235,16 @@ impl Hook {
     }
 }
 
+/// How long `teardown` may run, from the text of a `.gitwandrc`:
+/// `worktree.teardownTimeout`, in seconds. Mirror of `devTeardownLimit`.
+pub(crate) fn teardown_limit(rc_text: &str) -> Duration {
+    let secs = serde_json::from_str::<serde_json::Value>(rc_text)
+        .ok()
+        .and_then(|v| v.pointer("/worktree/teardownTimeout")?.as_f64())
+        .map_or(60.0, |s| s.clamp(5.0, 3600.0));
+    Duration::from_secs(secs as u64)
+}
+
 /// The PTY session that runs `hook` for `worktree`, or why it may not.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn hook_spec(
@@ -259,11 +269,14 @@ pub(crate) fn hook_spec(
     let vars = vars_for(cwd, worktree)?;
     Ok(SpawnSpec {
         cwd: PathBuf::from(&vars.path),
+        shown: None,
+        identity: None,
         kind: SpawnKind::Command {
             command: expand(&command, &vars),
             shell,
         },
         env: env(&vars),
+        guarded: false,
         cols,
         rows,
     })
@@ -384,7 +397,7 @@ pub(crate) fn url_for(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::commands::terminal::{event_sinks, spawn_session, TerminalEvent};
+    use crate::commands::terminal::{spawn_session, TerminalEvent};
     use crate::commands::worktree_trust::{hooks_from_rc_text, hooks_hash, save_store};
     use crate::worktree::create::{create_worktree, CreateRequest};
     use crate::worktree::record::Kind;
@@ -497,6 +510,7 @@ mod tests {
                 branch: None,
                 path: None,
                 kind: Kind::Task,
+                source: None,
             },
             Duration::from_secs(20),
         )
@@ -521,6 +535,31 @@ mod tests {
         // Rewritten after trust: the trusted hash no longer matches.
         repo.write(".gitwandrc", r#"{"worktree":{"setup":"echo changed"}}"#);
         assert!(hook_spec(&repo.path, &wt, Hook::Setup, &hash, &store, None, 80, 24).is_err());
+    }
+
+    #[test]
+    fn a_teardown_has_a_limit_whatever_the_file_says() {
+        let secs = |v: &str| {
+            teardown_limit(&format!(r#"{{"worktree":{{"teardownTimeout":{v}}}}}"#)).as_secs()
+        };
+        for (given, used) in [
+            ("120", 120),
+            ("7.9", 7),
+            ("0", 5),
+            ("-3", 5),
+            ("1e12", 3600),
+            (r#""120""#, 60),
+            ("null", 60),
+        ] {
+            assert_eq!(secs(given), used, "{given}");
+        }
+        assert_eq!(teardown_limit("not json").as_secs(), 60);
+        // It is no command: changing it does not ask for trust again.
+        let hash = |rc: &str| hooks_hash(&hooks_from_rc_text(rc));
+        assert_eq!(
+            hash(r#"{"worktree":{"teardown":"x"}}"#),
+            hash(r#"{"worktree":{"teardown":"x","teardownTimeout":9}}"#)
+        );
     }
 
     #[test]
@@ -562,16 +601,21 @@ mod tests {
         let out = Arc::new(Mutex::new(String::new()));
         let sink = Arc::clone(&out);
         let (tx, rx) = std::sync::mpsc::channel();
-        let (on_chunk, on_exit) = event_sinks(move |e| {
-            match e {
-                TerminalEvent::Chunk { data } => sink.lock().unwrap().push_str(&data),
-                TerminalEvent::Exit { code } => {
-                    let _ = tx.send(code);
+        spawn_session(
+            spec,
+            Box::new(move |e| {
+                match e {
+                    TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => {
+                        sink.lock().unwrap().push_str(&data)
+                    }
+                    TerminalEvent::Exit { code, .. } => {
+                        let _ = tx.send(code);
+                    }
                 }
-            }
-            true
-        });
-        spawn_session(spec, on_chunk, on_exit).unwrap();
+                true
+            }),
+        )
+        .unwrap();
         let code = rx.recv_timeout(Duration::from_secs(10)).expect("no exit");
         let out = out.lock().unwrap().clone();
         assert!(out.contains(&wt.to_string_lossy().to_string()), "{out:?}");

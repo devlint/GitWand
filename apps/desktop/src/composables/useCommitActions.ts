@@ -31,6 +31,7 @@ import { useUndoToast } from "./useUndoToast";
 import { useTagSuggestion } from "./useTagSuggestion";
 import { useAIProvider } from "./useAIProvider";
 import { useBranchName } from "./useBranchName";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 
 // ─── Types ───────────────────────────────────────────────
 
@@ -142,6 +143,10 @@ export function useCommitActions(deps: Deps) {
     deleteTagHasLocal: false,
     deleteTagHasRemote: false,
   });
+
+  /** As the AI wrote it. */
+  const tagSuggested = ref("");
+  useTypedDraft(() => modal.value.type === "tag" && isTyped(modal.value.tagMessage, tagSuggested.value));
 
   function closeModal() {
     modal.value = {
@@ -369,7 +374,7 @@ export function useCommitActions(deps: Deps) {
     try {
       const suggestion = await tagAI.suggest(cwd);
       modal.value.tagName = suggestion.name;
-      modal.value.tagMessage = suggestion.message;
+      modal.value.tagMessage = tagSuggested.value = suggestion.message;
     } catch (err: any) {
       modal.value.error = err?.message ?? String(err);
     } finally {

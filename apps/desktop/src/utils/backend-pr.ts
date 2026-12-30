@@ -60,7 +60,7 @@ export async function ghPrFiles(repoPath: string, prNumber: number): Promise<str
     return tauriInvoke<string[]>("pr_files", { cwd: repoPath, number: prNumber });
   }
   const res = await devFetch(
-    `${DEV_SERVER}/api/pr-files?repo=${encodeURIComponent(repoPath)}&pr=${prNumber}`
+    `${DEV_SERVER}/api/pr-files?cwd=${encodeURIComponent(repoPath)}&pr=${prNumber}`
   );
   if (!res.ok) throw new Error(`Failed to get PR files: ${res.status}`);
   return res.json() as Promise<string[]>;
@@ -128,6 +128,59 @@ export interface PullRequest {
   commentCount: number;
   /** Forge-side auto-merge state for this PR (v3.11.0). */
   autoMerge: AutoMergeState;
+  /** GitHub only: the head is in another repository (a fork). Absent or false elsewhere. */
+  crossRepo?: boolean;
+}
+
+/** A `PullRequest` as both backends send it. */
+export interface IpcPullRequest {
+  number: number;
+  title: string;
+  state: string;
+  author: string;
+  branch: string;
+  base: string;
+  draft: boolean;
+  created_at: string;
+  updated_at: string;
+  url: string;
+  additions: number;
+  deletions: number;
+  labels: string[];
+  assignees: string[];
+  review_requested: string[];
+  review_decision: string;
+  merge_state_status: string;
+  checks_rollup: string;
+  comment_count: number;
+  autoMerge?: AutoMergeState;
+  crossRepo?: boolean;
+}
+
+export function prFromIpc(pr: IpcPullRequest): PullRequest {
+  return {
+    number: pr.number,
+    title: pr.title,
+    state: pr.state,
+    author: pr.author,
+    branch: pr.branch,
+    base: pr.base,
+    draft: pr.draft,
+    createdAt: pr.created_at,
+    updatedAt: pr.updated_at,
+    url: pr.url,
+    additions: pr.additions,
+    deletions: pr.deletions,
+    labels: pr.labels,
+    assignees: pr.assignees ?? [],
+    reviewRequested: pr.review_requested ?? [],
+    reviewDecision: pr.review_decision ?? "",
+    mergeStateStatus: pr.merge_state_status ?? "",
+    checksRollup: pr.checks_rollup ?? "",
+    commentCount: pr.comment_count ?? 0,
+    autoMerge: pr.autoMerge ?? CLOSED_AUTO_MERGE,
+    crossRepo: pr.crossRepo ?? false,
+  };
 }
 
 /**
@@ -154,52 +207,8 @@ export async function ghListPrs(
   offset: number = 0,
 ): Promise<PullRequest[]> {
   if (isTauri()) {
-    const raw = await tauriInvoke<
-      Array<{
-        number: number;
-        title: string;
-        state: string;
-        author: string;
-        branch: string;
-        base: string;
-        draft: boolean;
-        created_at: string;
-        updated_at: string;
-        url: string;
-        additions: number;
-        deletions: number;
-        labels: string[];
-        assignees: string[];
-        review_requested: string[];
-        review_decision: string;
-        merge_state_status: string;
-        checks_rollup: string;
-        comment_count: number;
-        autoMerge?: AutoMergeState;
-      }>
-    >("gh_list_prs", { cwd, state, limit, offset });
-    return raw.map((pr) => ({
-      number: pr.number,
-      title: pr.title,
-      state: pr.state,
-      author: pr.author,
-      branch: pr.branch,
-      base: pr.base,
-      draft: pr.draft,
-      createdAt: pr.created_at,
-      updatedAt: pr.updated_at,
-      url: pr.url,
-      additions: pr.additions,
-      deletions: pr.deletions,
-      labels: pr.labels,
-      assignees: pr.assignees ?? [],
-      reviewRequested: pr.review_requested ?? [],
-      reviewDecision: pr.review_decision ?? "",
-      mergeStateStatus: pr.merge_state_status ?? "",
-      checksRollup: pr.checks_rollup ?? "",
-      commentCount: pr.comment_count ?? 0,
-      autoMerge: pr.autoMerge ?? CLOSED_AUTO_MERGE,
-    }));
+    const raw = await tauriInvoke<IpcPullRequest[]>("gh_list_prs", { cwd, state, limit, offset });
+    return raw.map(prFromIpc);
   }
   // Browser dev mode — the dev-server pages like `rest_list_prs` (one page of
   // limit + offset, sliced server-side).
@@ -209,29 +218,7 @@ export async function ghListPrs(
   if (!res.ok) throw new Error(`gh pr list failed: ${res.status}`);
   const raw = await res.json();
   if (raw.error) throw new Error(raw.error);
-  const sliced = raw as any[];
-  return sliced.map((pr: any) => ({
-    number: pr.number,
-    title: pr.title,
-    state: pr.state,
-    author: pr.author,
-    branch: pr.branch,
-    base: pr.base,
-    draft: pr.draft,
-    createdAt: pr.created_at,
-    updatedAt: pr.updated_at,
-    url: pr.url,
-    additions: pr.additions,
-    deletions: pr.deletions,
-    labels: pr.labels,
-    assignees: pr.assignees ?? [],
-    reviewRequested: pr.review_requested ?? [],
-    reviewDecision: pr.review_decision ?? "",
-    mergeStateStatus: pr.merge_state_status ?? "",
-    checksRollup: pr.checks_rollup ?? "",
-    commentCount: pr.comment_count ?? 0,
-    autoMerge: pr.autoMerge ?? CLOSED_AUTO_MERGE,
-  }));
+  return (raw as IpcPullRequest[]).map(prFromIpc);
 }
 
 /**
@@ -509,18 +496,37 @@ export async function ghCheckoutPr(cwd: string, number: number): Promise<void> {
  * Merge a PR (requires `gh` CLI).
  * @param method - "merge", "squash", or "rebase"
  */
-export async function ghMergePr(cwd: string, number: number, method: string = "merge"): Promise<void> {
+export async function ghMergePr(
+  cwd: string,
+  number: number,
+  method: string = "merge",
+  opts: GhMergeOpts = {},
+): Promise<void> {
   if (isTauri()) {
-    await tauriInvoke("gh_merge_pr", { cwd, number, method });
+    // Absent options are left out of the payload: the classic call is unchanged.
+    await tauriInvoke("gh_merge_pr", { cwd, number, method, ...opts });
     return;
   }
-  const resp = await devFetch(`${DEV_SERVER}/api/gh-merge-pr`, {
+  await devPostChecked("gh-merge-pr", { cwd, number, method, ...opts });
+}
+
+/** Dev-server POST whose JSON reply carries an `error` string on failure. */
+async function devPostChecked(route: string, body: unknown): Promise<void> {
+  const resp = await devFetch(`${DEV_SERVER}/api/${route}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, number, method }),
+    body: JSON.stringify(body),
   });
   const data = await resp.json();
   if (data.error) throw new Error(data.error);
+}
+
+/** Options of a merge that is pinned to a head and leaves the branch alone. */
+export interface GhMergeOpts {
+  /** Refuse the merge unless the PR's head is this 40-hex commit. */
+  matchHeadSha?: string;
+  /** Keep the head branch (no `--delete-branch`, no local checkout change). */
+  keepBranch?: boolean;
 }
 
 /**
@@ -536,13 +542,7 @@ export async function ghEnableAutoMerge(
     await tauriInvoke("gh_enable_auto_merge", { cwd, number, method });
     return;
   }
-  const resp = await devFetch(`${DEV_SERVER}/api/gh-enable-auto-merge`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, number, method }),
-  });
-  const data = await resp.json();
-  if (data.error) throw new Error(data.error);
+  await devPostChecked("gh-enable-auto-merge", { cwd, number, method });
 }
 
 /** Cancel a queued auto-merge on a PR. */
@@ -551,19 +551,13 @@ export async function ghDisableAutoMerge(cwd: string, number: number): Promise<v
     await tauriInvoke("gh_disable_auto_merge", { cwd, number });
     return;
   }
-  const resp = await devFetch(`${DEV_SERVER}/api/gh-disable-auto-merge`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, number }),
-  });
-  const data = await resp.json();
-  if (data.error) throw new Error(data.error);
+  await devPostChecked("gh-disable-auto-merge", { cwd, number });
 }
 
 /** Convert a draft PR to ready-for-review via `gh pr ready`. */
 export async function ghPrReady(cwd: string, number: number): Promise<void> {
-  if (!isTauri()) throw new Error("ghPrReady requires Tauri");
-  return tauriInvoke<void>("gh_pr_ready", { cwd, number });
+  if (isTauri()) return tauriInvoke<void>("gh_pr_ready", { cwd, number });
+  await devPostChecked("gh-pr-ready", { cwd, number });
 }
 
 /** Edit a PR's title and/or description; an omitted field is left unchanged. */
@@ -586,16 +580,19 @@ export interface BranchPr {
   url: string;
   /** The merge commit on the base, once merged; null for an open PR. */
   merge_commit_oid: string | null;
+  /** A draft PR. */
+  is_draft: boolean;
 }
 
 /**
- * The PR whose head is `branch` and that is `open` or `merged` (never an
- * unmerged one for `merged`), or null when there is none.
+ * The PR whose head is `branch` and that is `open`, `merged` (never an
+ * unmerged one) or `closed` (closed without merging, the most recent), or
+ * null when there is none.
  */
 export async function ghBranchPr(
   cwd: string,
   branch: string,
-  state: "open" | "merged",
+  state: "open" | "merged" | "closed",
 ): Promise<BranchPr | null> {
   if (isTauri()) {
     return tauriInvoke<BranchPr | null>("gh_branch_pr", { cwd, branch, state }, IPC_TIMEOUT.NETWORK);
@@ -693,6 +690,8 @@ export interface PullRequestDetail {
   labels: string[];
   reviewers: string[];
   mergeable: string;
+  /** Uppercased merge state (CLEAN, BLOCKED, BEHIND, DIRTY, UNSTABLE, DRAFT, HAS_HOOKS); "" unknown. */
+  mergeStateStatus: string;
   checksStatus: string;
   /**
    * Whether the current viewer can merge this PR. `null` when the forge does
@@ -828,6 +827,7 @@ export async function ghPrDetail(cwd: string, number: number): Promise<PullReque
       labels: string[];
       reviewers: string[];
       mergeable: string;
+      merge_state_status?: string;
       checks_status: string;
       can_merge: boolean | null;
       head_sha?: string;
@@ -855,6 +855,7 @@ export async function ghPrDetail(cwd: string, number: number): Promise<PullReque
       labels: raw.labels,
       reviewers: raw.reviewers,
       mergeable: raw.mergeable,
+      mergeStateStatus: raw.merge_state_status ?? "",
       checksStatus: raw.checks_status,
       canMerge: raw.can_merge ?? null,
       headSha: raw.head_sha ?? "",
@@ -873,7 +874,7 @@ export async function ghPrDetail(cwd: string, number: number): Promise<PullReque
     createdAt: raw.created_at, updatedAt: raw.updated_at, mergedAt: raw.merged_at,
     url: raw.url, additions: raw.additions, deletions: raw.deletions,
     changedFiles: raw.changed_files, comments: raw.comments, reviewComments: raw.review_comments,
-    labels: raw.labels, reviewers: raw.reviewers, mergeable: raw.mergeable, checksStatus: raw.checks_status,
+    labels: raw.labels, reviewers: raw.reviewers, mergeable: raw.mergeable, mergeStateStatus: raw.merge_state_status ?? "", checksStatus: raw.checks_status,
     canMerge: raw.can_merge ?? null,
     headSha: raw.head_sha ?? "",
     autoMerge: raw.autoMerge ?? CLOSED_AUTO_MERGE,
@@ -1158,7 +1159,7 @@ export interface PendingReviewComment {
 /** Fetch all reviews for a PR. */
 export async function ghPrListReviews(cwd: string, prNumber: number): Promise<PrReview[]> {
   if (isTauri()) return tauriInvoke<PrReview[]>("gh_pr_reviews", { cwd, number: prNumber });
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/gh-pr-reviews?cwd=${encodeURIComponent(cwd)}&number=${prNumber}`,
   );
   if (!res.ok) throw new Error(`gh pr reviews failed: ${res.status}`);
@@ -1229,7 +1230,7 @@ export interface PrFileHistory {
 
 /** Fetch conflict prediction for a PR (git merge-tree analysis). */
 export async function ghPrConflictPreview(cwd: string, prNumber: number): Promise<PrConflictPreview> {
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/gh-pr-conflict-preview?cwd=${encodeURIComponent(cwd)}&number=${prNumber}`,
   );
   if (!res.ok) throw new Error(`conflict preview failed: ${res.status}`);
@@ -1240,7 +1241,7 @@ export async function ghPrConflictPreview(cwd: string, prNumber: number): Promis
 
 /** Fetch hotspot scores for a list of file paths. */
 export async function ghPrHotspots(cwd: string, paths: string[]): Promise<PrHotspot[]> {
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/gh-pr-hotspots?cwd=${encodeURIComponent(cwd)}&paths=${encodeURIComponent(paths.join(","))}`,
   );
   if (!res.ok) throw new Error(`hotspots failed: ${res.status}`);
@@ -1263,7 +1264,7 @@ export async function ghPrFileHistory(
   cwd: string,
   paths: string[],
 ): Promise<Record<string, PrFileHistory>> {
-  const res = await fetch(
+  const res = await devFetch(
     `${DEV_SERVER}/api/gh-pr-file-history?cwd=${encodeURIComponent(cwd)}&paths=${encodeURIComponent(paths.join(","))}`,
   );
   if (!res.ok) throw new Error(`file history failed: ${res.status}`);
@@ -1481,6 +1482,7 @@ export async function azPrDetail(cwd: string, number: number): Promise<PullReque
       labels: raw.labels,
       reviewers: raw.reviewers,
       mergeable: raw.mergeable,
+      mergeStateStatus: raw.merge_state_status ?? "",
       checksStatus: raw.checks_status,
       canMerge: raw.can_merge ?? null,
       headSha: raw.head_sha ?? "",

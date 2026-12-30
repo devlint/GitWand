@@ -12,7 +12,6 @@
 
 import { ref } from "vue";
 import { getConflictedFiles, gitCommit, gitStage, leftoverConflictMarkers, shellExec } from "../utils/backend";
-import { commitIdentityFor } from "./useIdentity";
 import { t } from "./useI18n";
 
 // ─── Types ────────────────────────────────────────────────────
@@ -175,7 +174,7 @@ export function useCustomAutomations() {
       .replace("{trigger}", matchedFilePath)
       .replace("{file}", matchedFilePath);
     await gitStage(cwd, ["."]);
-    return { output, commitHash: await gitCommit(cwd, message, commitIdentityFor(cwd)) };
+    return { output, commitHash: await gitCommit(cwd, message) };
   }
 
   return {

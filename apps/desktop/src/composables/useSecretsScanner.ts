@@ -114,7 +114,9 @@ export function useSecretsScanner(opts: UseSecretsScannerOptions = {}): UseSecre
         };
       }
     } catch {
-      // No .gitwandrc, or unreadable — fall back to built-ins + app settings only.
+      // Unreadable this time: built-ins + app settings, not cached, so the
+      // repository's own settings apply as soon as they can be read.
+      return resolved;
     }
 
     gitwandrcSecretsCache.set(cwd, resolved);
@@ -165,15 +167,12 @@ export function useSecretsScanner(opts: UseSecretsScannerOptions = {}): UseSecre
 
     let existingRc: Record<string, unknown> = {};
     let existingIgnore: string[] = [];
-    try {
-      const rcRaw = await readGitwandrc(cwd);
-      if (rcRaw.trim()) {
-        existingRc = JSON.parse(rcRaw);
-        const parsed = parseGitwandrc(rcRaw);
-        existingIgnore = parsed?.secrets?.ignore ?? [];
-      }
-    } catch {
-      // Malformed or absent .gitwandrc — write a fresh one below.
+    // An absent file reads as "". One that cannot be read or parsed fails here,
+    // before the write, which would lose the repository's other settings.
+    const rcRaw = await readGitwandrc(cwd);
+    if (rcRaw.trim()) {
+      existingRc = JSON.parse(rcRaw);
+      existingIgnore = parseGitwandrc(rcRaw)?.secrets?.ignore ?? [];
     }
 
     const nextIgnore = Array.from(new Set([...existingIgnore, ...affectedFiles]));

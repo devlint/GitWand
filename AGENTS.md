@@ -40,9 +40,47 @@ Command::new("git").args(["checkout", &branch_name])
 
 ### Never bypass `safe_repo_path()`
 
-`apps/desktop/src-tauri/src/lib.rs` contains `safe_repo_path()` which guards
-against path-traversal attacks. Every file-system operation on user-supplied
-paths must go through this function. Do not inline your own path validation.
+`safe_repo_path()` (`apps/desktop/src-tauri/src/git/cmd.rs`) guards against
+path-traversal attacks: it keeps a relative path inside a folder. Every
+file-system operation on user-supplied paths must go through this function. Do
+not inline your own path validation.
+
+### A command that takes a folder takes a `RepoDir`
+
+`safe_repo_path()` says nothing about the folder itself. The backend works only
+in repositories the user opened through a native window, listed in the registry
+(`src-tauri/src/repo_registry.rs`). Every command declares `cwd: RepoDir`, never
+`cwd: String`: its body cannot run on a folder that was not opened.
+
+- Working directory: `cwd.as_str()`. A file: `cwd.file(rel)`, or
+  `cwd.file_to_write(rel)` before a write. They call `safe_repo_path()`, refuse
+  git's own folder, and in a home-level repository accept only files git tracks.
+  `cwd.given()` only when the frontend has to match the path it sent.
+- A list of folders is checked folder by folder: a refused one keeps its row,
+  with the refusal in `error`.
+- The dev-server checks `cwd`, in the query and the JSON body, before any route
+  runs (`devRepoGate.mjs`), with the same `repo-not-opened: <canonical path>`. A
+  route needs no check of its own unless it reads a file (`openedFileOf`).
+- A place `git worktree list` gives may hold another repository now. Before running
+  git, a hook or a signal there: `guard::listed`, `linked_worktree`, or
+  `is_worktree_of` (`checkStillLinked` / `isWorktreeOf` in the dev-server).
+- Two guards list what is left: `ipc_guard_tests.rs` (`EXEMPT`) and
+  `repoGate.test.ts` (`EXEMPT_FOLDERS` of the gate). A folder under another name
+  or inside a struct goes there, with a reason that names what checks it, or why
+  it is not a folder used on disk. "Trusted" or "internal" is not a reason.
+- A command that starts something the page owns (a session, a watcher, a run)
+  takes a `Page` as its first argument and compares it under the lock where it
+  adds it: a reload may have replaced the page meanwhile.
+- A remote taken from the page is a name `git remote` lists, never an address.
+- Nothing registers a folder without a native answer: no command that takes a
+  path to open, no seeding from `localStorage`. No git process runs in a folder
+  before it is admitted.
+- `gitExec` runs only what `src-tauri/src/git/exec_allowed.json` lists, for both
+  backends. A new call is added there and to the parity test.
+- Tests and the parity probe never read or write the user's
+  `opened-repos.json`. A Rust test uses `Registry::new` or
+  `RepoDir::opened_for_test`; the harness opens its folders with
+  `GITWAND_DEV_OPEN_REPOS`.
 
 ### Never log secrets
 
@@ -131,6 +169,16 @@ App settings exist in two places that must always stay aligned:
 2. `apps/desktop/src/components/SettingsPanel.vue` — local `Settings` interface
 
 When adding a new settings field, add it to **both** files in the same commit.
+
+### Typed text and failed saves
+
+- A text field whose content is lost on quit registers with `useTypedDraft`
+  (`utils/unsavedWork.ts`; `countDrafts` for a store). It counts when it holds
+  words that differ from what the field started with (`isTyped`).
+- Not counted: text the AI wrote and nobody edited, text kept on disk, searches,
+  names, paths, account forms.
+- A file whose write failed is never staged: `git add` would clear its conflict
+  with the markers still in it. Save and stage through `utils/stageSaved.ts`.
 
 ### Sanitize user-generated HTML
 
@@ -242,10 +290,24 @@ A command the frontend invokes must also have an entry in
 `apps/desktop/src/utils/commandRegistry.ts`, naming either its dev-server route
 or the reason it cannot have one. `commandRegistry.test.ts` fails otherwise.
 
+The page may call only what `src-tauri/permissions/domains/*.toml` lists: Tauri refuses
+any other command. Those files are generated from `map/domains.mjs`; after adding,
+removing or re-filing a command, run, from `apps/desktop`:
+`node --experimental-strip-types scripts/ipc-permissions.mjs`. A plugin command the page
+calls is named one by one in `capabilities/default.json`.
+
 This is not bookkeeping: `pnpm dev:web` runs `dev-server.mjs`, not the Rust
 backend, so a command with no route means manual QA silently tests something
 other than what ships. A broken `glab` flag survived in `gl_merge_mr` for
 exactly that reason.
+
+A command that writes a commit or a tag takes `identity: Option<CommitIdentity>`
+and passes it to git through `identity_args`; its wrapper sends
+`commitIdentityFor(cwd)`, and its registry entry says `identity: true`. Git
+forgets it when an operation stops, so continuing one sends it again. Never
+write a commit through `git_exec`. That argument is also how GitWand tells its own
+commits from an agent's (`own_writes.rs`): a commit written without it is reported
+as one that got past the guardrails.
 
 Invoke with a string literal — `tauriInvoke("git_status", …)`. A name built at
 runtime is invisible to the registry, and the guard refuses it.
@@ -258,6 +320,13 @@ maintainer does, at release or in a dedicated commit (declaration committed
 first, then `pnpm app-map` from `apps/desktop`, then `docs/v4/` committed), so
 the snapshot header carries a clean commit id. A feature that fits no domain is
 raised as a decision with the maintainer, not added to `shared`.
+
+`limits.test.ts` keeps files from growing back: a new one stays under 1,500 lines, a
+longer one under its ceiling in `apps/desktop/map/limits.json`, and no file starts
+importing from another domain (importing `shared` is free). New code goes in a file of
+its own: a command's wrapper in the `utils/backend-*.ts` of its domain, re-exported by
+`backend.ts`; a route's work in a `dev-*.mjs` module. The list only shrinks; raising a
+ceiling is a decision to state in the commit.
 
 ---
 
@@ -296,10 +365,15 @@ is a regression risk.
 GitWand supports 5 languages. Every user-visible string must have a key in all
 locale files.
 
-One exception: a native dialog the backend shows so that the webview cannot
-draw or answer it (`open_endpoint_prompt` in `commands/ai_http.rs`, the AI
-endpoint question and its refusal message) keeps its 5 translations in Rust.
-The frontend only passes the locale code, never the text. Keep them in step
+One exception: a native question or message the backend shows so that the webview
+cannot draw or answer it keeps its 5 translations in Rust: the AI endpoint
+(`commands/ai_http.rs`), the folders and the titles of their pickers
+(`commands/repo_registry.rs`), adding an MCP server (`commands/mcp_catalog.rs`),
+quitting, an update and an update that failed (`commands/quit_guard.rs`).
+A new question goes through `ask_native` in `commands/native_prompt.rs` (`reply`
+when a refusal must be told from a failure to ask), never through the dialog
+plugin: Enter and Escape must decline. The frontend passes the locale code,
+counts and flags, never a sentence. Keep the translations in step
 with the locale files when a language is added. Other backend error strings
 (the `Err` of a Rust command, shown as the error detail) stay in English, as
 they always have; this exception is only for text the backend shows itself.

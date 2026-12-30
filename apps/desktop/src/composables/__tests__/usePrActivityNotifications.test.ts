@@ -10,11 +10,24 @@ import { createApp, defineComponent, h as el, ref, type App } from "vue";
 const h = vi.hoisted(() => ({
   refresh: vi.fn(async (_repos: unknown) => {}),
   events: [] as unknown[],
+  fetched: [] as { repoPath: string; error: string | null }[],
 }));
 
 vi.mock("../useLaunchpadPrs", async () => {
   const { ref } = await import("vue");
-  return { useLaunchpadPrs: () => ({ allPrs: ref([]), refresh: h.refresh }) };
+  return {
+    useLaunchpadPrs: () => {
+      const repos = ref<typeof h.fetched>([]);
+      return {
+        allPrs: ref([]),
+        repos,
+        refresh: vi.fn(async (r: unknown) => {
+          await h.refresh(r);
+          repos.value = h.fetched;
+        }),
+      };
+    },
+  };
 });
 vi.mock("../useLaunchpadNotifications", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../useLaunchpadNotifications")>()),
@@ -75,11 +88,11 @@ describe("usePrActivityNotifications", () => {
   const { settings } = useSettings();
   let hidden = false;
 
-  function mount() {
+  function mount(extra: Partial<Parameters<typeof usePrActivityNotifications>[0]> = {}) {
     app = createApp(
       defineComponent({
         setup() {
-          usePrActivityNotifications({ repos: () => repos.value, isOffline: () => offline.value });
+          usePrActivityNotifications({ repos: () => repos.value, isOffline: () => offline.value, ...extra });
           return () => el("div");
         },
       }),
@@ -93,6 +106,7 @@ describe("usePrActivityNotifications", () => {
     vi.clearAllMocks();
     useLogs().clear();
     h.events = [ev("new-pr")];
+    h.fetched = [];
     offline.value = false;
     repos.value = REPOS;
     hidden = false;
@@ -152,5 +166,46 @@ describe("usePrActivityNotifications", () => {
     app = null;
     await tick();
     expect(h.refresh).not.toHaveBeenCalled();
+  });
+
+  it("with onEvents: only the allowed events reach it, the log line is written, no osNotify", async () => {
+    settings.value.notificationLevel = "ci";
+    hidden = true;
+    const fail = ev("ci-flip", { detail: "FAILURE" });
+    h.events = [fail, ev("new-comment")];
+    const onEvents = vi.fn();
+    mount({ onEvents });
+    await tick();
+    expect(onEvents).toHaveBeenCalledTimes(1);
+    expect(onEvents.mock.calls[0][0]).toEqual([fail]);
+    expect(osNotify).not.toHaveBeenCalled();
+    expect(useLogs().entries.value).toHaveLength(1);
+  });
+
+  it("isEnabled overrides the default gate", async () => {
+    settings.value.notifications = false;
+    mount({ isEnabled: () => true });
+    await tick();
+    expect(h.refresh).toHaveBeenCalled();
+  });
+
+  it("onEvents learns which repositories were fetched and which failed", async () => {
+    h.fetched = [
+      { repoPath: "/r", error: null },
+      { repoPath: "/s", error: "gh: HTTP 502" },
+    ];
+    const onEvents = vi.fn();
+    mount({ onEvents });
+    await tick();
+    expect(onEvents.mock.calls[0][2]).toEqual([
+      { repoPath: "/r", ok: true },
+      { repoPath: "/s", ok: false },
+    ]);
+    h.events = [];
+    await tick();
+    expect(onEvents.mock.calls[1][2]).toEqual([
+      { repoPath: "/r", ok: true },
+      { repoPath: "/s", ok: false },
+    ]);
   });
 });

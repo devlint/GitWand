@@ -134,6 +134,13 @@ describe("CommitReviewModal", () => {
       expect(onFixWithAgent).not.toHaveBeenCalled();
     });
 
+    it("is hidden, picker and button, when allowFixWithAgent is false; Close stays", () => {
+      mount({ allowFixWithAgent: false });
+      expect(document.querySelector(".crm-fix-tool")).toBeNull();
+      expect(document.querySelector(".crm-fix-btn")).toBeNull();
+      expect(document.querySelector(".crm-footer-close")).not.toBeNull();
+    });
+
     it("never renders a scratch-worktree checkbox", () => {
       mount();
       expect(document.querySelector(".crm-fix-scratch")).toBeNull();
@@ -154,6 +161,85 @@ describe("CommitReviewModal", () => {
     it("hides the iteration/coverage line before any review has run", () => {
       mount({ iterations: 0, coverage: 0 });
       expect(document.querySelector(".crm-stats")).toBeNull();
+    });
+  });
+  // ── v4 sixteenth slice — Send to agent (workspace only) ─────────────────
+  describe("send to agent", () => {
+    const agentSend = { one: "Send one", all: "Send every one", reason: null, error: "", titleOne: "Paste one", titleAll: "Paste all" };
+
+    it("without the prop, renders as v3: no send button, no failure line, the same buttons", () => {
+      mount();
+      expect(document.querySelector("[data-agent-send]")).toBeNull();
+      expect(document.querySelector(".crm-send-error")).toBeNull();
+      expect(document.body.textContent).not.toContain("Send");
+      const row = document.querySelector(".crm-item__actions")!;
+      expect([...row.querySelectorAll("button")].map((b) => b.className)).toEqual([
+        "bm-btn bm-btn--ghost crm-btn-compact crm-item__jump",
+        "bm-btn bm-btn--ghost crm-btn-compact crm-item__dismiss",
+      ]);
+      const footer = document.querySelector(".base-modal__footer")!;
+      expect([...footer.querySelectorAll("button")].map((b) => b.className)).toEqual([
+        "bm-btn bm-btn--primary crm-btn-compact crm-fix-btn",
+        "bm-btn bm-btn--ghost crm-footer-close",
+      ]);
+    });
+
+    it("with the prop, one button per finding and one in the footer, emitting the finding or null", () => {
+      const onSendToAgent = vi.fn();
+      mount({ agentSend, allowFixWithAgent: false, onSendToAgent });
+      const ones = document.querySelectorAll<HTMLButtonElement>('[data-agent-send="one"]');
+      expect(ones.length).toBe(3);
+      expect(ones[0].textContent!.trim()).toBe("Send one");
+      expect(ones[0].className).toContain("bm-btn bm-btn--ghost crm-btn-compact");
+      ones[0].click();
+      expect(onSendToAgent).toHaveBeenLastCalledWith(findings[1]);
+      const all = document.querySelector<HTMLButtonElement>('[data-agent-send="all"]')!;
+      expect(all.textContent!.trim()).toBe("Send every one");
+      all.click();
+      expect(onSendToAgent).toHaveBeenLastCalledWith(null);
+    });
+
+    it("enabled send buttons carry their tooltip", () => {
+      mount({ agentSend });
+      const one = document.querySelector<HTMLButtonElement>('[data-agent-send="one"]')!;
+      const all = document.querySelector<HTMLButtonElement>('[data-agent-send="all"]')!;
+      expect(one.title).toBe("Paste one");
+      expect(all.title).toBe("Paste all");
+    });
+
+    it("a reason disables every send button with the reason as title", () => {
+      const onSendToAgent = vi.fn();
+      mount({ agentSend: { ...agentSend, reason: "Start an agent" }, onSendToAgent });
+      const buttons = [...document.querySelectorAll<HTMLButtonElement>("[data-agent-send]")];
+      expect(buttons.length).toBe(4);
+      for (const b of buttons) {
+        expect(b.disabled).toBe(true);
+        expect(b.title).toBe("Start an agent");
+        b.click();
+      }
+      expect(onSendToAgent).not.toHaveBeenCalled();
+    });
+
+    it("shows the failure line", () => {
+      mount({ agentSend: { ...agentSend, error: "Could not paste" } });
+      const line = document.querySelector(".crm-send-error")!;
+      expect(line.textContent).toBe("Could not paste");
+      expect(line.getAttribute("role")).toBe("alert");
+    });
+
+    it("only one footer group pushes to the left: the picker when shown, else send all", () => {
+      mount({ agentSend, allowFixWithAgent: false });
+      expect(document.querySelector('[data-agent-send="all"]')!.classList.contains("crm-send--push")).toBe(true);
+      app!.unmount();
+      container.remove();
+      mount({ agentSend });
+      expect(document.querySelector('[data-agent-send="all"]')!.classList.contains("crm-send--push")).toBe(false);
+      expect(document.querySelector(".crm-fix-agent")).not.toBeNull();
+    });
+
+    it("send all is off with no finding", () => {
+      mount({ findings: [], agentSend });
+      expect(document.querySelector<HTMLButtonElement>('[data-agent-send="all"]')!.disabled).toBe(true);
     });
   });
 });

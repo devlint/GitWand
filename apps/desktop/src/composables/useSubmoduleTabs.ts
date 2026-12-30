@@ -1,4 +1,5 @@
 import { gitCheckEmbeddedRepo } from "../utils/backend";
+import { folderKey } from "../workspace/paths";
 import { useI18n } from "./useI18n";
 
 /**
@@ -7,8 +8,9 @@ import { useI18n } from "./useI18n";
  * only looks like a repository, so the backend looks at it first.
  *
  * Where such a tab came from is remembered: what is on disk may have changed
- * when the tab is restored, or opened again from the recent folders. A folder
- * picked in the system's window has no origin and is never checked.
+ * when the tab is restored, or opened again from the recent folders.
+ * `useRepoAdmission` asks `lookInside` with each of its checks. A folder picked
+ * in the system's window has no origin (`pickRepo` calls `forgetOrigin`).
  */
 interface Origin {
   repo: string;
@@ -42,6 +44,33 @@ function save(origins: Map<string, Origin>) {
 
 const withoutTrailingSlash = (path: string) => path.replace(/\/+$/, "") || path;
 
+/** The tabs in `origins` on the folder `path`: on Windows, the picker and a tab write it differently. */
+const tabsOn = (origins: Map<string, Origin>, path: string) =>
+  [...origins.keys()].filter((tab) => folderKey(tab) === folderKey(path));
+
+export function hasOrigin(path: string): boolean {
+  return tabsOn(load(), path).length > 0;
+}
+
+/** The user picked this folder: it is their choice from now on. */
+export function forgetOrigin(path: string) {
+  const origins = load();
+  const tabs = tabsOn(origins, path);
+  for (const tab of tabs) origins.delete(tab);
+  if (tabs.length) save(origins);
+}
+
+/**
+ * What is at `path` now, when it was opened from a repository around it; `null`
+ * otherwise. Rejects when it cannot tell. Waits for what is running in that
+ * repository (a fetch, an update), however long.
+ */
+export async function lookInside(path: string) {
+  const origins = load();
+  const origin = origins.get(tabsOn(origins, path)[0]);
+  return origin ? gitCheckEmbeddedRepo(origin.repo, origin.path, true) : null;
+}
+
 export function useSubmoduleTabs(options: {
   openTab: (path: string) => unknown;
   /** The open tabs and the recent folders: what can be opened again. */
@@ -50,7 +79,6 @@ export function useSubmoduleTabs(options: {
   report: (message: string) => void;
 }) {
   const { t } = useI18n();
-  const origins = load();
 
   async function check({ repo, path }: Origin): Promise<boolean> {
     try {
@@ -70,25 +98,16 @@ export function useSubmoduleTabs(options: {
     // `git status` ends a folder with a slash.
     const origin = { repo, path: withoutTrailingSlash(path) };
     if (!(await check(origin))) return;
-    const tab = `${repo.replace(/\/+$/, "")}/${origin.path}`;
-    origins.delete(tab);
+    const origins = load();
+    const around = /^([A-Za-z]:|\\\\)/.test(repo) ? repo.replace(/[\\/]+$/, "") : repo.replace(/\/+$/, "");
+    const tab = `${around}/${origin.path}`;
+    for (const same of tabsOn(origins, tab)) origins.delete(same);
     origins.set(tab, origin);
     options.openTab(tab);
-    const known = new Set(options.knownPaths().map(withoutTrailingSlash));
-    for (const path of [...origins.keys()]) if (!known.has(path)) origins.delete(path);
+    const known = new Set(options.knownPaths().map(folderKey));
+    for (const path of [...origins.keys()]) if (!known.has(folderKey(path))) origins.delete(path);
     save(origins);
   }
 
-  /** Whether git may run at `path`, a tab or a recent folder. */
-  async function mayOpen(path: string): Promise<boolean> {
-    const origin = origins.get(withoutTrailingSlash(path));
-    return origin === undefined || check(origin);
-  }
-
-  /** The user picked this folder: it is their choice from now on. */
-  function forgetOrigin(path: string) {
-    if (origins.delete(withoutTrailingSlash(path))) save(origins);
-  }
-
-  return { openInside, mayOpen, forgetOrigin };
+  return { openInside };
 }

@@ -1,0 +1,364 @@
+/*
+ * The shared Files internals in the workspace's language: the editor area's
+ * toolbar (hosted in Files mode's header row), Diff | File and the side
+ * switches, the file tabs, the All files tree, the diff and the empty state.
+ * FileEditorArea, FileTreePane and DiffViewer are shared with the classic
+ * interface and stay as they are: every rule here sits under
+ * `.ws-root .ws-files` (Files mode's root), so the classic Files view, PR
+ * review and commit diff are untouched.
+ *
+ * Specificity: these rules are (0,3,0) and up, above the components' scoped
+ * (0,2,0) ones, whatever order the chunks' CSS loads in. A state listed with
+ * its own `:hover` keeps its look under the hover rule.
+ *
+ * Imported by WorkspaceBody.vue only; no animation, no transition.
+ */
+
+/* Toolbar buttons: the secondary small look, written out (they are not `.btn`). */
+.ws-root .ws-files .fe__action-btn {
+  padding: 4px 10px;
+  gap: 6px;
+  border: 1px solid var(--ws-btn-secondary-border);
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-btn-secondary-bg);
+  color: var(--ws-btn-secondary-text);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+}
+.ws-root .ws-files .fe__action-btn:hover:not(:disabled) {
+  background: var(--ws-btn-secondary-hover);
+  color: var(--ws-btn-secondary-text);
+}
+.ws-root .ws-files .fe__action-btn--active,
+.ws-root .ws-files .fe__action-btn--active:hover:not(:disabled) {
+  color: var(--ws-link);
+  border-color: var(--ws-sel-ring);
+}
+
+.ws-root .ws-files .fe__header-divider {
+  background: var(--ws-line);
+}
+
+/* Not hosted (first render only): the toolbar's own row. */
+.ws-root .ws-files .fea__toolbar {
+  border-bottom-color: var(--ws-inset-border);
+}
+
+/* Diff | File and the side switches: the segmented track of `.fm__seg`. */
+.ws-root .ws-files .fe__seg {
+  padding: 3px;
+  gap: 2px;
+  background: var(--ws-track);
+  border: none;
+  border-radius: 9px;
+  overflow: visible;
+}
+.ws-root .ws-files .fe__seg-btn {
+  padding: 4px 10px;
+  border-radius: var(--ws-radius-sm);
+  color: var(--ws-text-muted);
+}
+.ws-root .ws-files .fe__seg-btn[aria-checked="true"] {
+  background: var(--ws-seg-on-bg);
+  color: var(--ws-text);
+  box-shadow: var(--ws-seg-on-shadow);
+}
+
+/* File tabs. */
+.ws-root .ws-files .fe__tabs {
+  gap: 2px;
+  padding: 6px 10px 0;
+  border-bottom: 1px solid var(--ws-inset-border);
+}
+.ws-root .ws-files .fe__tab {
+  border-right: none;
+  border-radius: var(--ws-radius-sm) var(--ws-radius-sm) 0 0;
+  padding: 6px 12px;
+  color: var(--ws-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+.ws-root .ws-files .fe__tab:hover {
+  background: var(--ws-hover);
+  color: var(--ws-text);
+}
+/* Focused by keyboard: full text colour, so its ✕ (at .7) stays at 3:1. */
+.ws-root .ws-files .fe__tab:focus-visible {
+  color: var(--ws-text);
+}
+.ws-root .ws-files .fe__tab--active,
+.ws-root .ws-files .fe__tab--active:hover {
+  background: var(--ws-panel);
+  color: var(--ws-text);
+  box-shadow: inset 0 -2px 0 var(--ws-accent);
+}
+.ws-root .ws-files .fe__tab-dot {
+  background: var(--ws-accent);
+}
+.ws-root .ws-files .fe__tab-close {
+  opacity: 0;
+}
+.ws-root .ws-files .fe__tab:hover .fe__tab-close,
+.ws-root .ws-files .fe__tab:focus-visible .fe__tab-close,
+.ws-root .ws-files .fe__tab--active .fe__tab-close {
+  opacity: .7;
+}
+
+.ws-root .ws-files .fe__notice {
+  color: var(--ws-text-muted);
+  border-bottom-color: var(--ws-inset-border);
+}
+
+/*
+ * The All files tree. FileTreePane positions its rows and indents them by
+ * depth (`rowStyle`): no side margin here, it would shift that math.
+ */
+.ws-root .ws-files .ftp {
+  border-right: none;
+  background: transparent;
+}
+.ws-root .ws-files .ftp__toolbar {
+  padding: 0 12px 8px;
+  border-bottom: none;
+  color: var(--ws-text-muted);
+}
+.ws-root .ws-files .ftp__row {
+  border-radius: 8px;
+  color: var(--ws-text-secondary);
+}
+.ws-root .ws-files .ftp__row:hover {
+  background: var(--ws-hover);
+}
+/*
+ * Ignored rows: the shared 0.5 opacity drops their text under 4.5:1 (3.3 dark,
+ * 2.4 light). Dimmed by the muted colour and italics instead. Before the
+ * cursor rule, so an ignored cursor row takes the selected text colour.
+ */
+.ws-root .ws-files .ftp__row--ignored {
+  opacity: 1;
+  color: var(--ws-text-muted);
+  font-style: italic;
+}
+/* The tree's cursor row, as the selected row. */
+.ws-root .ws-files .ftp__row--active,
+.ws-root .ws-files .ftp__row--active:hover {
+  background: var(--ws-sel-bg);
+  color: var(--ws-text);
+  box-shadow: inset 0 0 0 1px var(--ws-sel-ring);
+}
+.ws-root .ws-files .ftp__scroll:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ws-accent);
+}
+/*
+ * The keyboard cursor while the tree has focus: the accent ring, as the
+ * changes list (`ChangesList.vue`, `.cl__row--cursor`). The selection ring
+ * alone is under 3:1. (0,5,0): above the row's hover rules.
+ */
+.ws-root .ws-files .ftp__scroll:focus-visible .ftp__row--active {
+  box-shadow: inset 0 0 0 2px var(--ws-accent);
+}
+.ws-root .ws-files .ftp__status--added,
+.ws-root .ws-files .ftp__status--untracked {
+  color: var(--ws-badge-a-text);
+}
+/* Renamed: violet, as the list's R badge. */
+.ws-root .ws-files .ftp__status--renamed {
+  color: var(--ws-badge-r-text);
+}
+.ws-root .ws-files .ftp__status--modified {
+  color: var(--ws-badge-m-text);
+}
+.ws-root .ws-files .ftp__status--deleted,
+.ws-root .ws-files .ftp__status--conflicted {
+  color: var(--ws-badge-d-text);
+}
+.ws-root .ws-files .ftp__badge {
+  border-radius: 5px;
+  background: var(--ws-badge-m-bg);
+  color: var(--ws-badge-m-text);
+}
+.ws-root .ws-files .ftp__badge--conflicted {
+  background: var(--ws-badge-d-bg);
+  color: var(--ws-badge-d-text);
+}
+
+/*
+ * The diff (DiffViewer) on the inset. Its header drops the file name and path:
+ * the Files header row already shows them (decision 3). The stats, hunk
+ * navigation and inline / side-by-side toggle stay.
+ */
+.ws-root .ws-files .diff-viewer {
+  background: var(--ws-inset);
+}
+/* With the path hidden, the stats, navigation and toggle sit on the right. */
+.ws-root .ws-files .diff-header {
+  justify-content: flex-end;
+  background: transparent;
+  border-bottom-color: var(--ws-inset-border);
+  padding: 8px 14px;
+}
+.ws-root .ws-files .diff-file-info {
+  display: none;
+}
+.ws-root .ws-files .diff-stat--add {
+  color: var(--ws-add);
+}
+.ws-root .ws-files .diff-stat--del {
+  color: var(--ws-del);
+}
+.ws-root .ws-files .diff-mode-toggle {
+  background: var(--ws-track);
+  border-radius: 9px;
+  padding: 3px;
+}
+.ws-root .ws-files .diff-mode-btn {
+  border-radius: var(--ws-radius-sm);
+  color: var(--ws-text-muted);
+}
+.ws-root .ws-files .diff-mode-btn:hover {
+  color: var(--ws-text);
+}
+.ws-root .ws-files .diff-mode-btn--active,
+.ws-root .ws-files .diff-mode-btn--active:hover {
+  background: var(--ws-seg-on-bg);
+  color: var(--ws-text);
+  box-shadow: var(--ws-seg-on-shadow);
+}
+/*
+ * Hunk navigation and file history: plain icon buttons on the header, as the
+ * toolbar's. (0,4,0) and (0,5,0): above DiffViewer's scoped rules, its
+ * `.diff-nav-btn:hover:not(:disabled)` included. Disabled, the shared 0.3
+ * opacity gives way to the muted colour, readable on the inset.
+ */
+.ws-root .ws-files .diff-nav-btn,
+.ws-root .ws-files .diff-history-btn {
+  background: transparent;
+  color: var(--ws-text-secondary);
+  border-radius: var(--ws-radius-sm);
+}
+.ws-root .ws-files .diff-nav-btn:hover:not(:disabled),
+.ws-root .ws-files .diff-history-btn:hover {
+  background: var(--ws-hover);
+  color: var(--ws-text);
+}
+.ws-root .ws-files .diff-nav-btn:disabled {
+  opacity: 1;
+  color: var(--ws-text-muted);
+}
+.ws-root .ws-files .diff-nav-count {
+  color: var(--ws-text-muted);
+}
+.ws-root .ws-files .hunk-header {
+  background: var(--ws-inset);
+  color: var(--ws-text-muted);
+  border-bottom-color: var(--ws-inset-border);
+}
+.ws-root .ws-files .diff-minimap {
+  background: var(--ws-inset);
+  border-left-color: var(--ws-inset-border);
+}
+
+/* Lines, inline and side by side. */
+.ws-root .ws-files .diff-line--context,
+.ws-root .ws-files .sbs-cell--context {
+  background: var(--ws-inset);
+}
+.ws-root .ws-files .diff-line--add,
+.ws-root .ws-files .sbs-cell--add {
+  background: var(--ws-diff-add-bg);
+}
+.ws-root .ws-files .diff-line--delete,
+.ws-root .ws-files .sbs-cell--delete {
+  background: var(--ws-diff-del-bg);
+}
+/* The shared 0.5 opacity would halve the shade to nothing. */
+.ws-root .ws-files .sbs-cell--empty {
+  background: var(--ws-hover);
+  opacity: 1;
+}
+.ws-root .ws-files .sbs-gutter {
+  background: var(--ws-inset-border);
+}
+/*
+ * Line numbers at full opacity in one readable colour: the shared 0.5 / 0.7
+ * opacities fail 4.5:1 in light. Each shared variant is listed at its own
+ * specificity, plus ours.
+ */
+.ws-root .ws-files .line-no,
+.ws-root .ws-files .diff-line--add .line-no:nth-child(2),
+.ws-root .ws-files .diff-line--delete .line-no:first-child,
+.ws-root .ws-files .sbs-cell--add.line-no,
+.ws-root .ws-files .sbs-cell--delete.line-no {
+  color: var(--ws-diff-lineno);
+  opacity: 1;
+  border-right-color: var(--ws-inset-border);
+}
+.ws-root .ws-files .diff-line--add .line-marker,
+.ws-root .ws-files .sbs-cell--add.line-marker {
+  color: var(--ws-add);
+}
+.ws-root .ws-files .diff-line--delete .line-marker,
+.ws-root .ws-files .sbs-cell--delete.line-marker {
+  color: var(--ws-del);
+}
+/* The shared 0.8 drops removed text under 4.5:1 on the light tint; the tint and the marker say "removed". */
+.ws-root .ws-files .diff-line--delete .line-content {
+  opacity: 1;
+}
+
+/*
+ * No tab open: the hint, centred under a file icon. Without a tab there is no
+ * `.fe__tabs`; every other `.fe__empty` (loading, binary, the diff's
+ * placeholders) needs an active tab. Where `:has()` is missing, the line shows
+ * without the icon.
+ */
+.ws-root .ws-files .fe__editor-pane:not(:has(> .fe__tabs)) > .fe__empty {
+  flex-direction: column;
+  gap: 10px;
+  color: var(--ws-text-muted);
+  font-size: var(--font-size-sm);
+}
+.ws-root .ws-files .fe__editor-pane:not(:has(> .fe__tabs)) > .fe__empty::before {
+  content: "";
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  background: var(--ws-empty-icon);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/*
+ * Scrolling containers (the lists, the tree, the diff, the editor): where both
+ * scrollbars meet, the corner square takes the inset, not the UA's white.
+ */
+.ws-root .ws-files ::-webkit-scrollbar-corner,
+.ws-root .ws-files::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/*
+ * The File view's editor on the inset, in both themes: One Dark keeps its own
+ * #282c34 (`.ͼo .cm-gutters` and the like, (0,2,0)); these are (0,3,0) and up.
+ * Syntax colours are left alone.
+ */
+.ws-root .ws-files .cm-editor,
+.ws-root .ws-files .cm-scroller {
+  background: var(--ws-inset);
+}
+.ws-root .ws-files .cm-gutters {
+  background: var(--ws-inset);
+  color: var(--ws-diff-lineno);
+  border: 0 solid var(--ws-inset-border);
+}
+/* The line numbers' side faces the code; so does the blame gutter's, after it. */
+.ws-root .ws-files .cm-gutters.cm-gutters-before {
+  border-right-width: 1px;
+}
+.ws-root .ws-files .cm-gutters.cm-gutters-after {
+  border-left-width: 1px;
+}
+.ws-root .ws-files .cm-activeLine,
+.ws-root .ws-files .cm-activeLineGutter {
+  background: var(--ws-hover);
+}

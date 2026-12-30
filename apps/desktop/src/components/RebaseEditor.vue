@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { useI18n } from "../composables/useI18n";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import {
   useInteractiveRebase,
   getPendingSplitAtHead,
@@ -259,6 +260,15 @@ function pickAction(index: number, action: RebaseAction) {
 // ─── Reword inline edit ──────────────────────────────────────
 const editingIndex = ref<number | null>(null);
 const editMessage = ref("");
+
+/** A message written for a rebase not started yet: once it runs, git holds them. */
+useTypedDraft(
+  () =>
+    !rebase.progress.value?.inProgress &&
+    rebase.todoEntries.value.some(
+      (e, i) => e.action === "reword" && isTyped(i === editingIndex.value ? editMessage.value : e.newMessage ?? "", e.message),
+    ),
+);
 
 function startReword(index: number) {
   window.getSelection()?.removeAllRanges();

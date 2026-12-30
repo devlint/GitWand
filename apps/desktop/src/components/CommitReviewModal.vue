@@ -36,8 +36,16 @@ const props = withDefaults(
     iterations?: number;
     /** Task 4 — share (0-100) of the current staged diff already reviewed. */
     coverage?: number;
+    /** Shows the "Fix with agent" picker. The workspace hides it: there the
+     *  fix belongs to the task's own agent, a design of its own. */
+    allowFixWithAgent?: boolean;
+    /** The workspace's "Send to agent" (v4): the buttons' labels, the reason they
+     *  are off (also their title) and the failure line, all translated by the
+     *  caller (the workspace's dictionaries stay out of the main chunk). Null
+     *  (v3): nothing of it is rendered. */
+    agentSend?: { one: string; all: string; reason: string | null; error: string; titleOne: string; titleAll: string } | null;
   }>(),
-  { summary: "", truncated: false, iterations: 0, coverage: 0 },
+  { summary: "", truncated: false, iterations: 0, coverage: 0, allowFixWithAgent: true, agentSend: null },
 );
 
 const emit = defineEmits<{
@@ -45,6 +53,8 @@ const emit = defineEmits<{
   dismiss: [id: string];
   close: [];
   "fix-with-agent": [{ tool: TerminalTabType }];
+  /** The finding, or null for all of them. */
+  "send-to-agent": [finding: ReviewFinding | null];
 }>();
 
 const { t } = useI18n();
@@ -108,6 +118,8 @@ const sortedFindings = computed(() => sortFindingsForReview(props.findings));
       <span class="crm-stats__coverage">{{ t('commitReview.coverage', props.coverage) }}</span>
     </div>
 
+    <p v-if="props.agentSend?.error" class="crm-send-error" role="alert">{{ props.agentSend.error }}</p>
+
     <div v-if="sortedFindings.length === 0" class="crm-empty">{{ t('commitReview.empty') }}</div>
     <ul v-else class="crm-list">
       <li v-for="f in sortedFindings" :key="f.id" class="crm-item">
@@ -125,12 +137,31 @@ const sortedFindings = computed(() => sortFindingsForReview(props.findings));
           <button type="button" class="bm-btn bm-btn--ghost crm-btn-compact crm-item__dismiss" @click="emit('dismiss', f.id)">
             {{ t('commitReview.dismiss') }}
           </button>
+          <button
+            v-if="props.agentSend"
+            type="button"
+            class="bm-btn bm-btn--ghost crm-btn-compact crm-send"
+            data-agent-send="one"
+            :disabled="props.agentSend.reason !== null"
+            :title="props.agentSend.reason ?? props.agentSend.titleOne"
+            @click="emit('send-to-agent', f)"
+          >{{ props.agentSend.one }}</button>
         </div>
       </li>
     </ul>
 
     <template #footer>
-      <div class="crm-fix-agent">
+      <button
+        v-if="props.agentSend"
+        type="button"
+        class="bm-btn bm-btn--ghost crm-btn-compact crm-send crm-send--all"
+        :class="{ 'crm-send--push': !props.allowFixWithAgent }"
+        data-agent-send="all"
+        :disabled="props.agentSend.reason !== null || props.findings.length === 0"
+        :title="props.agentSend.reason ?? props.agentSend.titleAll"
+        @click="emit('send-to-agent', null)"
+      >{{ props.agentSend.all }}</button>
+      <div v-if="props.allowFixWithAgent" class="crm-fix-agent">
         <select v-model="selectedTool" class="crm-fix-tool" :aria-label="t('commitReview.fixWithAgent')">
           <option v-for="tool in FIX_AGENT_TOOLS" :key="tool" :value="tool">
             {{ toolLabel(tool) }}
@@ -181,6 +212,18 @@ const sortedFindings = computed(() => sortFindingsForReview(props.findings));
   /* Pushes this group to the left of the footer while `justify-content:
      flex-end` on `.base-modal__footer` keeps Close pinned to the right. */
   margin-right: auto;
+}
+
+/* Left of the footer, like the v3 picker it stands in for. Only one group
+   pushes: with the picker shown too, the picker's own margin does it. */
+.crm-send--push {
+  margin-right: auto;
+}
+
+.crm-send-error {
+  margin: 0 0 var(--space-4);
+  color: var(--color-danger, var(--color-text));
+  font-size: var(--font-size-sm);
 }
 
 .crm-fix-tool {

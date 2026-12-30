@@ -126,7 +126,9 @@ function runGenerate() {
 async function copy() {
   if (!draft.value.markdown) return;
   try {
-    await navigator.clipboard.writeText(draft.value.markdown);
+    const { markdown } = draft.value;
+    await navigator.clipboard.writeText(markdown);
+    draft.value.kept = markdown;
     copied.value = true;
     setTimeout(() => { copied.value = false; }, 1500);
   } catch { /* clipboard perms may be denied */ }

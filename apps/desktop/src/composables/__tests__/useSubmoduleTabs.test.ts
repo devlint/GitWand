@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 const check = vi.hoisted(() => vi.fn());
 vi.mock("../../utils/backend", () => ({ gitCheckEmbeddedRepo: check }));
-import { useSubmoduleTabs } from "../useSubmoduleTabs";
+import { forgetOrigin, lookInside, useSubmoduleTabs } from "../useSubmoduleTabs";
 
 let stored: Record<string, string>;
 let opened: string[];
@@ -48,18 +48,17 @@ describe("useSubmoduleTabs", () => {
     expect(told[2]).toContain("no answer");
   });
 
-  it("checks a restored tab again, but never a folder the user picked", async () => {
+  it("looks again at a restored tab, but never at a folder the user picked", async () => {
     await tabs().openInside("/r", "x");
     // After a restart.
-    const after = tabs();
     check.mockClear().mockResolvedValue("refused");
-    expect(await after.mayOpen("/elsewhere")).toBe(true);
+    expect(await lookInside("/elsewhere")).toBe(null);
     expect(check).not.toHaveBeenCalled();
-    expect(await after.mayOpen("/r/x/")).toBe(false);
-    expect(check).toHaveBeenCalledWith("/r", "x");
-    after.forgetOrigin("/r/x");
-    expect(await after.mayOpen("/r/x")).toBe(true);
-    expect(await tabs().mayOpen("/r/x")).toBe(true);
+    expect(await lookInside("/r/x/")).toBe("refused");
+    expect(check).toHaveBeenCalledWith("/r", "x", true);
+    // As the picker does, from either interface.
+    forgetOrigin("/r/x");
+    expect(await lookInside("/r/x")).toBe(null);
   });
 
   it("forgets where a tab came from only when it is neither open nor recent", async () => {
@@ -77,18 +76,36 @@ describe("useSubmoduleTabs", () => {
       "/r/open", "/r/recent", "/r/other 59",
     ]);
     // After a restart, too.
-    for (const now of [first, tabs()]) {
-      check.mockClear().mockResolvedValue("refused");
-      expect(await now.mayOpen("/r/open")).toBe(false);
-      expect(await now.mayOpen("/r/recent")).toBe(false);
-      expect(check.mock.calls).toEqual([["/r", "open"], ["/r", "recent"]]);
-    }
+    check.mockClear().mockResolvedValue("refused");
+    for (const path of ["/r/open", "/r/recent"]) expect(await lookInside(path)).toBe("refused");
+    expect(check.mock.calls).toEqual([["/r", "open", true], ["/r", "recent", true]]);
+  });
+
+  it("on Windows, keeps one origin for a folder, whichever way it is written", async () => {
+    await tabs().openInside("C:\\r\\", "a/b");
+    expect(opened).toEqual(["C:\\r/a/b"]);
+    opened = ["C:\\r\\a\\b"];
+    await tabs().openInside("c:\\R", "a/b");
+    expect(JSON.parse(stored["gitwand-submodule-tabs"])).toEqual([["c:\\R/a/b", { repo: "c:\\R", path: "a/b" }]]);
+    await tabs().openInside("C:\\r", "other");
+    expect(await lookInside("C:\\r\\a\\b")).toBe("ok");
+    forgetOrigin("C:\\r\\a\\b");
+    expect(await lookInside("C:\\r/a/b")).toBe(null);
+  });
+
+  it("elsewhere, a backslash is part of a name: opening `a\\b` leaves the origin of `a/b`", async () => {
+    await tabs().openInside("/r", "a/b");
+    opened = ["/r/a/b"];
+    await tabs().openInside("/r", "a\\b");
+    forgetOrigin("/r/a\\b");
+    expect(await lookInside("/r/a\\b")).toBe(null);
+    expect(await lookInside("/r/a/b")).toBe("ok");
   });
 
   it("reads nothing from a damaged store", async () => {
     for (const text of ["{", "{}", '[["/r/x"],["/r/x",{"repo":1}],null]']) {
       stored["gitwand-submodule-tabs"] = text;
-      expect(await tabs().mayOpen("/r/x")).toBe(true);
+      expect(await lookInside("/r/x")).toBe(null);
     }
   });
 });
@@ -103,6 +120,12 @@ describe("wiring", () => {
       expect(app).toContain(`@${event}="handleOpenSubmodule`);
     }
     expect(read("components/SubmodulePanel.vue")).not.toContain("open-tab");
+    const workspace = read("workspace/WorkspaceBody.vue");
+    expect(workspace).toContain("openSubmodule: (cwd, path) => void submoduleTabs.openInside(cwd, path)");
+    expect(read("workspace/ToolWindows.vue")).toContain('@open-submodule="on.submoduleOpen"');
+    for (const source of [app, workspace]) {
+      expect(source).toMatch(/knownPaths: \(\) => \[\.\.\.repoTabs(\.tabs)?\.value, \.\.\.folderHistory\.value\]\.map\(\(\{ path \}\) => path\)/);
+    }
   });
 
   it("a refusal names the button that opens a folder, as the user reads it", () => {
@@ -111,17 +134,9 @@ describe("wiring", () => {
       const label = locale.match(/\n {4}openFolder: "(.+)"/)?.[1];
       expect(label, code).toBeTruthy();
       expect(locale.match(/\n {4}openRefused: "(.+)"/)?.[1], code).toContain(label);
+      const access = locale.slice(locale.indexOf("\n  repoAccess: {"));
+      expect(access.match(/\n {4}refused: "(.+)"/)?.[1], code).toContain(access.match(/\n {4}open: "(.+)"/)![1]);
     }
   });
 
-  it("the open tabs and the recent folders keep their origin", () => {
-    expect(app).toMatch(/knownPaths: \(\) => \[\.\.\.repoTabs\.value, \.\.\.folderHistory\.value\]\.map\(\(\{ path \}\) => path\)/);
-  });
-
-  it("a restored tab or a recent folder is checked before git runs", () => {
-    const watcher = app.slice(app.indexOf("  activeRepoPath,\n  async (path)"));
-    expect(watcher.indexOf("submoduleTabs.mayOpen(path)")).toBeGreaterThan(0);
-    expect(watcher.indexOf("submoduleTabs.mayOpen(path)")).toBeLessThan(watcher.indexOf("await openRepo(path)"));
-    expect(app).toMatch(/async function handleOpenPath\(path: string\) \{\n  if \(!\(await submoduleTabs\.mayOpen\(path\)\)\) return;/);
-  });
 });

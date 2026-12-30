@@ -19,10 +19,22 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, sep } from "node:path";
+import { checkStillLinked, isGitFolderName, keptIn, newFolder } from "./devRepoRegistry.mjs";
+import { identityArgs } from "./dev-identity.mjs";
 import { devIsBranchName } from "./dev-stack-service.mjs";
 import { devForgetWorktree } from "./dev-worktree-forget.mjs";
-import { devAssertTrusted, devHooksFromRcText, mainWorktreeRoot, readRcText } from "./dev-worktree-trust.mjs";
+import { devAssertTrusted, devHooksFromRcText, mainWorktreeRoot, readRcText, refusedRc } from "./dev-worktree-trust.mjs";
+import {
+  devLiftIfStale,
+  devTasksArchiveRemoved,
+  devTasksForgetActiveAt,
+  devTasksForgetSnapshot,
+  devTasksLoad,
+  devTasksPutBack,
+  devTasksUnarchive,
+  devTasksUpsertCreated,
+} from "./dev-worktree-tasks.mjs";
 
 export const FETCH_TIMEOUT_MS = 20_000;
 export const URL_TIMEOUT_MS = 10_000;
@@ -87,20 +99,17 @@ export function devReadSettings(mainRoot) {
   return { dir: nonBlank(wt?.dir), include };
 }
 
+/** Mirror of `settings::worktrees_dir`. */
 function devWorktreesDir(mainRoot, settings) {
   if (settings.dir && isAbsolute(settings.dir)) return settings.dir;
   if (settings.dir) return join(mainRoot, settings.dir);
+  // A submodule's main root is in the superproject's git folder.
+  const kept = keptIn(mainRoot);
+  if (kept) {
+    const name = [basename(kept.outermost), ...relative(kept.outermost, kept.checkout).split(sep).filter(Boolean)].join("-");
+    return join(dirname(kept.outermost), `${name}.worktrees`);
+  }
   return join(dirname(mainRoot), `${basename(mainRoot)}.worktrees`);
-}
-
-/** Mirror of Rust `is_git_folder_name` (commands/ops.rs). */
-export function isGitFolderName(name) {
-  const base = name
-    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "")
-    .split(":")[0]
-    .replace(/[. ]+$/, "")
-    .toLowerCase();
-  return base === ".git" || base === "git~1";
 }
 
 const UNCONFIRMED_DIR = "worktree-dir-unconfirmed: ";
@@ -164,14 +173,22 @@ function devCheckedDir(mainRoot, settings, filled, confirmed) {
   const path = filled ? resolveDir(mainRoot, filled) : dir;
   // One question for the whole folder, unless a link below it leads out.
   const place = isInside(path, dir) ? dir : dirname(path);
-  // The default folder is not the repository's choice. A submodule's is in the
-  // git folder of the repository above.
+  // The default folder is not the repository's choice. It may already be in a
+  // git folder when the repository itself is; the registry says whether it can
+  // be used.
   const isDefault = !settings.dir && place === dir;
   if (inGitFolder(path) && !(isDefault && inGitFolder(dir))) {
     throw new Error(`The worktree folder set by this repository is in a git folder: ${place}`);
   }
   if (!isDefault && !isUsualPlace(mainRoot, place) && confirmed !== place) throw new Error(`${UNCONFIRMED_DIR}${place}`);
   return path;
+}
+
+/** Mirror of `create::requested_place`: `{ path }`, or `{ dir }` for the default names. */
+export function devRequestedPlace(main, settings, { path = null, pathFromSettings = false, confirmedDir = null }) {
+  if (nonBlank(path) === null) return { dir: devCheckedDir(main, settings, null, confirmedDir) };
+  const given = usablePath(path);
+  return { path: pathFromSettings === true ? devCheckedDir(main, settings, given, confirmedDir) : given };
 }
 
 /** Mirror of `settings::shown_dir`. */
@@ -420,6 +437,115 @@ function usablePath(p) {
   return path;
 }
 
+/** Mirror of `create::split_remote`: `<remote>/<rest>`, the longest remote name first. */
+function splitRemote(root, ref) {
+  const names = (gitOk(root, ["remote"]) ?? "").split("\n").map((n) => n.trim()).filter(Boolean);
+  names.sort((a, b) => b.length - a.length);
+  for (const n of names) {
+    if (ref.startsWith(`${n}/`) && ref.length > n.length + 1) return { remote: n, branch: ref.slice(n.length + 1) };
+  }
+  return null;
+}
+
+/**
+ * Mirror of `create::resolve_work_target`: a local branch as it is;
+ * `<remote>/<branch>` fetched, then used through the local branch of that
+ * name, else a new one tracking it.
+ */
+function resolveWorkTarget(root, ref) {
+  ref = String(ref ?? "").trim();
+  if (!ref || ref.startsWith("-")) throw new Error(`Not a valid branch: ${ref}`);
+  if (branchExists(root, ref)) return { branch: ref, track: null };
+  const split = splitRemote(root, ref);
+  if (!split) throw new Error(`Branch ${ref} was not found.`);
+  const { remote, branch } = split;
+  if (branch.startsWith("-") || gitOk(root, ["check-ref-format", "--branch", branch]) === null) {
+    throw new Error(`Not a valid branch name: ${branch}`);
+  }
+  if (branchExists(root, branch)) return { branch, track: null };
+  const fetched = spawnSync("git", ["fetch", remote, `refs/heads/${branch}`], { cwd: root, encoding: "utf-8" });
+  const known = gitOk(root, ["show-ref", "--verify", "--quiet", `refs/remotes/${remote}/${branch}`]) !== null;
+  if (!known) {
+    const e = fetched.status === 0 ? "" : (fetched.stderr ?? "").trim();
+    throw new Error(e ? `Branch ${ref} was not found: ${e}` : `Branch ${ref} was not found.`);
+  }
+  return { branch, track: `${remote}/${branch}` };
+}
+
+/** Mirror of `create::refuse_if_open`: a branch checked out in a worktree is refused, naming its task. */
+export function devRefuseIfOpen(main, branch) {
+  const blocks = git(main, ["worktree", "list", "--porcelain"]).split("\n\n");
+  const wanted = `branch refs/heads/${branch}`;
+  const at = blocks.findIndex((b) => b.split("\n").includes(wanted));
+  if (at < 0) return;
+  if (at === 0) throw new Error(`${branch} is already checked out in the main checkout`);
+  const path = blocks[at].split("\n").find((l) => l.startsWith("worktree "))?.slice("worktree ".length) ?? "";
+  let name = null;
+  try {
+    const key = real(path);
+    name = devTasksLoad(devCommonDir(main)).find((e) => real(e.path) === key)?.name ?? null;
+  } catch { /* the registry is optional here, as in Rust */ }
+  throw new Error(`${branch} is already open in the task ${name ?? basename(path) ?? path}`);
+}
+
+/**
+ * Mirror of `github_api::prepare_pr_branch`: fetch `pull/<n>/head` from
+ * `fetchTarget` into the local `pr-<n>` (created, or moved forward, never
+ * rewritten; refused when diverged), and return its name. No checkout.
+ */
+export function devPreparePrBranch(cwd, fetchTarget, number) {
+  const run = (args) => spawnSync("git", args, { cwd, encoding: "utf-8" });
+  const fail = (what, r) => new Error(`${what} failed: ${(r.stderr ?? "").trim()}`);
+  const pull = `pull/${number}/head`;
+  const fetch = run(["fetch", fetchTarget, pull]);
+  if (fetch.status !== 0) throw fail(`git fetch ${pull}`, fetch);
+  const local = `pr-${number}`;
+  const localRef = `refs/heads/${local}`;
+  const headKey = `branch.${local}.gitwandPrHead`;
+  const pinned = run(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]);
+  if (pinned.status !== 0) throw fail("git rev-parse FETCH_HEAD", pinned);
+  const fetched = pinned.stdout.trim();
+  const record = () => {
+    run(["config", headKey, fetched]);
+    return local;
+  };
+  if (run(["show-ref", "--verify", "--quiet", localRef]).status === 0) {
+    const ancestor = (a, b) => run(["merge-base", "--is-ancestor", a, b]).status === 0;
+    const ff = ancestor(localRef, fetched);
+    const recorded = run(["config", "--get", headKey]).stdout.trim();
+    const unchanged = recorded === "" || recorded === fetched || ancestor(recorded, fetched);
+    if (!ff && unchanged && ancestor(fetched, localRef)) return record();
+    if (!ff) {
+      throw new Error(
+        `the local branch ${local} and PR #${number} have diverged (the PR was force-pushed or rewound, or ${local} was made from another PR #${number}); ` +
+          `${local} was left as it is: check it out to keep its commits, or rename it, then check the PR out again`,
+      );
+    }
+    const onIt = run(["symbolic-ref", "-q", "HEAD"]).stdout.trim() === localRef;
+    if (onIt) {
+      const merge = run(["merge", "--ff-only", "-q", fetched]);
+      if (merge.status !== 0) throw fail("git merge --ff-only", merge);
+      return record();
+    }
+    const mv = run(["branch", "-f", local, fetched]);
+    if (mv.status !== 0) throw fail(`git branch -f ${local}`, mv);
+    return record();
+  }
+  const create = run(["branch", local, fetched]);
+  if (create.status !== 0) throw fail(`git branch ${local}`, create);
+  return record();
+}
+
+/** Mirror of `create_worktree` for `req.source`, below. */
+function sourcePlan(main, source) {
+  if (!source) return null;
+  const kind = source.kind;
+  const mode = source.mode ?? null;
+  if (kind === "branch" && mode === "new") return { works: false };
+  if ((kind === "branch" && mode === "work") || kind === "pr") return { works: true };
+  throw new Error("Unknown task source.");
+}
+
 /**
  * Mirror of `create::create_worktree_in`. `req.kind` is `"task"` or `"manual"`;
  * `req.confirmedDir` and `req.pathFromSettings` are its `DirConsent`.
@@ -430,18 +556,32 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
   const slug = devSlugify(req.name);
   if (!slug) throw new Error("The name needs at least one letter or digit.");
   const settings = devReadSettings(main);
-  const givenBranch = nonBlank(req.branch)?.trim() ?? null;
+  // Before anything is fetched: the user may have to be asked.
+  const { path: givenPath, dir } = devRequestedPlace(main, settings, req);
+  let givenBranch = nonBlank(req.branch)?.trim() ?? null;
+  let explicitBase = nonBlank(req.base)?.trim() ?? null;
+  // Where the task starts from, when it is not the default base (`req.source`:
+  // `{ kind: "branch", ref, mode: "new" | "work" }`, or a PR already resolved
+  // to `{ kind: "pr", ref, number, fork }`).
+  const source = req.source ?? null;
+  let track = null;
+  const plan = sourcePlan(main, source);
+  if (plan) {
+    if (plan.works) {
+      const target = resolveWorkTarget(main, source.ref);
+      devRefuseIfOpen(main, target.branch);
+      givenBranch = target.branch;
+      explicitBase = target.track;
+      track = target.track;
+    } else {
+      explicitBase = String(source.ref).trim();
+    }
+  }
   const defaultBranch = givenBranch === null;
   let branch = givenBranch ?? `task/${slug}`;
   if (branch.startsWith("-") || gitOk(main, ["check-ref-format", "--branch", branch]) === null) {
     throw new Error(`Not a valid branch name: ${branch}`);
   }
-  // Before anything is fetched: the user may have to be asked.
-  const defaultPath = nonBlank(req.path) === null;
-  const givenPath = defaultPath ? null : usablePath(req.path);
-  const checked =
-    defaultPath || req.pathFromSettings === true ? devCheckedDir(main, settings, givenPath, req.confirmedDir) : givenPath;
-  const explicitBase = nonBlank(req.base)?.trim() ?? null;
   const checkout = !defaultBranch && branchExists(main, branch);
   if (checkout && explicitBase) throw new Error(`Branch ${branch} already exists.`);
   const base = checkout
@@ -450,25 +590,27 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
       ? devResolveExplicitBase(main, explicitBase)
       : devResolveBase(main, { fetchTimeoutMs });
 
-  let path = defaultPath ? join(checked, slug) : checked;
-  for (let n = 2; (defaultPath && existsSync(path)) || (defaultBranch && branchExists(main, branch)); n++) {
+  let path = givenPath ?? join(dir, slug);
+  for (let n = 2; (dir && existsSync(path)) || (defaultBranch && branchExists(main, branch)); n++) {
     // Room for the suffix within the 63-char cap: `{name}` must stay unique.
     const suffix = `-${n}`;
     const name = `${slug.slice(0, 63 - suffix.length).replace(/-+$/, "")}${suffix}`;
-    if (defaultPath) path = join(checked, name);
+    if (dir) path = join(dir, name);
     if (defaultBranch) branch = `task/${name}`;
   }
+  path = newFolder(path, { worktree: true });
   mkdirSync(dirname(path), { recursive: true });
   try {
     if (checkout) git(main, ["worktree", "add", path, "--", branch]);
+    else if (track) git(main, ["worktree", "add", "--track", "-b", branch, path, "--", track]);
     else git(main, ["worktree", "add", "-b", branch, path, "--", base.commit]);
   } catch (e) {
     throw new Error(`git worktree add failed: ${(e.stderr ?? e.message).toString().trim()}`);
   }
   path = real(path);
   const createdAt = nowSecs();
+  const common = devCommonDir(main);
   try {
-    const common = devCommonDir(main);
     devUpsertRecord(common, {
       path,
       branch,
@@ -477,8 +619,19 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
       created_at: createdAt,
       kind: req.kind,
       source_branch: gitOk(main, ["symbolic-ref", "--short", "-q", "HEAD"]) || null,
+      ...(source
+        ? {
+            source: {
+              kind: source.kind,
+              ref: source.ref,
+              ...(source.mode ? { mode: source.mode } : {}),
+              ...(source.number != null ? { number: source.number } : {}),
+              fork: source.fork === true,
+            },
+          }
+        : {}),
     });
-    if (req.kind === "task" && !checkout) {
+    if (req.kind === "task" && !checkout && !track) {
       git(main, ["config", `branch.${branch}.gitwandBase`, base.commit]);
       git(main, ["config", `branch.${branch}.gitwandSource`, base.base_ref]);
     }
@@ -489,7 +642,14 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
     if (!checkout) try { git(main, ["branch", "-D", branch]); } catch { /* best effort */ }
     throw e;
   }
+  // The registry is the workspace's view of the worktree; a failure there
+  // (a newer or damaged file) must not undo a worktree that exists.
   const warnings = devApplyInclude(main, path, settings.include);
+  try {
+    devTasksUpsertCreated(common, path, String(req.name).trim());
+  } catch (e) {
+    warnings.push({ path: "tasks.json", reason: "registry", detail: `task registry not updated: ${e.message}` });
+  }
   return {
     path,
     branch,
@@ -567,6 +727,7 @@ export function devHookVars(cwd, path) {
     .filter(Boolean)
     .some((p) => real(p) === wt);
   if (!linked) throw refuse();
+  checkStillLinked(cwd, wt);
   const main = mainWorktreeRoot(cwd);
   const name = devSlugify(basename(wt));
   if (!name) throw new Error(`Cannot derive a worktree name from ${wt}`);
@@ -579,14 +740,26 @@ export function devHookVars(cwd, path) {
   };
 }
 
-/** What `/api/worktree-run-hook` spawns: `{ program, args, cwd, env }`. */
+/** How long `teardown` may run, in seconds, from a config's text. Mirror of `teardown_limit`. */
+export function devTeardownLimit(rcText) {
+  let secs;
+  try {
+    secs = JSON.parse(rcText)?.worktree?.teardownTimeout;
+  } catch {
+    // No config: the default.
+  }
+  return typeof secs === "number" ? Math.trunc(Math.min(Math.max(secs, 5), 3600)) : 60;
+}
+
+/** What `/api/worktree-run-hook` spawns: `{ program, args, cwd, env, limit }` (`limit`: seconds, a teardown's only). */
 export function devSetupSpawn(cwd, path, hook, hash, { storePath, shell } = {}) {
   if (hook !== "setup" && hook !== "teardown") throw new Error(`Unknown worktree hook: ${hook}`);
   const hooks = devAssertTrusted(cwd, hash, storePath);
   if (!hooks[hook]) throw new Error(`This repository defines no ${hook} hook.`);
   const vars = devHookVars(cwd, path);
   const { program, args, env } = devShellInvocation(devExpandHook(hooks[hook], vars), shell);
-  return { program, args, cwd: vars.path, env: { ...devHookEnv(vars), ...env } };
+  const limit = hook === "teardown" ? devTeardownLimit(readRcText(mainWorktreeRoot(cwd))) : null;
+  return { program, args, cwd: vars.path, env: { ...devHookEnv(vars), ...env }, limit };
 }
 
 /** Mirror of `hooks::url_for`: first non-empty line, or null without `url`. */
@@ -617,27 +790,40 @@ export function devWorktreeUrl(cwd, path, hash, { storePath, shell, timeoutMs = 
 export const OTHER_TOOL_DIRS = [[".claude", "worktrees"], ["conductor", "workspaces"], [".superset", "worktrees"]];
 export const KEEP_FILE = ".worktree-keep";
 
-/** Mirror of `guard::listed`: the linked worktree's porcelain entry, or throws. */
-export function devListedWorktree(repo, worktree) {
-  const refuse = () => new Error(`Not a linked worktree of this repository: ${worktree}`);
-  const exists = existsSync(worktree);
-  const wanted = exists ? real(worktree) : worktree;
+/**
+ * Mirror of `guard::linked`: every linked worktree (never the main one) from
+ * one `git worktree list --porcelain`, paths as git spells them.
+ */
+export function devListLinked(repo) {
   const text = git(repo, ["worktree", "list", "--porcelain"]);
+  const all = [];
   for (const block of text.split("\n\n").slice(1)) {
     let path = null;
     let branch = null;
     let locked = null;
     for (const line of block.split("\n")) {
-      if (line.startsWith("worktree ")) {
-        const p = line.slice("worktree ".length);
-        path = exists ? real(p) : p;
-      } else if (line.startsWith("branch ")) {
+      if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
+      else if (line.startsWith("branch ")) {
         const b = line.slice("branch ".length);
         branch = b.startsWith("refs/heads/") ? b.slice("refs/heads/".length) : b;
       } else if (line === "locked") locked = "";
       else if (line.startsWith("locked ")) locked = line.slice("locked ".length);
     }
-    if (path === wanted) return { path: wanted, branch, locked };
+    if (path !== null) all.push({ path, branch, locked });
+  }
+  return all;
+}
+
+/** Mirror of `guard::listed`: the linked worktree's porcelain entry, or throws. */
+export function devListedWorktree(repo, worktree) {
+  const refuse = () => new Error(`Not a linked worktree of this repository: ${worktree}`);
+  const exists = existsSync(worktree);
+  const wanted = exists ? real(worktree) : worktree;
+  for (const l of devListLinked(repo)) {
+    const path = exists ? real(l.path) : l.path;
+    if (path !== wanted) continue;
+    if (exists) checkStillLinked(repo, wanted);
+    return { path: wanted, branch: l.branch, locked: l.locked };
   }
   throw refuse();
 }
@@ -657,6 +843,9 @@ function legacyOwned(repo, path, branch) {
 /** Mirror of `guard::guard`. */
 export function devWorktreeGuard(repo, worktree) {
   const entry = devListedWorktree(repo, worktree);
+  // A lock a crashed GitWand left (its pid is dead) is lifted before the
+  // verdict: a stale GitWand lock never outlives a launch.
+  if (devLiftIfStale(repo, entry)) entry.locked = null;
   const recorded = devFindRecord(devCommonDir(repo), entry.path) !== null;
   const owned = recorded || legacyOwned(repo, entry.path, entry.branch);
   const reasons = [];
@@ -664,13 +853,16 @@ export function devWorktreeGuard(repo, worktree) {
   // Ignored on a recorded worktree, like guard.rs: the file comes from setup.
   if (!recorded && existsSync(join(entry.path, KEEP_FILE))) reasons.push("keep-file");
   if (!recorded && inOtherToolDir(entry.path)) reasons.push("other-tool");
-  const teardownRequired = recorded && !!devHooksFromRcText(readRcText(mainWorktreeRoot(repo))).teardown;
+  // Hooks run for a recorded worktree only.
+  const main = recorded ? mainWorktreeRoot(repo) : null;
+  const teardownRequired = recorded && !!devHooksFromRcText(readRcText(main)).teardown;
   return {
     untouchable: reasons.length > 0,
     reasons,
     owned,
     recorded,
     teardown_required: teardownRequired,
+    refused_config: recorded ? refusedRc(main) : null,
     branch: entry.branch,
     lock_reason: entry.locked ? entry.locked : null,
   };
@@ -745,6 +937,16 @@ export function devRemoveWorktree(repo, worktree, opts = {}) {
   const common = devCommonDir(repo);
   const rec = devFindRecord(common, path);
   const main = mainWorktreeRoot(repo);
+  // Archived (removed, with the snapshot) before the worktree goes, so a sync
+  // landing mid-removal keeps the task and its name; put back if the removal
+  // fails. A registry failure never fails a removal. Mirror of remove.rs.
+  let archived = null;
+  let registryError = null;
+  try {
+    archived = devTasksArchiveRemoved(common, path, typeof opts.snapshotId === "string" ? opts.snapshotId : null, true);
+  } catch (e) {
+    registryError = e;
+  }
   if (existsSync(path)) {
     const id = opts.snapshotId;
     const force =
@@ -752,7 +954,10 @@ export function devRemoveWorktree(repo, worktree, opts = {}) {
       /^[0-9a-f-]+$/i.test(id) &&
       gitOk(main, ["rev-parse", "--verify", "--quiet", `refs/gitwand/snapshots/${id}`]) !== null;
     const r = spawnSync("git", ["worktree", "remove", ...(force ? ["--force"] : []), path], { cwd: main, encoding: "utf-8" });
-    if (r.status !== 0) throw new Error(`git worktree remove failed: ${(r.stderr ?? "").trim()}`);
+    if (r.status !== 0) {
+      if (archived) try { devTasksUnarchive(common, archived); } catch { /* best effort */ }
+      throw new Error(`git worktree remove failed: ${(r.stderr ?? "").trim()}`);
+    }
   } else {
     // A teardown deleted the directory.
     try { devForgetWorktree(main, path); } catch { /* best effort */ }
@@ -776,6 +981,7 @@ export function devRemoveWorktree(repo, worktree, opts = {}) {
       outcome.warnings.push(`record kept: ${e.message}`);
     }
   }
+  if (registryError) outcome.warnings.push(`task registry not updated: ${registryError.message}`);
   return outcome;
 }
 
@@ -912,7 +1118,8 @@ function refuseCheck(c) {
 }
 
 /** Mirror of `merge_back::prepare`. */
-export async function devMergeBackPrepare(repo, worktree, target, { createSnapshot, stop = async () => [] }) {
+export async function devMergeBackPrepare(repo, worktree, target, { createSnapshot, identity, stop = async () => [] }) {
+  const as = identityArgs(identity);
   const c = devMergeBackCheck(repo, worktree, target);
   refuseCheck(c);
   const survivors = await stop(c.task_path);
@@ -923,7 +1130,7 @@ export async function devMergeBackPrepare(repo, worktree, target, { createSnapsh
   const committedWip = changedPaths(c.task_path).size > 0;
   if (committedWip) {
     git(c.task_path, [
-      "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+      ...as, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
       "commit", "--no-verify", "-q", "-m", `wip(${c.name}): uncommitted work at merge-back`,
     ]);
   }
@@ -989,13 +1196,24 @@ export function devRestoreAsWorktree(repo, id, name, { listSnapshots, applySnaps
   if (!snap.worktree || !RESTORABLE_KINDS.includes(snap.kind)) {
     throw new Error("This snapshot was not taken from a worktree GitWand removed.");
   }
-  const wanted = typeof name === "string" && name.trim() ? name.trim() : snap.worktree.name;
+  const given = typeof name === "string" && name.trim() ? name.trim() : null;
+  const wanted = given ?? snap.worktree.name;
   const slug = devSlugify(wanted);
   if (!slug) throw new Error("The name needs at least one letter or digit.");
+  const common = devCommonDir(main);
+  // The archived entries holding this snapshot: creation may replace one, a
+  // failed restore gives them back; their name is the task's when none is
+  // given (an unnamed task stays unnamed). Mirror of restore.rs.
+  let holders = [];
+  try {
+    holders = devTasksLoad(common).filter((e) => e.snapshotId === id);
+  } catch {
+    /* unreadable registry: nothing to give back */
+  }
+  const taskName = given ?? holders.find((e) => e.name !== null)?.name ?? null;
   let branch = `restore/${slug}`;
   for (let n = 2; branchExists(main, branch); n++) branch = `restore/${slug}-${n}`;
   const created = devCreateWorktree(main, { name: `${slug}-restored`, base: snap.headSha, branch, kind: "task", confirmedDir });
-  const common = devCommonDir(main);
   // Mirror of the base fallback in `restore::restore_as_worktree`.
   let baseRef;
   let baseCommit;
@@ -1018,7 +1236,19 @@ export function devRestoreAsWorktree(repo, id, name, { listSnapshots, applySnaps
     }
     gitOk(main, ["branch", "-D", branch]);
     saveRecords(common, devLoadRecords(common).filter((r) => real(r.path) !== real(created.path)));
+    // The entry `devCreateWorktree` added goes; the archived ones that held the
+    // snapshot are back, so the user can retry.
+    try { devTasksForgetActiveAt(common, created.path); } catch { /* best effort */ }
+    try { devTasksPutBack(common, holders); } catch { /* best effort */ }
     throw new Error(`The snapshot could not be restored: ${e.message}`);
+  }
+  // The task comes back under the name it had (none if it had none); the
+  // archived entry that held this snapshot is replaced by the new one.
+  try {
+    devTasksUpsertCreated(common, created.path, taskName);
+    devTasksForgetSnapshot(common, id);
+  } catch (e) {
+    created.warnings.push({ path: "tasks.json", reason: "registry", detail: `task registry not updated: ${e.message}` });
   }
   return { ...created, base: { base_ref: baseRef, commit: baseCommit, fetched_at: null, fallback_reason: null, fallback_detail: null } };
 }

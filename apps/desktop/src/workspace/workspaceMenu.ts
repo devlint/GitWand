@@ -1,8 +1,9 @@
 import { onMounted, onBeforeUnmount, watch } from "vue";
 import { Menu, MenuItem, PredefinedMenuItem, Submenu, type PredefinedMenuItemOptions } from "@tauri-apps/api/menu";
 import { useI18n, type t as translate } from "../composables/useI18n";
-import { isTauri } from "../utils/backend";
+import { appMenuAddQuit, isTauri } from "../utils/backend";
 import { IS_MAC } from "../utils/platform";
+import { tw } from "../utils/workspaceStrings";
 
 /**
  * The workspace's native menu bar (macOS, under Tauri). Without one, Tauri
@@ -13,7 +14,8 @@ import { IS_MAC } from "../utils/platform";
  * no meaning here, and teaching it to leave them out would add code to the
  * main chunk. This menu holds only what the workspace does: Settings, Check
  * for Updates (no Help menu here, so it sits under GitWand), open a
- * repository, close the selected task's active terminal tab (Cmd+W), the
+ * repository, close the selected task's active tab (Cmd+W: a terminal's, or a
+ * file's in Files mode), the
  * standard Edit items (copy / paste / select all in the webview and the
  * terminal) and the Window items. Labels are the classic menu's keys.
  */
@@ -21,10 +23,12 @@ import { IS_MAC } from "../utils/platform";
 export interface WorkspaceMenuActions {
   openSettings(): void;
   openRepository(): void;
-  /** Cmd+W: closes the selected task's active tab when a terminal has focus. */
+  /** Cmd+W: closes the selected task's active tab: a file's in Files mode, else a terminal's when one has focus. */
   closeTab(): void;
   /** The updater's check, as the classic menu's Help › Check for Updates. */
   checkForUpdates(): void;
+  /** View › Reload Window: the recovery after a freeze. Sessions survive it, so no confirm. */
+  reloadWindow(): void;
 }
 
 export type MenuEntry =
@@ -36,6 +40,8 @@ export interface SubmenuSpec {
   items: MenuEntry[];
   /** macOS adds its window list to this one. */
   windowsMenu?: true;
+  /** Rust ends this one with Quit: an ordinary item, which can ask first and whose choice does not go through the page. */
+  quit?: true;
 }
 
 const SEP: MenuEntry = { predefined: "Separator" };
@@ -58,8 +64,8 @@ export function workspaceMenuSpec(t: typeof translate, a: WorkspaceMenuActions):
         { predefined: "HideOthers" },
         { predefined: "ShowAll" },
         SEP,
-        { predefined: "Quit" },
       ],
+      quit: true,
     },
     {
       text: t("menu.file"),
@@ -74,6 +80,12 @@ export function workspaceMenuSpec(t: typeof translate, a: WorkspaceMenuActions):
       items: [{ predefined: "Cut" }, { predefined: "Copy" }, { predefined: "Paste" }, SEP, { predefined: "SelectAll" }],
     },
     {
+      text: t("menu.view"),
+      items: [
+        { id: "reload-window", text: tw("menu.reloadWindow"), accelerator: "CmdOrCtrl+Shift+R", action: () => a.reloadWindow() },
+      ],
+    },
+    {
       text: t("menu.window"),
       items: [{ predefined: "Minimize" }, { predefined: "Maximize" }, SEP, { predefined: "Fullscreen" }],
       windowsMenu: true,
@@ -82,13 +94,14 @@ export function workspaceMenuSpec(t: typeof translate, a: WorkspaceMenuActions):
 }
 
 /** Builds the menu; `current()` false once a newer build has started (the older one is not installed). */
-async function build(spec: SubmenuSpec[], current: () => boolean): Promise<void> {
+async function build(spec: SubmenuSpec[], locale: string, current: () => boolean): Promise<void> {
   const submenus = await Promise.all(
     spec.map(async (s) => {
       const items = await Promise.all(
         s.items.map((e) => ("predefined" in e ? PredefinedMenuItem.new({ item: e.predefined }) : MenuItem.new(e))),
       );
       const sub = await Submenu.new({ text: s.text, items });
+      if (s.quit) await appMenuAddQuit(sub, locale);
       if (s.windowsMenu && current()) await sub.setAsWindowsMenuForNSApp();
       return sub;
     }),
@@ -110,11 +123,11 @@ function labels(spec: SubmenuSpec[]): string {
  */
 export function useWorkspaceMenu(actions: WorkspaceMenuActions): void {
   if (!isTauri() || !IS_MAC) return;
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   let generation = 0;
   const install = () => {
     const mine = ++generation;
-    return build(workspaceMenuSpec(t, actions), () => mine === generation).catch((err) =>
+    return build(workspaceMenuSpec(t, actions), locale.value, () => mine === generation).catch((err) =>
       console.error("[workspace] menu:", err),
     );
   };

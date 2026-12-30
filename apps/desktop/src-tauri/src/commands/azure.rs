@@ -35,6 +35,7 @@
 
 use super::curl_util::{bearer_config, curl_with_status, run_curl};
 use crate::git::{git_cmd, hidden_cmd, PATCH_CONFIG, PATCH_FLAGS};
+use crate::repo_registry::RepoDir;
 use crate::stack::meta::validate_branch_name;
 use crate::types::*;
 use rayon::prelude::*;
@@ -92,8 +93,7 @@ fn client_id() -> String {
 
 /// Read a value from the keychain under `AZ_SERVICE` / `account`.
 fn read_secret(account: &str) -> Option<String> {
-    let entry = keyring::Entry::new(AZ_SERVICE, account).ok()?;
-    let v = entry.get_password().ok()?;
+    let v = crate::keychain::read(AZ_SERVICE, account).ok()?;
     let v = v.trim().to_string();
     if v.is_empty() {
         None
@@ -104,23 +104,15 @@ fn read_secret(account: &str) -> Option<String> {
 
 /// Store a value in the keychain under `AZ_SERVICE` / `account`.
 fn write_secret(account: &str, value: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(AZ_SERVICE, account)
-        .map_err(|e| format!("keyring init failed: {}", e))?;
-    entry
-        .set_password(value)
+    crate::keychain::write(AZ_SERVICE, account, value)
         .map_err(|e| format!("Failed to store Azure token: {}", e))
 }
 
 /// Delete a value from the keychain under `AZ_SERVICE` / `account`. A missing
 /// entry is not an error — sign-out is idempotent.
 fn delete_secret(account: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(AZ_SERVICE, account)
-        .map_err(|e| format!("keyring init failed: {}", e))?;
-    match entry.delete_password() {
-        Ok(()) => Ok(()),
-        Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("Failed to delete Azure token: {}", e)),
-    }
+    crate::keychain::delete(AZ_SERVICE, account)
+        .map_err(|e| format!("Failed to delete Azure token: {}", e))
 }
 
 /// Read the Settings-managed Azure access token from the OS keychain.
@@ -239,12 +231,9 @@ fn azure_repo(cwd: &str) -> Result<AzureRepo, String> {
         return Err("No 'origin' remote found in this repo.".to_string());
     }
     let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    parse_azure_remote(&url).ok_or_else(|| {
-        format!(
-            "Could not parse an Azure DevOps repo from remote URL: {}",
-            url
-        )
-    })
+    // The address is not repeated: it may hold a password or a token.
+    parse_azure_remote(&url)
+        .ok_or_else(|| "The address of 'origin' is not an Azure DevOps repository.".to_string())
 }
 
 fn parse_azure_remote(url: &str) -> Option<AzureRepo> {
@@ -570,6 +559,7 @@ fn json_to_pr(r: &AzureRepo, pr: &serde_json::Value) -> PullRequest {
         checks_rollup: String::new(),
         comment_count: 0,
         auto_merge: az_auto_merge_state(pr),
+        cross_repo: false,
     }
 }
 
@@ -617,6 +607,7 @@ fn json_to_detail(r: &AzureRepo, pr: &serde_json::Value) -> PullRequestDetail {
             })
             .unwrap_or_default(),
         mergeable,
+        merge_state_status: String::new(),
         checks_status: String::new(),
         // Azure merge permission needs the Security/Permissions API — not
         // cheaply available here. Unknown ⇒ UI gates on errors only.
@@ -856,6 +847,25 @@ fn diff_numstat(cwd: &str, source: &str, target: &str) -> (i64, i64, i64) {
     (files, adds, dels)
 }
 
+/// git's own words without the query of the addresses in them, where a token
+/// may be: git leaves out only the user and password. An address is one line,
+/// between quotes or up to a space.
+fn without_queries(text: &str) -> String {
+    let cut = |line: &str| {
+        let Some(from) = line.find('?') else {
+            return line.to_string();
+        };
+        let rest = &line[from..];
+        // The last quote: the query may hold one.
+        let end = rest
+            .rfind('\'')
+            .or_else(|| rest.find(char::is_whitespace))
+            .unwrap_or(rest.len());
+        format!("{}{}", &line[..from], &rest[end..])
+    };
+    text.lines().map(cut).collect::<Vec<_>>().join("\n")
+}
+
 /// Diff is produced locally: fetch both PR branches from origin and diff the
 /// merge base. Azure DevOps has no single unified-patch endpoint.
 pub(super) fn fetch_pr_branches(cwd: &str, source: &str, target: &str) -> Result<(), String> {
@@ -879,7 +889,7 @@ pub(super) fn fetch_pr_branches(cwd: &str, source: &str, target: &str) -> Result
             "git fetch {}/{} failed: {}",
             source,
             target,
-            String::from_utf8_lossy(&out.stderr).trim()
+            without_queries(String::from_utf8_lossy(&out.stderr).trim())
         ));
     }
     Ok(())
@@ -1849,61 +1859,61 @@ pub(crate) async fn az_current_user() -> Result<String, String> {
 
 #[tauri::command]
 pub(crate) async fn az_list_prs(
-    cwd: String,
+    cwd: RepoDir,
     state: String,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<PullRequest>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_list_prs(&cwd, &state, limit, offset))
+    tauri::async_runtime::spawn_blocking(move || rest_list_prs(cwd.as_str(), &state, limit, offset))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_pr_count(cwd: String, state: String) -> Result<i64, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_count(&cwd, &state))
+pub(crate) async fn az_pr_count(cwd: RepoDir, state: String) -> Result<i64, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_pr_count(cwd.as_str(), &state))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_pr_detail(cwd: String, number: i64) -> Result<PullRequestDetail, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_detail(&cwd, number))
+pub(crate) async fn az_pr_detail(cwd: RepoDir, number: i64) -> Result<PullRequestDetail, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_pr_detail(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_pr_diff(cwd: String, number: i64) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_diff(&cwd, number))
+pub(crate) async fn az_pr_diff(cwd: RepoDir, number: i64) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_pr_diff(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_pr_files(cwd: String, number: i64) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_files(&cwd, number))
+pub(crate) async fn az_pr_files(cwd: RepoDir, number: i64) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_pr_files(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_reviewer_candidates(cwd: String) -> Result<Vec<ReviewerCandidate>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_reviewer_candidates(&cwd))
+pub(crate) async fn az_reviewer_candidates(cwd: RepoDir) -> Result<Vec<ReviewerCandidate>, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_reviewer_candidates(cwd.as_str()))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_branches(cwd: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_branches(&cwd))
+pub(crate) async fn az_branches(cwd: RepoDir) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_branches(cwd.as_str()))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn az_create_pr(
-    cwd: String,
+    cwd: RepoDir,
     title: String,
     body: String,
     base: Option<String>,
@@ -1912,7 +1922,7 @@ pub(crate) async fn az_create_pr(
 ) -> Result<PullRequest, String> {
     tauri::async_runtime::spawn_blocking(move || {
         rest_create_pr(
-            &cwd,
+            cwd.as_str(),
             title,
             body,
             base.unwrap_or_default(),
@@ -1926,12 +1936,16 @@ pub(crate) async fn az_create_pr(
 
 #[tauri::command]
 pub(crate) async fn az_merge_pr(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     method: Option<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        rest_merge_pr(&cwd, number, &method.unwrap_or_else(|| "merge".to_string()))
+        rest_merge_pr(
+            cwd.as_str(),
+            number,
+            &method.unwrap_or_else(|| "merge".to_string()),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1944,12 +1958,16 @@ pub(crate) async fn az_merge_pr(
 /// pair already shipped for this feature.
 #[tauri::command]
 pub(crate) async fn az_enable_auto_merge(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     method: Option<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        rest_enable_auto_merge(&cwd, number, &method.unwrap_or_else(|| "merge".to_string()))
+        rest_enable_auto_merge(
+            cwd.as_str(),
+            number,
+            &method.unwrap_or_else(|| "merge".to_string()),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1957,15 +1975,15 @@ pub(crate) async fn az_enable_auto_merge(
 
 /// Cancel a queued auto-complete. Takes no method: there is nothing to choose.
 #[tauri::command]
-pub(crate) async fn az_disable_auto_merge(cwd: String, number: i64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || rest_disable_auto_merge(&cwd, number))
+pub(crate) async fn az_disable_auto_merge(cwd: RepoDir, number: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || rest_disable_auto_merge(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_pr_ready(cwd: String, number: i64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_ready(&cwd, number))
+pub(crate) async fn az_pr_ready(cwd: RepoDir, number: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || rest_pr_ready(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1975,70 +1993,72 @@ pub(crate) async fn az_pr_ready(cwd: String, number: i64) -> Result<(), String> 
 /// error message is surfaced as-is.
 #[tauri::command]
 pub(crate) async fn az_pr_edit(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     title: Option<String>,
     body: Option<String>,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_edit(&cwd, number, &title, &body))
+    tauri::async_runtime::spawn_blocking(move || rest_pr_edit(cwd.as_str(), number, &title, &body))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_checkout_pr(cwd: String, number: i64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || rest_checkout_pr(&cwd, number))
+pub(crate) async fn az_checkout_pr(cwd: RepoDir, number: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || rest_checkout_pr(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn az_pr_comments(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_comments(&cwd, number))
+    tauri::async_runtime::spawn_blocking(move || rest_pr_comments(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn az_pr_create_comment(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     body: String,
 ) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_create_comment(&cwd, number, &body))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        rest_pr_create_comment(cwd.as_str(), number, &body)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn az_pr_checks(cwd: String, number: i64) -> Result<Vec<CICheck>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_checks(&cwd, number))
+pub(crate) async fn az_pr_checks(cwd: RepoDir, number: i64) -> Result<Vec<CICheck>, String> {
+    tauri::async_runtime::spawn_blocking(move || rest_pr_checks(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn az_pr_reviews(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_pr_reviews(&cwd, number))
+    tauri::async_runtime::spawn_blocking(move || rest_pr_reviews(cwd.as_str(), number))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn az_submit_review(
-    cwd: String,
+    cwd: RepoDir,
     number: i64,
     event: String,
     body: Option<String>,
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        rest_submit_review(&cwd, number, &event, &body.unwrap_or_default())
+        rest_submit_review(cwd.as_str(), number, &event, &body.unwrap_or_default())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2112,35 +2132,41 @@ fn rest_delete_like(cwd: &str, pr_number: i64, composite_id: i64) -> Result<(), 
 
 #[tauri::command]
 pub(crate) async fn az_list_likes(
-    cwd: String,
+    cwd: RepoDir,
     pr_number: i64,
     composite_id: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_list_likes(&cwd, pr_number, composite_id))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        rest_list_likes(cwd.as_str(), pr_number, composite_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn az_add_like(
-    cwd: String,
+    cwd: RepoDir,
     pr_number: i64,
     composite_id: i64,
 ) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || rest_add_like(&cwd, pr_number, composite_id))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        rest_add_like(cwd.as_str(), pr_number, composite_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn az_delete_like(
-    cwd: String,
+    cwd: RepoDir,
     pr_number: i64,
     composite_id: i64,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || rest_delete_like(&cwd, pr_number, composite_id))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        rest_delete_like(cwd.as_str(), pr_number, composite_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ─── Entra ID device flow ───────────────────────────────────────────────────
@@ -2605,5 +2631,31 @@ mod pending_policy_state_tests {
             az_build_pr_source_sha(&serde_json::json!({"sourceVersion": "x"})),
             ""
         );
+    }
+}
+
+/// The refusal goes to the interface and its reports: the address of `origin`
+/// may hold a password or a token anywhere.
+#[cfg(test)]
+mod az_origin_tests {
+    use crate::worktree::test_support::TempRepo;
+
+    #[test]
+    fn an_origin_that_is_not_understood_is_not_repeated() {
+        let repo = TempRepo::new();
+        repo.git(&["remote", "add", "origin", "x"]);
+        for address in [
+            "https://user:s3cret@127.0.0.1:9/x",
+            "https://127.0.0.1:9/?private_token=s3cret",
+            "s3cret@127.0.0.1/x",
+        ] {
+            repo.git(&["remote", "set-url", "origin", address]);
+            let refused = super::azure_repo(repo.path.to_str().unwrap()).err();
+            assert_eq!(
+                refused.as_deref(),
+                Some("The address of 'origin' is not an Azure DevOps repository."),
+                "{address}"
+            );
+        }
     }
 }

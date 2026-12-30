@@ -43,6 +43,7 @@ import {
   UNDO_POPOVER_REQUEST_KEY,
 } from "../composables/branchPickerBridge";
 import RepoTabStrip from "./header/RepoTabStrip.vue";
+import InterfaceToggle from "./InterfaceToggle.vue";
 import HeaderLogo from "./header/HeaderLogo.vue";
 import BranchSelector from "./header/BranchSelector.vue";
 import SyncSplitButton from "./header/SyncSplitButton.vue";
@@ -137,6 +138,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   // ── Repo & tab management ────────────────────────────────────
+  /** The toggle's other side: switch to the GitWand 4 workspace (App.vue asks first when sessions are open). */
+  tryWorkspace: [];
   openFolder: [];
   openRepo: [path: string];
   switchTab: [tabId: number];
@@ -415,6 +418,9 @@ onUnmounted(() => document.removeEventListener("click", onDocClick, true));
         </div>
         <div class="header-separator header-separator--offline" aria-hidden="true"></div>
       </template>
+
+      <!-- GitWand 4 (beta): switch to the workspace, as Settings › Preview does -->
+      <InterfaceToggle mode="classic" @pick="emit('tryWorkspace')" />
 
       <!-- Theme toggle -->
       <button

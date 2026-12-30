@@ -1,0 +1,21 @@
+# Generated from map/domains.mjs: do not edit. From apps/desktop:
+#   node --experimental-strip-types scripts/ipc-permissions.mjs
+
+[[permission]]
+identifier = "merge"
+description = "Merge & resolution"
+commands.allow = [
+  "get_conflicted_files",
+  "get_tree_conflicts",
+  "git_conflict_check",
+  "git_merge",
+  "git_operation_action",
+  "leftover_conflict_markers",
+  "preview_cherry_pick",
+  "preview_merge",
+  "preview_rebase",
+  "preview_restack",
+  "reconstruct_conflict",
+  "resolve_tree_conflict",
+  "shell_exec",
+]

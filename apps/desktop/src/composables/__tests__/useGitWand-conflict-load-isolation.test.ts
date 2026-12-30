@@ -5,8 +5,8 @@
  * `loadRealFiles` reads every unmerged path inside one `Promise.all`, and
  * `read_file` on the Rust side is `std::fs::read_to_string`, which rejects any
  * file that is not valid UTF-8 (a minified build artifact, a Latin-1 source
- * file). One rejection therefore rejects the whole batch, `openPath` catches
- * it and calls `loadDemoData()`, and the merge editor ends up holding *demo*
+ * file). One rejection therefore rejects the whole batch; `openPath` caught
+ * it and loaded sample files (gone since), so the merge editor held *demo*
  * paths. `App.vue` renders `MergeEditor` only on
  * `showingMergeEditor && mergeSelectedFile`, so the real conflicted path is no
  * longer in `files`, the lookup returns null, and the view silently falls
@@ -90,7 +90,7 @@ describe("loadRealFiles: one unreadable conflicted file", () => {
     await gw.openPath("/repo");
 
     const paths = gw.files.value.map((f) => f.path);
-    // `loadDemoData()` seeds these fabricated paths. Showing them for a real
+    // One of the fabricated paths of the old sample files. Showing them for a real
     // repo is worse than showing nothing: they are not the user's files.
     expect(paths).not.toContain("src/components/Header.tsx");
   });

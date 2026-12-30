@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { WorkspaceRepo } from "../../utils/backend";
+import type { RemoteInfo, WorkspaceRepo } from "../../utils/backend";
 
 vi.mock("../../utils/backend", () => ({
   workspacePrsAll: vi.fn(),
   workspaceWipAll: vi.fn(),
   ghCurrentUser: vi.fn(),
   ghPrFiles: vi.fn(),
+  gitRemoteInfo: vi.fn(),
 }));
 
 import {
@@ -13,6 +14,7 @@ import {
   workspaceWipAll,
   ghCurrentUser,
   ghPrFiles,
+  gitRemoteInfo,
 } from "../../utils/backend";
 import { useLaunchpadTeam, _resetTeamForTesting } from "../useLaunchpadTeam";
 
@@ -20,6 +22,7 @@ const mockPrsAll = vi.mocked(workspacePrsAll);
 const mockWipAll = vi.mocked(workspaceWipAll);
 const mockCurrentUser = vi.mocked(ghCurrentUser);
 const mockPrFiles = vi.mocked(ghPrFiles);
+const mockRemote = vi.mocked(gitRemoteInfo);
 
 const REPOS: WorkspaceRepo[] = [{ path: "/repo/a", name: "alpha" }];
 
@@ -47,6 +50,9 @@ const BASE_PR = {
   autoMerge: { armed: false, available: false, reason: null },
 };
 
+const remote = (provider: string, url = `git@${provider}.example:org/alpha.git`) =>
+  ({ name: "origin", url, provider, owner: "org", repo: "alpha" }) as RemoteInfo;
+
 const EMPTY_WIP = [
   {
     path: "/repo/a",
@@ -70,9 +76,61 @@ beforeEach(() => {
   mockWipAll.mockResolvedValue(EMPTY_WIP);
   mockPrsAll.mockResolvedValue([]);
   mockPrFiles.mockResolvedValue([]);
+  mockRemote.mockReset().mockImplementation(async () => remote("github"));
 });
 
 describe("useLaunchpadTeam", () => {
+  it("names each repository that was not read once, and forgets it when it is", async () => {
+    mockPrsAll.mockResolvedValue([
+      { repoPath: "/repo/a", repoName: "alpha", prs: [], error: "not opened /repo/a" },
+      { repoPath: "/repo/b", repoName: "beta", prs: [], error: null },
+    ]);
+    mockWipAll.mockResolvedValue([
+      { ...EMPTY_WIP[0], error: "not opened /repo/a" },
+      { ...EMPTY_WIP[0], path: "/repo/b", name: "beta", error: "no HEAD" },
+    ]);
+    const { unread, error, refresh } = useLaunchpadTeam();
+    await refresh(REPOS);
+    expect(error.value).toBeNull();
+    expect(unread.value).toEqual([
+      { path: "/repo/a", name: "alpha", error: "not opened /repo/a" },
+      { path: "/repo/b", name: "beta", error: "no HEAD" },
+    ]);
+    mockPrsAll.mockResolvedValue([]);
+    mockWipAll.mockResolvedValue(EMPTY_WIP);
+    await refresh(REPOS);
+    expect(unread.value).toEqual([]);
+  });
+
+  it("one the tab does not cover (another forge, no remote) is not unread; what could not be told is", async () => {
+    const answers: Record<string, () => RemoteInfo> = {
+      "/github": () => remote("github"),
+      "/gitlab": () => remote("gitlab"),
+      "/no-remote": () => { throw new Error("No remote found"); },
+      // The dev-server's answer without a remote.
+      "/no-remote-dev": () => remote("unknown", ""),
+      "/ssh-alias": () => remote("unknown"),
+      "/away": () => { throw new Error("IPC timeout"); },
+    };
+    mockRemote.mockImplementation(async (cwd) => answers[cwd]());
+    const refused = { path: "/refused", name: "/refused", error: "repo-not-opened: /refused" };
+    const paths = [...Object.keys(answers), "/fine", refused.path];
+    mockPrsAll.mockResolvedValue(paths.map((path) => ({
+      repoPath: path, repoName: path, prs: [], error: path === "/fine" ? null : path === refused.path ? refused.error : "gh said no",
+    })));
+    mockWipAll.mockResolvedValue(paths.map((path) => ({ ...EMPTY_WIP[0], path, name: path, error: path === refused.path ? refused.error : null })));
+    const { unread, refresh } = useLaunchpadTeam();
+    await refresh(paths.map((path) => ({ path, name: path })));
+    expect(unread.value.map((r) => [r.path, r.error])).toEqual([
+      ["/github", "gh said no"],
+      ["/ssh-alias", "gh said no"],
+      ["/away", "gh said no"],
+      ["/refused", refused.error],
+    ]);
+    // Only what failed is looked at, and nothing in a folder that may not be read.
+    expect(mockRemote.mock.calls.map(([cwd]) => cwd)).toEqual(Object.keys(answers));
+  });
+
   it("excludes PRs authored by the current user", async () => {
     mockPrsAll.mockResolvedValue([
       {

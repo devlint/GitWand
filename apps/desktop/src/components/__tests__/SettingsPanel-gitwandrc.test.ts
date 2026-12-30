@@ -85,68 +85,96 @@ describe("SettingsPanel: the .gitwandrc of the repository", () => {
     await tab.save();
     expect(writeGitwandrc).toHaveBeenLastCalledWith("/r", { llmFallback: expect.anything() });
   });
+});
 
-  describe("when the repository changes", () => {
-    /** Reads that answer when told to, in any order. */
-    async function openSwitchable() {
-      const reads: Record<string, { ok: (text: string) => void; ko: (e: Error) => void }> = {};
-      vi.mocked(readGitwandrc).mockImplementation((cwd) => new Promise((ok, ko) => { reads[cwd] = { ok, ko }; }));
-      const cwd = ref("/a");
-      app = createApp({ render: () => h(SettingsPanel, { cwd: cwd.value, initialTab: "ai" }) });
-      app.mount(document.body.appendChild(document.createElement("div")));
-      await settle();
-      const save = document.querySelector<HTMLButtonElement>(".sp-llm-save-btn")!;
-      return { reads, cwd, save, error: () => save.parentElement!.querySelector(".sp-connect-error")?.textContent ?? null };
-    }
-    const A = '{ "policy": "from-a" }';
-    const B = '{ "policy": "from-b" }';
+/** The panel while its repository changes: each read and write answers when told. */
+describe("SettingsPanel: the repository changes during a read or a save", () => {
+  const cwd = ref("/a");
+  let reads: Record<string, (text: string) => void>;
+  let failRead: Record<string, (e: Error) => void>;
+  const rc = (name: string) => JSON.stringify({ policy: name, llmFallback: { enabled: true, contextLines: name === "a" ? 11 : 22 } });
+  const button = () => document.querySelector<HTMLButtonElement>(".sp-llm-save-btn")!;
+  const save = async () => {
+    button().click();
+    await settle();
+  };
+  const show = async (folder: string) => {
+    cwd.value = folder;
+    await settle();
+  };
+  const answer = async (folder: string) => {
+    reads[folder](rc(folder.slice(1)));
+    await settle();
+  };
 
-    it("saves nothing while the new one is read, even once the old one answers", async () => {
-      const { reads, cwd, save } = await openSwitchable();
-      cwd.value = "/b";
-      await settle();
-      reads["/a"].ok(A);
-      await settle();
-      expect(save.disabled).toBe(true);
-      reads["/b"].ok(B);
-      await settle();
-      save.click();
-      await settle();
-      expect(vi.mocked(writeGitwandrc).mock.calls).toEqual([["/b", expect.objectContaining({ policy: "from-b" })]]);
-    });
+  async function open() {
+    reads = {};
+    failRead = {};
+    cwd.value = "/a";
+    vi.mocked(readGitwandrc).mockImplementation((folder) => new Promise((resolve, reject) => {
+      reads[folder] = resolve;
+      failRead[folder] = reject;
+    }));
+    app = createApp({ render: () => h(SettingsPanel, { cwd: cwd.value, initialTab: "ai" }) });
+    app.mount(document.body.appendChild(document.createElement("div")));
+    await settle();
+  }
 
-    it.each(["answers", "fails"])("ignores the old one when it %s last", async (how) => {
-      const { reads, cwd, save, error } = await openSwitchable();
-      cwd.value = "/b";
-      await settle();
-      reads["/b"].ok(B);
-      await settle();
-      if (how === "answers") reads["/a"].ok(A);
-      else reads["/a"].ko(new Error("late"));
-      await settle();
-      expect(error()).toBeNull();
-      save.click();
-      await settle();
-      expect(vi.mocked(writeGitwandrc).mock.calls).toEqual([["/b", expect.objectContaining({ policy: "from-b" })]]);
-    });
+  it("the first one answers while the second is read: nothing to save yet", async () => {
+    await open();
+    await show("/b");
+    await answer("/a");
+    expect(button().disabled).toBe(true);
+    await save();
+    expect(writeGitwandrc).not.toHaveBeenCalled();
+    await answer("/b");
+    await save();
+    expect(vi.mocked(writeGitwandrc).mock.calls).toEqual([["/b", expect.objectContaining({ policy: "b" })]]);
+  });
 
-    it("does not carry a save still in flight over to the new one", async () => {
-      const { reads, cwd, save } = await openSwitchable();
-      reads["/a"].ok(A);
-      await settle();
-      let written = () => {};
-      vi.mocked(writeGitwandrc).mockImplementationOnce(() => new Promise<void>((ok) => { written = ok; }));
-      save.click();
-      await settle();
-      cwd.value = "/b";
-      await settle();
-      reads["/b"].ok(B);
-      await settle();
-      written();
-      await settle();
-      save.click();
-      await settle();
-      expect(writeGitwandrc).toHaveBeenLastCalledWith("/b", expect.objectContaining({ policy: "from-b" }));
-    });
+  it("the first one answers last: the second one's settings stay", async () => {
+    await open();
+    await show("/b");
+    await answer("/b");
+    await answer("/a");
+    await save();
+    expect(writeGitwandrc).toHaveBeenCalledTimes(1);
+    expect(writeGitwandrc).toHaveBeenCalledWith("/b", expect.objectContaining({ policy: "b", llmFallback: expect.objectContaining({ contextLines: 22 }) }));
+  });
+
+  it("the first one fails last: the second one can still be saved", async () => {
+    await open();
+    await show("/b");
+    await answer("/b");
+    failRead["/a"](new Error("denied"));
+    await settle();
+    expect(document.querySelector(".sp-llm-save-btn ~ .sp-connect-error")).toBeNull();
+    expect(button().disabled).toBe(false);
+  });
+
+  it("a save ends after the change: the second one keeps its own settings", async () => {
+    await open();
+    await answer("/a");
+    let written!: () => void;
+    vi.mocked(writeGitwandrc).mockImplementationOnce(() => new Promise((r) => (written = r)));
+    await save();
+    await show("/b");
+    await answer("/b");
+    expect(button().disabled).toBe(false);
+    written();
+    await settle();
+    expect(document.querySelector(".sp-llm-save-btn ~ .sp-hint--ok")).toBeNull();
+    await save();
+    expect(vi.mocked(writeGitwandrc).mock.calls.map(([folder, config]) => [folder, (config as { policy: string }).policy])).toEqual([["/a", "a"], ["/b", "b"]]);
+  });
+
+  it("no repository any more: a late answer changes nothing", async () => {
+    await open();
+    await show("");
+    await answer("/a");
+    await show("/b");
+    await answer("/b");
+    await save();
+    expect(writeGitwandrc).toHaveBeenLastCalledWith("/b", expect.objectContaining({ policy: "b" }));
   });
 });

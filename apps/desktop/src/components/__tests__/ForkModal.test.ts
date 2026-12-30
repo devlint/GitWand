@@ -24,12 +24,12 @@ async function submit(url: string) {
   document.body.appendChild(container);
   app = createApp(ForkModal);
   app.mount(container);
-  for (const [id, value] of [["#fm-url", url], ["#fm-parent", "/tmp/parent"]]) {
-    const input = document.body.querySelector<HTMLInputElement>(id)!;
-    input.value = value;
-    input.dispatchEvent(new Event("input"));
-  }
-  await nextTick();
+  const input = document.body.querySelector<HTMLInputElement>("#fm-url")!;
+  input.value = url;
+  input.dispatchEvent(new Event("input"));
+  // The parent folder comes from the picker only.
+  document.body.querySelector<HTMLButtonElement>(".fm-browse")!.click();
+  await vi.waitFor(() => expect(document.body.querySelector<HTMLInputElement>("#fm-parent")!.value).toBe("/tmp/parent"));
   document.body.querySelector("form.fm-form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   await nextTick();
   await nextTick();

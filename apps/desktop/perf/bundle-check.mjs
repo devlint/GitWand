@@ -172,22 +172,121 @@ const BUDGETS = {
   // 3.15.3: 1,018 KB — line endings written back in patches (patchBuilder)
   // and the ignored-files warning's en string; measured at 1,041,978 bytes
   // (+451).
-  // 3.15.5: 1,019 KB — the branch cleanup after a merge (deleteMergedBranch).
-  // Then 1,021 KB — the check before a submodule is opened (useSubmoduleTabs,
-  // its three en strings), needed before the first tab is restored; measured
-  // at 1,045,271 bytes.
-  // Then 1,022 KB — what to run for a worktree that is out of sight (two en
-  // strings, chosen by its state); measured at 1,046,108 bytes.
-  // Then 1,024 KB — a conflicted file is saved and staged only once it is
-  // settled (useGitWand, useConflictSave, conflictSettled, three en strings;
-  // the rebase loop is lazy); measured at 1,048,512 bytes.
-  // Then 1,025 KB — a link or a submodule in conflict is a side to choose
-  // (useGitWand, four en strings); measured at 1,049,730 bytes.
-  // 3.15.6: 1,026 KB — the question before worktrees are forgotten (three en
-  // strings); measured at 1,050,132 bytes.
-  // And what stops a custom automation (one en string, one command); all
-  // measured at 1,050,813 bytes.
-  main_max_kb: 1026,
+  // Agent status slice: 1,015 KB (maintainer, 2026-12-02), measured at
+  // 1,039,032 bytes.
+  // Files-mode commit slice: 1,017 KB (maintainer, 2026-12-05). The commit
+  // gate flow moved out of App.vue into useCommitPipeline, shared with the
+  // workspace: the property names of its options and returned object cannot
+  // be minified (about 1.3 KB), plus its busy flag.
+  // Session reattach slice: 1,021 KB (maintainer, 2026-12-07), measured at
+  // 1,045,195 bytes: the tab record and restore start before mount (main.ts,
+  // useTerminalSessions, terminalOutput), the replay flag through the
+  // emulator and the output path; the restore itself is a lazy chunk.
+  // Restore points slice: 1,023 KB (2026-12-10, raised without asking by the
+  // maintainer's standing authorisation of 2026-12-09): the typed snapshot
+  // wrappers in backend.ts (1,022) and the pre-spawn hook in
+  // useTerminalSessions (1,023); the turn detector itself is lazy.
+  // Tauri QA fixes: 1,024 KB (2026-12-13, raised without asking by the same
+  // authorisation): a clean exit closes its tab, once seen when it was out
+  // of sight (useTerminalSessions, which starts before mount).
+  // v4 visual language slice 7b: 1,025 KB (2026-12-15, raised without asking
+  // by the same authorisation), measured at 1,049,165 bytes (+344 B over
+  // 7a's 1,048,821, which rounded to 1,024): BaseModal's modal-scope inject
+  // and its embedded mode (no Teleport, no trap, the header as a strip),
+  // FolderPicker's frame class. BaseModal is always mounted, so it cannot be
+  // lazy; the rail windows' pane host itself is in the workspace chunk.
+  // Its review fixes add 201 B (1,049,366: the embedded header strip only
+  // when the header actions render something), still within 1,025.
+  // Vibe agent + GitWand 4 rollout: 1,027 KB (2026-12-18, raised without
+  // asking by the same authorisation), measured at 1,051,477 bytes (+1,830 B
+  // over 1,049,647): the Vibe mark in AgentIcon and its menu entry (both
+  // always mounted with the terminal), the classic header's "V4 beta" button,
+  // its confirm modal and lazy handler in App.vue, the strings in the main
+  // locale, and main.ts's lazy ui_opened call. The switch logic and the
+  // telemetry helper (headerInterfaceSwitch.ts, uiTelemetry.ts) are lazy.
+  // 3.15.3 brought into v4: 1,030 KB (2026-12-22, raised without asking by the
+  // same authorisation), measured at 1,055,032 bytes: what main added in 3.15.2 and
+  // 3.15.3 (dompurify 3.5.x, support invitation, line endings in patches).
+  // v4 opened repositories: 1,031 KB (2026-12-22, raised without asking by the
+  // same authorisation), measured at 1,055,532 bytes. The registry's wrappers
+  // in backend.ts had reached 1,032 (1,056,303 bytes); the interface side adds
+  // useRepoAdmission, the start question (main.ts, before mount) and pickFolder
+  // by purpose, and removes useGitWand's sample files, which nothing used.
+  // The not-opened state: 1,034 KB (2026-12-22, raised without asking by the
+  // same authorisation), measured at 1,058,788 bytes (+3,256 B): the states of
+  // each folder (useRepoAdmission), the gate before a repository loads
+  // (useRepoGate), the refusal worded at the transport, 3 more strings. The
+  // panel itself (RepoNotOpened) is lazy.
+  // Its review: 1,036 KB (2026-12-22, same authorisation), measured at 1,060,955
+  // bytes (+2,167 B): a repository kept on screen while its folder is missing,
+  // the question before unsaved edits are dropped, checks asked in one batch.
+  // 3.15.5 brought into v4: 1,037 KB (2026-12-22, same authorisation), measured
+  // at 1,061,907 bytes (+952 B): the confirmed folder of a creation, its 3
+  // strings, the names checked before git reads them, and the refused rows of
+  // the views over several repositories. The question itself is lazy.
+  // Folders that do not answer: 1,039 KB (2026-12-22, same authorisation),
+  // measured at 1,063,780 bytes (+1,873 B): one check per folder and its retry,
+  // useRepoScreen (App.vue's wiring of the gate, moved there to be tested), the
+  // confirmation dialog shared with the workspace and its queue, 4 strings.
+  // The list of opened repositories: 1,041 KB (2026-12-22, same authorisation),
+  // measured at 1,065,851 bytes (+2,071 B): its English strings, the question
+  // before a repository with unsaved edits is forgotten, Escape for the topmost
+  // window only. The list itself and its logic are lazy.
+  // Forgetting loses nothing: 1,044 KB (2026-12-22, same authorisation),
+  // measured at 1,068,883 bytes (+3,032 B): what a project's tab still holds
+  // (useProjectSessions), the shared Escape stack and their strings.
+  // 2026-12-22: 1045, which tab makes room for one more, the repository of each
+  // saved terminal, 1 string; measured, same authorisation.
+  // 2026-12-22: 1046, what keeps a repository open (Bots) and the name of the one
+  // closed to make room; measured, same authorisation.
+  // 2026-12-22: 1048, the classic interface asks before typed text is lost, a
+  // refused Git path is said, a clone left without a tab; measured, same authorisation.
+  // 2026-12-23: 1049, one refused folder no longer stops or repeats the others
+  // (useForge, usePrPanel, useRepoAdmission, all in main already); measured at
+  // 1,073,918 bytes, same authorisation.
+  // 2026-12-23: 1050, a refused repository is not taken for GitHub, a late list
+  // read is dropped (usePrPanel, in main already); measured at 1,075,151 bytes,
+  // same authorisation.
+  // 2026-12-23: 1051, a remote is fetched by its name only (utils/listedRemote and
+  // the force push that could not be checked, in main already); measured at
+  // 1,075,920 bytes, same authorisation.
+  // 2026-12-23: 1052, the branch cleanup after a merge brought from 3.15.5
+  // (deleteMergedBranch); measured, same authorisation.
+  // 2026-12-23: down to 1049, the workspace panel's commands and strings are gone;
+  // measured.
+  // 2026-12-23: 1050, a .gitwandrc that is not used is said (4 strings of en.ts);
+  // measured, same authorisation.
+  // 2026-12-23: 1051, the typed texts quitting would lose, counted where the stores
+  // in main hold them (utils/unsavedWork; the report itself is lazy); measured at
+  // 1,076,691 bytes, same authorisation.
+  // 2026-12-23: 1052, what quitting really loses of a merge (useGitWand,
+  // useRepoScreen) and what the AI wrote told from what was typed; measured at
+  // 1,077,649 bytes, same authorisation.
+  // 2026-12-23: 1053, a failed update is told to Rust and forgotten (backend.ts, in
+  // main already); measured at 1,078,038 bytes, same authorisation.
+  // 2026-12-23: 1054, a resolution whose save failed is not staged, and said (App,
+  // useGitWand, 1 string of en.ts); measured at 1,079,036 bytes, same authorisation.
+  // 2026-12-23: 1057, 3.15.5 carried over: the check before a submodule is opened
+  // (useSubmoduleTabs, 3 strings) and what to run for a worktree that is out of
+  // sight (2 strings); measured at 1,082,402 bytes, same authorisation.
+  // 2026-12-23: 1058, a submodule's tab is looked at with each admission check, in
+  // both interfaces (2 strings of en.ts); measured at 1,082,929 bytes, same
+  // authorisation.
+  // 2026-12-23: 1059, a submodule's tab while the repository around it is busy or
+  // closed (2 strings of en.ts), and its Windows spellings; measured at 1,084,244
+  // bytes, same authorisation.
+  // 2026-12-23: 1061, the conflicts nobody settled (3.15.5): conflictSettled,
+  // stageSaved, useConflictSave and their strings of en.ts; measured at 1,086,395
+  // bytes, same authorisation.
+  // 2026-12-23: 1062, what stops a custom automation (1 string of en.ts, 1 command);
+  // measured at 1,087,118 bytes, same authorisation.
+  // 2026-12-29: 1063, one commit identity per repository, its worktrees included
+  // (useIdentity and two backend wrappers, all used by the classic commit);
+  // measured, same authorisation.
+  // 2026-12-30: 1064, the limit a teardown was stopped for passing
+  // 2026-12-30: 1065, the "Classic | Workspace" toggle of the classic header (the launch
+  // screen itself is lazy); measured, same authorisation.
+  main_max_kb: 1065,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -202,11 +301,244 @@ const BUDGETS = {
   //   2026-08-18 (v3.6.6)  4287 KB
   //   2026-09-13 (v3.11.0) 4767 KB  — 233 KB of headroom left
   //
-  // Kept at 5000. Unlike the main budget this one still has a working margin,
-  // and the four non-default locale chunks (387 KB combined) are the obvious
-  // lever if it ever gets tight, since they are already lazy and only count
-  // against this total.
-  total_max_kb: 5_000,
+  //   2026-12-03 (v4 tasks slice) 5011 KB — the task rows, the worktree lock
+  //   and the merged-PR hint pushed the lazy workspace chunks and their
+  //   strings past 5000; raised to the measured figure. No headroom is left at 5011:
+  //   the next addition raises it again or trims a lazy chunk.
+  //   2026-12-03 (v4 tasks slice, review fixes) 5012 KB — the registry lock,
+  //   restore checks and lock release on interface switch added 1 KB; raised
+  //   to the measured figure with the maintainer's approval. No headroom left.
+  //   2026-12-03 (v4 Files mode, FileEditorArea extracted) 5014 KB — the
+  //   editor area split out of the lazy FileExplorerPanel chunk added 2 KB
+  //   after trimming; raised to the measured figure with the maintainer's
+  //   approval, to be decided again at each overshoot. No headroom left.
+  //   2026-12-03 (v4 Files mode, Files mode and its changes list) 5034 KB —
+  //   the 30 workspace strings in the 5 lazy dictionaries (+6 KB) and the lazy
+  //   FilesMode chunk once mounted (measured 5034 with it); raised once for
+  //   Tasks 6 and 7 with the maintainer's approval. Ask again beyond it.
+  //   2026-12-04 (v4 Files mode, mode bar) 5046 KB — Task 7 imports FilesMode
+  //   for the first time, so its lazy chunks and FileEditorArea's enter the
+  //   build: measured 5040. Raised with the maintainer's approval for Tasks 7
+  //   and 8 (about 6 KB for Task 8's dialogs). Ask again beyond it.
+  //   2026-12-04 (v4 Files mode, unsaved tabs) 5048 KB — Task 8's warnings
+  //   (seven strings in the 5 lazy dictionaries) and their workspace code,
+  //   none in main: measured 5048, raised to it with the maintainer's
+  //   approval. No headroom left; ask again beyond it.
+  //   2026-12-04 (v4 Files mode, QA fixes) 5051 KB — the changed-on-disk
+  //   notice in the lazy FileEditorArea and its 7 strings in the 5 lazy
+  //   dictionaries, none in main: measured 5051, raised to it with the
+  //   maintainer's approval. No headroom left; ask again beyond it.
+  //   2026-12-04 (v4 Files mode, QA fixes) 5052 KB — Save re-reads the disk
+  //   and asks before overwriting an agent's write, in the lazy
+  //   FileEditorArea chunk (25 bytes over a rounding point), none in main:
+  //   measured 5052, raised to it with the maintainer's approval. No
+  //   headroom left; ask again beyond it.
+  //   2026-12-05 (v4 OSC 7501 status source) 5058 KB — parser and status
+  //   rules in the terminal chunk, status.fromOsc in five workspace
+  //   dictionaries; measured 5058, raised to it with the maintainer's
+  //   approval.
+  //   2026-12-05 (v4 commit from Files mode) 5081 KB — the commit panel in
+  //   the lazy FilesMode chunk (about 13 KB of JS, 8 KB of CSS) and its
+  //   strings in the five workspace dictionaries; measured 5081, raised to
+  //   it with the maintainer's approval.
+  //   2026-12-07 (v4 sessions survive a reload) 5097 KB — the lazy restore
+  //   chunk, the unclaimed-sessions notice and its strings in the five
+  //   workspace dictionaries; measured 5097, raised with the maintainer's
+  //   approval.
+  //   2026-12-07 (v4 activity feed) 5116 KB — the lazy Activity panel, the
+  //   feed store and PR sink, and their strings in the five workspace
+  //   dictionaries; measured 5116, raised with the maintainer's approval.
+  //   2026-12-07 (v4 Integration mode) 5164 KB — the lazy IntegrationMode
+  //   chunk and MergeEditor, now reachable from the workspace, and their
+  //   strings in the five workspace dictionaries; measured 5164, raised with
+  //   the maintainer's approval.
+  //   2026-12-08 (v4 Integration push / PR / merge) 5217 KB — the lazy
+  //   Publish and Merge steps, the integration actions and PR standing, and
+  //   their strings in the five workspace dictionaries; measured 5217, raised
+  //   with the maintainer's approval.
+  //   2026-12-08 (v4 workspace identity, tool rail, palette) 5238 KB — the
+  //   tool rail, the v3 windows and the palette in the lazy WorkspaceBody
+  //   chunk, the lazy tool icons and their strings in the five workspace
+  //   dictionaries; measured 5238, raised with the maintainer's approval for
+  //   this slice.
+  //   2026-12-08 (same slice, final review fixes) 5239 KB — the shared
+  //   post-creation sequence, the notices' hold, the archive refusals and
+  //   their strings, all lazy; measured 5239, approved by the maintainer.
+  //   2026-12-09 (v4 slice 13, Git Tree pane) 5253 KB — the pane, its wiring in
+  //   WorkspaceBody and its strings, all lazy; measured 5252, approved by the
+  //   maintainer.
+  //   2026-12-09 (v4 slice 14, the task's pull request in the pane) 5266 KB —
+  //   the PR view, its standing and panel instance, and their wiring in
+  //   WorkspaceBody, all lazy; measured 5263, approved by the maintainer
+  //   (2026-12-09).
+  //   2026-12-09 (v4 slice 15, review comments sent to the task's agent) 5267
+  //   KB — the send composable, the text formatter, the last-active tracker
+  //   and their strings, all lazy; measured 5267, approved by the maintainer
+  //   (2026-12-09).
+  //   2026-12-09 (v4 slice 16, work sent to the task's agent) 5277 KB — the
+  //   send button, the prompt builders, the senders in Integration and the
+  //   commit gate and their strings, all lazy; measured 5277, raised without
+  //   asking by the maintainer's standing authorisation (2026-12-09).
+  //   2026-12-09 (v4 slice 16, final review) 5278 KB — the send buttons'
+  //   tooltips and the same-base reason (new strings, lazy); measured 5278,
+  //   raised without asking by the same authorisation.
+  //   2026-12-10 (v4 slice 17, restore points: engine wrappers and the turn
+  //   detector) 5282 KB — measured 5282, raised without asking by the same
+  //   authorisation.
+  //   2026-12-10 (v4 slice 17, the restore pane beside the task) 5303 KB —
+  //   the pane (about 10 KB), its composable and its strings in the five
+  //   workspace dictionaries, all lazy (main unchanged at 1023); measured
+  //   5303, raised without asking by the same authorisation.
+  //   2026-12-10 (v4 slice 17, restore pane review fixes) 5304 KB — fresh
+  //   compare on confirm, Retry, dismiss and their strings, all lazy;
+  //   measured 5304, raised without asking by the same authorisation.
+  //   2026-12-10 (v4 slice 17, restore pane review round 2) 5305 KB — the
+  //   error line's dismiss; measured 5305, raised without asking by the same
+  //   authorisation.
+  //   2026-12-10 (v4 slice 17, final review fixes) 5306 KB — one batch
+  //   compare per listing, the undo kept by worktree, the undo after a
+  //   half-failed restore (lazy), and the `snapshotCompareMany` wrapper in
+  //   backend.ts (main stays at 1023); measured 5306, raised without asking
+  //   by the same authorisation.
+  //   2026-12-13 (packaged QA fixes) 5307 KB — the clean-exit close of a
+  //   terminal tab, once seen, in the main chunk; measured 5307, raised
+  //   without asking by the same authorisation.
+  //   2026-12-14 (v4 visual language, slices 1–3) 5313 KB — the workspace
+  //   theme, Git rails sidebar and per-task git reads, all in the lazy
+  //   workspace chunk (main unchanged at 1024, main CSS unchanged); measured
+  //   5313, raised without asking by the same authorisation.
+  //   2026-12-14 (v4 visual language, final review fixes) 5315 KB — throttled
+  //   ahead re-read, per-repository sweeps, plural spoken counts; lazy
+  //   workspace chunk only; measured 5315, raised by the same authorisation.
+  //   2026-12-14 (v4 visual language slice 4, terminal palette) 5316 KB —
+  //   DomTerminal reads the host's --gw-vt-ansi; it lives in the lazy
+  //   TerminalSurface chunk (+292 B, 65 021 → 65 313, rounds 63 → 64 KB),
+  //   main unchanged at 1 048 830 B; measured 5316, raised by the same
+  //   authorisation.
+  //   2026-12-14 (v4 visual language, slice 4) 5325 KB — centre header, mode path, workspaceTerminal.css, status bar and restore count chip, permission card in the terminal frame; all in the lazy workspace chunk.
+  //   2026-12-14 (v4 visual language slice 5, the Files list) 5326 KB — counted Changes segment, the compared ref in mono, 30 px rows with status badges, filesChrome.ts; all in the lazy FilesMode chunk, main JS 1 048 830 B and main CSS 138 017 B unchanged.
+  //   2026-12-14 (v4 visual language slice 6, Integration step cards and rail) 5330 KB — integrationSteps.css rewritten under .ws-root .ws-integration (rail, 28 px dots, warm current card, dashed later card), the three steps' rail and card markup, step states and the step 3 "later" line; all in the lazy IntegrationMode chunk, main JS 1 048 830 B and main CSS 138 017 B unchanged.
+  //   2026-12-14 (v4 visual language slice 6, "Where the branch stands") 5333 KB — IntegrationStanding.vue, the task and target lanes beside the steps with their counts, and its strings; all in the lazy IntegrationMode chunk, main JS 1 048 830 B and main CSS 138 017 B unchanged.
+  //   2026-12-15 (v4 visual language, slice 7a) 5339 KB — the tool rail, pane heads and popover frames, activity trunk and markers, WorkspaceEmpty and the launcher / no-repository empty states; all in the lazy workspace chunk, main JS 1 048 821 B (9 B smaller than the baseline) and main CSS 138 017 B unchanged.
+  //   2026-12-15 (v4 visual language, slice 7b) 5343 KB — the dialogs' workspace frame (workspaceTheme.css) and the rail windows in the split pane (RailWindowPane.vue, the shell wiring, the issue form in the pane); in the lazy workspace chunk, except BaseModal's scope and embedded mode (main JS 1 049 165 B, +344 B), main CSS 138 017 B unchanged.
+  //   2026-12-15 (v4 visual language, slice 7b, review fixes) 5345 KB — the pane's rail windows kept alive while hidden (KeepAlive, one named component per open, toolWindows per-window state and handlers), the fallback modal from a hidden window's tile; main JS 1 049 366 B (+201 B: BaseModal draws its embedded header strip only when the header actions render something), still 1 025 KB; main CSS 138 017 B unchanged.
+  //   2026-12-16 (v4 Session pull / push, tasks 1–4) 5371 KB — branch freshness (branchFreshness.ts, useRepoFetchPoller.ts, useBranchFreshness.ts), Session's status bar chips, Pull / Push and their line, the freshness strings in the 5 workspace dictionaries; all lazy (WorkspaceBody chunk and the locale chunks), nothing of it in main; main JS 1 049 647 B (+18 B against the v4 base 184a4397, from re-mangled export names, not from these files; the +281 B over the slice 7b note above predates this branch), still 1 025 KB; main CSS 138 017 B unchanged.
+  //   2026-12-16 (v4 Session pull / push, final-review fixes) 5372 KB — the fetch names the task's upstream and target remotes, ticks held during a pull or push, no branch while detached or mid-operation, the reworded rebase sentence and the no-branch reason in the 5 workspace dictionaries; all lazy, main JS 1 049 647 B unchanged, main CSS 138 017 B unchanged.
+  //   2026-12-18 (Vibe agent, GitWand 4 rollout telemetry and header "V4 beta") 5381 KB — the Vibe mark and entries, the header button and its strings in the 5 main locales and the workspace dictionaries, headerInterfaceSwitch.ts and uiTelemetry.ts (lazy); main JS 1 051 477 B (+1 830 B), main CSS 138 659 B (+642 B, the button's style).
+  //   2026-12-18 (workspace polish: foldable repositories, Files sidebar, toolbar) 5386 KB — useCollapsedRepos.ts, the folding head and its strings in the 5 workspace dictionaries, the commit panel's icon actions; main chunk unchanged.
+  //   2026-12-18 (v4 new task from a branch or a PR) 5404 KB — the "Start from" picker (useNewTaskSource.ts, the dialog's lists and styles) and its 28 strings in the 5 workspace dictionaries; all lazy (workspace chunk and locale chunks), main JS within its budget. Measured 5404 KB, raised from 5386 as the maintainer authorised.
+  //   2026-12-18 (v4 background runs, slice 2: Claude Code) 5465 KB — useRuns, the Claude stream reader, RunView, RunLaunchForm, RunResumeStrip, their styles, the run wiring in WorkspaceBody and SettingsPanel, and their strings in the 5 workspace dictionaries; all lazy, main JS within its budget (1027 KB). Measured 5465 KB, raised from 5404 as the maintainer authorised.
+  //   2026-12-20 (v4 background runs, slice 3: Codex) 5483 KB — the Codex stream reader (codex.ts, shared.ts), the agent choice in RunLaunchForm, Codex wording in RunView / RunResumeStrip / runChrome, and the new strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5483 KB, raised from 5465 as the maintainer authorised.
+  //   2026-12-20 (v4 background runs, slice 4: Vibe and OpenCode) 5504 KB — the Vibe and OpenCode stream readers (vibe.ts, opencode.ts), runAgents, the form and view changes, and the new strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5504 KB, raised from 5483 as the maintainer authorised.
+  //   2026-12-20 (v4 background runs, slice 4 final fix wave) 5506 KB — the agent tables in runChrome / RunView / RunLaunchForm, the Vibe error words (run.vibeError.*) in the 5 workspace dictionaries, the reader id scoping; all lazy, main JS unchanged at its budget (1027 KB). Measured 5506 KB, raised from 5504 as the maintainer authorised.
+  //   2026-12-20 (v4 background runs, slice 4 fix wave, round 2) 5507 KB — the idle end in the OpenCode reader, the late-usage fill of an end in runState / useRuns; all lazy, main JS unchanged at its budget (1027 KB). Measured 5507 KB, raised from 5506 as the maintainer authorised.
+  //   2026-12-20 (v4 background runs, slice 5: Actions) 5590 KB — the Action file format, variables, catalog, trust and personal Actions (workspace/action*.ts, personalActions.ts), useActionLaunch, the picker, trust and edit dialogs, the contextual Fix CI / Address buttons, and the new strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5590 KB, raised from 5507 as the maintainer authorised (+83 KB, more than the +30 to 40 KB planned).
+  //   2026-12-20 (v4 background runs, slice 5 final fix wave) 5593 KB — the reserved-name and prompt-length refusals, the unknown-agent handling in the catalog, editor and launch, the shared level hints; all lazy, main JS unchanged at its budget (1027 KB). Measured 5593 KB, raised from 5590 as the maintainer authorised.
+  //   2026-12-20 (v4 background runs, slice 5 browser-QA fixes) 5594 KB — the Vibe no-dollar-limit sentence (run.noDollarLimitVibe) in the 5 workspace dictionaries, the PR pane's Fix CI from the panel's checks (ciRollup); all lazy, main JS unchanged at its budget (1027 KB). Measured 5594 KB, raised from 5593 as the maintainer authorised.
+  //   2026-12-21 (v4 help pane) 5653 KB — helpTopics, HelpPane, the help icon and the help text in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5653 KB, raised from 5594 as the maintainer authorised.
+  //   2026-12-21 (v4 Bots, slice 6) 5725 KB — botFile, botStore, botCatalog, botCiSource, botDecide, botLaunch, useBotEngine, BotList, BotEnableDialog, WorkspaceBots, the Bots help topic and the bot.* / feed.* strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5725 KB, raised from 5653 as the maintainer authorised.
+  //   2026-12-21 (v4 Bots, final review fixes) 5732 KB — the Bot consent limit to CI output (blockedVariable), the skipped-head outcome in botStore, the worktree-HEAD wait and the gate re-check, the residual's unsaved-decision question, and their strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5732 KB, raised from 5725 as the maintainer authorised.
+  //   2026-12-22 (v4 home) 5777 KB — the gh_my_prs wrapper, the workspace PR store (prDiff, prReads, useWorkspacePrs), homeItems, homeOpen, HomeView, the home icon, the preset PR of the new-task dialog and the home strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5777 KB, raised from 5732 as the maintainer authorised.
+  //
+  // The four non-default locale chunks (387 KB combined) are
+  // the obvious lever if it ever gets tight, since they are already lazy and
+  // only count against this total.
+  // 3.15.3 brought into v4: 5,801 KB (2026-12-22), same causes, plus the lazy
+  // support modal and the engine's stricter merges.
+  // 3.15.4 brought into v4: 5,803 KB (2026-12-22), cloneName.ts and one string
+  // in the five main locale files.
+  // v4 opened repositories: 5,804 KB (2026-12-22), same causes, plus the
+  // picker-only folder fields (lazy) and their strings; 5,803 before them.
+  // 3.15.4 merged with them: 5,806 KB (2026-12-22), measured; no other cause.
+  //   2026-12-22 (v4 not-opened state) 5814 KB — the classic panel, the
+  //   sidebar row and the centre's panels, their strings in the 5 languages,
+  //   and the 3 KB of main above; raised to the measured figure by the same
+  //   authorisation.
+  //   2026-12-22 (its review) 5819 KB — the same 2 KB of main, the notice, the
+  //   recheck of missing folders, 1 string in the 5 languages; measured, same
+  //   authorisation.
+  // 3.15.5 brought into v4: 5,822 KB (2026-12-22), same causes, plus the lazy
+  // worktreeDirConsent, 3 strings in the 5 languages and Today's unread rows;
+  // measured, same authorisation.
+  // Folders that do not answer: 5,826 KB (2026-12-22), the 2 KB of main above,
+  // the lazy Open / Try again button, 5 strings in the 5 languages; measured,
+  // same authorisation.
+  // Last points of the repository states: 5,827 KB (2026-12-22), under 1 KB of
+  // code in the chunks that were there; measured, same authorisation.
+  // The list of opened repositories: 5,840 KB (2026-12-22), the 2 KB of main
+  // above, the lazy list (5 KB of code and its style), 17 strings in the 5
+  // languages and 1 of the workspace; measured, same authorisation.
+  // 2026-12-22: 5852, the same change, its strings in 5 languages included;
+  // measured, same authorisation.
+  // 2026-12-22: 5854, the same change and 1 string of the home, in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-22: 5856, the same, Files and Integration of a repository that is not
+  // available, 2 strings in 5 languages; measured, same authorisation.
+  // 2026-12-22: 5860, the 2 KB of main above, the unsaved-work sentences and 7
+  // strings in 5 languages; measured, same authorisation.
+  // 2026-12-23: 5862, the same in main and the workspace's pollers; no string;
+  // measured, same authorisation.
+  // 2026-12-23: 5863, the 1 KB of main above; measured, same authorisation.
+  // 2026-12-23: 5864, the 1 KB of main above; measured, same authorisation.
+  // 2026-12-23: 5865, an unreadable .gitwandrc in the settings, 1 string in 5
+  // languages; measured, same authorisation.
+  // 2026-12-23: 5866, a branch linked to an address, 1 string in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-23: down to 5860, the same, its strings in 5 languages included;
+  // measured.
+  // 2026-12-23: 5864, the same 4 strings in 5 languages; measured, same
+  // authorisation.
+  // 2026-12-23: 5869, the 1 KB of main above, the report (useQuitReport) and the
+  // forms that count their text; no string; measured, same authorisation.
+  // 2026-12-23: 5871, the update that asks first (installUpdate, lazy) and 2
+  // strings in 5 languages; main stays at 1051; measured, same authorisation.
+  // 2026-12-23: 5874, the 1 KB of main above and the forms the AI fills; no
+  // string; measured, same authorisation.
+  // 2026-12-23: 5876, the 1 KB of main above and its string in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-23: 5878, one more sentence of the help in 5 languages; measured, same
+  // authorisation.
+  // 2026-12-23: 5885, the 3 KB of main above and their strings in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-23: 5886, the 1 KB of main above and its 2 strings in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-23: 5889, the 1 KB of main above and its 2 strings in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-23: 5896, the 2 KB of main above, its strings in 5 languages and
+  // rebaseAutoResolve; measured, same authorisation.
+  // 2026-12-23: 5898, the 1 KB of main above and its string in 5 languages;
+  // measured, same authorisation.
+  // 2026-12-24: 5900, 3.15.6 carried over: "Prune stale" names what it forgets and
+  // asks, in 5 languages (main at 1,087,660 bytes, still 1062); measured, same
+  // authorisation.
+  // 2026-12-28: 5910, what each task will run into against its target, and its
+  // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
+  // 2026-12-28: 5918, the same between two tasks, its list in Integration and its
+  // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
+  // 2026-12-29: 5920, the 1 KB of main above, who commits in Files and its strings
+  // in 5 languages; measured, same authorisation.
+  // 2026-12-29: 5924, the pull request and its checks on the sidebar rows, and its
+  // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
+  // 2026-12-29: 5926, the read of the tasks' pull requests by branch (lazy; main
+  // unchanged); measured, same authorisation.
+  // 2026-12-29: 5940, the form that creates a Bot, and its strings in 5 languages (lazy;
+  // main unchanged); measured, same authorisation.
+  // 2026-12-29: 5949, the empty session as a page, the names on the tool rail and the status
+  // bar in words, in 5 languages (lazy; main unchanged); measured, same authorisation.
+  // 2026-12-30: 5960, Interrupt and Stop on an agent, its model in the status bar, and their
+  // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
+  // 2026-12-30: 5970, Continue on an agent session that ended, and its strings in 5 languages
+  // (lazy; main unchanged); measured, same authorisation.
+  // 2026-12-30: 6001, guardrails per task: the pane, its help topic and their strings in 5
+  // languages (lazy; main unchanged); measured, same authorisation.
+  // 2026-12-30: 6003, the same, its two sentences in 5 languages
+  // 2026-12-30: 6011, the commits that are not by the project's identity and their strings in
+  // 5 languages (lazy; main unchanged); measured, same authorisation.
+  // 2026-12-30: 6017, the silence of a working agent, what got past the guardrails and their
+  // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
+  // 2026-12-30: 6032, the launch screen of GitWand 4 and its strings in 5 languages (lazy);
+  // measured, same authorisation.
+  total_max_kb: 6032,
 };
 
 if (!safeStatDir(DIST)) {

@@ -425,14 +425,16 @@ describe("dev-server worktree service", { timeout: 30_000 }, () => {
       expect(create(path, usual).path).toBe(join(sandbox, "disk", "trees", "x"));
     });
 
-    it("leaves the default folder of a submodule alone", () => {
-      const { path } = repo();
+    it("leaves the default folder of a submodule alone, but not its git folder", () => {
+      const { sandbox, path } = repo();
       const lib = repo();
       const g = (...a: string[]) => execFileSync("git", ["-c", "protocol.file.allow=always", ...a], { cwd: path, stdio: "pipe" });
       g("submodule", "add", "-q", lib.path, "sub");
-      const trees = join(path, ".git", "modules", "sub.worktrees");
-      const filled = join(trees, "x");
-      expect(create(join(path, "sub"), { path: filled, pathFromSettings: true }).path).toBe(filled);
+      const sub = join(path, "sub");
+      const filled = join(sandbox, "repo-sub.worktrees", "x");
+      expect(create(sub, { path: filled, pathFromSettings: true }).path).toBe(filled);
+      const kept = join(path, ".git", "modules", "sub.worktrees");
+      expect(() => create(sub, { path: join(kept, "y"), pathFromSettings: true, confirmedDir: kept })).toThrow(/is in a git folder/);
     });
 
     it("is asked about by a restore too", () => {

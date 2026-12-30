@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +29,24 @@ describe("fsTree", () => {
       "src-tauri/src/lib.rs",
       "src/components/A.vue",
     ]);
+  });
+
+  it("leaves out the files git ignores", () => {
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    writeFileSync(join(root, ".gitignore"), ".impeccable/\n");
+    mkdirSync(join(root, "src/components/.impeccable"), { recursive: true });
+    writeFileSync(join(root, "src/components/.impeccable/hook.cache.json"), "{}");
+    expect(fsTree(root).files).toEqual([
+      "src-tauri/src/commands/x.rs",
+      "src-tauri/src/lib.rs",
+      "src/components/A.vue",
+    ]);
+  });
+
+  it("keeps every file outside a git repository", () => {
+    mkdirSync(join(root, "src/.impeccable"), { recursive: true });
+    writeFileSync(join(root, "src/.impeccable/hook.cache.json"), "{}");
+    expect(fsTree(root).files).toContain("src/.impeccable/hook.cache.json");
   });
 
   it("reads a listed file's content", () => {

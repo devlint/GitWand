@@ -72,6 +72,6 @@ describe("gitOperationAction (dev-server branch)", () => {
     await gitOperationAction("/repo", "revert", "skip");
 
     const body = JSON.parse(spy.mock.calls[0]?.[1]?.body as string);
-    expect(body).toEqual({ cwd: "/repo", operation: "revert", action: "skip" });
+    expect(body).toEqual({ cwd: "/repo", operation: "revert", action: "skip", identity: null });
   });
 });

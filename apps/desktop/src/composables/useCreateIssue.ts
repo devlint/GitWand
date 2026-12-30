@@ -14,6 +14,7 @@ import { platformName } from "../utils/platform";
 import { gitwandReportPrefill, repoReportPrefill, withAnswer, type ResolutionReport } from "../utils/resolutionReport";
 import { scanReportBody, type ReportScan } from "../utils/reportGuard";
 import { isEditableTarget } from "../utils/editableTarget";
+import { isTyped, useTypedDraft } from "../utils/unsavedWork";
 import type {
   CreatedIssue,
   GitLogEntry,
@@ -420,6 +421,11 @@ export function useCreateIssue(deps: {
       picksEditedByHand() ||
       milestone.value !== null,
   );
+  // Words only: a label picked again costs nothing. A template of the target left is still not the user's.
+  useTypedDraft(() => {
+    const start = templateLeftover.value && leftoverFrom ? leftoverFrom : initial.value;
+    return isOpen.value && (isTyped(answer.value) || isTyped(title.value, start.title) || isTyped(body.value, start.body));
+  });
   const canSubmit = computed(
     () =>
       isOpen.value &&

@@ -194,21 +194,21 @@ describe.runIf(unix).each(Object.entries(SHAPES))("a tracked folder with %s", (_
     const paths = Object.values(await changes(cwd)).flat().map((c) => c.path);
     expect(paths).toEqual(["x"]);
     expect(await check(cwd, paths[0])).toBe("refused");
-    expect((await branchesOf(cwd, "x")).refused).toMatch(/not opened/);
+    expect((await branchesOf(cwd, "x")).refused).toMatch(/not[- ]opened/);
   });
 
   it("runs nothing when the submodules below it are listed or updated", async () => {
     const { marker, config } = program();
     const cwd = clone(shape("x", config), ["x/lib"]);
     expect((await list(cwd)).map((e) => e.path)).toEqual(["x/lib"]);
-    expect((await branchesOf(cwd, "x/lib")).refused).toMatch(/not opened/);
+    expect((await branchesOf(cwd, "x/lib")).refused).toMatch(/not[- ]opened/);
     await updates(cwd);
     git(cwd, "config", "submodule.s0.url", newRepo("inner"));
     git(cwd, "config", "submodule.s0.active", "true");
     const one = await post("/api/git-submodule-update-one", { cwd, path: "x/lib" });
     expect(one.status).toBe(500);
     const rust = runProbe("command-parity", { command: "git_submodule_update_one", args: { cwd, path: "x/lib" } }, ENV);
-    expect(rust.error).toMatch(/not opened/);
+    expect(rust.error).toMatch(/not[- ]opened/);
     await post("/api/git-submodule-update", { cwd, init: true, recursive: true });
     runProbe("command-parity", { command: "git_submodule_update", args: { cwd } }, ENV);
     expect(existsSync(marker)).toBe(false);
@@ -343,7 +343,7 @@ describe.runIf(unix)("a submodule whose files look like a git folder", () => {
       if (kind.startsWith("HEAD")) write(lib, { ".git/HEAD": "damaged\n", ".git/objects/keep": "", ".git/refs/keep": "" });
       if (kind.startsWith("file to another")) writeFileSync(join(lib, ".git"), `gitdir: ${join(newRepo("other"), ".git")}\n`);
       expect(await check(cwd, "lib")).toBe("refused");
-      expect((await branchesOf(cwd, "lib")).refused).toMatch(/not opened/);
+      expect((await branchesOf(cwd, "lib")).refused).toMatch(/not[- ]opened/);
       expect(existsSync(marker)).toBe(false);
     });
 

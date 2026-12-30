@@ -10,7 +10,8 @@ use std::path::{Component, Path, PathBuf};
 pub struct IncludeWarning {
     pub path: String,
     /// `tracked`, `not-ignored`, `outside`, `exists`, `symlink-fallback`,
-    /// `link-skipped`, `error`.
+    /// `link-skipped`, `error`, `registry` (the task registry,
+    /// not an include).
     pub reason: String,
     pub detail: Option<String>,
 }

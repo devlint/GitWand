@@ -1,7 +1,7 @@
-//! OS keychain wrapper — `credentials.rs` (§3.1 Forge integrations).
+//! OS keychain commands — `credentials.rs` (§3.1 Forge integrations).
 //!
 //! Provides three Tauri commands for storing, retrieving, and deleting secrets
-//! in the platform-native credential store:
+//! in the platform-native credential store (`crate::keychain`):
 //!   - macOS  : Keychain
 //!   - Linux  : libsecret (GNOME Keyring / KWallet via libsecret)
 //!   - Windows: Windows Credential Manager
@@ -15,17 +15,8 @@
 //! - `service` follows the convention `"gitwand:<forge>"`, e.g.
 //!   `"gitwand:bitbucket"`. `account` is a free-form label that disambiguates
 //!   entries for the same service (e.g. `"workspace:username"`).
-//!
-//! **keyring 2.x API**:
-//! ```rust,no_run
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let entry = keyring::Entry::new("service", "account")?;
-//! entry.set_password("secret")?;
-//! let secret = entry.get_password()?;
-//! entry.delete_password()?;
-//! # Ok(())
-//! # }
-//! ```
+
+use crate::keychain;
 
 /// Namespace every service handled here must live under. Without it the
 /// commands would be a generic keychain reader: on Linux (libsecret) and
@@ -102,10 +93,7 @@ pub(crate) async fn set_credential(
     check_service(&service)?;
     check_not_backend_only(&service)?;
     check_account(&account)?;
-    let entry = keyring::Entry::new(&service, &account)
-        .map_err(|e| format!("keyring init failed for {}/{}: {}", service, account, e))?;
-    entry
-        .set_password(&value)
+    keychain::write(&service, &account, &value)
         .map_err(|e| format!("Failed to store credential {}/{}: {}", service, account, e))
 }
 
@@ -119,9 +107,7 @@ pub(crate) async fn get_credential(service: String, account: String) -> Result<S
     check_service(&service)?;
     check_not_backend_only(&service)?;
     check_account(&account)?;
-    let entry = keyring::Entry::new(&service, &account)
-        .map_err(|e| format!("keyring init failed for {}/{}: {}", service, account, e))?;
-    entry.get_password().map_err(|_| {
+    keychain::read(&service, &account).map_err(|_| {
         format!(
             "No credential found for {}/{}. Please configure your account in Settings > Accounts.",
             service, account
@@ -137,18 +123,8 @@ pub(crate) async fn delete_credential(service: String, account: String) -> Resul
     check_service(&service)?;
     check_not_backend_only(&service)?;
     check_account(&account)?;
-    let entry = match keyring::Entry::new(&service, &account) {
-        Ok(e) => e,
-        Err(_) => return Ok(()), // Entry cannot exist if we can't init
-    };
-    match entry.delete_password() {
-        Ok(()) => Ok(()),
-        Err(keyring::Error::NoEntry) => Ok(()), // Already gone — idempotent
-        Err(e) => Err(format!(
-            "Failed to delete credential {}/{}: {}",
-            service, account, e
-        )),
-    }
+    keychain::delete(&service, &account)
+        .map_err(|e| format!("Failed to delete credential {}/{}: {}", service, account, e))
 }
 
 #[cfg(test)]

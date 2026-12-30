@@ -1,0 +1,1 @@
+{"id":"evt_Fixture0000000000000002","created":1797732616709,"type":"permission.asked","location":{"directory":"/repo"},"data":{"id":"per_Fixture0000000000000001","sessionID":"ses_FixtureSession000000000001","action":"edit","resources":["foo.txt"],"metadata":{"filepath":"foo.txt"}}}

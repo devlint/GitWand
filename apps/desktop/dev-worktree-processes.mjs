@@ -17,6 +17,7 @@ import { execFile } from "node:child_process";
 import { readdirSync, readlinkSync, realpathSync } from "node:fs";
 import { sep } from "node:path";
 import { promisify } from "node:util";
+import { checkStillLinked } from "./devRepoRegistry.mjs";
 
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -52,6 +53,7 @@ async function linkedWorktree(repo, worktree) {
     .filter(Boolean)
     .map(realOrNull);
   if (!linked.includes(canon)) throw refuse();
+  checkStillLinked(repo, canon);
   return canon;
 }
 
@@ -129,7 +131,7 @@ function isDescendant(pid, ancestors, procs) {
 
 /**
  * Stops what runs in `worktree`, a linked worktree of `repo`. `devPtys` is the
- * dev-server's terminal map (id → { proc, cwd }). Resolves to what still runs there.
+ * dev-server's terminal map (id → { proc, cwd, idleTimer, … }). Resolves to what still runs there.
  */
 export async function devStopProcessesIn(repo, worktree, killForeign, devPtys) {
   const root = await linkedWorktree(repo, worktree);
@@ -137,6 +139,8 @@ export async function devStopProcessesIn(repo, worktree, killForeign, devPtys) {
   for (const [id, entry] of devPtys) {
     if (entry.cwd && under(entry.cwd, root)) {
       own.add(entry.proc.pid);
+      // A detached session's idle kill would otherwise fire on a removed entry.
+      clearTimeout(entry.idleTimer);
       try {
         entry.proc.kill();
       } catch {
