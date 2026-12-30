@@ -49,7 +49,7 @@ The premise of D8, measured in a PTY with a fake local model that said nothing f
 | Vibe 3.2.9 | 0.11 s | not seen: it asked for permission, and kept redrawing |
 
 - `workspace/silence.ts`; the time of the last output is kept by the router (`terminalOutput.ts`). Read every 10 s, only while such an agent works.
-- The count starts at the last of: the output, the start of the turn, a machine that woke up (a tick more than 2 min late; a hidden page's timers are slowed to one a minute, which is not sleep).
+- The count starts at the last of: the output, the start of the turn, a machine that woke up (a tick more than 2 min late). Nothing ticks while the window is hidden.
 - An agent typed in a shell tab counts too. Antigravity, not measured, does not.
 
 ## Why

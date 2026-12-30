@@ -15,10 +15,7 @@ const REDRAWS: ReadonlySet<AgentType> = new Set<AgentType>(["claude", "codex", "
 /** Under this, nothing is said. */
 export const SILENCE_MS = 5 * 60_000;
 export const TICK_MS = 10_000;
-/**
- * A tick this late is a machine that slept, the agent with it: the count starts
- * again. Well above the minute a hidden page's timers are slowed to.
- */
+/** A tick this late is a machine that slept, the agent with it: the count starts again. */
 export const SLEPT_MS = 2 * 60_000;
 
 /** A turn of an agent known to redraw, in its own terminal (a background run has none). */
@@ -37,27 +34,38 @@ export function silentMinutes(lastSign: number, now: number): number | null {
 export function useSilence(workingTabs: () => readonly TerminalTab[]) {
   const now = ref(Date.now());
   let from = 0;
+  let lastTick = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
   function tick() {
     const at = Date.now();
-    if (at - now.value > SLEPT_MS) from = at;
-    now.value = at;
+    if (at - lastTick > SLEPT_MS) from = at;
+    lastTick = now.value = at;
   }
   function halt() {
     if (timer !== null) clearInterval(timer);
     timer = null;
   }
+  let on = false;
+  /** Nothing ticks behind a hidden window. Back in view, the first tick decides: an agent that works has redrawn by then. */
+  function arm() {
+    halt();
+    if (!on || document.hidden) return;
+    lastTick = Date.now();
+    timer = setInterval(tick, TICK_MS);
+  }
   watch(
     () => workingTabs().some(listened),
-    (on) => {
-      halt();
-      if (!on) return;
-      now.value = Date.now();
-      timer = setInterval(tick, TICK_MS);
+    (working) => {
+      on = working;
+      arm();
     },
     { immediate: true },
   );
-  onScopeDispose(halt);
+  document.addEventListener("visibilitychange", arm);
+  onScopeDispose(() => {
+    halt();
+    document.removeEventListener("visibilitychange", arm);
+  });
 
   /** The silence of a tab, in minutes; null when there is nothing to say. */
   function of(tab: TerminalTab | null): number | null {

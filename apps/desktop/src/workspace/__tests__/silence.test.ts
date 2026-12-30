@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { effectScope, reactive, type EffectScope } from "vue";
 import { routeOutput } from "../../composables/terminalOutput";
@@ -68,18 +69,30 @@ describe("silence of a working agent", () => {
     expect(silence.of(typed)).toBe(10);
   });
 
-  it("a machine that slept starts the count again; a page slowed to a tick a minute does not", () => {
+  it("a machine that slept starts the count again", () => {
     const t = tab();
     start();
     vi.advanceTimersByTime(MIN);
     vi.setSystemTime(Date.now() + 60 * MIN); // asleep: no tick
     vi.advanceTimersByTime(TICK_MS);
     expect(silence.of(t)).toBeNull();
-    for (let i = 0; i < 6; i++) {
-      vi.setSystemTime(Date.now() + MIN - TICK_MS);
-      vi.advanceTimersByTime(TICK_MS);
-    }
+    vi.advanceTimersByTime(6 * MIN);
     expect(silence.of(t)).toBe(6);
+  });
+
+  it("nothing ticks while the window is hidden; the silence is said once back", () => {
+    const t = tab();
+    start();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(8 * MIN);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(silence.of(t)).toBeNull();
+    vi.advanceTimersByTime(TICK_MS);
+    expect(silence.of(t)).toBe(8);
+    hidden.mockRestore();
   });
 
   it("a task says its longest silence, and nothing ticks without a working agent", () => {
