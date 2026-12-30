@@ -60,7 +60,7 @@ export type ActionOutcome =
   | { kind: "blocked"; block: MergeBlock }
   | { kind: "failed"; message: string };
 
-export type ActionKind = "push" | "create" | "ready" | "merge";
+export type ActionKind = "push" | "create" | "ready" | "merge" | "identity";
 
 export interface CreatePrInput {
   title: string;
@@ -105,6 +105,8 @@ export function createIntegrationActions(
   createPr(i: CreatePrInput): Promise<ActionOutcome>;
   ready(number: number): Promise<ActionOutcome>;
   merge(i: MergeInput): Promise<ActionOutcome>;
+  /** What the identity fact's buttons do, one at a time with the others. */
+  identity(body: () => Promise<unknown>): Promise<ActionOutcome>;
   dispose(): void;
 } {
   const busy = ref<ActionKind | null>(null);
@@ -267,11 +269,18 @@ export function createIntegrationActions(
     });
   }
 
+  function identity(body: () => Promise<unknown>): Promise<ActionOutcome> {
+    return run("identity", async () => {
+      await body();
+      return { kind: "done" };
+    });
+  }
+
   function dispose(): void {
     closed = true;
   }
 
-  return { busy, push, createPr, ready, merge, dispose };
+  return { busy, push, createPr, ready, merge, identity, dispose };
 }
 
 /** The backend wrappers: the PR targets as the classic panel's default (a fork's parent). */

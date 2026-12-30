@@ -1,6 +1,6 @@
 # v4 Guardrails per task — design
 
-_2026-12-22. Branch `v4` (read at `fa48edbe`). Status: **decisions taken by the maintainer on 2026-12-28 (`2026-12-22-v4-specs-decisions.md`); spike GR-1 done 2026-12-30; slice 1 in progress**._
+_2026-12-22. Branch `v4` (read at `fa48edbe`). Status: **decisions taken by the maintainer on 2026-12-28 (`2026-12-22-v4-specs-decisions.md`); spike GR-1 done 2026-12-30; slice 1 built 2026-12-30; slices 2, 3 and 5 after 4.0 (maintainer, 2026-12-30)**._
 _Roadmap: v4.0.0, "Supervise and control agents" — "**Guardrails per task** — what this agent may do without asking: paths it may touch, commands allowed, whether it may commit, whether it may push. Never auto-allow by default; a refusal is structured (principle 6)", and the neighbouring "**Control at the Git boundary first** — … push held until validated, protected branches". Also the instrument list ("guardrails … panels opened beside the task") and the third slice's "left for later: guardrails per task (rules that answer for you)"._
 
 ## Why

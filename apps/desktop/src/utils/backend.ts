@@ -45,6 +45,8 @@ export type { SecretFinding, SecretsScanConfig };
 import { useAccounts } from '../composables/useAccounts';
 // It imports this module back, and calls it only once an identity is asked for.
 import { commitIdentityFor } from '../composables/useIdentity';
+// For the lazy wrappers of the same rule (`backend-integration.ts`, `backend-runs.ts`).
+export { commitIdentityFor };
 import { useI18n } from '../composables/useI18n';
 import { reportSessionOnly } from './sessionOnly';
 
@@ -4847,6 +4849,8 @@ export async function terminalOpen(
   },
   onOutput: (chunk: string) => void,
 ): Promise<number> {
+  // Only a guarded tab has the git wrapper that can carry it.
+  const identity = opts.guarded ? await commitIdentityFor(cwd) : null;
   if (isTauri()) {
     const channel = await terminalChannel(onOutput, opts.onExit);
     return tauriInvoke<number>("terminal_open", {
@@ -4855,6 +4859,7 @@ export async function terminalOpen(
       agent: opts.agent ?? null,
       resume: opts.resume ?? null,
       guarded: opts.guarded ?? false,
+      identity,
       cols: opts.cols,
       rows: opts.rows,
       onOutput: channel,
@@ -4862,7 +4867,7 @@ export async function terminalOpen(
   }
   // Dev mode : SSE. Le serveur renvoie l'id en premier message JSON, puis
   // les chunks bruts.
-  return devTerminalOpen(cwd, opts, onOutput);
+  return devTerminalOpen(cwd, { ...opts, identity }, onOutput);
 }
 
 /** A session the backend still holds, live or ended (`TerminalSessionInfo` in Rust). */

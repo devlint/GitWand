@@ -10,6 +10,7 @@ use super::ai::{
     resolve_codex_binary, resolve_opencode_binary, resolve_vibe_binary, stdout_within, AiCli,
     AiRunDir,
 };
+use super::identity::CommitIdentity;
 use super::opencode_run::{self, OcOptions};
 use super::terminal::{self, EventSink, PipeSpec, TerminalEvent};
 use crate::git::{hidden_cmd, safe_repo_path};
@@ -660,6 +661,8 @@ pub(crate) struct StartSpec {
     pub task_path: String,
     /// `task_path` as the page spelled it (`terminal::SpawnSpec::shown`).
     pub shown: Option<String>,
+    /// As in `terminal::PipeSpec`.
+    pub identity: Option<CommitIdentity>,
     pub agent: RunAgent,
     pub prompt: String,
     pub level: RunLevel,
@@ -811,6 +814,7 @@ pub(crate) fn start_run_opts(
                     id,
                     cwd,
                     shown: spec.shown.clone(),
+                    identity: spec.identity.clone(),
                     kind: RunAgent::Claude.kind().to_string(),
                     cmd,
                     // The prompt goes on stdin only, never in argv.
@@ -848,6 +852,7 @@ pub(crate) fn start_run_opts(
                     id,
                     cwd,
                     shown: spec.shown.clone(),
+                    identity: spec.identity.clone(),
                     kind: RunAgent::Codex.kind().to_string(),
                     cmd,
                     // The prompt is plain text on stdin, then EOF; never in argv.
@@ -873,6 +878,7 @@ pub(crate) fn start_run_opts(
                     id,
                     cwd,
                     shown: spec.shown.clone(),
+                    identity: spec.identity.clone(),
                     kind: RunAgent::Vibe.kind().to_string(),
                     cmd,
                     // The prompt goes on stdin, then EOF; never in argv.
@@ -1172,6 +1178,7 @@ pub(crate) async fn run_start(
     max_turns: u32,
     max_budget_usd: Option<f64>,
     resume: Option<String>,
+    identity: Option<CommitIdentity>,
     on_output: Channel<TerminalEvent>,
 ) -> Result<u64, String> {
     let agent = parse_agent(&agent)?;
@@ -1220,6 +1227,7 @@ pub(crate) async fn run_start(
                 binary,
                 task_path: task_path.as_str().to_string(),
                 shown: Some(task_path.given().to_string()),
+                identity,
                 agent,
                 prompt,
                 level,
@@ -2265,6 +2273,7 @@ pub(crate) mod tests {
                 binary: binary.to_string(),
                 task_path: task.to_string_lossy().into_owned(),
                 shown: None,
+                identity: None,
                 agent: RunAgent::Claude,
                 prompt: prompt.to_string(),
                 level: RunLevel::Write,
@@ -2539,6 +2548,7 @@ pub(crate) mod tests {
                 terminal::SpawnSpec {
                     cwd: r.task.clone(),
                     shown: None,
+                    identity: None,
                     kind: terminal::SpawnKind::Command {
                         command: "sleep 30".into(),
                         shell: Some("/bin/sh".into()),
@@ -3226,6 +3236,37 @@ pub(crate) mod tests {
             until_turn_exit(&rx);
             p.assert_blocked(2);
             tauri::async_runtime::block_on(run_stop(id)).unwrap();
+        }
+
+        /// The agent rebuilds its shells' `GIT_CONFIG_PARAMETERS`, as Claude
+        /// Code does: the wrapper gives the identity again, on every turn.
+        #[test]
+        fn every_turn_commits_as_the_project() {
+            let r = repo("codex-identity");
+            let commit = "(unset GIT_CONFIG_PARAMETERS; git commit -q --allow-empty -m x)\n";
+            let (bin, _) = fake_codex(&r, commit);
+            let who = json!({"name": "Zoé d'Est", "email": "zoe@work"});
+            let (sink, rx) = collecting();
+            let id = start_run(
+                StartSpec {
+                    identity: Some(serde_json::from_value(who).unwrap()),
+                    ..codex_spec(&bin, &r.task, "x", RunLevel::Write)
+                },
+                &ok,
+                sink,
+            )
+            .unwrap();
+            until_turn_exit(&rx);
+            send_follow_up(id, "next").unwrap();
+            until_turn_exit(&rx);
+            tauri::async_runtime::block_on(run_stop(id)).unwrap();
+            let by = hidden_cmd("git")
+                .args(["log", "-2", "--format=%an %ae %cn"])
+                .current_dir(&r.task)
+                .output()
+                .unwrap();
+            let line = "Zoé d'Est zoe@work Zoé d'Est\n";
+            assert_eq!(String::from_utf8_lossy(&by.stdout), line.repeat(2));
         }
 
         #[test]

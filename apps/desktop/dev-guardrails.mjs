@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { identityEntries } from "./dev-identity.mjs";
 import { GUARD_LOG_ENV, GUARD_RUN, devApplyPushBlock, shimParent } from "./dev-push-block.mjs";
 import { devTrustStorePath } from "./dev-worktree-trust.mjs";
 
@@ -176,10 +177,10 @@ function shimHome(path) {
   return dirname(path);
 }
 
-/** The environment of a run's turn: never a push, no commit when the task holds them. */
-export function devGuardRun(env, id, cwd, { shown = cwd, git, path = devGuardrailsPath() } = {}) {
+/** The environment of a run's turn: never a push, no commit when the task holds them. `identity`: who its commits are by. */
+export function devGuardRun(env, id, cwd, { shown = cwd, git, identity, path = devGuardrailsPath() } = {}) {
   const { rules } = rulesAt(cwd, readStore(path));
-  const out = devApplyPushBlock(env, cwd, { git, temp: shimHome(path), guard: { ...GUARD_RUN, commit: rules.commit === "blocked" } });
+  const out = devApplyPushBlock(env, cwd, { git, temp: shimHome(path), guard: { ...GUARD_RUN, commit: rules.commit === "blocked" }, who: identityEntries(identity) });
   out[GUARD_LOG_ENV] = watchSession(id, shown, rules, true);
   return out;
 }
@@ -187,12 +188,12 @@ export function devGuardRun(env, id, cwd, { shown = cwd, git, path = devGuardrai
 export const devTabRules = (cwd, path = devGuardrailsPath()) => rulesAt(cwd, readStore(path)).rules;
 
 /** The environment of an agent tab; `env` itself when nothing is held. */
-export function devGuardTab(env, id, cwd, shown, rules, { git, path = devGuardrailsPath() } = {}) {
+export function devGuardTab(env, id, cwd, shown, rules, { git, identity, path = devGuardrailsPath() } = {}) {
   if (!holdsAnything(rules)) {
     watchSession(id, shown, rules, false);
     return env;
   }
-  const out = devApplyPushBlock(env, cwd, { git, temp: shimHome(path), guard: { push: rules.push === "blocked", commit: rules.commit === "blocked", tab: true } });
+  const out = devApplyPushBlock(env, cwd, { git, temp: shimHome(path), guard: { push: rules.push === "blocked", commit: rules.commit === "blocked", tab: true }, who: identityEntries(identity) });
   // Only now: a tab that is refused is no session.
   out[GUARD_LOG_ENV] = watchSession(id, shown, rules, true);
   return out;

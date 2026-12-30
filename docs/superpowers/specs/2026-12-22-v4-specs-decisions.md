@@ -9,6 +9,7 @@ Validé par Laurent (« ok pour tout »). Ce bloc passe avant le reste du fichie
 - **Priorité de la 4.0 :** annoncer ce qui va se heurter, entre une tâche et sa cible puis entre tâches. Ne pas promettre que tout se règle seul. Premier plan : `../plans/2026-12-28-v4-task-meets-target.md`.
 - **Dans la 4.0 :** `ipc-scoping-removals` (reste S3, la liste des commandes), `task-guardrails`, `session-control`, `commit-identity`, et la première tranche de `sidebar-pr-ci`. S'y ajoutent quatre morceaux courts : le nom du modèle (`session-attribution` A), la limite de temps au nettoyage (`task-environment` 1), l'inventaire et le test des boutons (`button-system` 0), les limites de taille et d'imports (`internals-rebuild` S0).
 - **Après la 4.0 :** `diff-parser`, `bots-review-comments`, `agent-catalogue`, `worktrees-view-cleanup`, et le reste des quatre specs ci-dessus.
+- **Garde-fous, tranches 2, 3 et 5 (décidé le 30/12) :** après la 4.0. La tranche 4 (détection) reste dans la 4.0.
 - **Garde-fou qui dit « oui » (point 2) :** oui, pour une commande exacte écrite par l'utilisateur, jamais pour publier, jamais dans une exécution lancée par un Bot.
 - **GitWand ne répond plus (point 3) :** l'agent d'une tâche protégée est bloqué.
 - **Nom et e-mail dans la configuration git du dépôt (point 10) :** oui, sur un clic explicite.

@@ -152,7 +152,7 @@ describe("command registry", () => {
       .filter((f) => f.endsWith(".rs"))
       .map((f) => read(`src-tauri/src/commands/${f}`))
       .join("\n");
-    const takes = [...rust.matchAll(/#\[tauri::command[^\]]*\]\s*pub\(crate\)(?: async)? fn (\w+)\(([^)]*)\)/g)]
+    const takes = [...rust.matchAll(/#\[tauri::command[^\]]*\]\s*(?:#\[allow[^\]]*\]\s*)*pub\(crate\)(?: async)? fn (\w+)\(([^)]*)\)/g)]
       .filter(([, , params]) => /\bidentity: Option<[\w:]*CommitIdentity>/.test(params))
       .map(([, name]) => name);
     const marked = Object.entries(COMMAND_REGISTRY).filter(([, e]) => e.identity).map(([c]) => c);
@@ -162,6 +162,12 @@ describe("command registry", () => {
     // Both ways a wrapper reaches the command: Tauri, then its route.
     const functions = frontendSource.split(/^(?=export (?:async )?function )/m);
     for (const command of marked) {
+      // An agent is started in a folder of its own spelling, with more than a commit takes.
+      if (command === "run_start" || command === "terminal_open") {
+        const start = functions.find((f) => f.includes(`"${command}"`)) ?? "";
+        expect(start, command).toMatch(/identity(:| =) .*await commitIdentityFor\(/);
+        continue;
+      }
       const wrapper = functions.find((f) => f.includes(`"${command}"`)) ?? "";
       expect(wrapper, command).toContain("const identity = await commitIdentityFor(cwd);");
       const payloads = wrapper.slice(wrapper.indexOf(`"${command}"`)).match(/\{\s*cwd\b[^}]*\}/g) ?? [];

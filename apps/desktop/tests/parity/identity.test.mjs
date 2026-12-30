@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
 import { mkTempRepo } from "./fixtures.mjs";
+import { devGuardRun, devGuardTab } from "../../dev-guardrails.mjs";
 
 describe("parity: identity", () => {
   let dev, cwd, task, link;
@@ -250,4 +251,107 @@ describe("parity: a commit is by the project's identity", () => {
       }
     });
   }
+});
+
+/** `commands/identity_commits.rs` and its twin, each in its own copy of one task. */
+describe("parity: the commits that are not by the project's identity", () => {
+  const identity = { name: "Zoé d'Est", email: "zoe@work", signingKey: null };
+  const made = [];
+  let dev;
+  const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf-8" }).trim();
+
+  beforeAll(async () => (dev = await startDevServer()));
+  afterAll(async () => {
+    await dev?.stop();
+    for (const p of made) rmSync(p, { recursive: true, force: true });
+  });
+
+  /** A branch with a merge whose conflict was settled by hand. */
+  function task() {
+    const cwd = mkTempRepo("gw-parity-identity-commits-");
+    made.push(cwd);
+    const commit = (text, ...more) => {
+      writeFileSync(join(cwd, "a.txt"), text);
+      git(cwd, "add", "-A");
+      git(cwd, ...more, "commit", "-q", "-m", `${text}\n\n  body `, "--date=@1000000000 +0530");
+    };
+    commit("base");
+    git(cwd, "branch", "-M", "main");
+    git(cwd, "switch", "-qc", "task");
+    commit("one", "-c", "user.name=Ann", "-c", "user.email=ann@x");
+    git(cwd, "switch", "-q", "main");
+    commit("main");
+    git(cwd, "switch", "-q", "task");
+    git(cwd, "merge", "-q", "-s", "ours", "-m", "settled", "main");
+    commit("two", "-c", `user.name=${identity.name}`, "-c", `user.email=${identity.email}`);
+    return cwd;
+  }
+  const BACKENDS = {
+    node: async (command, args) => {
+      const res = await dev.fetch(`/api/${command.replaceAll("_", "-")}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(args),
+      });
+      const value = await res.json();
+      return res.ok ? { value } : value;
+    },
+    rust: async (command, args) => {
+      const r = runProbe("command-parity", { command, args });
+      return "error" in r ? { error: r.error } : { value: "value" in r ? r.value : r };
+    },
+  };
+
+  it("counts them, rewrites their committer alone, and refuses a pushed branch", async () => {
+    const seen = {};
+    for (const [name, run] of Object.entries(BACKENDS)) {
+      const cwd = task();
+      const args = { cwd, base: "main", identity };
+      const kept = () => git(cwd, "log", "--topo-order", "--date=raw", "--format=%T|%an|%ae|%ad|%B|%s", "main..HEAD");
+      const shape = kept();
+      const out = { before: await run("identity_commits", args) };
+      out.moved = await run("identity_rewrite", { ...args, head: "0".repeat(40) });
+      out.nobody = await run("identity_rewrite", { ...args, identity: null, head: git(cwd, "rev-parse", "HEAD") });
+      out.rewritten = await run("identity_rewrite", { ...args, head: git(cwd, "rev-parse", "HEAD") });
+      expect(kept(), name).toBe(shape);
+      expect(git(cwd, "log", "--format=%cn|%ce", "main..HEAD"), name).toBe(Array(3).fill("Zoé d'Est|zoe@work").join("\n"));
+      expect(git(cwd, "rev-list", "--merges", "--count", "main..HEAD"), name).toBe("1");
+      expect(git(cwd, "status", "--porcelain"), name).toBe("");
+      out.after = await run("identity_commits", args);
+      git(cwd, "init", "-q", "--bare", `${cwd}/.git/far`);
+      git(cwd, "remote", "add", "origin", `${cwd}/.git/far`);
+      git(cwd, "push", "-q", "origin", "task");
+      git(cwd, "commit", "-q", "--allow-empty", "-m", "later");
+      out.pushed = await run("identity_commits", args);
+      out.refused = await run("identity_rewrite", { ...args, head: git(cwd, "rev-parse", "HEAD") });
+      await run("identity_use_in_repo", args);
+      out.config = [git(cwd, "config", "--local", "user.name"), git(cwd, "config", "--local", "user.email")];
+      out.inRepo = (await run("identity_commits", args)).value.inRepo;
+      writeFileSync(join(cwd, ".git", "MERGE_HEAD"), `${git(cwd, "rev-parse", "main")}\n`);
+      out.merging = await run("identity_rewrite", { ...args, head: "x" });
+      seen[name] = out;
+    }
+    expect(seen.node).toEqual(seen.rust);
+    expect(seen.node).toMatchObject({
+      before: { value: { count: 2, name: "Zoé d'Est", email: "zoe@work", published: false, inRepo: false } },
+      rewritten: { value: { rewritten: 3 } },
+      after: { value: { count: 0 } },
+      pushed: { value: { count: 1, published: true } },
+      refused: { error: "task was pushed: its commits stay as they are" },
+      config: ["Zoé d'Est", "zoe@work"],
+      inRepo: true,
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("an agent of dev:web commits as the project, with the wrapper", () => {
+    const cwd = task();
+    const path = join(cwd, ".git", "guardrails.json");
+    const by = (env) =>
+      execFileSync("sh", ["-c", "unset GIT_CONFIG_PARAMETERS; git var GIT_COMMITTER_IDENT"], { cwd, env, encoding: "utf-8" });
+    const who = /^Zoé d'Est <zoe@work>/;
+    expect(by(devGuardRun(process.env, 1, cwd, { git: "git", identity, path }))).toMatch(who);
+    const tab = (push) => devGuardTab(process.env, 2, cwd, cwd, { push, commit: "agent" }, { git: "git", identity, path });
+    expect(by(tab("blocked"))).toMatch(who);
+    expect(by(tab("agent"))).not.toMatch(who);
+  });
 });

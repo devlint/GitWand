@@ -326,7 +326,7 @@ pub(crate) fn apply_push_block_with(
     git: Option<(u32, u32)>,
     inherited: &Inherited,
 ) -> Result<(), String> {
-    push_block_layer(cmd, cwd, git, inherited).map(|_| ())
+    push_block_layer(cmd, cwd, git, inherited, &[]).map(|_| ())
 }
 
 /// What the block holds in a session. A run never pushes; a task's guardrails
@@ -384,21 +384,25 @@ impl Guard {
 }
 
 /// The env layer of [`apply_push_block_with`], returning the block's own
-/// entries (what the `git` shim appends again).
+/// entries (what the `git` shim appends again). `who`: the project's identity
+/// (`identity_entries`). On Windows it stays in the environment: a name in the
+/// `params` file would go through cmd, its code page and its quoting.
 pub(crate) fn push_block_layer(
     cmd: &mut Command,
     cwd: &Path,
     git: Option<(u32, u32)>,
     inherited: &Inherited,
+    who: &[(String, String)],
 ) -> Result<Vec<(String, String)>, String> {
     let remotes = remotes_with_pushurl(cwd, cmd, inherited)?;
     if !remotes.is_empty() && !git.is_some_and(|v| v >= PUSHURL_RESET_MIN) {
         return Err(OLD_GIT_PUSHURL_SENTENCE.to_string());
     }
-    let entries = push_block_entries(&remotes);
+    let block = push_block_entries(&remotes);
+    let entries = [who, block.as_slice()].concat();
     let env = push_block_env(inherited.params.as_deref(), &entries);
     set_env_config(cmd, inherited, Some(&env[0].1));
-    Ok(entries)
+    Ok(if cfg!(windows) { block } else { entries })
 }
 
 /// The version each git binary gave, by its path.
@@ -427,10 +431,16 @@ fn git_version() -> Option<(u32, u32)> {
 
 /// Puts the block `guard` on `cmd`, both layers, or refuses the session: the
 /// env layer when pushes are held, then the `git` shim first on its `PATH`.
-pub(crate) fn apply_guard(cmd: &mut Command, cwd: &Path, guard: Guard) -> Result<(), String> {
+/// Without it only commits are held: there is nobody to name them by `who`.
+pub(crate) fn apply_guard(
+    cmd: &mut Command,
+    cwd: &Path,
+    guard: Guard,
+    who: &[(String, String)],
+) -> Result<(), String> {
     let entries = if guard.push {
         let inherited = inherited_config(cmd, &|k| std::env::var(k).ok())?;
-        push_block_layer(cmd, cwd, git_version(), &inherited)?
+        push_block_layer(cmd, cwd, git_version(), &inherited, who)?
     } else {
         Vec::new()
     };
@@ -2261,7 +2271,7 @@ mod tests {
             let mut cmd = Command::new("true");
             std::fs::create_dir_all(s.root.join("tmp")).unwrap();
             let inherited = Inherited::default();
-            let entries = push_block_layer(&mut cmd, dir, real_version(), &inherited).unwrap();
+            let entries = push_block_layer(&mut cmd, dir, real_version(), &inherited, &[]).unwrap();
             apply_push_shim(&mut cmd, &s.root.join("tmp"), "git", &entries, Guard::RUN).unwrap();
             let path = cmd
                 .get_envs()
@@ -3057,7 +3067,7 @@ mod tests {
         fn apply_push_block_puts_both_layers() {
             let s = scratch("apply-both");
             let mut cmd = Command::new("true");
-            apply_guard(&mut cmd, &s.task, Guard::RUN).unwrap();
+            apply_guard(&mut cmd, &s.task, Guard::RUN, &[]).unwrap();
             let env: HashMap<String, String> = cmd
                 .get_envs()
                 .filter_map(|(k, v)| {

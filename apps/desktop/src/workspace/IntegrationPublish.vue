@@ -12,6 +12,7 @@ import type { PrStanding } from "./usePrStanding";
 import { formAvailability, type PrFormState } from "./prDraft";
 import { refusalSentence, type Refusal } from "./integrationRefusal";
 import type { FormPatch } from "./useIntegrationFlow";
+import type { IdentityFact } from "./useIdentityFact";
 import "./integrationSteps.css";
 import { prChipTone, type StepState } from "./integrationChrome";
 import type { TaskTarget } from "../utils/backend-task-changes";
@@ -40,6 +41,9 @@ const props = withDefaults(defineProps<{
   mismatch: { prBase: string; target: string } | null;
   /** The send service is provided (v4 workspace): `reason` disables Ask the agent; null: no button. */
   agent?: { reason: string | null } | null;
+  /** Commits not pushed yet that are not by the project's identity. */
+  identity?: IdentityFact | null;
+  identityError?: string;
   /** The last ask's failure line ("" when none). */
   agentError?: string;
   /** The step's state on the rail (IntegrationMode's `stepStates`); open when mounted alone. */
@@ -51,6 +55,10 @@ const emit = defineEmits<{
   create: [];
   ready: [];
   generate: [];
+  /** Make the task's commits again by the project's identity. */
+  "rewrite-committer": [];
+  /** Write the project's identity in the repository's git config. */
+  "use-identity": [];
   "show-files": [];
   open: [url: string];
   /** The user typed in the form or ticked Draft. */
@@ -154,7 +162,7 @@ function noteFocus(e: Event) {
   focusOwner = document.activeElement === e.currentTarget ? e.currentTarget : null;
 }
 watch(
-  () => [props.busy, props.push, props.pr],
+  () => [props.busy, props.push, props.pr, props.identity],
   () => {
     if (!focusOwner || props.busy) return;
     const el = document.activeElement;
@@ -201,6 +209,26 @@ watch(
           {{ tw("integration.dirtyNotPushed") }}
           <button type="button" class="btn ws-btn--link ws-btn--sm" @click="emit('show-files')">{{ tw("integration.openFiles") }}</button>
         </p>
+        <template v-if="identity">
+          <p class="im__line im__warn">{{ identity.line }}</p>
+          <p v-if="identity.rewrite || identity.use" class="im__line">
+            <button
+              v-if="identity.rewrite"
+              type="button"
+              class="btn ws-btn--secondary ws-btn--sm"
+              :disabled="busy !== null"
+              @click="(e: MouseEvent) => { noteFocus(e); emit('rewrite-committer'); }"
+            >{{ tw("integration.identityRewrite", identity.name) }}</button>
+            <button
+              v-if="identity.use"
+              type="button"
+              class="btn ws-btn--secondary ws-btn--sm"
+              :disabled="busy !== null"
+              @click="(e: MouseEvent) => { noteFocus(e); emit('use-identity'); }"
+            >{{ tw("integration.identityUse") }}</button>
+          </p>
+        </template>
+        <p v-if="identityError" class="im__line im__alert" role="alert">{{ identityError }}</p>
         <div v-if="canPush">
           <button
             type="button"

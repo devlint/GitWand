@@ -20,7 +20,7 @@ import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devListRunActions, devCreateBot, devListRunBots, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
 import { leftoverConflictMarkers } from "./dev-conflict-markers.mjs";
-import { authorOfHead, commitFixup, committerIdent, identityArgs, rebaseAutosquash, repoIdentityKey } from "./dev-identity.mjs";
+import { authorOfHead, commitFixup, committerIdent, identityArgs, identityCommits, identityRewrite, identityUseInRepo, rebaseAutosquash, repoIdentityKey } from "./dev-identity.mjs";
 import { devTrustStatus, devTrustSet, gitwandrcText, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devForgetNamedWorktree } from "./dev-worktree-forget.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
@@ -6388,6 +6388,25 @@ async function handleRequest(req, res) {
       } catch (err) {
         return jsonResponse(req, res, { error: err.message }, 500);
       }
+    }
+
+    // POST /api/identity-commits      { cwd, base, identity? } — mirrors identity_commits.rs
+    // POST /api/identity-rewrite      { cwd, base, head, identity? }
+    // POST /api/identity-use-in-repo  { cwd, identity? }
+    if (url.pathname === "/api/identity-commits" && req.method === "POST") {
+      const { cwd, base, identity } = await readBody(req);
+      const value = orRefuse(req, res, () => identityCommits(resolve(cwd), base, identity));
+      return value && jsonResponse(req, res, value);
+    }
+    if (url.pathname === "/api/identity-rewrite" && req.method === "POST") {
+      const { cwd, base, head, identity } = await readBody(req);
+      const value = orRefuse(req, res, () => identityRewrite(resolve(cwd), base, head, identity));
+      return value && jsonResponse(req, res, value);
+    }
+    if (url.pathname === "/api/identity-use-in-repo" && req.method === "POST") {
+      const { cwd, identity } = await readBody(req);
+      const value = orRefuse(req, res, () => identityUseInRepo(resolve(cwd), identity));
+      return value && jsonResponse(req, res, value);
     }
 
     // GET /api/git-get-user?cwd=<path>
@@ -13427,7 +13446,7 @@ async function handleRequest(req, res) {
       if (known && url.searchParams.get("guarded") === "1") {
         try {
           const rules = devTabRules(dir.path);
-          guardEnv = devGuardTab(guardEnv, id, dir.path, req.givenCwd, rules, { git: GIT });
+          guardEnv = devGuardTab(guardEnv, id, dir.path, req.givenCwd, rules, { git: GIT, identity: JSON.parse(url.searchParams.get("identity") ?? "null") });
           if (agent === "codex") guardArgs = agentTabArgs(agent, codexHasNoDaemon(program, holdsAnything(rules)), holdsAnything(rules));
         } catch (err) {
           // In the stream: an EventSource cannot read the body of a refusal. Same prefix as `terminal.rs`.
@@ -13681,7 +13700,7 @@ async function handleRequest(req, res) {
         // OpenCode keeps the Anthropic keys (a provider credential for it).
         runBaseEnv = agent === "opencode" ? withoutHookEnv(process.env) : claudeSpawnEnv;
         id = devPtyNextId++;
-        runEnv = devGuardRun(runBaseEnv, id, cwd, { git: GIT, shown: body.taskPath });
+        runEnv = devGuardRun(runBaseEnv, id, cwd, { git: GIT, shown: body.taskPath, identity: body.identity });
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -13690,7 +13709,7 @@ async function handleRequest(req, res) {
       // A new process: the folder may have been forgotten since the last one.
       const turnEnv = () => {
         repoRegistry.requireOpened(cwd);
-        return devGuardRun(runBaseEnv, id, cwd, { git: GIT, shown: body.taskPath });
+        return devGuardRun(runBaseEnv, id, cwd, { git: GIT, shown: body.taskPath, identity: body.identity });
       };
       try {
         if (agent === "opencode") {

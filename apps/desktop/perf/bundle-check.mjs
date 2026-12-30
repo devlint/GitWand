@@ -530,7 +530,9 @@ const BUDGETS = {
   // 2026-12-30: 6001, guardrails per task: the pane, its help topic and their strings in 5
   // languages (lazy; main unchanged); measured, same authorisation.
   // 2026-12-30: 6003, the same, its two sentences in 5 languages
-  total_max_kb: 6003,
+  // 2026-12-30: 6011, the commits that are not by the project's identity and their strings in
+  // 5 languages (lazy; main unchanged); measured, same authorisation.
+  total_max_kb: 6011,
 };
 
 if (!safeStatDir(DIST)) {

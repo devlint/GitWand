@@ -152,6 +152,9 @@ vi.mock("../../composables/useAIProvider", async () => {
 });
 vi.mock("../../utils/backend-integration", () => ({
   gitAheadBehind: vi.fn(async () => ({ remote: "origin" })),
+  identityCommits: vi.fn(async () => ({ count: 0, name: "", email: "", published: false, inRepo: false })),
+  identityRewrite: vi.fn(),
+  identityUseInRepo: vi.fn(),
 }));
 vi.mock("../../composables/useAiTemplates", () => ({ getTemplateLang: () => "en" }));
 vi.mock("../../utils/backend-pr", () => ({

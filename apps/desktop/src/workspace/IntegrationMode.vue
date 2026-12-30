@@ -49,6 +49,7 @@ import { backendIntegrationActionDeps, createIntegrationActions } from "./useInt
 import { createIntegrationFlow, type ConfirmOptions } from "./useIntegrationFlow";
 import "./integrationSteps.css";
 import { stepStates, type Step1Fact } from "./integrationChrome";
+import { useIdentityFact } from "./useIdentityFact";
 import { useGatedWatcher } from "./useGatedWatcher";
 import { useIntegrationState } from "./useIntegrationState";
 import { ASK_MEETING_KEY, meetingFileText, type MeetingFile } from "./taskMeeting";
@@ -456,6 +457,17 @@ const flow = createIntegrationFlow({
 });
 const { push, prBase, block, mismatch, form, formOffer, method, generating, pushRefused, mergeRefused, publishError, publishNotice, mergeError } = flow;
 
+const identity = useIdentityFact({
+  taskPath: () => props.taskPath,
+  shown,
+  snapshot,
+  agentState: () => props.agentState,
+  actions,
+  ask,
+  refresh: () => state.refresh(),
+});
+const { fact: identityFact, error: identityError } = identity;
+
 // ── The steps' states (done / current / open / later): what the rail and the cards draw.
 /**
  * What step 1 can say. A merge outside this task (no target, or into the target itself) is
@@ -752,6 +764,10 @@ defineExpose({
           :generating="generating"
           :mismatch="mismatch"
           :agent="askAgent"
+          :identity="identityFact"
+          :identity-error="identityError"
+          @rewrite-committer="identity.onRewrite"
+          @use-identity="identity.onUse"
           :agent-error="prSendError"
           @update:form="flow.setForm"
           @push="(anyway: boolean) => void flow.onPush(anyway)"

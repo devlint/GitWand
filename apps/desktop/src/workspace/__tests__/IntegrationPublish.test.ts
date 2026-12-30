@@ -12,6 +12,7 @@ import type { PrStanding } from "../usePrStanding";
 import type { PrFormState } from "../prDraft";
 import type { Refusal } from "../integrationRefusal";
 import { tw } from "../../utils/workspaceStrings";
+import type { IdentityFact } from "../useIdentityFact";
 import type { StepState } from "../integrationChrome";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -34,6 +35,8 @@ type Props = {
   mismatch: { prBase: string; target: string } | null;
   agent?: { reason: string | null } | null;
   agentError?: string;
+  identity?: IdentityFact | null;
+  identityError?: string;
   step?: StepState;
 };
 
@@ -75,6 +78,8 @@ async function mount(over: Partial<Props> = {}) {
           onOpen: on("open"),
           "onUpdate:form": on("update:form"),
           "onAsk-pr": on("ask-pr"),
+          "onRewrite-committer": on("rewrite-committer"),
+          "onUse-identity": on("use-identity"),
         }),
     }),
   );
@@ -437,5 +442,24 @@ describe("IntegrationPublish — buttons, chip and fields", () => {
     expect(rule(".im__check input")).toContain("accent-color: var(--ws-accent)");
     expect(scoped).not.toMatch(/--color-/);
     expect(scoped).not.toMatch(/transition\s*:|animation\s*:/);
+  });
+
+  it("names the commits that are not by the project's identity, with what can still be done", async () => {
+    const identity = { line: "2 commits are not by Jo <jo@x>.", name: "Jo", rewrite: true, use: true };
+    const props = await mount({ push: { kind: "ahead", ahead: 2 }, identity });
+    expect(text()).toContain(identity.line);
+    button("Rewrite as Jo")!.click();
+    button("Use this identity in this repository")!.click();
+    expect(emitted.map(([name]) => name)).toEqual(["rewrite-committer", "use-identity"]);
+    // The push stays offered: a fact, not a refusal.
+    expect(button("Push")!.disabled).toBe(false);
+    props.identity = { ...identity, rewrite: false };
+    props.busy = "identity";
+    await nextTick();
+    expect(button("Rewrite as Jo")).toBeUndefined();
+    expect(button("Use this identity in this repository")!.disabled).toBe(true);
+    props.identity = null;
+    await nextTick();
+    expect(text()).not.toContain("commits are not by");
   });
 });

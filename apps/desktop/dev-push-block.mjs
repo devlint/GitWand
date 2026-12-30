@@ -247,9 +247,10 @@ const atLeast = (v, min) => v != null && (v[0] > min[0] || (v[0] === min[0] && v
  * `version` (`[maj, min]` or null) overrides asking `git`. Then the shim layer
  * (`applyPushShim`, under `temp`): `NO_GIT_SENTENCE` or
  * `SHIM_UNWRITABLE_SENTENCE` when it cannot be put. `guard`: what is held
- * (`GUARD_RUN`); without `push`, the shim layer only. Mirror of `apply_guard`.
+ * (`GUARD_RUN`); without `push`, the shim layer only. `who`: the project's identity
+ * (`identityEntries`), in the environment alone on Windows. Mirror of `apply_guard`.
  */
-export function devApplyPushBlock(baseEnv, cwd, { git = "git", version, temp = tmpdir(), guard = GUARD_RUN } = {}) {
+export function devApplyPushBlock(baseEnv, cwd, { git = "git", version, temp = tmpdir(), guard = GUARD_RUN, who = [] } = {}) {
   if (!guard.push) return applyPushShim({ ...baseEnv }, temp, git, [], guard);
   const inherited = inheritedConfig(baseEnv);
   const remotes = devRemotesWithPushurl(cwd, baseEnv, inherited, { git });
@@ -265,9 +266,10 @@ export function devApplyPushBlock(baseEnv, cwd, { git = "git", version, temp = t
       delete out[`GIT_CONFIG_VALUE_${i}`];
     }
   }
-  const entries = pushBlockEntries(remotes);
+  const block = pushBlockEntries(remotes);
+  const entries = [...who, ...block];
   out.GIT_CONFIG_PARAMETERS = pushBlockEnv(inherited.params, entries)[0][1];
-  return applyPushShim(out, temp, git, entries, guard);
+  return applyPushShim(out, temp, git, isWindows ? block : entries, guard);
 }
 
 // ── The `git` shim (second layer) ───────────────────────────────────────────

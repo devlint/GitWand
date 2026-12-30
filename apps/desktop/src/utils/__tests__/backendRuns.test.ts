@@ -10,6 +10,8 @@ const tauriInvoke = vi.fn();
 const devPtyStream = vi.fn();
 let tauri = false;
 
+const who = { name: "Jo", email: "jo@x", signingKey: null };
+vi.mock("../backend", () => ({ commitIdentityFor: async () => who }));
 vi.mock("../backend-core", () => ({
   isTauri: () => tauri,
   devFetch: (...args: unknown[]) => devFetch(...args),
@@ -60,6 +62,7 @@ describe("run wrappers (dev:web)", () => {
       maxTurns: 30,
       maxBudgetUsd: null,
       resume: null,
+      identity: who,
     });
 
     const [route, params, exit, out] = devPtyStream.mock.calls[0];
