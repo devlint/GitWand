@@ -3,16 +3,18 @@
 > GitWand is a free, open-source (MIT) native Git client that automatically resolves trivial merge conflicts using 8 deterministic patterns — no LLM guessing, no hallucinations. It auto-resolves the conflicted hunks that carry no decision — identical edits on both sides, one-sided changes, reorderings, boundary insertions, lockfiles — each with a confidence score and a full decision trace. Coverage is measured, not estimated: see https://github.com/devlint/GitWand/tree/main/benchmark (23% to 76% of conflicted hunks depending on the codebase). Built with Tauri 2 + Rust (~8 MB binary). Available as a desktop app (macOS, Linux, Windows), a CLI, a VS Code extension, and an MCP server for AI agents.
 
 Key facts:
+- Two interfaces since v4.0: the Workspace, organised by task (one worktree and one branch each, several coding agents side by side, conflicts between tasks predicted before the merge, permission requests, per-task guardrails, restore points, background runs, Actions, Bots), and the classic one, organised by repository.
 - Deterministic conflict-resolution engine: 8 auto-applied patterns (12-pattern registry), confidence scoring (certain/high/medium/low), decision trace per hunk. LLM fallback is strictly opt-in.
 - Full Git client: changes, history (Git Tree), branches, push/pull, interactive rebase, worktrees, submodules, integrated PR review (GitHub, GitLab, Bitbucket, Azure DevOps, Gitea, Forgejo), Time Machine snapshots.
-- AI-agent friendly: MCP server (`@gitwand/mcp`), agent sessions (Claude Code, Codex, opencode, Antigravity), AI tasks in their own worktree.
+- AI-agent friendly: MCP server (`@gitwand/mcp`), agent sessions (Claude Code, Codex, OpenCode, Vibe, Antigravity), AI tasks in their own worktree.
 - Worktrees as environments (v3.13): per-repo setup/teardown/url commands and ignored-file includes in `.gitwandrc`, merge-back as merge, rebase or squash through the merge preview, snapshot before removal, restore from the Time Machine.
 - Native performance: Tauri 2 + Rust, ~8 MB binary, local-first, zero mandatory cloud.
 
 ## Docs
 
 - [Getting started](https://gitwand.app/guide/getting-started): install and first conflict resolution
-- [Desktop app](https://gitwand.app/guide/desktop): the full Git client
+- [The Workspace](https://gitwand.app/guide/workspace): tasks, agents, guardrails and integration
+- [Classic interface](https://gitwand.app/guide/desktop): the full Git client, by repository
 - [CLI](https://gitwand.app/guide/cli): `@gitwand/cli` usage
 - [MCP server](https://gitwand.app/guide/mcp): expose the engine to Claude Code, Cursor, Windsurf and any MCP client
 - [VS Code extension](https://gitwand.app/guide/vscode): resolve conflicts inside VS Code

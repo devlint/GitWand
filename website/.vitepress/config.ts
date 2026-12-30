@@ -212,7 +212,7 @@ export default defineConfig({
       properties: {
         section: {
           type: 'string',
-          enum: ['getting-started', 'desktop', 'cli', 'ai', 'mcp', 'vscode', 'conflict-resolution', 'core-api', 'config', 'cli-commands', 'changelog', 'blog'],
+          enum: ['getting-started', 'workspace', 'desktop', 'cli', 'ai', 'mcp', 'vscode', 'conflict-resolution', 'core-api', 'config', 'cli-commands', 'changelog', 'blog'],
           description: 'Documentation section to navigate to'
         }
       },
@@ -221,6 +221,7 @@ export default defineConfig({
     execute: function (args) {
       var routes = {
         'getting-started': '/guide/getting-started',
+        'workspace': '/guide/workspace',
         'desktop': '/guide/desktop',
         'cli': '/guide/cli',
         'ai': '/guide/ai',
@@ -425,7 +426,8 @@ export default defineConfig({
           items: [
             { text: 'All guides', link: '/guide/' },
             { text: 'Getting Started', link: '/guide/getting-started' },
-            { text: 'Desktop App', link: '/guide/desktop' },
+            { text: 'The Workspace', link: '/guide/workspace' },
+            { text: 'Classic interface', link: '/guide/desktop' },
             { text: 'CLI', link: '/guide/cli' },
             { text: 'AI integrations', link: '/guide/ai' },
             { text: 'MCP Server', link: '/guide/mcp' },
