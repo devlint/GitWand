@@ -359,7 +359,7 @@ describe("run push block: the git shim's text (Rust probe vs dev-push-block.mjs)
     for (const c of cases) {
       const r = probe("push-mirror", c);
       expect(r.ok, r.error).toBe(true);
-      expect(r.value).toEqual({ plan: mirrorPlan(c.exec, c.names, c.shim), stub: mirrorStub() });
+      expect(r.value).toEqual({ plan: mirrorPlan(c.exec, c.names, c.shim), stubs: [...c.names].filter((n) => ["git-push", "git-send-pack", "git-http-push"].includes(n)).sort().map((n) => mirrorStub(n)) });
     }
     const plan = mirrorPlan(real, readdirSync(real), "/s/git");
     expect(plan.filter(([, k]) => k === "refuse").map(([n]) => n)).toEqual(expect.arrayContaining(["git-push", "git-send-pack"]));
@@ -394,7 +394,7 @@ describe("run push block: the git shim's text (Rust probe vs dev-push-block.mjs)
     expect(f.gitCmd).toContain('if "%gw_a%"=="--no-advice" goto flag');
     expect(f.gitCmd).toContain('if "%gw_a%"=="--attr-source" goto skiparg');
     expect(f.gitCmd).toContain('if "%gw_a%"=="-c" goto skiparg');
-    expect(f.git).toContain("push | send-pack | http-push | -*) gw_refuse ;;");
+    expect(f.git).toContain("push | send-pack | http-push) gw_refuse push ");
   });
 });
 

@@ -265,6 +265,7 @@ pub(crate) fn hook_spec(
             shell,
         },
         env: env(&vars),
+        guarded: false,
         cols,
         rows,
     })

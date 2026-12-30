@@ -7,10 +7,10 @@ import { reactive } from "vue";
 import { RAIL_ACTIONS, type RailAction } from "./toolRail";
 import type { HelpTopicId } from "./helpTopics";
 
-/** The Git Tree, the task's PR, its restore points, or one of the rail's windows (slice 7b). */
-export type PaneView = "tree" | "pr" | "restore" | "help" | RailAction;
+/** The Git Tree, the task's PR, its restore points, its guardrails, the help, or one of the rail's windows (slice 7b). */
+export type PaneView = "tree" | "pr" | "restore" | "guardrails" | "help" | RailAction;
 
-/** A rail window (stash, tags, worktrees, submodules, issue, release notes), not one of the three views. */
+/** A rail window (stash, tags, worktrees, submodules, issue, release notes), not one of the views. */
 export function isWindowView(v: PaneView | null): v is RailAction {
   return v !== null && (RAIL_ACTIONS as readonly string[]).includes(v);
 }

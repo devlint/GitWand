@@ -23,6 +23,7 @@ const TONE: Record<FeedKind, ActivityTone> = {
   "pr-comment": "idle",
   "bot-started": "working",
   "bot-skipped": "idle",
+  "guard-refused": "idle",
 };
 
 export function activityTone(kind: FeedKind): ActivityTone {

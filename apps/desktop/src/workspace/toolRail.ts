@@ -20,15 +20,15 @@ export const RAIL_ICON: Record<RailAction, ToolIconName> = {
 };
 
 /** The views a task can show beside it, as toggles. Same disabled rule as the actions. */
-export type RailView = "tree" | "pr" | "restore" | "help";
+export type RailView = "tree" | "pr" | "restore" | "guardrails" | "help";
 
-export const RAIL_VIEWS: readonly RailView[] = ["tree", "pr", "restore", "help"];
+export const RAIL_VIEWS: readonly RailView[] = ["tree", "pr", "restore", "guardrails", "help"];
 
 /** The rail's upper group. Help is not in it: it sits at the bottom, after Search. */
 export const RAIL_TOP_VIEWS: readonly RailView[] = RAIL_VIEWS.filter((v) => v !== "help");
 
 export const RAIL_VIEW_ICON: Record<RailView, ToolIconName> = {
-  tree: "tree", pr: "pr", restore: "restore", help: "help",
+  tree: "tree", pr: "pr", restore: "restore", guardrails: "guardrails", help: "help",
 };
 
 export interface RailState {
@@ -48,7 +48,7 @@ export function visibleRailActions(s: RailState): RailAction[] {
 }
 
 /**
- * Why a view's tile cannot act, or null. The tree, PR and restore views follow
+ * Why a view's tile cannot act, or null. The tree, PR, restore and guardrails views follow
  * the rail's reason (no task, unreadable worktree). Help reads no worktree: it
  * needs only a selected task, and with none it gives the rail's reason.
  */

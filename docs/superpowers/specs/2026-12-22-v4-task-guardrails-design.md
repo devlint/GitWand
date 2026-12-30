@@ -135,6 +135,28 @@ An automatic allow is the same shape (`GuardAllowed`), in the same list.
 - Front (all lazy, workspace chunk): `workspace/guardrails.ts` (types, `guardSupport` table, summary sentence, validation), `workspace/useGuardrails.ts`, `workspace/GuardrailsPane.vue`, `workspace/guardFeed.ts`; edits to `toolRail.ts`, `usePaneView.ts`, `activityFeed.ts` (`guard-refused`, `guard-allowed`), `PermissionCard.vue` (the second control), `ChangesList.vue` (outside-paths mark), `SessionStatusBar.vue`, `RunLaunchForm.vue`, `helpTopics.ts` (a "Guardrails" topic). `map/domains.mjs`: new files and commands in the workspace domain that holds permissions, `FATES` for the pane.
 - Strings: `locales/workspace/<code>.ts`, 5 languages. The sentences sent to the agent stay English in Rust, like `DEFAULT_DENY`.
 
+### As built, slice 1 (2026-12-30, branch `v4-task-guardrails`)
+
+Where it departs from the text around it, this section holds.
+
+- **Rules**: `{push, commit}`, each `agent` or `blocked`. A task without rules of its own follows the personal default live; it is not copied when the task is created. Entries of tasks gone from the registry are dropped at the next change; 500 entries at most.
+- **Start**: `terminal_open` takes `guarded: bool`, true from the workspace; the tab's folder is the task. The classic interface sends nothing.
+- **Refusals are read, not pushed**: each session's wrapper adds a line to its own file (`GITWAND_GUARD_LOG`); the page asks `guardrails_events` every 5 s while an agent is live. The last 50 per folder, in memory.
+- **Runs**: push always held; commit held too when the task holds it.
+- **Fail closed**: a store that is damaged or newer refuses every agent tab and run (`guardrails-refused: …`, shown as is, not as a missing CLI).
+- **While something is held**, git aliases and options the wrapper does not know are refused: either could hide a commit. A rebase step that starts `git commit` itself (reword) is refused as well.
+- **Codex**: a guarded tab gets `--no-daemon` (when its `--help` lists it) and `-c allow_login_shell=false`.
+- **Support**, which corrects the table below:
+
+| Agent | Push held | Commit held |
+|---|---|---|
+| Claude Code, Codex, OpenCode | yes | yes |
+| Vibe | yes (git's own settings) | **no**: it uses the system's git |
+| Antigravity | not checked | not checked |
+
+- **Windows**: only the first git of a command is held, not one git starts itself. Not tried there.
+- **Side finding**: Codex tabs without guardrails share one server, so a second tab's commands carry the first tab's `GITWAND_SESSION`. Not fixed here.
+
 ## What differs by agent and by OS
 
 | | Push / commit (git layer) | Paths | Commands refused | Allowed without asking |

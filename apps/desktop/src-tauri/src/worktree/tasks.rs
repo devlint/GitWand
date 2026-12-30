@@ -683,6 +683,15 @@ pub(crate) fn forget_active_at(common: &Path, path: &Path) -> Result<(), String>
     })
 }
 
+/// The id of the active task at `path`, if the registry lists one.
+pub(crate) fn active_id_at(common: &Path, path: &Path) -> Result<Option<String>, String> {
+    let k = key(&crate::worktree::hooks::display_path(&resolve(path)));
+    Ok(load(common)?
+        .into_iter()
+        .find(|e| e.state == TaskState::Active && key(&e.path) == k)
+        .map(|e| e.id))
+}
+
 /// Drops the archived entries that hold `snapshot_id`: the snapshot was
 /// restored as a new worktree, which has its own entry.
 pub(crate) fn forget_snapshot(common: &Path, snapshot_id: &str) -> Result<(), String> {

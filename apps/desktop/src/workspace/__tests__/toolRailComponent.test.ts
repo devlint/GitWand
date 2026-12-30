@@ -150,16 +150,16 @@ describe("ToolRail", () => {
     key(b[0], "ArrowDown");
     expect(document.activeElement).toBe(b[1]);
     const all = Array.from(document.querySelectorAll("button"));
-    const [tree, pr, restore] = all;
+    const [tree, pr, restore, guardrails] = all;
     const help = all[all.length - 1];
     key(b[1], "End");
     expect(document.activeElement).toBe(help);
     // Past the end, round to the Git Tree button (disabled too), the other views, then the first action.
-    for (const next of [tree, pr, restore, b[0]]) {
+    for (const next of [tree, pr, restore, guardrails, b[0]]) {
       key(document.activeElement as HTMLButtonElement, "ArrowDown");
       expect(document.activeElement).toBe(next);
     }
-    for (const next of [restore, pr, tree, help, search, b[5]]) {
+    for (const next of [guardrails, restore, pr, tree, help, search, b[5]]) {
       key(document.activeElement as HTMLButtonElement, "ArrowUp");
       expect(document.activeElement).toBe(next);
     }
@@ -180,7 +180,7 @@ describe("ToolRail", () => {
   });
 
   describe("the upper group (views)", () => {
-    it("the upper group renders the Git Tree, pull request and restore points buttons above a separator", () => {
+    it("the upper group renders the Git Tree, pull request, restore points and guardrails buttons above a separator", () => {
       const all = mountAll(open);
       const tree = all[0];
       expect(tree.getAttribute("aria-label")).toBe("Git Tree");
@@ -190,10 +190,12 @@ describe("ToolRail", () => {
       expect(pr.getAttribute("aria-label")).toBe("Pull request");
       const restore = all[2];
       expect(restore.getAttribute("aria-label")).toBe("Restore points");
-      const sep = restore.nextElementSibling as HTMLElement;
+      const guardrails = all[3];
+      expect(guardrails.getAttribute("aria-label")).toBe("Guardrails");
+      const sep = guardrails.nextElementSibling as HTMLElement;
       expect(sep.getAttribute("role")).toBe("separator");
-      expect(sep.nextElementSibling).toBe(all[3]);
-      expect(all[3].getAttribute("aria-label")).toBe("L-stash");
+      expect(sep.nextElementSibling).toBe(all[4]);
+      expect(all[4].getAttribute("aria-label")).toBe("L-stash");
     });
 
     it("Search, then Help, close the rail, pushed to its bottom", () => {
@@ -241,15 +243,15 @@ describe("ToolRail", () => {
     it("arrow keys move from the Git Tree button into the actions and back (one tab stop)", async () => {
       const all = mountAll(open);
       expect(stops(all)).toHaveLength(1);
-      const [tree, pr, restore, stash] = all;
-      expect(RAIL_VIEWS).toEqual(["tree", "pr", "restore", "help"]);
+      const [tree, pr, restore, guardrails, stash] = all;
+      expect(RAIL_VIEWS).toEqual(["tree", "pr", "restore", "guardrails", "help"]);
       const help = all[all.length - 1];
       tree.focus();
-      for (const next of [pr, restore, stash]) {
+      for (const next of [pr, restore, guardrails, stash]) {
         key(document.activeElement as HTMLButtonElement, "ArrowDown");
         expect(document.activeElement).toBe(next);
       }
-      for (const next of [restore, pr, tree, help]) {
+      for (const next of [guardrails, restore, pr, tree, help]) {
         key(document.activeElement as HTMLButtonElement, "ArrowUp");
         expect(document.activeElement).toBe(next);
       }

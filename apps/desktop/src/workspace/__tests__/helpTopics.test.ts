@@ -16,7 +16,7 @@ const QUOTES: Array<[WorkspaceKey, WorkspaceKey[]]> = [
   ["help.welcome.intro2", ["palette.backToClassic"]],
   ["help.welcome.step2", ["sidebar.newTask"]],
   ["help.welcome.step3", ["modeSession", "modeFiles", "modeIntegration"]],
-  ["help.welcome.step4", ["rail.view.tree", "rail.view.pr", "rail.view.restore", "rail.view.help"]],
+  ["help.welcome.step4", ["rail.view.tree", "rail.view.pr", "rail.view.restore", "rail.view.guardrails", "rail.view.help"]],
   ["help.welcome.note2", ["rail.view.restore"]],
   ["help.welcome.note3", ["feed.bell"]],
   ["help.welcome.note4", ["row.archive"]],
@@ -49,8 +49,8 @@ const QUOTES: Array<[WorkspaceKey, WorkspaceKey[]]> = [
 ];
 
 describe("help topics", () => {
-  it("four topics, welcome first, ids unique", () => {
-    expect(HELP_TOPICS.map((t) => t.id)).toEqual(["welcome", "background-runs", "actions", "bots"]);
+  it("the topics, welcome first, ids unique", () => {
+    expect(HELP_TOPICS.map((t) => t.id)).toEqual(["welcome", "background-runs", "actions", "bots", "guardrails"]);
   });
 
   it("helpTopic finds each topic by its id", () => {
@@ -87,6 +87,7 @@ describe("help topics", () => {
       { id: "background-runs", intro: 2, example: 1, code: null, steps: 7, notes: 7, seeAlso: ["actions", "welcome"] },
       { id: "actions", intro: 2, example: 1, code: "help.actions.exampleFile", steps: 5, notes: 5, seeAlso: ["background-runs", "welcome", "bots"] },
       { id: "bots", intro: 2, example: 1, code: "help.bots.exampleFile", steps: 5, notes: 7, seeAlso: ["actions", "background-runs"] },
+      { id: "guardrails", intro: 2, example: 1, code: null, steps: 4, notes: 5, seeAlso: ["background-runs", "welcome"] },
     ]);
   });
 

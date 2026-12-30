@@ -396,6 +396,9 @@ pub(crate) struct SpawnSpec {
     pub kind: SpawnKind,
     /// Checked against `WORKTREE_ENV_ALLOWLIST`.
     pub env: HashMap<String, String>,
+    /// An agent of a workspace task: it starts with the task's guardrails, or
+    /// not at all.
+    pub guarded: bool,
     pub cols: u16,
     pub rows: u16,
 }
@@ -846,6 +849,11 @@ fn find_record(id: u64) -> Option<Arc<SessionRecord>> {
     lock_registry().records.get(&id).cloned()
 }
 
+/// Whether session `id` still runs; `None` when it is not (or no longer) known.
+pub(crate) fn session_is_live(id: u64) -> Option<bool> {
+    find_record(id).map(|r| r.output().exit.is_none())
+}
+
 /// Adds a chunk to the session's buffer and sends it to its sink, if any. A
 /// failed send drops the sink; the reader goes on, so the program never
 /// blocks on a full PTY.
@@ -1007,6 +1015,12 @@ pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, Str
     spawn_session_for(None, spec, sink)
 }
 
+/// An agent refused by its task's guardrails, not by a missing CLI: the
+/// prefix, the same in the dev server, lets the page say so.
+fn guard_refused(e: String) -> String {
+    format!("guardrails-refused: {e}")
+}
+
 /// `spawn_session` for the page that asked. If it was reloaded meanwhile, the
 /// session waits for the new page like those the reload detached, or is
 /// refused (and its program stopped) when that page would not find it.
@@ -1035,6 +1049,14 @@ pub(crate) fn spawn_session_for(
         SpawnKind::Command { .. } => "command".to_string(),
     };
     let escapes = escapes_to_end_turn(&kind_label);
+
+    // Read before anything starts: guardrails that cannot be read refuse the tab.
+    let rules = match spec.kind {
+        SpawnKind::Agent(..) if spec.guarded => {
+            Some(super::guardrails::tab_rules(&spec.cwd).map_err(guard_refused)?)
+        }
+        _ => None,
+    };
 
     // First-class agent vs shell resolution. Each agent is resolved via its
     // dedicated binary resolver (same logic as detect_*_cli) rather than
@@ -1070,6 +1092,17 @@ pub(crate) fn spawn_session_for(
                 ));
             }
             cmd.args(resume);
+            if rules.is_some_and(|r| r != Default::default()) {
+                let flag = agent == "codex"
+                    && super::ai::help_mentions(
+                        &program,
+                        super::ai::AiCli::Codex,
+                        &["--help"],
+                        &["--no-daemon"],
+                    )
+                    .ok_or("GitWand could not check this Codex (`codex --help` failed), so it cannot hold its guardrails.")?;
+                cmd.args(super::guardrails::agent_guard_args(agent, flag));
+            }
             cmd
         }
         SpawnKind::Shell(shell) => {
@@ -1132,6 +1165,20 @@ pub(crate) fn spawn_session_for(
     let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
     for (k, v) in super::agent_hooks::hook_env(id) {
         cmd.env(k, v);
+    }
+
+    if let Some(rules) = rules {
+        let path = cmd.get_env("PATH").map(std::ffi::OsStr::to_os_string);
+        let shown = spec.shown.clone();
+        let shown = shown.unwrap_or_else(|| spec.cwd.to_string_lossy().into_owned());
+        for (k, v) in super::guardrails::tab_env(id, &spec.cwd, &shown, rules, path.as_deref())
+            .map_err(guard_refused)?
+        {
+            match v {
+                Some(v) => cmd.env(k, v),
+                None => cmd.env_remove(k),
+            }
+        }
     }
 
     let mut child = pair
@@ -1377,12 +1424,17 @@ struct Launched {
 
 /// Spawns `cmd` with three pipes, in its own session (Unix `setsid`) or in a
 /// kill-on-close Job Object (Windows), so a stop takes the whole tree.
-/// Every turn of every run gets the push block first (D2): a refusal (a config
+/// Every turn of every run gets the push block first (D2), and the task's
+/// guardrails: a refusal (a config
 /// git cannot read, or a git too old for a remote's own push URL) is the
 /// spawn error.
-fn launch_turn(mut cmd: std::process::Command, cwd: &std::path::Path) -> Result<Launched, String> {
+fn launch_turn(
+    mut cmd: std::process::Command,
+    id: u64,
+    cwd: &std::path::Path,
+) -> Result<Launched, String> {
     use std::process::Stdio;
-    super::run_push_block::apply_push_block(&mut cmd, cwd)?;
+    super::guardrails::guard_run(&mut cmd, id, cwd)?;
     cmd.current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1738,7 +1790,7 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
         stdin,
         stdout,
         stderr,
-    } = launch_turn(cmd, &cwd)?;
+    } = launch_turn(cmd, id, &cwd)?;
     let per_turn = turns.is_some();
     let (kept, owned) = match stdin_mode {
         StdinMode::KeepOpen => (stdin, None),
@@ -1882,7 +1934,7 @@ pub(crate) fn start_next_turn(id: u64, echo: String, prompt: String) -> Result<(
         stdin,
         stdout,
         stderr,
-    } = match launch_turn(cmd, &cwd) {
+    } = match launch_turn(cmd, id, &cwd) {
         Ok(l) => l,
         Err(e) => {
             release_turn(id);
@@ -2073,6 +2125,7 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
                     shown: Some(cwd.given().to_string()),
                     kind: SpawnKind::Shell(Some("/bin/sh".to_string())),
                     env: HashMap::new(),
+                    guarded: false,
                     cols: 80,
                     rows: 24,
                 },
@@ -2171,6 +2224,7 @@ pub(crate) fn terminal_open(
     shell: Option<String>,
     agent: Option<String>,
     resume: Option<String>,
+    guarded: bool,
     cols: u16,
     rows: u16,
     on_output: Channel<TerminalEvent>,
@@ -2189,6 +2243,7 @@ pub(crate) fn terminal_open(
             shown: Some(cwd.given().to_string()),
             kind,
             env: HashMap::new(),
+            guarded,
             cols,
             rows,
         },
@@ -2874,6 +2929,7 @@ pub(crate) mod tests {
             shown: None,
             kind,
             env,
+            guarded: false,
             cols: 80,
             rows: 24,
         }

@@ -168,6 +168,8 @@ import { AGENT_SEND_KEY, createAgentSend } from "./agentSend";
 import { createTurnCapture } from "./turnCapture";
 import { restoreBusyReason } from "./restorePoints";
 import { useRestoreCount } from "./useRestoreCount";
+import { guardRefusalDetail, heldKey, refusalText } from "./guardrails";
+import { useGuardrails } from "./useGuardrails";
 import { useResizeObserver } from "../composables/useResizeObserver";
 import {
   createToolWindows,
@@ -234,6 +236,7 @@ const GitTreePane = defineAsyncComponent(() => import("./GitTreePane.vue"));
 const PrPane = defineAsyncComponent(() => import("./PrPane.vue"));
 const RestorePane = defineAsyncComponent(() => import("./RestorePane.vue"));
 const HelpPane = defineAsyncComponent(() => import("./HelpPane.vue"));
+const GuardrailsPane = defineAsyncComponent(() => import("./GuardrailsPane.vue"));
 const HomeView = defineAsyncComponent(() => import("./HomeView.vue"));
 const WorktreeRemoveDialog = defineAsyncComponent(() => import("../components/WorktreeRemoveDialog.vue"));
 const CreateIssueModal = defineAsyncComponent(() => import("../components/CreateIssueModal.vue"));
@@ -643,7 +646,7 @@ const agentSessions = useSessionRecords({
   tabsOf,
   isLive: (id) => sessions.tabBySession(id)?.tab.alive ?? false,
   stoppedByUser: control.stoppedByUser,
-  open: (path, agent, resume) => openSession(path, path, agent, resume),
+  open: (path, agent, resume) => openSession(path, path, agent, resume, true),
   close: (path, tabId) => sessions.closeTab(path, tabId),
 });
 const resumableSessions = computed<SessionRecord[]>(() => (selectedPath.value === null ? [] : agentSessions.continuable(selectedPath.value)));
@@ -705,6 +708,8 @@ function activeTabAgent(path: string) {
 function reportLaunchError(type: TerminalTabType, err: unknown) {
   console.error("Launch failed:", err);
   const name = AGENT_NAMES[type];
+  const held = guardRefusalDetail(errorText(err));
+  if (name && held !== null) return reportError(tw("guard.notStarted", name(), held));
   // A refused folder is not a missing agent: the error says what it is.
   reportError(name && repoNotOpenedPath(err) === null ? t("terminal.agentOpenFailed", name()) : errorText(err));
 }
@@ -1018,7 +1023,7 @@ async function launch(type?: TerminalTabType) {
   const task = selected.value;
   if (!task) return;
   try {
-    await openSession(task.path, task.path, type);
+    await openSession(task.path, task.path, type, undefined, true);
   } catch (err) {
     reportLaunchError(type ?? "shell", err);
   }
@@ -1297,6 +1302,9 @@ function togglePrView(): void {
 function toggleRestoreView(): void {
   toggleSelectedView("restore");
 }
+function toggleGuardrailsView(): void {
+  toggleSelectedView("guardrails");
+}
 /** Help needs only a selected task (it reads no worktree); the other views need the rail able to act. */
 function toggleSelectedView(view: RailView): void {
   const path = selectedPath.value;
@@ -1344,11 +1352,16 @@ function viewAfterClosing(path: string, view: PaneView): PaneView | null {
 function showRestoreView(): void {
   if (paneViewShown.value !== "restore") toggleRestoreView();
 }
+/** The status bar's guardrails chip and the feed: show them, never toggle them away. */
+function showGuardrails(): void {
+  if (paneViewShown.value !== "guardrails") toggleGuardrailsView();
+}
 /** The Help tile toggles the pane, which shows the task's last topic (or the list). */
 function onRailView(view: RailView): void {
   if (view === "tree") togglePane();
   else if (view === "pr") togglePrView();
   else if (view === "restore") toggleRestoreView();
+  else if (view === "guardrails") toggleGuardrailsView();
   else if (view === "help") toggleSelectedView("help");
   else {
     const unknown: never = view;
@@ -1390,7 +1403,7 @@ async function closeView(path: string, view: PaneView): Promise<void> {
   if (active && active !== document.body) return;
   document.querySelector<HTMLElement>(`.ws-body__rail [data-rail="${next ?? view}"]`)?.focus();
 }
-/** The pane's ✕ (the tree, PR, restore and help views). */
+/** The pane's ✕ (the tree, PR, restore, guardrails and help views). */
 async function closePane(): Promise<void> {
   const path = panePath.value;
   const view = paneViewShown.value;
@@ -1461,6 +1474,7 @@ sessions.setMutationHandler((scope) => {
 const onWindowFocus = () => {
   taskStats.onFocus();
   restoreCount.onFocus();
+  guardrails.reload();
   void tasks.refreshAll();
   refreshPane({ kind: "focus" });
   void refreshPrPane();
@@ -1536,6 +1550,7 @@ onBeforeUnmount(() => {
   taskStats.stop();
   taskMeetings.stop();
   restoreCount.stop();
+  guardrails.stop();
   offWatcher();
   clearTimeout(paneOutputTimer);
   void paneRepo.show(null);
@@ -2095,6 +2110,7 @@ function paletteLabel(id: WsPaletteId): string {
     case "view:tree": return tw("palette.view.tree");
     case "view:pr": return tw("palette.view.pr");
     case "view:restore": return tw("palette.view.restore");
+    case "view:guardrails": return tw("palette.view.guardrails");
     case "rail:stash":
     case "rail:tags":
     case "rail:worktrees":
@@ -2138,6 +2154,7 @@ function onPaletteAction(id: string): void {
     toggleTree: togglePane,
     togglePr: togglePrView,
     toggleRestore: toggleRestoreView,
+    toggleGuardrails: toggleGuardrailsView,
     mode: chooseMode,
     interruptAgents: () => void (selectedPath.value !== null && control.interrupt(tabsOf(selectedPath.value))),
     stopAgents: () => void (selectedPath.value !== null && control.stop(tabsOf(selectedPath.value))),
@@ -2190,6 +2207,26 @@ onBeforeUnmount(() => clearTimeout(updateTimer));
 const { isOffline } = useNetworkStatus();
 // The activity feed: what happened in the workspace, kept 7 days. Before the PR store, whose sink records into it.
 const feed = useActivityFeed();
+/** The selected task's guardrails, and what they refused (told once in the feed, while unread there). */
+const guardrails = useGuardrails({
+  selectedPath,
+  anyLive: () => groups.value.some((g) => g.tasks.some((task) => tabsOf(task.path).some((tab) => tab.alive && tab.type !== "shell"))),
+  announce: (r) => {
+    const group = groups.value.find((g) => g.tasks.some((task) => samePath(task.path, r.cwd)));
+    const task = group?.tasks.find((x) => samePath(x.path, r.cwd));
+    if (!group || !task) return;
+    const title = refusalText(r, tw);
+    if (feed.entries.value.some((e) => e.kind === "guard-refused" && !e.read && e.taskPath === task.path && e.title === title)) return;
+    feed.record({ kind: "guard-refused", repoPath: group.repoPath, taskPath: task.path, title, body: taskTitle(task), sessionId: r.sessionId });
+  },
+});
+const guardChip = computed(() => {
+  const held = guardrails.data.value && heldKey(guardrails.data.value.rules);
+  const n = guardrails.refusals.value.length;
+  if (!held && n === 0) return null;
+  const parts = [...(held ? [tw(held)] : []), ...(n > 0 ? [tw("guard.refusedCount", n)] : [])];
+  return { text: parts.join(" · "), label: tw("guard.chipLabel", parts.join(" · ")) };
+});
 const prSink = createPrFeedSink({
   groups: () => groups.value,
   record: (e) => void feed.record(e),
@@ -2771,7 +2808,9 @@ useWorkspaceMenu({
               :restore-opens="railState.disabledReason === null"
               :freshness="freshnessView"
               :uncommitted="uncommittedCount"
+              :guard="guardChip"
               @restore="showRestoreView"
+              @guardrails="showGuardrails"
               @refresh="freshness.refresh"
               @pull="freshness.doPull"
               @push="freshness.doPush"
@@ -2828,6 +2867,7 @@ useWorkspaceMenu({
             :cwd="path"
             :shown="path === selectedPath && sessionShown"
             keep-focus
+            guarded
             :no-new="!!access.blockOf(taskAt(path)?.repoPath ?? path)"
             :runs="taskAt(path)?.isMain === false"
             @launch-error="reportLaunchError"
@@ -2846,7 +2886,9 @@ useWorkspaceMenu({
             :restore-opens="railState.disabledReason === null"
             :freshness="freshnessView"
             :uncommitted="uncommittedCount"
+            :guard="guardChip"
             @restore="showRestoreView"
+            @guardrails="showGuardrails"
             @refresh="freshness.refresh"
             @pull="freshness.doPull"
             @push="freshness.doPush"
@@ -2918,7 +2960,7 @@ useWorkspaceMenu({
     </main>
     <!-- The selected task's Git Tree, pull request, restore points, help or rail window, between the centre and the rail (lazy: mounted while open). -->
     <!-- One view's instance at a time: the tree's repository only on the tree view, the PR standing only on the PR view. -->
-    <template v-if="paneShown && panePath !== null && (paneRepo.repo.value || prStanding || paneViewShown === 'restore' || paneViewShown === 'help' || railWindowView !== null || issueInPane)">
+    <template v-if="paneShown && panePath !== null && (paneRepo.repo.value || prStanding || paneViewShown === 'restore' || paneViewShown === 'guardrails' || paneViewShown === 'help' || railWindowView !== null || issueInPane)">
       <div
         class="ws-resizer ws-tree-resizer"
         role="separator"
@@ -2965,6 +3007,22 @@ useWorkspaceMenu({
         :on-captured="turnCapture.onCaptured"
         @close="closePane"
         @open-settings="openTimeMachineSetting"
+      />
+      <GuardrailsPane
+        v-else-if="paneViewShown === 'guardrails'"
+        :key="`guardrails:${panePath}`"
+        class="ws-tree-pane"
+        :data="guardrails.data.value"
+        :error="guardrails.error.value"
+        :saving="guardrails.saving.value"
+        :refusals="guardrails.refusals.value"
+        :stale="guardrails.stale.value"
+        @set="guardrails.set"
+        @follow-default="guardrails.followDefault"
+        @use-as-default="guardrails.useAsDefault"
+        @retry="guardrails.reload"
+        @help="openHelp('guardrails')"
+        @close="closePane"
       />
       <HelpPane
         v-else-if="paneViewShown === 'help'"

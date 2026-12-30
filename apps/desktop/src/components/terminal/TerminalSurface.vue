@@ -46,8 +46,10 @@ const props = withDefaults(
     runs?: boolean;
     /** No "+": the tabs there are the last ones. */
     noNew?: boolean;
+    /** Workspace: an agent opened here starts with its task's guardrails. */
+    guarded?: boolean;
   }>(),
-  { shown: true, classicMenu: false, keepFocus: false, runs: false, noNew: false },
+  { shown: true, classicMenu: false, keepFocus: false, runs: false, noNew: false, guarded: false },
 );
 const emit = defineEmits<{
   "launch-error": [type: TerminalTabType, err: unknown];
@@ -108,7 +110,7 @@ function selectDropdownItem(action: () => void) {
 /** "+" → a new shell or agent tab in this scope; a spawn failure goes up. */
 async function newTab(type: TerminalTabType = "shell") {
   try {
-    await openSession(props.scope, props.cwd, type === "shell" ? undefined : type);
+    await openSession(props.scope, props.cwd, type === "shell" ? undefined : type, undefined, props.guarded);
   } catch (err) {
     emit("launch-error", type, err);
   }

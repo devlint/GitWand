@@ -641,6 +641,7 @@ export const DOMAINS = {
       "commands/worktree.rs",
       "commands/worktree_processes.rs",
       "commands/worktree_tasks.rs",
+      "commands/guardrails.rs",
       "commands/worktree_trust.rs",
     ],
     commands: [
@@ -862,6 +863,10 @@ export const DOMAINS = {
       // The help pane beside a task: its topics (registry) and the pane.
       "workspace/helpTopics.ts",
       "workspace/HelpPane.vue",
+      "workspace/GuardrailsPane.vue",
+      "workspace/guardrails.ts",
+      "workspace/useGuardrails.ts",
+      "utils/backend-guardrails.ts",
       // The fixed English texts pasted to the agent: failing CI, secrets to remove, open the PR.
       "workspace/agentWorkText.ts",
       // Polls for a value that appears later (the terminal entry the send waits for).
@@ -1004,7 +1009,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/network.rs", "commands/quit_guard.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useCollapsedRepos, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityChrome, activityFeedSingleton, prFeedSink, prDiff, prReads, useWorkspacePrs, homeItems, rowPr, TaskRowPr, homeOpen, HomeView, WorkspaceHome, TaskSidebarHome, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability, taskNode, repoAvatar, taskStats, taskAhead, useTaskStats, taskMeeting, taskPairs, useTaskMeetings, TaskRowMeeting, useRestoreCount, TaskLauncher, WorkspaceEmpty, helpTopics, HelpPane; background runs: runReaders (claude, codex, vibe, opencode, runFixture), runState, runAgents, actionFile, actionVariables, actionTrust, actionCatalog, actionResolve, botFile, botStore, botCatalog, botCiSource, botDecide, botLaunch, useBotEngine, useBotControls, BotList, BotEnableDialog, botNew, BotCreateDialog, WorkspaceBots, personalActions, useSettings-runActions, runRecords, runLaunch, useActionLaunch, actionRun, runActivity, runChrome, useRuns, RunLaunchForm, RunView, RunResumeStrip, WorkspaceRuns, useSettings-runLimits.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useCollapsedRepos, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityChrome, activityFeedSingleton, prFeedSink, prDiff, prReads, useWorkspacePrs, homeItems, rowPr, TaskRowPr, homeOpen, HomeView, WorkspaceHome, TaskSidebarHome, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability, taskNode, repoAvatar, taskStats, taskAhead, useTaskStats, taskMeeting, taskPairs, useTaskMeetings, TaskRowMeeting, useRestoreCount, TaskLauncher, WorkspaceEmpty, helpTopics, HelpPane, guardrails, useGuardrails, GuardrailsPane; background runs: runReaders (claude, codex, vibe, opencode, runFixture), runState, runAgents, actionFile, actionVariables, actionTrust, actionCatalog, actionResolve, botFile, botStore, botCatalog, botCiSource, botDecide, botLaunch, useBotEngine, useBotControls, BotList, BotEnableDialog, botNew, BotCreateDialog, WorkspaceBots, personalActions, useSettings-runActions, runRecords, runLaunch, useActionLaunch, actionRun, runActivity, runChrome, useRuns, RunLaunchForm, RunView, RunResumeStrip, WorkspaceRuns, useSettings-runLimits.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog. Background runs: a real `claude -p` run in a task worktree, steps, permission cards, follow-up, stop, reload and resume (slice 2 QA list); a real `codex exec --json` run (read-only then a follow-up that tries to write, a step limit, a follow-up as a new turn, stop, resume), scenarios in the slice 3 QA list; real Vibe and OpenCode runs (slice 4 QA list V1-V6, O1-O10), owed. Actions (slice 5 QA list A1-A12), owed. Bots (slice 6 QA list Q1-Q12), owed.",
       devWebCannot: "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater. A run launched from a dev:web started inside Claude Code (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB forces its permission mode back to default). Codex's refusal on Windows (the dev-server refuses on win32, not exercised on macOS). A Vibe permission card (Vibe cannot ask on -p). The dev route reads job logs through the REST API with the token, Rust through `gh api`.",
@@ -1374,6 +1379,7 @@ export const FATES = {
   "workspace/RepoNotOpenedRow.vue": { fate: "keep", note: "A repository whose folder GitWand may not use: why, and Open, in place of its tasks.", reviewed: false },
   "workspace/RestorePane.vue": { fate: "keep", note: "The task's restore points beside it: before each agent turn, go back, undo.", reviewed: false },
   "workspace/HomeView.vue": { fate: "keep", note: "The workspace home: Resume, For you, Running, Since your last visit, Quiet.", reviewed: false },
+  "workspace/GuardrailsPane.vue": { fate: "keep", note: "What a task lets its agents do with git, and what was refused.", reviewed: false },
   "workspace/HelpPane.vue": { fate: "keep", note: "Help beside a task: the topic list and each topic's page.", reviewed: false },
   "workspace/IntegrationMode.vue": { fate: "keep", note: "A task's Integration mode: update from target, the task's PR and CI (lazy).", reviewed: false },
   "workspace/IntegrationMerge.vue": { fate: "keep", note: "Integration mode, step 3: the PR's CI, Merge with its method or why not, Archive once merged.", reviewed: false },

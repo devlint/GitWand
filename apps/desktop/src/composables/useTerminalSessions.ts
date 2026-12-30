@@ -70,6 +70,8 @@ export interface OpenTabOptions {
   readOnly?: boolean;
   /** The conversation an agent tab continues: see `terminalOpen`. */
   resume?: string;
+  /** An agent tab of a workspace task: see `terminalOpen`. */
+  guarded?: boolean;
   /** The agent of a `run` tab (a background run). */
   agent?: AgentType;
   spawn?: TabSpawner;
@@ -526,6 +528,7 @@ export function useTerminalSessions() {
               // never smuggled through the `shell` parameter.
               agent: tabType !== "shell" ? tabType : undefined,
               ...(opts?.resume ? { resume: opts.resume } : {}),
+              ...(opts?.guarded && tabType !== "shell" ? { guarded: true } : {}),
               onExit,
             },
             onOutput,

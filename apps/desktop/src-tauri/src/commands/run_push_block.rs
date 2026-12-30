@@ -92,10 +92,10 @@ use std::sync::{Mutex, OnceLock};
 pub(crate) const PUSH_BLOCK_BASE: &str = "url.gitwand-push-blocked:///";
 
 pub(crate) const OLD_GIT_PUSHURL_SENTENCE: &str =
-    "A remote of this repository has its own push URL: background runs then need Git 2.46 or later, which GitWand uses to stop a run from pushing.";
+    "A remote of this repository has its own push URL: blocking its pushes needs Git 2.46 or later.";
 
 pub(crate) const CONFIG_UNREADABLE_SENTENCE: &str =
-    "GitWand could not read this repository's Git configuration, so it cannot stop a run from pushing.";
+    "GitWand could not read this repository's Git configuration, so it cannot hold this session's git commands.";
 
 /// An empty `remote.<name>.pushurl` clears the list (git `remote.c`, 2.46.0).
 const PUSHURL_RESET_MIN: (u32, u32) = (2, 46);
@@ -329,6 +329,60 @@ pub(crate) fn apply_push_block_with(
     push_block_layer(cmd, cwd, git, inherited).map(|_| ())
 }
 
+/// What the block holds in a session. A run never pushes; a task's guardrails
+/// can hold its commits too, and either of them in its agent tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Guard {
+    pub(crate) push: bool,
+    pub(crate) commit: bool,
+    /// An agent tab, not a background run: only the sentences differ.
+    pub(crate) tab: bool,
+}
+
+impl Guard {
+    /// What every background run gets, whatever its task's guardrails say.
+    pub(crate) const RUN: Guard = Guard {
+        push: true,
+        commit: false,
+        tab: false,
+    };
+
+    /// The rule that refuses the git command `name`, if one does.
+    fn refuses(self, name: &str) -> Option<&'static str> {
+        if self.push && PUSH_COMMANDS.contains(&name) {
+            Some("push")
+        } else if self.commit && COMMIT_COMMANDS.contains(&name) {
+            Some("commit")
+        } else {
+            None
+        }
+    }
+
+    /// `(rule, its commands)` for each rule that holds.
+    fn refused(self) -> Vec<(&'static str, &'static [&'static str])> {
+        let mut out: Vec<(&'static str, &'static [&'static str])> = Vec::new();
+        if self.push {
+            out.push(("push", &PUSH_COMMANDS));
+        }
+        if self.commit {
+            out.push(("commit", &COMMIT_COMMANDS));
+        }
+        out
+    }
+
+    /// What the agent reads when `rule` refuses it (`other`: an alias or an
+    /// option git does not know).
+    pub(crate) fn sentence(self, rule: &str) -> &'static str {
+        match rule {
+            "commit" => COMMIT_REFUSAL_SENTENCE,
+            "push" if self.tab => PUSH_REFUSAL_SENTENCE,
+            "push" => SHIM_REFUSAL_SENTENCE,
+            _ if self.tab || !self.push => OTHER_REFUSAL_SENTENCE,
+            _ => SHIM_REFUSAL_SENTENCE,
+        }
+    }
+}
+
 /// The env layer of [`apply_push_block_with`], returning the block's own
 /// entries (what the `git` shim appends again).
 pub(crate) fn push_block_layer(
@@ -371,16 +425,21 @@ fn git_version() -> Option<(u32, u32)> {
     v
 }
 
-/// Puts the push block on a run turn's `cmd`, both layers, or refuses the
-/// turn: the env layer, then the `git` shim first on its `PATH`.
-pub(crate) fn apply_push_block(cmd: &mut Command, cwd: &Path) -> Result<(), String> {
-    let inherited = inherited_config(cmd, &|k| std::env::var(k).ok())?;
-    let entries = push_block_layer(cmd, cwd, git_version(), &inherited)?;
+/// Puts the block `guard` on `cmd`, both layers, or refuses the session: the
+/// env layer when pushes are held, then the `git` shim first on its `PATH`.
+pub(crate) fn apply_guard(cmd: &mut Command, cwd: &Path, guard: Guard) -> Result<(), String> {
+    let entries = if guard.push {
+        let inherited = inherited_config(cmd, &|k| std::env::var(k).ok())?;
+        push_block_layer(cmd, cwd, git_version(), &inherited)?
+    } else {
+        Vec::new()
+    };
     apply_push_shim(
         cmd,
         &std::env::temp_dir(),
         &crate::git::git_binary(),
         &entries,
+        guard,
     )
 }
 
@@ -390,31 +449,47 @@ pub(crate) fn apply_push_block(cmd: &mut Command, cwd: &Path) -> Result<(), Stri
 pub(crate) const SHIM_REFUSAL_SENTENCE: &str =
     "GitWand blocks pushes from background runs: this run cannot push. Leave the push to the person.";
 
+/// What the shim prints when it refuses a push in an agent tab.
+pub(crate) const PUSH_REFUSAL_SENTENCE: &str =
+    "GitWand guardrail: this task does not push. Leave the push to the person.";
+
+/// What the shim prints when it refuses a command that commits.
+pub(crate) const COMMIT_REFUSAL_SENTENCE: &str =
+    "GitWand guardrail: this task does not commit. Leave the changes uncommitted: the person commits.";
+
+/// What the shim prints for an alias, or an option it cannot read past.
+pub(crate) const OTHER_REFUSAL_SENTENCE: &str =
+    "GitWand guardrail: git runs only its own commands in this session, not an alias or an option GitWand does not know.";
+
+/// The file a session's shim adds a line to when it refuses:
+/// `<rule>\t<command>`, the command only when it is one refused by name.
+pub(crate) const GUARD_LOG_ENV: &str = "GITWAND_GUARD_LOG";
+
 /// The turn is refused: no real git to put behind the shim.
 pub(crate) const NO_GIT_SENTENCE: &str =
-    "GitWand could not find the git program, so it cannot stop a run from pushing.";
+    "GitWand could not find the git program, so it cannot hold this session's git commands.";
 
 /// The turn is refused: the shim directory could not be prepared.
 pub(crate) const SHIM_UNWRITABLE_SENTENCE: &str =
-    "GitWand could not write the git wrapper that stops a run from pushing.";
+    "GitWand could not write the git wrapper that holds this session's git commands.";
 
 /// What the shim prints when its `params` file cannot be read.
 pub(crate) const SHIM_BROKEN_SENTENCE: &str =
-    "GitWand's git wrapper could not read its settings, so this run cannot use git.";
+    "GitWand's git wrapper could not read its settings, so this session cannot use git.";
 
 /// The shim directories live in `<temp>/<prefix><uid or user name>/`.
 const SHIM_PARENT_PREFIX: &str = "gitwand-push-block-";
 
 /// Bumped when the shim text changes, so a new text gets a new directory.
-const SHIM_FORMAT: &str = "gitwand-push-shim-7";
+const SHIM_FORMAT: &str = "gitwand-push-shim-8";
 
 /// What the shim prints when the real git it runs finds the shim again.
 pub(crate) const SHIM_LOOP_SENTENCE: &str =
-    "GitWand's git wrapper found itself instead of git, so this run cannot use git.";
+    "GitWand's git wrapper found itself instead of git, so this session cannot use git.";
 
 /// The turn is refused: the real git could not list its own commands.
 pub(crate) const SHIM_NO_LIST_SENTENCE: &str =
-    "GitWand could not list the commands of this git, so it cannot stop a run from pushing.";
+    "GitWand could not list the commands of this git, so it cannot hold this session's git commands.";
 
 /// How many shims deep a git call may go before the shim stops (a configured
 /// git that is a wrapper calling `git` from `PATH` would find the shim again).
@@ -478,13 +553,14 @@ const SHIM_NO_COMMAND: [&str; 8] = [
     "--list-cmds=*",
 ];
 
-/// Commands refused by name (`*` is any text), and left out of `cmds`: those
-/// that push. The remote helpers (`remote-https`, …) stay: git runs them
+/// Commands refused by name when pushes are held, and left out of `cmds`. The remote helpers (`remote-https`, …) stay: git runs them
 /// through `git` to fetch, and they push only through `git send-pack`.
-const SHIM_REFUSED_COMMANDS: [&str; 3] = ["push", "send-pack", "http-push"];
+const PUSH_COMMANDS: [&str; 3] = ["push", "send-pack", "http-push"];
 
-/// The exec-path entries the mirror replaces with a refusing stub.
-pub(crate) const MIRROR_REFUSED: [&str; 3] = ["git-push", "git-send-pack", "git-http-push"];
+/// Commands refused by name when commits are held. `merge`, `pull` and
+/// `rebase` are not: they integrate commits that exist. A step of theirs that
+/// starts `git commit` itself (a reworded commit) is refused.
+const COMMIT_COMMANDS: [&str; 5] = ["commit", "commit-tree", "cherry-pick", "revert", "am"];
 
 /// One entry of the exec-path mirror: a symlink to `target`, or the refusing
 /// stub ([`mirror_stub`]).
@@ -497,11 +573,12 @@ pub(crate) enum MirrorEntry {
 /// The exec-path mirror for the real git's exec path `exec_path`, whose
 /// entries are `names`: each name a symlink to its entry, except `git`, a
 /// symlink to the shim `shim_git` (there even when the exec path has none),
-/// and [`MIRROR_REFUSED`], refusing stubs. Sorted by name.
+/// and the commands `guard` refuses, refusing stubs. Sorted by name.
 pub(crate) fn mirror_plan(
     exec_path: &str,
     names: &[String],
     shim_git: &str,
+    guard: Guard,
 ) -> Vec<(String, MirrorEntry)> {
     let mut names: Vec<&str> = names
         .iter()
@@ -518,7 +595,10 @@ pub(crate) fn mirror_plan(
         .map(|n| {
             let entry = if n == "git" {
                 MirrorEntry::Link(shim_git.to_string())
-            } else if MIRROR_REFUSED.contains(&n) {
+            } else if n
+                .strip_prefix("git-")
+                .is_some_and(|c| guard.refuses(c).is_some())
+            {
                 MirrorEntry::Refuse
             } else {
                 MirrorEntry::Link(format!("{exec_path}/{n}"))
@@ -528,11 +608,25 @@ pub(crate) fn mirror_plan(
         .collect()
 }
 
-/// The refusing stub of the mirror (`git-push` called by its dashed name).
-pub(crate) fn mirror_stub() -> String {
+/// The `sh` lines that refuse: the log's line (`$1` rule, `$2` command) when
+/// the session has a log, then the sentence `$3`, then exit 1.
+const SH_REFUSE: &str = "\
+gw_refuse() {\n\
+\tif [ -n \"${GITWAND_GUARD_LOG:-}\" ]; then\n\
+\t\t{ printf '%s\\t%s\\n' \"$1\" \"$2\" >>\"$GITWAND_GUARD_LOG\"; } 2>/dev/null\n\
+\tfi\n\
+\tprintf '%s\\n' \"$3\" >&2\n\
+\texit 1\n\
+}\n";
+
+/// The refusing stub of the mirror for `name` (`git-push` called by its
+/// dashed name).
+pub(crate) fn mirror_stub(name: &str, guard: Guard) -> String {
+    let command = name.strip_prefix("git-").unwrap_or(name);
+    let rule = guard.refuses(command).unwrap_or("other");
     format!(
-        "#!/bin/sh\nprintf '%s\\n' {} >&2\nexit 1\n",
-        sh_quote(SHIM_REFUSAL_SENTENCE)
+        "#!/bin/sh\n{SH_REFUSE}gw_refuse {rule} {command} {}\n",
+        sh_quote(guard.sentence(rule))
     )
 }
 
@@ -544,25 +638,16 @@ pub(crate) fn mirror_key(exec_path: &str, names: &[String]) -> String {
     format!("{exec_path}\0{}", n.join("\n"))
 }
 
-fn is_refused_command(name: &str) -> bool {
-    SHIM_REFUSED_COMMANDS
-        .iter()
-        .any(|r| match r.strip_suffix('*') {
-            Some(prefix) => name.starts_with(prefix),
-            None => name == *r,
-        })
-}
-
 /// The `cmds` file from the real git's `--list-cmds` output: each name made
-/// of `A-Z a-z 0-9 . _ -`, not refused, once, in order, one per line.
-pub(crate) fn shim_cmds(list_output: &str) -> String {
+/// of `A-Z a-z 0-9 . _ -`, not refused by `guard`, once, in order, one per line.
+pub(crate) fn shim_cmds(list_output: &str, guard: Guard) -> String {
     let mut seen: Vec<&str> = Vec::new();
     for name in list_output.lines().map(str::trim) {
         let plain = !name.is_empty()
             && name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-        if plain && !is_refused_command(name) && !seen.contains(&name) {
+        if plain && guard.refuses(name).is_none() && !seen.contains(&name) {
             seen.push(name);
         }
     }
@@ -594,11 +679,20 @@ pub(crate) fn shim_params(entries: &[(String, String)]) -> String {
 }
 
 /// The shim directory's name: a hash of the real git, the entries, the
-/// commands and the mirror ([`mirror_key`]).
-pub(crate) fn shim_dir_name(real_git: &str, params: &str, cmds: &str, mirror: &str) -> String {
+/// commands, the mirror ([`mirror_key`]) and what `guard` holds.
+pub(crate) fn shim_dir_name(
+    real_git: &str,
+    params: &str,
+    cmds: &str,
+    mirror: &str,
+    guard: Guard,
+) -> String {
     use sha2::{Digest, Sha256};
-    let digest =
-        Sha256::digest(format!("{SHIM_FORMAT}\0{real_git}\0{params}\0{cmds}\0{mirror}").as_bytes());
+    let Guard { push, commit, tab } = guard;
+    let digest = Sha256::digest(
+        format!("{SHIM_FORMAT}\0{real_git}\0{params}\0{cmds}\0{mirror}\0{push} {commit} {tab}")
+            .as_bytes(),
+    );
     format!("{digest:x}")[..32].to_string()
 }
 
@@ -610,13 +704,15 @@ fn sh_quote(s: &str) -> String {
 /// The text of the shim files for the real git `real_git` in directory
 /// `dir` (the `params` and `cmds` paths are `dir` + `/name` for `sh`,
 /// `\name` for cmd). With `mirror`, the `sh` shim runs the real git with
-/// `GIT_EXEC_PATH` set to the mirror, `dir` + `/exec`.
+/// `GIT_EXEC_PATH` set to the mirror, `dir` + `/exec`. The block's settings
+/// are added only when `guard` holds pushes.
 pub(crate) fn shim_files(
     real_git: &str,
     dir: &str,
     params: &str,
     cmds: &str,
     mirror: bool,
+    guard: Guard,
 ) -> ShimFiles {
     let with_arg = SHIM_OPTS_WITH_ARG.join(" | ");
     let flags = SHIM_OPTS_EQ
@@ -626,17 +722,37 @@ pub(crate) fn shim_files(
         .collect::<Vec<_>>()
         .join(" | ");
     let no_command = SHIM_NO_COMMAND.join(" | ");
-    let refused = SHIM_REFUSED_COMMANDS.join(" | ");
-    let git = format!(
-        "#!/bin/sh\n\
-# Written by GitWand: the push block of a background run. git runs only its\n\
-# own commands, listed in cmds when GitWand wrote this file (an alias never\n\
-# runs), never push, send-pack, http-push or a remote helper, and always with\n\
-# the block's settings added.\n\
-gw_refuse() {{\n\
-\tprintf '%s\\n' {refusal} >&2\n\
+    let refused: String = guard
+        .refused()
+        .iter()
+        .map(|(rule, commands)| {
+            format!(
+                "{}) gw_refuse {rule} \"$sub\" {} ;;\n",
+                commands.join(" | "),
+                sh_quote(guard.sentence(rule))
+            )
+        })
+        .collect();
+    let settings = if guard.push {
+        format!(
+            "IFS= read -r gw_params < {} || {{\n\
+\tprintf '%s\\n' {} >&2\n\
 \texit 1\n\
 }}\n\
+GIT_CONFIG_PARAMETERS=\"${{GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }}$gw_params\"\n\
+export GIT_CONFIG_PARAMETERS\n",
+            sh_quote(&format!("{dir}/params")),
+            sh_quote(SHIM_BROKEN_SENTENCE),
+        )
+    } else {
+        String::new()
+    };
+    let git = format!(
+        "#!/bin/sh\n\
+# Written by GitWand: what this session may do with git. git runs only its\n\
+# own commands, listed in cmds when GitWand wrote this file (an alias never\n\
+# runs), and never those refused by name below.\n\
+{SH_REFUSE}\
 skip=\n\
 sub=\n\
 for arg in \"$@\"; do\n\
@@ -645,7 +761,7 @@ for arg in \"$@\"; do\n\
 \t\tcontinue\n\
 \tfi\n\
 \tcase $arg in\n\
-\t--exec-path=*) gw_refuse ;;\n\
+\t--exec-path=*) gw_refuse other '' {other} ;;\n\
 \t{with_arg}) skip=1 ;;\n\
 \t{flags}) ;;\n\
 \t*)\n\
@@ -656,7 +772,7 @@ for arg in \"$@\"; do\n\
 done\n\
 case $sub in\n\
 '' | {no_command}) ;;\n\
-{refused} | -*) gw_refuse ;;\n\
+{refused}-*) gw_refuse other '' {other} ;;\n\
 *)\n\
 \tgw_ok=\n\
 \twhile IFS= read -r gw_c; do\n\
@@ -665,7 +781,7 @@ case $sub in\n\
 \t\t\tbreak\n\
 \t\tfi\n\
 \tdone < {cmds_path}\n\
-\t[ -n \"$gw_ok\" ] || gw_refuse\n\
+\t[ -n \"$gw_ok\" ] || gw_refuse other '' {other}\n\
 \t;;\n\
 esac\n\
 gw_depth=${{GITWAND_PUSH_SHIM_DEPTH:-0}}\n\
@@ -679,17 +795,9 @@ if [ \"$gw_depth\" -ge {max} ]; then\n\
 fi\n\
 GITWAND_PUSH_SHIM_DEPTH=$((gw_depth + 1))\n\
 export GITWAND_PUSH_SHIM_DEPTH\n\
-IFS= read -r gw_params < {params_path} || {{\n\
-\tprintf '%s\\n' {broken} >&2\n\
-\texit 1\n\
-}}\n\
-GIT_CONFIG_PARAMETERS=\"${{GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }}$gw_params\"\n\
-export GIT_CONFIG_PARAMETERS\n\
-{exec_path}exec {real} \"$@\"\n",
-        refusal = sh_quote(SHIM_REFUSAL_SENTENCE),
+{settings}{exec_path}exec {real} \"$@\"\n",
+        other = sh_quote(guard.sentence("other")),
         looped = sh_quote(SHIM_LOOP_SENTENCE),
-        broken = sh_quote(SHIM_BROKEN_SENTENCE),
-        params_path = sh_quote(&format!("{dir}/params")),
         cmds_path = sh_quote(&format!("{dir}/cmds")),
         exec_path = if mirror {
             format!(
@@ -704,10 +812,10 @@ export GIT_CONFIG_PARAMETERS\n\
     );
     let mut c: Vec<String> = vec![
         "@echo off".into(),
-        "rem Written by GitWand: the push block of a background run. git runs only its".into(),
+        "rem Written by GitWand: what this session may do with git. git runs only its".into(),
         "rem own commands, listed in cmds when GitWand wrote this file (an alias never".into(),
-        "rem runs), never push, send-pack, http-push or a remote helper, and always with".into(),
-        "rem the block's settings added. cmd splits an unquoted word at spaces, =, commas".into(),
+        "rem runs), and never those refused by name below.".into(),
+        "rem cmd splits an unquoted word at spaces, =, commas".into(),
         "rem and semicolons: after an option that takes a value, a word that is not a".into(),
         "rem command is taken as part of the value, the first command as the subcommand,".into(),
         "rem and if none comes the call is refused; --exec-path followed by anything is".into(),
@@ -738,13 +846,9 @@ export GIT_CONFIG_PARAMETERS\n\
         }
     }
     c.push("if \"%gw_a:~0,1%\"==\"-\" goto refuse".into());
-    for r in SHIM_REFUSED_COMMANDS {
-        match r.strip_suffix('*') {
-            Some(p) => c.push(format!(
-                "if /i \"%gw_a:~0,{}%\"==\"{p}\" goto refuse",
-                p.len()
-            )),
-            None => c.push(format!("if /i \"%gw_a%\"==\"{r}\" goto refuse")),
+    for (rule, commands) in guard.refused() {
+        for r in commands {
+            c.push(format!("if /i \"%gw_a%\"==\"{r}\" goto refuse{rule}"));
         }
     }
     c.push("set \"gw_ok=\"".into());
@@ -775,32 +879,44 @@ export GIT_CONFIG_PARAMETERS\n\
             ":flag",
             "shift",
             "goto scan",
-            ":refuse",
         ]
         .map(String::from),
     );
-    c.push(format!("echo {SHIM_REFUSAL_SENTENCE} 1>&2"));
-    c.push("exit /b 1".into());
+    let mut refuse = |label: &str, rule: &str, command: &str| {
+        c.push(format!(":refuse{label}"));
+        // The redirection comes first: a digit before `>>` would be a handle.
+        c.push(format!(
+            "if defined GITWAND_GUARD_LOG >>\"%GITWAND_GUARD_LOG%\" echo {rule}\t{command}"
+        ));
+        c.push(format!("echo {} 1>&2", guard.sentence(rule)));
+        c.push("exit /b 1".into());
+    };
+    refuse("", "other", "");
+    for (rule, _) in guard.refused() {
+        refuse(rule, rule, "%gw_a%");
+    }
     c.push(":run".into());
     c.push("set \"gw_d=0\"".into());
     c.push("set /a \"gw_d=GITWAND_PUSH_SHIM_DEPTH\" 2>nul".into());
     c.push(format!("if %gw_d% GEQ {SHIM_MAX_DEPTH} goto loop"));
     c.push("set /a \"GITWAND_PUSH_SHIM_DEPTH=gw_d+1\"".into());
-    c.push("set \"gw_p=\"".into());
-    c.push(format!(
-        "for /f \"usebackq delims=\" %%p in (\"{}\\params\") do set \"gw_p=%%p\"",
-        cmd_path(dir)
-    ));
-    c.push("if defined gw_p goto params".into());
-    c.push(format!("echo {SHIM_BROKEN_SENTENCE} 1>&2"));
-    c.push("exit /b 1".into());
-    c.push(":params".into());
-    c.push("if defined GIT_CONFIG_PARAMETERS goto append".into());
-    c.push("set \"GIT_CONFIG_PARAMETERS=%gw_p%\"".into());
-    c.push("goto exec".into());
-    c.push(":append".into());
-    c.push("set \"GIT_CONFIG_PARAMETERS=%GIT_CONFIG_PARAMETERS% %gw_p%\"".into());
-    c.push(":exec".into());
+    if guard.push {
+        c.push("set \"gw_p=\"".into());
+        c.push(format!(
+            "for /f \"usebackq delims=\" %%p in (\"{}\\params\") do set \"gw_p=%%p\"",
+            cmd_path(dir)
+        ));
+        c.push("if defined gw_p goto params".into());
+        c.push(format!("echo {SHIM_BROKEN_SENTENCE} 1>&2"));
+        c.push("exit /b 1".into());
+        c.push(":params".into());
+        c.push("if defined GIT_CONFIG_PARAMETERS goto append".into());
+        c.push("set \"GIT_CONFIG_PARAMETERS=%gw_p%\"".into());
+        c.push("goto exec".into());
+        c.push(":append".into());
+        c.push("set \"GIT_CONFIG_PARAMETERS=%GIT_CONFIG_PARAMETERS% %gw_p%\"".into());
+        c.push(":exec".into());
+    }
     c.push(format!("\"{}\" %*", cmd_path(real_git)));
     c.push("exit /b %ERRORLEVEL%".into());
     c.push(":loop".into());
@@ -835,6 +951,14 @@ pub(crate) fn shim_parent_name() -> String {
             if user.is_empty() { "user" } else { &user }
         )
     }
+}
+
+/// The parent of the shim directories, private: where a session's refusal log
+/// goes too.
+pub(crate) fn shim_parent(temp: &Path) -> Result<PathBuf, String> {
+    let parent = temp.join(shim_parent_name());
+    private_dir(&parent)?;
+    Ok(parent)
 }
 
 /// A directory of ours: created if missing (0700 on Unix), never a symlink,
@@ -928,15 +1052,15 @@ pub(crate) fn write_shim(
     params: &str,
     cmds: &str,
     exec: Option<(&str, &[String])>,
+    guard: Guard,
 ) -> Result<PathBuf, String> {
     // `git.cmd` quotes both paths with `"`: one inside cannot be written.
     if real_git.contains('"') || temp.to_string_lossy().contains('"') {
         return Err(SHIM_UNWRITABLE_SENTENCE.to_string());
     }
-    let parent = temp.join(shim_parent_name());
-    private_dir(&parent)?;
+    let parent = shim_parent(temp)?;
     let key = exec.map(|(p, n)| mirror_key(p, n)).unwrap_or_default();
-    let dir = parent.join(shim_dir_name(real_git, params, cmds, &key));
+    let dir = parent.join(shim_dir_name(real_git, params, cmds, &key, guard));
     private_dir(&dir)?;
     let files = shim_files(
         real_git,
@@ -944,6 +1068,7 @@ pub(crate) fn write_shim(
         params,
         cmds,
         exec.is_some(),
+        guard,
     );
     write_atomic(&dir.join("params"), &files.params, 0o644)?;
     write_atomic(&dir.join("cmds"), &files.cmds, 0o644)?;
@@ -951,8 +1076,8 @@ pub(crate) fn write_shim(
     write_atomic(&dir.join("git"), &files.git, 0o755)?;
     if let Some((exec_path, names)) = exec {
         let shim = dir.join("git");
-        let plan = mirror_plan(exec_path, names, &shim.to_string_lossy());
-        write_mirror(&dir.join("exec"), &plan)?;
+        let plan = mirror_plan(exec_path, names, &shim.to_string_lossy(), guard);
+        write_mirror(&dir.join("exec"), &plan, guard)?;
     }
     Ok(dir)
 }
@@ -961,14 +1086,13 @@ pub(crate) fn write_shim(
 /// at its target, or a stub already written, is kept; anything else is
 /// replaced through a temp name and a rename.
 #[cfg(unix)]
-fn write_mirror(dir: &Path, plan: &[(String, MirrorEntry)]) -> Result<(), String> {
+fn write_mirror(dir: &Path, plan: &[(String, MirrorEntry)], guard: Guard) -> Result<(), String> {
     let fail = || SHIM_UNWRITABLE_SENTENCE.to_string();
     private_dir(dir)?;
-    let stub = mirror_stub();
     for (name, entry) in plan {
         let path = dir.join(name);
         match entry {
-            MirrorEntry::Refuse => write_atomic(&path, &stub, 0o755)?,
+            MirrorEntry::Refuse => write_atomic(&path, &mirror_stub(name, guard), 0o755)?,
             MirrorEntry::Link(target) => {
                 if std::fs::read_link(&path).is_ok_and(|t| t == Path::new(target)) {
                     continue;
@@ -989,7 +1113,7 @@ fn write_mirror(dir: &Path, plan: &[(String, MirrorEntry)]) -> Result<(), String
 }
 
 #[cfg(not(unix))]
-fn write_mirror(_dir: &Path, _plan: &[(String, MirrorEntry)]) -> Result<(), String> {
+fn write_mirror(_dir: &Path, _plan: &[(String, MirrorEntry)], _guard: Guard) -> Result<(), String> {
     Err(SHIM_UNWRITABLE_SENTENCE.to_string())
 }
 
@@ -1067,7 +1191,11 @@ fn child_path(cmd: &Command) -> Option<std::ffi::OsString> {
 /// The commands of the real git `real` (its own, and the `git-<name>`
 /// programs on `path`), as the `cmds` file; refuses when it cannot list them
 /// (a git older than 2.18, say) or lists none.
-fn list_commands(real: &str, path: Option<&std::ffi::OsStr>) -> Result<String, String> {
+fn list_commands(
+    real: &str,
+    path: Option<&std::ffi::OsStr>,
+    guard: Guard,
+) -> Result<String, String> {
     let mut cmd = Command::new(real);
     cmd.arg(SHIM_LIST_CMDS).env_remove("GIT_EXEC_PATH");
     if let Some(p) = path {
@@ -1076,7 +1204,7 @@ fn list_commands(real: &str, path: Option<&std::ffi::OsStr>) -> Result<String, S
     let out = cmd
         .output()
         .map_err(|_| SHIM_NO_LIST_SENTENCE.to_string())?;
-    let cmds = shim_cmds(&String::from_utf8_lossy(&out.stdout));
+    let cmds = shim_cmds(&String::from_utf8_lossy(&out.stdout), guard);
     if !out.status.success() || cmds.is_empty() {
         return Err(SHIM_NO_LIST_SENTENCE.to_string());
     }
@@ -1116,11 +1244,12 @@ pub(crate) fn apply_push_shim(
     temp: &Path,
     binary: &str,
     entries: &[(String, String)],
+    guard: Guard,
 ) -> Result<(), String> {
     let path = child_path(cmd);
     let real = resolve_real_git(binary, path.as_deref()).ok_or(NO_GIT_SENTENCE)?;
     let real = real.to_str().ok_or(NO_GIT_SENTENCE)?.to_string();
-    let cmds = list_commands(&real, path.as_deref())?;
+    let cmds = list_commands(&real, path.as_deref(), guard)?;
     // The mirror needs symlinks: Unix only (on Windows a git started by git
     // finds the real git first).
     let listing = if cfg!(unix) {
@@ -1129,7 +1258,7 @@ pub(crate) fn apply_push_shim(
         None
     };
     let exec = listing.as_ref().map(|(p, n)| (p.as_str(), n.as_slice()));
-    let dir = write_shim(temp, &real, &shim_params(entries), &cmds, exec)?;
+    let dir = write_shim(temp, &real, &shim_params(entries), &cmds, exec, guard)?;
     let mut new_path = dir.into_os_string();
     if let Some(p) = path.filter(|p| !p.is_empty()) {
         new_path.push(if cfg!(windows) { ";" } else { ":" });
@@ -1152,7 +1281,7 @@ pub(crate) fn apply_push_shim(
 ///   `remotes`, the `--list-cmds` output `list` and, with `exec`, a mirror of
 ///   that exec path holding `names`;
 /// - `push-mirror` `{exec, names, shim}` -> `{plan: [[name, "link", target] |
-///   [name, "refuse", ""]], stub}`: the exec-path mirror.
+///   [name, "refuse", ""]], stubs}`: the exec-path mirror.
 pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     use serde_json::{json, Value};
     let strings = |v: Option<&Value>| -> Vec<String> {
@@ -1173,6 +1302,15 @@ pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_jso
             })
             .unwrap_or_default()
     };
+    // `guard`: `{push, commit, tab}`; absent, a run's.
+    let guard = args.get("guard").map_or(Guard::RUN, |g| {
+        let on = |k: &str| g.get(k).and_then(Value::as_bool).unwrap_or(false);
+        Guard {
+            push: on("push"),
+            commit: on("commit"),
+            tab: on("tab"),
+        }
+    });
     match action {
         "push-block-env" => {
             let entries = push_block_entries(&strings(args.get("remotes")));
@@ -1229,14 +1367,17 @@ pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_jso
                 .and_then(Value::as_str)
                 .ok_or("missing dir")?;
             let params = shim_params(&push_block_entries(&strings(args.get("remotes"))));
-            let cmds = shim_cmds(args.get("list").and_then(Value::as_str).unwrap_or(""));
+            let cmds = shim_cmds(
+                args.get("list").and_then(Value::as_str).unwrap_or(""),
+                guard,
+            );
             let exec = args.get("exec").and_then(Value::as_str);
             let key = exec
                 .map(|e| mirror_key(e, &strings(args.get("names"))))
                 .unwrap_or_default();
-            let f = shim_files(git, dir, &params, &cmds, exec.is_some());
+            let f = shim_files(git, dir, &params, &cmds, exec.is_some(), guard);
             Ok(json!({
-                "name": shim_dir_name(git, &params, &cmds, &key),
+                "name": shim_dir_name(git, &params, &cmds, &key, guard),
                 "git": f.git,
                 "gitCmd": f.git_cmd,
                 "params": f.params,
@@ -1252,14 +1393,19 @@ pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_jso
                 .get("shim")
                 .and_then(Value::as_str)
                 .ok_or("missing shim")?;
-            let plan: Vec<Value> = mirror_plan(exec, &strings(args.get("names")), shim)
+            let plan: Vec<Value> = mirror_plan(exec, &strings(args.get("names")), shim, guard)
                 .into_iter()
                 .map(|(n, e)| match e {
                     MirrorEntry::Link(t) => json!([n, "link", t]),
                     MirrorEntry::Refuse => json!([n, "refuse", ""]),
                 })
                 .collect();
-            Ok(json!({ "plan": plan, "stub": mirror_stub() }))
+            let stubs: Vec<String> = plan
+                .iter()
+                .filter(|p| p[1] == "refuse")
+                .map(|p| mirror_stub(p[0].as_str().unwrap_or(""), guard))
+                .collect();
+            Ok(json!({ "plan": plan, "stubs": stubs }))
         }
         other => Err(format!("unknown action: {other}")),
     }
@@ -1487,19 +1633,28 @@ mod tests {
     fn the_shim_directory_name_covers_the_git_the_entries_and_the_commands() {
         let p = shim_params(&push_block_entries(&[]));
         let q = shim_params(&push_block_entries(&["origin".into()]));
-        let a = shim_dir_name("/usr/bin/git", &p, "status\n", "");
-        assert_eq!(a, shim_dir_name("/usr/bin/git", &p, "status\n", ""));
+        let a = shim_dir_name("/usr/bin/git", &p, "status\n", "", Guard::RUN);
+        assert_eq!(
+            a,
+            shim_dir_name("/usr/bin/git", &p, "status\n", "", Guard::RUN)
+        );
         assert_eq!(a.len(), 32);
         assert!(a.bytes().all(|b| b.is_ascii_hexdigit()));
         assert_ne!(
             a,
-            shim_dir_name("/opt/homebrew/bin/git", &p, "status\n", "")
+            shim_dir_name("/opt/homebrew/bin/git", &p, "status\n", "", Guard::RUN)
         );
-        assert_ne!(a, shim_dir_name("/usr/bin/git", &q, "status\n", ""));
-        assert_ne!(a, shim_dir_name("/usr/bin/git", &p, "status\nfoo\n", ""));
         assert_ne!(
             a,
-            shim_dir_name("/usr/bin/git", &p, "status\n", "/x\0git-add")
+            shim_dir_name("/usr/bin/git", &q, "status\n", "", Guard::RUN)
+        );
+        assert_ne!(
+            a,
+            shim_dir_name("/usr/bin/git", &p, "status\nfoo\n", "", Guard::RUN)
+        );
+        assert_ne!(
+            a,
+            shim_dir_name("/usr/bin/git", &p, "status\n", "/x\0git-add", Guard::RUN)
         );
     }
 
@@ -1508,10 +1663,10 @@ mod tests {
         let list = "add\npush\nstatus\nsend-pack\nhttp-push\nremote\nremote-https\nremote-ext\n\
                     foo\nwe ird\nx;y\nstatus\n  log  \n\n";
         assert_eq!(
-            shim_cmds(list),
+            shim_cmds(list, Guard::RUN),
             "add\nstatus\nremote\nremote-https\nremote-ext\nfoo\nlog\n"
         );
-        assert_eq!(shim_cmds(""), "");
+        assert_eq!(shim_cmds("", Guard::RUN), "");
     }
 
     #[test]
@@ -1522,6 +1677,7 @@ mod tests {
             "'x.y=z'\n",
             "status\n",
             false,
+            Guard::RUN,
         );
         assert!(f.git.starts_with("#!/bin/sh\n"));
         assert!(f.git.contains(r"exec '/opt/it'\''s/git' "));
@@ -1530,8 +1686,8 @@ mod tests {
         assert!(f.git.contains(SHIM_REFUSAL_SENTENCE));
         assert!(f
             .git
-            .contains("push | send-pack | http-push | -*) gw_refuse ;;"));
-        assert!(f.git.contains("--exec-path=*) gw_refuse ;;"));
+            .contains("push | send-pack | http-push) gw_refuse push "));
+        assert!(f.git.contains("--exec-path=*) gw_refuse other "));
         assert!(f.git.contains("GITWAND_PUSH_SHIM_DEPTH"));
         assert!(!f.git.contains("x.y=z"), "the entries stay in params");
         assert!(!f.git.contains("status\n"), "the commands stay in cmds");
@@ -1552,7 +1708,7 @@ mod tests {
         ]
         .map(String::from)
         .to_vec();
-        let plan = mirror_plan("/x/git-core", &names, "/t/abc/git");
+        let plan = mirror_plan("/x/git-core", &names, "/t/abc/git", Guard::RUN);
         let link = |t: &str| MirrorEntry::Link(t.to_string());
         assert_eq!(
             plan,
@@ -1571,17 +1727,31 @@ mod tests {
         );
         // `git` is there even when the exec path has none
         assert_eq!(
-            mirror_plan("/x", &[], "/t/git"),
+            mirror_plan("/x", &[], "/t/git", Guard::RUN),
             vec![("git".to_string(), link("/t/git"))]
         );
-        assert!(mirror_stub().contains(SHIM_REFUSAL_SENTENCE));
-        assert!(mirror_stub().starts_with("#!/bin/sh\n"));
+        assert!(mirror_stub("git-push", Guard::RUN).contains(SHIM_REFUSAL_SENTENCE));
+        assert!(mirror_stub("git-push", Guard::RUN).starts_with("#!/bin/sh\n"));
         // the sh shim sets the mirror as git's exec path, only with a mirror
-        let with = shim_files("/usr/bin/git", "/t/abc", "'a.b='\n", "status\n", true);
+        let with = shim_files(
+            "/usr/bin/git",
+            "/t/abc",
+            "'a.b='\n",
+            "status\n",
+            true,
+            Guard::RUN,
+        );
         assert!(with.git.contains(
             "GIT_EXEC_PATH='/t/abc/exec'\nexport GIT_EXEC_PATH\nexec '/usr/bin/git' \"$@\"\n"
         ));
-        let without = shim_files("/usr/bin/git", "/t/abc", "'a.b='\n", "status\n", false);
+        let without = shim_files(
+            "/usr/bin/git",
+            "/t/abc",
+            "'a.b='\n",
+            "status\n",
+            false,
+            Guard::RUN,
+        );
         assert!(!without.git.contains("GIT_EXEC_PATH"));
         assert_eq!(with.git_cmd, without.git_cmd, "git.cmd never sets it");
     }
@@ -1595,6 +1765,7 @@ mod tests {
             "'x.y=z'\n",
             "status\n",
             false,
+            Guard::RUN,
         );
         let c = &f.git_cmd;
         assert!(c.starts_with("@echo off\r\n"));
@@ -1625,6 +1796,7 @@ mod tests {
             "'x.y=z'\n",
             "status\n",
             false,
+            Guard::RUN,
         );
         assert!(f.git_cmd.contains(r#""C:\G%%x%%\git.exe" %*"#));
         assert!(f.git_cmd.contains(r#"("C:\Users\a%%b\T\abc\params")"#));
@@ -2040,7 +2212,7 @@ mod tests {
             std::fs::create_dir_all(s.root.join("tmp")).unwrap();
             let inherited = Inherited::default();
             let entries = push_block_layer(&mut cmd, dir, real_version(), &inherited).unwrap();
-            apply_push_shim(&mut cmd, &s.root.join("tmp"), "git", &entries).unwrap();
+            apply_push_shim(&mut cmd, &s.root.join("tmp"), "git", &entries, Guard::RUN).unwrap();
             let path = cmd
                 .get_envs()
                 .find(|(k, _)| *k == "PATH")
@@ -2252,7 +2424,15 @@ mod tests {
             let s = scratch("shim-dir");
             let tmp = s.root.join("tmp");
             std::fs::create_dir_all(&tmp).unwrap();
-            let a = write_shim(&tmp, "/usr/bin/git", "'a.b='\n", "status\n", None).unwrap();
+            let a = write_shim(
+                &tmp,
+                "/usr/bin/git",
+                "'a.b='\n",
+                "status\n",
+                None,
+                Guard::RUN,
+            )
+            .unwrap();
             let parent = a.parent().unwrap().to_path_buf();
             assert!(parent
                 .file_name()
@@ -2270,11 +2450,27 @@ mod tests {
             // same content, same directory; a loose parent is made private again
             std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert_eq!(
-                write_shim(&tmp, "/usr/bin/git", "'a.b='\n", "status\n", None).unwrap(),
+                write_shim(
+                    &tmp,
+                    "/usr/bin/git",
+                    "'a.b='\n",
+                    "status\n",
+                    None,
+                    Guard::RUN
+                )
+                .unwrap(),
                 a
             );
             assert_eq!(mode(&parent), 0o700);
-            let b = write_shim(&tmp, "/usr/bin/git", "'c.d='\n", "status\n", None).unwrap();
+            let b = write_shim(
+                &tmp,
+                "/usr/bin/git",
+                "'c.d='\n",
+                "status\n",
+                None,
+                Guard::RUN,
+            )
+            .unwrap();
             // with a mirror: its entries, and the same content reused
             let exec = s.root.join("exec-src");
             std::fs::create_dir_all(&exec).unwrap();
@@ -2285,6 +2481,7 @@ mod tests {
                 "'a.b='\n",
                 "status\n",
                 Some((exec.to_str().unwrap(), &names)),
+                Guard::RUN,
             )
             .unwrap();
             assert_ne!(m, a);
@@ -2299,7 +2496,7 @@ mod tests {
             );
             assert_eq!(
                 std::fs::read_to_string(m.join("exec/git-push")).unwrap(),
-                mirror_stub()
+                mirror_stub("git-push", Guard::RUN)
             );
             assert_eq!(
                 write_shim(
@@ -2308,6 +2505,7 @@ mod tests {
                     "'a.b='\n",
                     "status\n",
                     Some((exec.to_str().unwrap(), &names)),
+                    Guard::RUN
                 )
                 .unwrap(),
                 m
@@ -2332,7 +2530,14 @@ mod tests {
             let parent = tmp.join(shim_parent_name());
             std::os::unix::fs::symlink(&elsewhere, &parent).unwrap();
             assert_eq!(
-                write_shim(&tmp, "/usr/bin/git", "'a.b='\n", "status\n", None),
+                write_shim(
+                    &tmp,
+                    "/usr/bin/git",
+                    "'a.b='\n",
+                    "status\n",
+                    None,
+                    Guard::RUN
+                ),
                 Err(SHIM_UNWRITABLE_SENTENCE.to_string())
             );
         }
@@ -2356,7 +2561,8 @@ mod tests {
                     &mut cmd,
                     &s.root.join("tmp"),
                     "no-such-git-gitwand",
-                    &push_block_entries(&[])
+                    &push_block_entries(&[]),
+                    Guard::RUN
                 ),
                 Err(NO_GIT_SENTENCE.to_string())
             );
@@ -2368,6 +2574,7 @@ mod tests {
                 &s.root.join("tmp"),
                 "git",
                 &push_block_entries(&[]),
+                Guard::RUN,
             )
             .unwrap();
             let p = cmd
@@ -2474,6 +2681,7 @@ mod tests {
                 &s.root.join("tmp"),
                 "git",
                 &push_block_entries(&[]),
+                Guard::RUN,
             )
             .unwrap();
             let path = cmd
@@ -2602,7 +2810,8 @@ mod tests {
                     &mut cmd,
                     &s.root.join("tmp"),
                     &real,
-                    &push_block_entries(&[])
+                    &push_block_entries(&[]),
+                    Guard::RUN
                 ),
                 Err(SHIM_NO_LIST_SENTENCE.to_string())
             );
@@ -2660,7 +2869,7 @@ mod tests {
         /// The `cmds` file for this machine's git.
         fn real_cmds() -> String {
             let o = Command::new("git").arg(SHIM_LIST_CMDS).output().unwrap();
-            shim_cmds(&String::from_utf8_lossy(&o.stdout))
+            shim_cmds(&String::from_utf8_lossy(&o.stdout), Guard::RUN)
         }
 
         /// A fake real git in `root`: prints `RAN`.
@@ -2677,8 +2886,15 @@ mod tests {
         fn shim_classifier_table() {
             let s = scratch("shim-classifier");
             let real = fake_git(&s.root, "echo RAN\n");
-            let dir =
-                write_shim(&s.root.join("tmp"), &real, "'a.b='\n", &real_cmds(), None).unwrap();
+            let dir = write_shim(
+                &s.root.join("tmp"),
+                &real,
+                "'a.b='\n",
+                &real_cmds(),
+                None,
+                Guard::RUN,
+            )
+            .unwrap();
             for (args, refused) in CLASSIFIER {
                 let o = Command::new("/bin/sh")
                     .arg(dir.join("git"))
@@ -2714,8 +2930,15 @@ mod tests {
                     c = counter.display()
                 ),
             );
-            let dir =
-                write_shim(&s.root.join("tmp"), &real, "'a.b='\n", &real_cmds(), None).unwrap();
+            let dir = write_shim(
+                &s.root.join("tmp"),
+                &real,
+                "'a.b='\n",
+                &real_cmds(),
+                None,
+                Guard::RUN,
+            )
+            .unwrap();
             let mut path = dir.into_os_string();
             path.push(":/usr/bin:/bin");
             let o = Command::new("/bin/sh")
@@ -2741,7 +2964,7 @@ mod tests {
             let temp = s.root.join("a b'c");
             std::fs::create_dir_all(&temp).unwrap();
             let mut cmd = Command::new("true");
-            apply_push_shim(&mut cmd, &temp, "git", &push_block_entries(&[])).unwrap();
+            apply_push_shim(&mut cmd, &temp, "git", &push_block_entries(&[]), Guard::RUN).unwrap();
             let path = cmd
                 .get_envs()
                 .find(|(k, _)| *k == "PATH")
@@ -2757,7 +2980,14 @@ mod tests {
             let quoted = s.root.join("q\"x");
             std::fs::create_dir_all(&quoted).unwrap();
             assert_eq!(
-                write_shim(&quoted, "/usr/bin/git", "'a.b='\n", "status\n", None),
+                write_shim(
+                    &quoted,
+                    "/usr/bin/git",
+                    "'a.b='\n",
+                    "status\n",
+                    None,
+                    Guard::RUN
+                ),
                 Err(SHIM_UNWRITABLE_SENTENCE.to_string())
             );
             assert_eq!(
@@ -2766,7 +2996,8 @@ mod tests {
                     "/usr/b\"in/git",
                     "'a.b='\n",
                     "status\n",
-                    None
+                    None,
+                    Guard::RUN
                 ),
                 Err(SHIM_UNWRITABLE_SENTENCE.to_string())
             );
@@ -2776,7 +3007,7 @@ mod tests {
         fn apply_push_block_puts_both_layers() {
             let s = scratch("apply-both");
             let mut cmd = Command::new("true");
-            apply_push_block(&mut cmd, &s.task).unwrap();
+            apply_guard(&mut cmd, &s.task, Guard::RUN).unwrap();
             let env: HashMap<String, String> = cmd
                 .get_envs()
                 .filter_map(|(k, v)| {

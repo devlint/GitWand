@@ -4838,6 +4838,8 @@ export async function terminalOpen(
     agent?: string;
     /** The conversation the agent continues: its own id, or `last` for the most recent of the folder. */
     resume?: string;
+    /** An agent of a workspace task: it starts with the task's guardrails, or is refused. */
+    guarded?: boolean;
     cols: number;
     rows: number;
     /** Called once, after the last output chunk. `null` when GitWand closed the session or the code is unknown. */
@@ -4852,6 +4854,7 @@ export async function terminalOpen(
       shell: opts.shell ?? null,
       agent: opts.agent ?? null,
       resume: opts.resume ?? null,
+      guarded: opts.guarded ?? false,
       cols: opts.cols,
       rows: opts.rows,
       onOutput: channel,

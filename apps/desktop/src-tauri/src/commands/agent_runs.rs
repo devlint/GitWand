@@ -1390,6 +1390,9 @@ pub(crate) fn parity(action: &str, args: Value) -> Result<Value, String> {
         action if action.starts_with("opencode-") => opencode_run::parity(action, &args),
         "push-block-env" | "inherited-config" | "git-version" | "apply-push-block"
         | "push-shim" | "push-mirror" => super::run_push_block::parity(action, &args),
+        guard if guard.starts_with("guard-") => {
+            super::guardrails::parity(&guard["guard-".len()..], &args)
+        }
         other => Err(format!("unknown action: {other}")),
     }
 }
@@ -2541,6 +2544,7 @@ pub(crate) mod tests {
                         shell: Some("/bin/sh".into()),
                     },
                     env: HashMap::new(),
+                    guarded: false,
                     cols: 80,
                     rows: 24,
                 },
