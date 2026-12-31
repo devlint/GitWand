@@ -192,6 +192,17 @@ Where it departs from the text around it, this section holds.
 - **Protected**: `main`, `master`, the target of `origin/HEAD`, and the branch the task was created from or is stacked on; never the task's own. Left out: a move made in a checkout of that branch (the person, or an agent, working there), a new branch, and a move between two commits a remote already has.
 - **Known limits**: a commit made in the same second as one of GitWand's; an agent that goes and works in the checkout of `main`; a shell tab, whose agent is not a session of the guardrails.
 
+### As built, slice 2 (2026-12-31, branch `v4-guardrails-claude`)
+
+- **A hook of its own, not the status hook.** Departs from D6: the installed `PreToolUse` status hook is untouched. A Claude session started while its task has `paths` or `deny` rules gets a second `PreToolUse` hook, in the file its `--settings` names (`claude-guard.json`, or `claude-guard-only.json` when the hooks are installed globally). No environment variable, no refresh of an existing install, nothing changes for a task without such rules.
+- **Fails closed.** No answer within 5 s, a refused or oversized request: the call is denied, and the sentence says GitWand did not answer. A session whose settings file cannot be written does not start.
+- **`paths`**: `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, on the canonical target. **`deny`**: `Bash`, `PowerShell`, `Monitor`, exact or prefix, on each piece of a compound command. A refusal shown to the person names the file or the rule, never the command, which may hold a secret.
+- **Live**: a change applies at once to a session that has the hook. One started without any such rule gets it at its next start, and the pane says so.
+- **Store**: `paths` never go into the defaults. The file is version 2 only once such a rule exists, so that 4.0 refuses it rather than ignore a rule.
+- **Files outside `paths`** are marked in Files (left over from slice 4), whoever wrote them.
+- **Tried** with the real CLI 2.1.358 against a fake local API, through the dev-server: a run, a tab, hooks installed globally, a repository that sets `disableAllHooks`, a 200 kB write, a rule lifted during the session. Not tried: the packaged app, Windows, Linux.
+- **Not held**: a script or `bash -c`, a shell command that writes elsewhere, a `claude` typed in a terminal or started by an agent, the four other agents.
+
 ## What differs by agent and by OS
 
 | | Push / commit (git layer) | Paths | Commands refused | Allowed without asking |

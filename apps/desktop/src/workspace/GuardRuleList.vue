@@ -124,6 +124,10 @@ function remove(i: number) {
 }
 .ws-guardlist__remove {
   flex: none;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
 }
 .ws-guardlist__add {
   display: flex;
@@ -147,9 +151,5 @@ function remove(i: number) {
 }
 .ws-guardlist__error {
   color: var(--ws-danger-text);
-}
-.ws-guardlist__note :deep(ul) {
-  margin-top: var(--space-2);
-  padding-left: var(--space-6);
 }
 </style>

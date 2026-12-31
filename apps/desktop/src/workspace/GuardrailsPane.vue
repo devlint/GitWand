@@ -126,7 +126,6 @@ function timeOf(at: number): string {
         >
           <template #note>
             <p>{{ tw("guard.pathsNote") }}</p>
-            <ul><li>{{ tw("guard.gapListsAgents") }}</li><li>{{ tw("guard.gapListsShell") }}</li></ul>
           </template>
         </GuardRuleList>
         <GuardRuleList
@@ -148,9 +147,12 @@ function timeOf(at: number): string {
           </template>
           <template #note>
             <p>{{ tw("guard.commandsNote") }}</p>
-            <ul><li>{{ tw("guard.gapListsAgents") }}</li><li>{{ tw("guard.gapListsShell") }}</li></ul>
           </template>
         </GuardRuleList>
+        <ul v-if="paths.length + deny.length > 0" class="ws-guard__note ws-guard__gaps">
+          <li>{{ tw("guard.gapListsAgents") }}</li>
+          <li>{{ tw("guard.gapListsShell") }}</li>
+        </ul>
         <p v-if="stale" class="ws-guard__stale" role="status">{{ tw("guard.nextSession") }}</p>
         <p v-if="!data.own && data.defaults" class="ws-guard__note ws-guard__following">{{ tw("guard.following") }}</p>
         <div v-if="canBeDefault || (data.own && data.defaults)" class="ws-guard__actions">
@@ -245,6 +247,9 @@ function timeOf(at: number): string {
 }
 .ws-guard__rule .ws-guard__note {
   padding-left: calc(13px + var(--space-3));
+}
+.ws-guard__gaps {
+  padding-left: var(--space-6);
 }
 .ws-guard__match {
   flex: none;

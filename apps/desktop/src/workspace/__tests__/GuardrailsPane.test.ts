@@ -99,7 +99,7 @@ describe("GuardrailsPane", () => {
     expect(onSet).toHaveBeenLastCalledWith({ ...rules, deny: [...rules.deny!, { match: "prefix", text: "gh pr" }] });
     host.querySelector<HTMLButtonElement>('[data-rule="paths"] .ws-guardlist__remove')!.click();
     expect(onSet).toHaveBeenLastCalledWith({ ...rules, paths: [] });
-    expect(host.querySelector('[data-rule="deny"]')!.textContent).toContain(tw("guard.gapListsAgents"));
+    expect(host.textContent).toContain(tw("guard.gapListsAgents"));
   });
 
   it("a text that is no rule stays in the field, with why", async () => {
@@ -108,7 +108,7 @@ describe("GuardrailsPane", () => {
     expect(host.querySelector('[data-rule="paths"] [role="alert"]')!.textContent).toBe(tw("guard.errorPath"));
     expect(onSet).not.toHaveBeenCalled();
     // Nothing set: no gap to own up to.
-    expect(host.querySelector('[data-rule="paths"]')!.textContent).not.toContain(tw("guard.gapListsAgents"));
+    expect(host.textContent).not.toContain(tw("guard.gapListsAgents"));
   });
 
   it("paths alone cannot become the default", async () => {
