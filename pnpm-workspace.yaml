@@ -35,7 +35,9 @@ overrides:
   # WebSocket upgrade; via the MCP SDK (#177, #178).
   "@hono/node-server@2": "^2.1.6"
   zod: "^4.6.6" # memory exhaustion on oversized constrained collections (#162)
-  "ws@8": ">=8.23.0" # 8.23.0: pong memory-exhaustion DoS; 8.20.1: CVE-2026-45736; via jsdom (#15)
+  # ws: four DoS (CVE-2026-162250 to -162253) patched by 8.23.4 (#198-#201); 8.23.0: pong
+  # memory-exhaustion DoS; 8.20.1: CVE-2026-45736 (#15); via jsdom, tests only.
+  "ws@8": "^8.23.4"
   # minimatch: escape() mismatch + globparts DoS (11.0.8), mergeRows compile-time DoS
   # (11.0.25, CVE-2026-162207, #197); via
   # vue-tsc and vsce, dev-only. Both use the named `minimatch` export, unchanged in 11.
