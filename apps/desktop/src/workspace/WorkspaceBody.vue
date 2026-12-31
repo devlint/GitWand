@@ -812,7 +812,7 @@ function agentOfRequest(r: PendingRequest) {
 const permsInFrame = computed(() => sessionShown.value && selectedHasTabs.value);
 /** A card in the frame from a tab that is not on screen: it names its tab and offers Go to tab. */
 function fromHiddenTab(r: PendingRequest): boolean {
-  return r.scope !== null && r.tabId !== null && r.tabId !== sessions.activeTabId(r.scope);
+  return r.scope !== null && r.tabId !== null && !sessions.isVisible(r.scope, r.tabId);
 }
 /** The title of the terminal tab that asked (Files mode shows no tab: the card says which). */
 function tabLabelOf(r: PendingRequest): string | undefined {
@@ -868,12 +868,13 @@ const cardsShapeKey = computed(() =>
     .join("|"),
 );
 /**
- * The frame also reflows when the active tab changes (each card's tab line and
- * Go to tab come and go): every card in it re-arms Allow then.
+ * The frame also reflows when the active tab or the tabs on screen change (each
+ * card's tab line and Go to tab come and go): every card in it re-arms Allow then.
  */
 const frameLayoutKey = computed(() => {
   const path = selectedPath.value;
-  return `${path === null ? "" : sessions.activeTabId(path)}#${cardsShapeKey.value}`;
+  const tabs = path === null ? "" : `${sessions.activeTabId(path)}:${sessions.visibleTabs(path).map((t) => t.id).join(",")}`;
+  return `${tabs}#${cardsShapeKey.value}`;
 });
 onBeforeUnmount(() => {
   permissions.stop();
@@ -1434,8 +1435,7 @@ watch(
     // Files and Integration show no terminal: output there is not seen (null: tracked, none shown).
     sessions.setShownScope(mode === "session" ? path : null);
     if (path !== null && mode === "session" && (path !== old?.[0] || old?.[3] !== "session")) {
-      const active = sessions.activeTabId(path);
-      if (active !== null) sessions.markRead(path, active);
+      sessions.markVisibleRead(path);
     }
     // The classic setting that turns the live watcher off applies here too:
     // Files mode then refreshes only when shown and on window focus.
@@ -2381,12 +2381,8 @@ const stopFeedReading = startFeedReading({
   selectedPath: () => selectedPath.value,
   hasFocus: () => document.hasFocus(),
   modeOf,
-  activeSessionId: (path) => {
-    const id = sessions.activeTabId(path);
-    const tab = id === null ? undefined : tabsOf(path).find((x) => x.id === id);
-    // -1 until the PTY is spawned: such a tab's entries carry no session id.
-    return tab && tab.sessionId >= 0 ? tab.sessionId : null;
-  },
+  // -1 until the PTY is spawned: such a tab's entries carry no session id.
+  sessionVisible: (path, sessionId) => sessionId >= 0 && sessions.visibleTabs(path).some((t) => t.sessionId === sessionId),
   target: window,
 });
 onBeforeUnmount(stopFeedReading);
@@ -2537,7 +2533,7 @@ const stopAgentNotifications = startAgentNotifications({
     return at ? taskTitle(at.task) : null;
   },
   shownScope: () => selectedPath.value,
-  activeTabId: (scope) => sessions.activeTabId(scope),
+  isVisible: (scope, tabId) => sessions.isVisible(scope, tabId),
   enabled: () => settings.value.notifications,
   focused: () => document.hasFocus(),
   notify: (title, body) => void osNotify(title, body),

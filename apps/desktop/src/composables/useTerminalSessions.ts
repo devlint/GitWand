@@ -109,6 +109,12 @@ export interface TerminalTab {
 // État module (pattern store-composable, pas de Pinia).
 const tabsByScope = reactive(new Map<string, TerminalTab[]>());
 const activeByScope = reactive(new Map<string, number | null>());
+/**
+ * The tabs a surface draws beside its scope's active one (split panes), set by
+ * the mounted surface. "Active" is the tab with the keyboard; "visible" is
+ * every tab drawn. Without an entry only the active tab is visible.
+ */
+const drawnByScope = reactive(new Map<string, readonly number[]>());
 /** The repository each worktree was listed or shown under, kept through a window reload. Display and grouping only. */
 const repoByScope = reactive(new Map<string, string>());
 let nextLocalId = 1;
@@ -314,9 +320,14 @@ function emitRemoved(tabId: number): void {
   }
 }
 
+/** The tab is drawn while its scope is on screen: the active one, or one in another pane. */
+function isDrawn(scope: string, tabId: number): boolean {
+  return activeByScope.get(scope) === tabId || (drawnByScope.get(scope)?.includes(tabId) ?? false);
+}
+
 /** Output to this tab is not seen: background tab, or its scope is off screen. */
 function isOffScreen(scope: string, tabId: number): boolean {
-  if (activeByScope.get(scope) !== tabId) return true;
+  if (!isDrawn(scope, tabId)) return true;
   return shownScope !== undefined && shownScope !== scope;
 }
 
@@ -373,6 +384,7 @@ function listFor(scope: string): TerminalTab[] {
 export function __resetForTests(): void {
   tabsByScope.clear();
   activeByScope.clear();
+  drawnByScope.clear();
   repoByScope.clear();
   nextLocalId = 1;
   opening.clear();
@@ -430,6 +442,31 @@ export function useTerminalSessions() {
 
   function activeTabId(scope: string): number | null {
     return activeByScope.get(scope) ?? null;
+  }
+
+  /** The tabs of `scope` on screen when it is shown, in tab order: the active one and those drawn beside it. */
+  function visibleTabs(scope: string): readonly TerminalTab[] {
+    return (tabsByScope.get(scope) ?? []).filter((tab) => isDrawn(scope, tab.id));
+  }
+
+  function isVisible(scope: string, tabId: number): boolean {
+    return isDrawn(scope, tabId);
+  }
+
+  /**
+   * What the surface of `scope` draws beside the active tab; empty when it
+   * draws the active one only, or unmounts. A tab that comes on screen is read.
+   */
+  function setDrawn(scope: string, tabIds: readonly number[]): void {
+    if (tabIds.length === 0) drawnByScope.delete(scope);
+    else drawnByScope.set(scope, [...tabIds]);
+    if (shownScope === undefined || shownScope === scope) markVisibleRead(scope);
+    settlePendingCloses();
+  }
+
+  /** The scope comes on screen: every tab it draws is read. */
+  function markVisibleRead(scope: string): void {
+    for (const tab of visibleTabs(scope)) tab.hasUnread = false;
   }
 
   async function openTab(
@@ -865,6 +902,10 @@ export function useTerminalSessions() {
     repoOf,
     scopesOf,
     activeTabId,
+    visibleTabs,
+    isVisible,
+    setDrawn,
+    markVisibleRead,
     openTab,
     attachSession,
     beginRestore,
