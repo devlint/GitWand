@@ -25,6 +25,8 @@ import {
 } from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
+import { useTerminalLayout } from "../composables/useTerminalLayout";
+import type { SplitDir } from "../composables/terminalLayout";
 import { useI18n } from "../composables/useI18n";
 import { setTabRules, useRepoTabs } from "../composables/useRepoTabs";
 import { useBrowserFolderPicker } from "../composables/useBrowserFolderPicker";
@@ -1188,8 +1190,19 @@ const offPrChanged = onPrChanged((taskPath) => {
 // "Send to agent" (the PR view, and the senders injecting `AGENT_SEND_KEY`):
 // pasted into the task's agent tab through its terminal surface (collected by
 // the template's function ref).
-type SurfaceHandle = { pasteText(tabId: number, text: string): Promise<boolean> };
+type SurfaceHandle = {
+  pasteText(tabId: number, text: string): Promise<boolean>;
+  splitWithShell(dir: SplitDir): Promise<void>;
+  joinPanes(): void;
+};
 const surfaces = new Map<string, SurfaceHandle>();
+const terminalLayout = useTerminalLayout();
+/** The panes of the selected task, for the palette: only while its terminals are on screen. */
+const selectedPanes = computed(() => {
+  const path = selectedPath.value;
+  return path === null || !sessionShown.value || !selectedHasTabs.value ? null : { split: terminalLayout.layoutOf(path) !== null };
+});
+const selectedSurface = () => (selectedPath.value === null ? undefined : surfaces.get(selectedPath.value));
 function setSurfaceRef(path: string, el: unknown) {
   if (el) surfaces.set(path, el as SurfaceHandle);
   else surfaces.delete(path);
@@ -1524,7 +1537,11 @@ useWorkspaceKeymap({
   },
   terminal(action) {
     if (action === "close") closeTab.fromKey();
-    else dispatchTerminalShortcut(action, selectedPath.value, () => void launch());
+    else if (typeof action === "object" && selectedPath.value !== null) {
+      // Split, the tabs count in the order the panes show them.
+      const id = terminalLayout.orderOf(selectedPath.value)[action.switch];
+      if (id !== undefined) activateTab(selectedPath.value, id);
+    } else dispatchTerminalShortcut(action, selectedPath.value, () => void launch());
   },
   mode: chooseMode,
   home: goHome,
@@ -2125,6 +2142,9 @@ function paletteLabel(id: WsPaletteId): string {
     case "mode:integration": return tw(MODE_LABEL.integration);
     case "agent:interrupt": return interruptLabel(selectedAgents.value.interrupt);
     case "agent:stop": return stopLabel(selectedAgents.value.stop);
+    case "terminal:right": return tw("split.palette.right");
+    case "terminal:down": return tw("split.palette.down");
+    case "terminal:join": return tw("split.palette.join");
     case "home": return tw("palette.home");
     case "new-task": return tw("palette.newTask");
     case "open-repo": return tw("palette.openRepo");
@@ -2147,6 +2167,7 @@ const paletteActions = computed(() =>
     hasRepo: newTaskRepo.value !== null,
     issueHint: newIssueShortcutLabel(IS_MAC),
     agents: selectedAgents.value,
+    panes: selectedPanes.value,
     label: paletteLabel,
   }),
 );
@@ -2159,6 +2180,8 @@ function onPaletteAction(id: string): void {
     toggleGuardrails: toggleGuardrailsView,
     mode: chooseMode,
     interruptAgents: () => void (selectedPath.value !== null && control.interrupt(tabsOf(selectedPath.value))),
+    splitTerminal: (dir) => void selectedSurface()?.splitWithShell(dir),
+    joinTerminals: () => selectedSurface()?.joinPanes(),
     stopAgents: () => void (selectedPath.value !== null && control.stop(tabsOf(selectedPath.value))),
     home: goHome,
     newTask: () => {
@@ -2871,6 +2894,8 @@ useWorkspaceMenu({
             :shown="path === selectedPath && sessionShown"
             keep-focus
             guarded
+            splits
+            @split-refused="reportError(tw('split.noRoom'))"
             :no-new="!!access.blockOf(taskAt(path)?.repoPath ?? path)"
             :runs="taskAt(path)?.isMain === false"
             @launch-error="reportLaunchError"

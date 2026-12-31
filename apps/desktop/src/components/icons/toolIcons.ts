@@ -7,7 +7,8 @@
 export type ToolIconName =
   | "stash" | "tag" | "worktree" | "submodule" | "issue" | "release"
   | "tree" | "pr" | "restore" | "guardrails" | "help" | "dashboard" | "search"
-  | "session" | "files" | "integration" | "new-task" | "folder" | "settings" | "back" | "theme" | "home" | "interrupt" | "stop";
+  | "session" | "files" | "integration" | "new-task" | "folder" | "settings" | "back" | "theme" | "home" | "interrupt" | "stop"
+  | "split-right" | "split-down";
 
 /** A circle as one path (two half arcs), so every icon is `d` strings only. */
 const circle = (cx: number, cy: number, r: number): string =>
@@ -22,6 +23,8 @@ export const TOOL_ICONS: Record<ToolIconName, readonly string[]> = {
   // a Lucide-style tag; worktrees, submodules and release notes are its 16-unit
   // glyphs scaled by 1.5.
   stash: ["M21 8v13H3V8", "M1 3h22v5H1z", "M10 12h4"],
+  "split-right": [rect(3, 4, 18, 16), "M12 4v16"],
+  "split-down": [rect(3, 4, 18, 16), "M3 12h18"],
   tag: ["M3 3h8l10 10-8 8L3 11V3z", circle(7.5, 7.5, 1.4)],
   // Three squares joined (AppHeader's worktrees button).
   worktree: [

@@ -369,10 +369,26 @@ function dropFailed(scope: string, list: TerminalTab[], tab: TerminalTab): void 
   tab.alive = false;
   // Restore focus to the previous active tab if we displaced it.
   if (activeByScope.get(scope) === tab.id) {
-    activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
+    activeByScope.set(scope, nextActive(scope, list));
   }
   settlePendingCloses();
   saveRecord();
+}
+
+/**
+ * Which tab a scope shows next when its active one leaves: set by the split
+ * layout (a neighbour in the same pane), which stays out of this module. Null
+ * from it, or without it: the last tab.
+ */
+type NextActive = (scope: string, tabIds: readonly number[]) => number | null;
+let chooseNext: NextActive | null = null;
+export function setNextActive(fn: NextActive | null): void {
+  chooseNext = fn;
+}
+function nextActive(scope: string, list: readonly TerminalTab[]): number | null {
+  if (list.length === 0) return null;
+  const id = chooseNext?.(scope, list.map((t) => t.id)) ?? null;
+  return id !== null && list.some((t) => t.id === id) ? id : list[list.length - 1].id;
 }
 
 function listFor(scope: string): TerminalTab[] {
@@ -627,7 +643,7 @@ export function useTerminalSessions() {
     // Before the await: a second close meanwhile (a quick second Cmd+W) must
     // find the next tab active, not this one.
     if (activeByScope.get(scope) === tabId) {
-      activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
+      activeByScope.set(scope, nextActive(scope, list));
     }
     dropPending(tab);
     settlePendingCloses();
@@ -815,7 +831,7 @@ export function useTerminalSessions() {
       for (const tab of gone) list.splice(list.indexOf(tab), 1);
       const active = activeByScope.get(scope);
       if (gone.some((tab) => tab.id === active)) {
-        activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
+        activeByScope.set(scope, nextActive(scope, list));
       }
       settlePendingCloses();
       for (const tab of gone) {

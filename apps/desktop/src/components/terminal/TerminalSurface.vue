@@ -18,12 +18,16 @@ import { useSettings } from "../../composables/useSettings";
 import { attachTerminal, openSession } from "../../composables/terminalOutput";
 import { clipboardReadText, clipboardWriteText, openExternalUrl } from "../../utils/backend";
 import { DomTerminal, IS_MAC } from "../../utils/vt/DomTerminal";
-import { tabMark } from "../../utils/agentStatus";
 import { tabStatusText, tw } from "../../utils/workspaceStrings";
 import { startAgentStatus, applyTitleToTab, applyOscToTab } from "../../composables/useAgentStatus";
 import { waitFor } from "../../utils/waitFor";
-import AiSparkle from "../AiSparkle.vue";
-import AgentIcon from "../AgentIcon.vue";
+import TerminalTabStrip from "./TerminalTabStrip.vue";
+import { useTerminalLayout } from "../../composables/useTerminalLayout";
+import { useResizeObserver } from "../../composables/useResizeObserver";
+import {
+  measure, MAX_PANES, panesOf, resolveSplitShortcut, roomToSplit, splitShortcutLabel,
+  type Pane, type PaneFrame, type SplitDir,
+} from "../../composables/terminalLayout";
 import type { RunRecord } from "../../workspace/runRecords";
 
 const props = withDefaults(
@@ -48,8 +52,10 @@ const props = withDefaults(
     noNew?: boolean;
     /** Workspace: an agent opened here starts with its task's guardrails. */
     guarded?: boolean;
+    /** Workspace: the tabs can be split into panes. */
+    splits?: boolean;
   }>(),
-  { shown: true, classicMenu: false, keepFocus: false, runs: false, noNew: false, guarded: false },
+  { shown: true, classicMenu: false, keepFocus: false, runs: false, noNew: false, guarded: false, splits: false },
 );
 const emit = defineEmits<{
   "launch-error": [type: TerminalTabType, err: unknown];
@@ -62,8 +68,13 @@ const emit = defineEmits<{
   "open-file": [rel: string];
   /** Continue an ended run: asks the launch form for the next instruction. */
   continue: [record: RunRecord];
+  /** A split was asked for and there is no room, or four panes already. */
+  "split-refused": [];
 }>();
 // A background run's tab shows its steps, not a terminal; loaded on first use.
+// The split's own pieces, loaded with the first split or tab menu.
+const TerminalPaneSeparators = defineAsyncComponent(() => import("./TerminalPaneSeparators.vue"));
+const TerminalTabMenu = defineAsyncComponent(() => import("./TerminalTabMenu.vue"));
 const RunView = defineAsyncComponent(() => import("../../workspace/RunView.vue"));
 const { t } = useI18n();
 
@@ -75,37 +86,151 @@ const tabs = computed(() => sessions.tabsFor(props.scope));
 const activeId = computed(() => sessions.activeTabId(props.scope));
 const rootRef = ref<HTMLElement | null>(null);
 
-// ─── "+" dropdown ────────────────────────────────────────
-const showDropdown = ref(false);
-
-// Single source of truth for the outside-click listener. watchEffect adds the
-// listener when showDropdown is true and removes it when false — no manual
-// add/remove scattered across openDropdown and selectDropdownItem.
-watchEffect((onCleanup) => {
-  if (!showDropdown.value) return;
-  function close() { showDropdown.value = false; }
-  document.addEventListener("click", close);
-  onCleanup(() => document.removeEventListener("click", close));
+// ─── Panes ───────────────────────────────────────────────
+const layouts = useTerminalLayout();
+/** A pane's strip height (the workspace's tabs, in px: the hosts are placed under it). */
+const STRIP_H = 36;
+const hostsRef = ref<HTMLElement | null>(null);
+/** The room the panes share; a hidden surface has none and keeps its last one. */
+const room = ref({ w: 0, h: 0 });
+useResizeObserver(hostsRef, () => {
+  const el = hostsRef.value;
+  if (el?.clientWidth && el.clientHeight) room.value = { w: el.clientWidth, h: el.clientHeight };
 });
 
-const menuRef = ref<HTMLElement | null>(null);
-/** The panel is docked at the bottom: when it is short, open the menu upward. */
-const menuUp = ref(false);
+const tabsKey = () => tabs.value.map((t) => `${t.id}:${t.sessionId}`).join("|");
+// Sync: what is drawn is never a step behind the store (a tab that closes must
+// not leave its pane showing nothing, nor another one marked unseen).
+if (props.splits) watch([tabsKey, activeId, sessions.restored], () => layouts.sync(props.scope), { immediate: true, flush: "sync" });
 
-async function openDropdown(e: MouseEvent) {
-  e.stopPropagation();
-  showDropdown.value = !showDropdown.value;
-  if (!showDropdown.value) return;
-  menuUp.value = false;
-  await nextTick();
-  const menu = menuRef.value;
-  if (menu && menu.getBoundingClientRect().bottom > window.innerHeight - 8) menuUp.value = true;
+/** The panes on screen; null with one pane, or no room for all: only the active tab shows then. */
+const frame = computed(() => {
+  const l = props.splits ? layouts.layoutOf(props.scope) : null;
+  return l ? measure(l.root, room.value.w, room.value.h) : null;
+});
+/** The tabs on screen. */
+const drawn = computed<readonly number[]>(() =>
+  frame.value ? frame.value.panes.map((p) => p.pane.shown) : activeId.value === null ? [] : [activeId.value],
+);
+if (props.splits) {
+  watch(() => (frame.value ? drawn.value.join() : ""), () => sessions.setDrawn(props.scope, frame.value ? drawn.value : []), { immediate: true, flush: "sync" });
+  onBeforeUnmount(() => sessions.setDrawn(props.scope, []));
 }
 
-function selectDropdownItem(action: () => void) {
-  showDropdown.value = false;
-  action();
+const px = (n: number) => `${n}px`;
+const stripRect = (p: PaneFrame) => ({ left: px(p.x), top: px(p.y), width: px(p.w), height: px(STRIP_H) });
+function hostRect(tabId: number) {
+  const p = frame.value?.panes.find((x) => x.pane.shown === tabId);
+  return p && { inset: "auto", left: px(p.x), top: px(p.y + STRIP_H), width: px(p.w), height: px(p.h - STRIP_H) };
 }
+/** The search button sits in the active pane, whose terminal it searches. */
+const fabRect = computed(() => {
+  const p = frame.value?.panes.find((x) => x.pane.shown === activeId.value);
+  return p && { right: "auto", left: px(p.x + p.w - 44), top: px(p.y + STRIP_H + 10) };
+});
+
+/** The keyboard or the mouse went into a tab on screen: it is the active one. */
+function enterTab(tab: TerminalTab) {
+  if (frame.value && tab.id !== activeId.value) selectTab(tab);
+}
+
+/** The strips take their texts from here: the surface alone reads the workspace's strings. */
+const stripTexts = computed(() => ({
+  statusText: tabStatusText,
+  runLabel: tw("run.menuItem"),
+  actionLabel: tw("action.menuItem"),
+}));
+
+/** What a strip asks for; in a pane's strip, a new tab opens in that pane. */
+function stripEvents(pane: Pane | null) {
+  const here = (run: () => void) => () => {
+    if (pane && pane.shown !== activeId.value) sessions.setActive(props.scope, pane.shown);
+    run();
+  };
+  return {
+    select: selectTab,
+    close: (tab: TerminalTab) => void sessions.closeTab(props.scope, tab.id),
+    rename: (tab: TerminalTab, title: string) => sessions.renameTab(props.scope, tab.id, title),
+    "tab-menu": openTabMenu,
+    new: (type: TerminalTabType) => here(() => void newTab(type))(),
+    "new-run": here(() => emit("new-run")),
+    "new-action-run": here(() => emit("new-action-run")),
+    "open-sessions": () => emit("open-sessions"),
+    "new-ai-task": () => emit("new-ai-task"),
+  };
+}
+
+/** Whether the pane of `tabId` can be cut in two. Not while the panes do not all fit. */
+function canSplit(tabId: number | null, dir: SplitDir): boolean {
+  if (!props.splits || tabId === null) return false;
+  const l = layouts.layoutOf(props.scope);
+  if (!l) return roomToSplit(room.value, dir);
+  const at = frame.value?.panes.find((p) => p.pane.tabs.includes(tabId));
+  return at !== undefined && panesOf(l.root).length < MAX_PANES && roomToSplit(at, dir);
+}
+
+/** A new shell in a new pane beside the active tab's. */
+async function splitWithShell(dir: SplitDir): Promise<void> {
+  const from = activeId.value;
+  if (props.noNew || !canSplit(from, dir)) return emit("split-refused");
+  const known = new Set(tabs.value.map((t) => t.id));
+  const place = () => {
+    const fresh = tabs.value.find((t) => !known.has(t.id));
+    if (fresh) layouts.split(props.scope, fresh.id, dir, from);
+    return fresh !== undefined;
+  };
+  const opened = newTab();
+  // Listed in this very tick, unless a restore is running.
+  if (!place()) {
+    await opened;
+    place();
+  }
+}
+
+const isSplit = () => layouts.layoutOf(props.scope) !== null;
+const joinPanes = () => layouts.join(props.scope);
+
+const tabMenu = ref<{ x: number; y: number; tab: TerminalTab } | null>(null);
+function openTabMenu(e: MouseEvent, tab: TerminalTab) {
+  if (!props.splits) return;
+  e.preventDefault();
+  // From the keyboard (Shift+F10, the menu key) there is no pointer position.
+  const box = (e.currentTarget as HTMLElement | null)?.getBoundingClientRect();
+  const keyed = e.clientX === 0 && e.clientY === 0 && box;
+  selectTab(tab);
+  tabMenu.value = keyed ? { x: box.left, y: box.bottom, tab } : { x: e.clientX, y: e.clientY, tab };
+}
+const tabMenuFull = computed(() => tabMenu.value !== null && !canSplit(tabMenu.value.tab.id, "row") && !canSplit(tabMenu.value.tab.id, "col"));
+const tabMenuItems = computed(() => {
+  const tab = tabMenu.value?.tab;
+  if (!tab) return [];
+  const l = layouts.layoutOf(props.scope);
+  const panes = l ? panesOf(l.root) : [];
+  const own = panes.find((p) => p.tabs.includes(tab.id));
+  const alone = (own ? own.tabs.length : tabs.value.length) < 2;
+  const move = (dir: SplitDir) => ({
+    label: tw(dir === "row" ? "split.moveRight" : "split.moveDown"),
+    disabled: alone || !canSplit(tab.id, dir),
+    run: () => void layouts.split(props.scope, tab.id, dir),
+  });
+  const shell = (dir: SplitDir) => ({
+    label: tw(dir === "row" ? "split.right" : "split.down"),
+    hint: splitShortcutLabel(dir, IS_MAC),
+    disabled: props.noNew || !canSplit(tab.id, dir),
+    run: () => void splitWithShell(dir),
+  });
+  return [
+    move("row"),
+    move("col"),
+    ...panes.filter((p) => p !== own).map((p) => ({
+      label: tw("split.moveTo", tabs.value.find((x) => x.id === p.shown)?.title ?? ""),
+      run: () => layouts.moveTo(props.scope, tab.id, p.id),
+    })),
+    { ...shell("row"), separator: true },
+    shell("col"),
+    ...(l ? [{ label: tw("split.join"), separator: true, run: joinPanes }] : []),
+  ];
+});
 
 /** "+" → a new shell or agent tab in this scope; a spawn failure goes up. */
 async function newTab(type: TerminalTabType = "shell") {
@@ -163,7 +288,7 @@ async function pasteText(tabId: number, text: string): Promise<boolean> {
   return true;
 }
 
-defineExpose({ pasteText });
+defineExpose({ pasteText, splitWithShell, joinPanes, isSplit });
 
 function onContextMenu(e: MouseEvent, tab: TerminalTab) {
   // Paste-on-right-click wins: paste straight into the PTY, no menu.
@@ -333,7 +458,7 @@ async function mountTab(tab: TerminalTab) {
       shiftEnterNewline: tab.type !== "shell",
       // App-level terminal shortcuts (new / close / switch tab, search) never
       // reach the PTY — Ctrl+F would otherwise also send ^F (page down in vim/less).
-      customKeyHandler: (e) => resolveTerminalShortcut(e, true) === null && !isSearchChord(e),
+      customKeyHandler: (e) => resolveTerminalShortcut(e, true) === null && !isSearchChord(e) && splitOfKey(e) === null,
       readClipboard: clipboardReadText,
       writeClipboard: clipboardWriteText,
       onLinkOpen: (url) => { openExternalUrl(url); },
@@ -526,6 +651,14 @@ function focusActive() {
 // close) is typed to next. A tab not mounted yet is focused by mountTab.
 watch(activeId, focusActive);
 
+// In panes, the terminal left stays on screen and would keep the keyboard: a
+// tab with no terminal to focus (a run, a tab still mounting) takes it away.
+watch(activeId, (id) => {
+  const el = document.activeElement as HTMLElement | null;
+  if (!frame.value || !el?.classList.contains("gw-vt-input") || !rootRef.value?.contains(el)) return;
+  if (id === null || !terms.has(id)) el.blur();
+});
+
 // `shown` only ever changes in the workspace (the classic panel always shows
 // its surface): a surface hidden with the focus gives it up, so no keystroke
 // reaches a hidden terminal; a surface shown takes it for its active tab.
@@ -596,7 +729,15 @@ function isSearchChord(e: KeyboardEvent): boolean {
   return (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f";
 }
 
+const splitOfKey = (e: KeyboardEvent) => (props.splits ? resolveSplitShortcut(e, IS_MAC) : null);
+
 function onKeyDown(e: KeyboardEvent) {
+  const dir = splitOfKey(e);
+  if (dir) {
+    e.preventDefault();
+    if (!e.repeat) void splitWithShell(dir);
+    return;
+  }
   if (isSearchChord(e)) {
     e.preventDefault();
     openSearch();
@@ -604,20 +745,6 @@ function onKeyDown(e: KeyboardEvent) {
   if (e.key === "Escape" && searchVisible.value) {
     closeSearch();
   }
-}
-
-// Inline rename.
-const editingId = ref<number | null>(null);
-const editValue = ref("");
-function startRename(tab: TerminalTab) {
-  editingId.value = tab.id;
-  editValue.value = tab.title;
-}
-function commitRename(tab: TerminalTab) {
-  if (editValue.value.trim()) {
-    sessions.renameTab(props.scope, tab.id, editValue.value.trim());
-  }
-  editingId.value = null;
 }
 
 function selectTab(tab: TerminalTab) {
@@ -637,129 +764,20 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="rootRef" class="tp-surface" @focusin="onFocusIn" @focusout="onFocusOut" @keydown="onKeyDown">
-    <!-- Tab bar — the classic panel moves on a drag of its empty space -->
-    <div class="tp__tabs" @mousedown="emit('tabs-mousedown', $event)">
-      <button
-        v-for="tab in tabs"
-        :key="tab.id"
-        class="tp__tab"
-        :class="{ 'tp__tab--active': tab.id === activeId, 'tp__tab--exited': tab.status === 'exited' }"
-        @click="selectTab(tab)"
-        @dblclick="startRename(tab)"
-      >
-        <input
-          v-if="editingId === tab.id"
-          v-model="editValue"
-          class="tp__rename"
-          @keyup.enter="commitRename(tab)"
-          @blur="commitRename(tab)"
-        />
-        <span v-else class="tp__tab-label">
-          <svg v-if="tab.type === 'shell' || tab.type === 'setup'" class="tp__tab-icon tp__tab-icon--shell" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
-          </svg>
-          <AgentIcon v-else class="tp__tab-icon" :agent="tab.type === 'run' ? (tab.agentSeen ?? 'claude') : tab.type" />
-          <svg v-if="tab.type === 'run'" class="tp__tab-run" width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-          <span
-            v-if="tabMark(tab.status)"
-            class="tp__status"
-            :class="'tp__status--' + tabMark(tab.status)"
-            role="img"
-            :aria-label="tabStatusText(tab)"
-            v-tooltip="tabStatusText(tab)"
-          />
-          {{ tab.title }}
-          <span v-if="tab.hasUnread && tab.id !== activeId" class="tp__unread" />
-        </span>
-        <span
-          class="tp__close"
-          role="button"
-          :aria-label="t('terminal.closeTab')"
-          @click.stop="sessions.closeTab(props.scope, tab.id)"
-        >×</span>
-      </button>
-
-      <div v-if="!noNew" class="tp__new-wrap">
-        <button
-          class="tp__new"
-          v-tooltip="t('terminal.newTab')"
-          :aria-label="t('terminal.newTab')"
-          aria-haspopup="menu"
-          :aria-expanded="showDropdown"
-          @click="openDropdown"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-          </svg>
-        </button>
-        <div
-          v-if="showDropdown"
-          ref="menuRef"
-          class="gw-menu tp__menu"
-          :class="{ 'tp__menu--up': menuUp }"
-          role="menu"
-          @click.stop
-        >
-          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => newTab())">
-            <svg class="tp__menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
-            </svg>
-            {{ t('terminal.menuShell') }}
-          </button>
-          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => newTab('claude'))">
-            <AgentIcon class="tp__menu-icon" agent="claude" />
-            {{ t('terminal.menuClaude') }}
-          </button>
-          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => newTab('codex'))">
-            <AgentIcon class="tp__menu-icon" agent="codex" />
-            {{ t('terminal.menuCodex') }}
-          </button>
-          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => newTab('opencode'))">
-            <AgentIcon class="tp__menu-icon" agent="opencode" />
-            {{ t('terminal.menuOpenCode') }}
-          </button>
-          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => newTab('antigravity'))">
-            <AgentIcon class="tp__menu-icon" agent="antigravity" />
-            {{ t('terminal.menuAntigravity') }}
-          </button>
-          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => newTab('vibe'))">
-            <AgentIcon class="tp__menu-icon" agent="vibe" />
-            {{ t('terminal.menuVibe') }}
-          </button>
-          <template v-if="runs">
-            <div class="gw-menu__separator" role="separator"></div>
-            <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('new-run'))">
-              <svg class="tp__menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="6 4 20 12 6 20 6 4"/>
-              </svg>
-              {{ tw('run.menuItem') }}
-            </button>
-            <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('new-action-run'))">
-              <svg class="tp__menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M13 2 4 14h7l-1 8 9-12h-7z"/>
-              </svg>
-              {{ tw('action.menuItem') }}
-            </button>
-          </template>
-          <template v-if="classicMenu">
-            <div class="gw-menu__separator" role="separator"></div>
-            <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('open-sessions'))">
-              <svg class="tp__menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="9" y1="6" x2="20" y2="6"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="18" x2="20" y2="18"/>
-                <circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>
-              </svg>
-              {{ t('terminal.menuSessions') }}
-            </button>
-            <div class="gw-menu__separator" role="separator"></div>
-            <button class="gw-menu__item tp__menu-item tp__menu-item--ai" role="menuitem" @click="selectDropdownItem(() => emit('new-ai-task'))">
-              <AiSparkle class="tp__menu-icon" :size="14" :animated="false" />
-              {{ t('terminal.menuNewAiTask') }}
-            </button>
-          </template>
-        </div>
-      </div>
+    <!-- Tab bar — the classic panel moves on a drag of its empty space. Split: each pane has its own. -->
+    <TerminalTabStrip
+      v-if="!frame"
+      v-bind="stripTexts"
+      :tabs="tabs"
+      :active-id="activeId"
+      :classic-menu="classicMenu"
+      :runs="runs"
+      :no-new="noNew"
+      @mousedown="emit('tabs-mousedown', $event)"
+      v-on="stripEvents(null)"
+    >
       <slot name="tabs-end" />
-    </div>
+    </TerminalTabStrip>
 
     <!-- Terminal host elements — one per tab, visibility toggled via v-show -->
     <div class="tp__body">
@@ -779,13 +797,30 @@ onBeforeUnmount(() => {
         <span v-if="!searchHasResult" class="tp__search-noresult">{{ t('terminal.searchNoResult') }}</span>
         <button class="tp__search-close" @click="closeSearch" v-tooltip="t('terminal.searchClose')" :aria-label="t('terminal.searchClose')">×</button>
       </div>
-      <div class="tp__hosts">
+      <div ref="hostsRef" class="tp__hosts" :class="{ 'tp__hosts--split': frame }">
+        <!-- The hosts below never move in the DOM: only their rectangle changes with the panes. -->
+        <template v-if="frame">
+          <TerminalTabStrip
+            v-for="p in frame.panes"
+            :key="p.pane.id"
+            v-bind="stripTexts"
+            class="tp__pane-strip"
+            :class="{ 'tp__pane-strip--current': p.pane.shown === activeId }"
+            :style="stripRect(p)"
+            :tabs="tabs.filter((tab) => p.pane.tabs.includes(tab.id))"
+            :active-id="p.pane.shown"
+            :runs="runs"
+            :no-new="noNew"
+            v-on="stripEvents(p.pane)"
+          />
+          <TerminalPaneSeparators :separators="frame.separators" :label="tw('split.resize')" @ratio="(id: number, ratio: number) => layouts.resize(props.scope, id, ratio)" />
+        </template>
         <template v-for="tab in tabs" :key="tab.id">
-          <div v-if="tab.type === 'run'" v-show="tab.id === activeId" class="tp__host tp__host--run">
+          <div v-if="tab.type === 'run'" v-show="drawn.includes(tab.id)" class="tp__host tp__host--run" :style="hostRect(tab.id)" @focusin="enterTab(tab)" @pointerdown="enterTab(tab)">
             <RunView
               :scope="props.scope"
               :tab="tab"
-              :shown="props.shown && tab.id === activeId"
+              :shown="props.shown && drawn.includes(tab.id)"
               @open-file="emit('open-file', $event)"
               @continue="emit('continue', $event)"
             />
@@ -794,7 +829,9 @@ onBeforeUnmount(() => {
             v-else
             class="tp__host"
             :ref="(el) => { if (el) hostRefs[tab.id] = el as HTMLElement; }"
-            v-show="tab.id === activeId"
+            v-show="drawn.includes(tab.id)"
+            :style="hostRect(tab.id)"
+            @focusin="enterTab(tab)"
             @contextmenu="onContextMenu($event, tab)"
           />
         </template>
@@ -808,6 +845,7 @@ onBeforeUnmount(() => {
         <button
           v-if="tabs.length && !searchVisible && !activeIsRun"
           class="tp__search-fab"
+          :style="fabRect"
           v-tooltip="t('terminal.searchOpen', searchShortcut)"
           :aria-label="t('terminal.ctxSearch')"
           :aria-keyshortcuts="searchKeyShortcuts"
@@ -838,6 +876,14 @@ onBeforeUnmount(() => {
         <button class="tp__ctx-item" @click="ctxSearch">{{ t('terminal.ctxSearch') }}</button>
       </div>
     </Teleport>
+    <TerminalTabMenu
+      v-if="tabMenu"
+      :x="tabMenu.x"
+      :y="tabMenu.y"
+      :items="tabMenuItems"
+      :note="tabMenuFull ? tw('split.noRoom') : undefined"
+      @close="tabMenu = null"
+    />
   </div>
 </template>
 
@@ -847,72 +893,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-height: 0;
   flex: 1;
-}
-
-.tp__tabs {
-  display: flex;
-  gap: 2px;
-  /* Stretch, not center: the + button takes the tabs' full height so it sits
-     flush on the terminal surface like a tab does. */
-  align-items: stretch;
-  padding: 1px 6px 0px;
-  margin-bottom: 0px;
-  flex-shrink: 0;
-}
-
-.tp__tab {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  padding: 7px 10px;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  background: var(--bg-base, var(--color-bg));
-  opacity: 0.7;
-  border: none;
-  cursor: pointer;
-  color: inherit;
-  font-size: var(--font-size-sm);
-}
-
-.tp__tab--active {
-  background: var(--bg-base, var(--color-bg));
-  opacity: 1 !important;
-}
-
-.tp__close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-  opacity: 0.5;
-  flex-shrink: 0;
-}
-
-.tp__close:hover {
-  opacity: 1;
-  background: var(--color-bg-hover);
-}
-
-.tp__new {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  cursor: pointer;
-  padding: 0 16px;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  color: inherit;
-  background: var(--bg-base, var(--color-bg));
-  opacity: 0.7;
-}
-
-.tp__new:hover,
-.tp__tab:hover {
-  background: var(--bg-base, var(--color-bg));
-  opacity: 0.8;
 }
 
 .tp__body {
@@ -930,7 +910,16 @@ onBeforeUnmount(() => {
 
 }
 
+/* Panes: a strip's "+" menu may reach over the next pane, or out of the frame. */
+.tp__hosts--split {
+  overflow: visible;
+}
+.tp__pane-strip {
+  position: absolute;
+}
+
 .tp__host {
+  box-sizing: border-box;
   position: absolute;
   inset: 0px 6px 7px;
   /* Small top gap so the first line doesn't touch the tab bar. The terminal
@@ -945,12 +934,6 @@ onBeforeUnmount(() => {
   padding: 0;
   overflow: hidden;
 }
-.tp__tab-run {
-  flex-shrink: 0;
-  margin-left: -3px;
-  opacity: 0.7;
-}
-
 /* Floating search affordance — bottom-right of the terminal surface. Semi-
    transparent at rest, fully opaque on hover. */
 .tp__search-fab {
@@ -996,63 +979,6 @@ onBeforeUnmount(() => {
 
 .terminal {
   padding: 5px;
-}
-
-.tp__rename {
-  width: 90px;
-  background: transparent;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  color: inherit;
-  font-size: inherit;
-  padding: 0 4px;
-}
-
-.tp__new-wrap {
-  position: relative;
-  display: flex;
-}
-
-/* "+" menu — look from the shared .gw-menu / .gw-menu__item (main.css),
-   the same as the tab bar's "+" menu (RepoTabStrip). */
-.tp__menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 100;
-  min-width: 200px;
-}
-
-.tp__menu--up {
-  top: auto;
-  bottom: calc(100% + 4px);
-}
-
-/* Left icon slot — one 14px column for every item. */
-.tp__menu-icon {
-  flex-shrink: 0;
-  width: 14px;
-  height: 14px;
-  color: var(--color-text-muted);
-}
-
-.tp__menu-item:hover svg.tp__menu-icon {
-  color: var(--color-accent);
-}
-
-/* AI entry: the AI colour, like every other AI action (see AiSparkle). */
-.tp__menu-item--ai,
-.tp__menu-item--ai .tp__menu-icon {
-  color: var(--color-ai);
-}
-
-.tp__menu-item--ai:hover {
-  background: var(--color-ai-soft);
-}
-
-.tp__menu-item--ai:hover,
-.tp__menu-item--ai:hover .tp__menu-icon {
-  color: var(--color-ai-hover);
 }
 
 /* Right-click context menu — teleported to <body>, positioned at the cursor. */
@@ -1140,63 +1066,4 @@ onBeforeUnmount(() => {
   background: var(--color-bg-hover);
 }
 
-.tp__tab-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.tp__tab-icon {
-  flex-shrink: 0;
-}
-
-.tp__tab-icon--shell {
-  opacity: 0.6;
-}
-
-.tp__status {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  flex-shrink: 0;
-  box-sizing: border-box;
-}
-/* Shapes differ as well as colours: the meaning is not carried by colour alone. */
-.tp__status--working {
-  border-radius: 50%;
-  background: var(--color-text-subtle);
-  animation: tp-status-pulse 1.4s ease-in-out infinite;
-}
-.tp__status--blocked {
-  background: var(--color-accent);
-  transform: rotate(45deg);
-}
-.tp__status--yourTurn {
-  border-radius: 50%;
-  border: 2px solid var(--color-accent);
-  opacity: 0.8;
-}
-.tp__status--exited {
-  width: 6px;
-  height: 2px;
-  background: var(--color-text-subtle);
-}
-.tp__tab--exited {
-  color: var(--color-text-subtle);
-}
-@keyframes tp-status-pulse {
-  50% { opacity: 0.3; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .tp__status--working { animation: none; }
-}
-
-.tp__unread {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-accent);
-  flex-shrink: 0;
-}
 </style>

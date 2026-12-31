@@ -18,6 +18,7 @@ export const PALETTE_VIEWS = ["tree", "pr", "restore", "guardrails"] as const sa
 
 export type WsPaletteId = `view:${PaletteView}` | `help:${HelpTopicId}` | `rail:${RailAction}` | "mode:session" | "mode:files" | "mode:integration"
   | "agent:interrupt" | "agent:stop"
+  | "terminal:right" | "terminal:down" | "terminal:join"
   | "home" | "new-task" | "open-repo" | "settings" | "back-to-classic" | "toggle-theme";
 
 const MODES: readonly TaskMode[] = ["session", "files", "integration"];
@@ -46,6 +47,8 @@ export function workspacePaletteActions(ctx: {
   issueHint?: string;
   /** The selected task's agents that can be interrupted, and stopped, now. */
   agents?: { interrupt: number; stop: number };
+  /** The task's terminals on screen, and whether they are split; null when none show. */
+  panes?: { split: boolean } | null;
   label(id: WsPaletteId): string;
 }): PaletteAction[] {
   const out: PaletteAction[] = [];
@@ -61,6 +64,11 @@ export function workspacePaletteActions(ctx: {
   if (ctx.hasTask) for (const m of MODES) add(`mode:${m}`, m);
   if (ctx.hasTask && ctx.agents?.interrupt) add("agent:interrupt", "interrupt");
   if (ctx.hasTask && ctx.agents?.stop) add("agent:stop", "stop");
+  if (ctx.hasTask && ctx.panes) {
+    add("terminal:right", "split-right");
+    add("terminal:down", "split-down");
+    if (ctx.panes.split) add("terminal:join", "session");
+  }
   for (const o of OTHER) {
     if (o.id === "new-task" && !ctx.hasRepo) continue;
     add(o.id, o.icon);
@@ -85,6 +93,10 @@ export interface WsPaletteTargets {
   interruptAgents(): void;
   /** Stops the selected task's agents. */
   stopAgents(): void;
+  /** Opens a shell in a new pane beside the active terminal. */
+  splitTerminal(dir: "row" | "col"): void;
+  /** Puts the task's terminal tabs back in one pane. */
+  joinTerminals(): void;
   home(): void;
   newTask(): void;
   openRepo(): void;
@@ -119,6 +131,9 @@ export function routeWorkspacePaletteAction(id: string, t: WsPaletteTargets): vo
     case "view:guardrails": t.toggleGuardrails(); break;
     case "agent:interrupt": t.interruptAgents(); break;
     case "agent:stop": t.stopAgents(); break;
+    case "terminal:right": t.splitTerminal("row"); break;
+    case "terminal:down": t.splitTerminal("col"); break;
+    case "terminal:join": t.joinTerminals(); break;
     case "home": t.home(); break;
     case "new-task": t.newTask(); break;
     case "open-repo": t.openRepo(); break;

@@ -145,6 +145,30 @@
   border-bottom: none;
 }
 
+/* ─── Split: each pane is a frame of its own, with its strip ────────── */
+.ws-root .ws-surface .tp__pane-strip .tp__tab,
+.ws-root .ws-surface .tp__pane-strip .tp__new {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+/* The agent's colour marks the active tab only: the others on screen take a plain line. */
+.ws-root .ws-surface .tp__pane-strip:not(.tp__pane-strip--current) .tp__tab.tp__tab--active {
+  color: var(--ws-text-secondary);
+  box-shadow: inset 0 2px 0 var(--ws-inset-border);
+}
+.ws-root .ws-surfaces .ws-surface .tp__hosts--split .tp__host {
+  border: 1px solid var(--ws-inset-border);
+  border-radius: 0 var(--ws-radius-frame) var(--ws-radius-frame) var(--ws-radius-frame);
+}
+
+/* The status bar is the task's, not a pane's: it stands apart, rounded all around. */
+.ws-root .ws-surfaces--bar .ws-surface .tp__hosts--split {
+  margin-bottom: var(--ws-frame-gap);
+}
+.ws-root .ws-surfaces:has(> .ws-surface:not([style*="display: none"]) .tp__hosts--split) .ws-statusbar {
+  border-radius: var(--ws-radius-frame);
+}
+
 /* ─── Light: a palette that reads on the light inset, a visible thumb ─ */
 [data-theme="light"] .ws-root .ws-surface .tp__host {
   --gw-vt-ansi: #1d1b2e #b91c1c #166534 #92400e #1d4ed8 #7e22ce #0e7490 #4a4766 #6b6790 #c81e1e #15803d #a16207 #2563eb #9333ea #0369a1 #1d1b2e;

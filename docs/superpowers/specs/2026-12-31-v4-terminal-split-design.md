@@ -44,15 +44,18 @@ DOM, so moving a tab keeps its session, its scrollback and its focus.
 - Any layout change re-arms Allow on the permission cards (`frameLayoutKey`).
 - The PTY is resized at most a few times a second while a separator is
   dragged, and once at the end.
-- The layout is saved in the tab record (`sessionStorage`, session ids), read
-  as untrusted: a damaged one gives a single pane. It does not outlive the app,
+- The layout is saved by session id in its own `sessionStorage` key
+  (`gitwand-terminal-layouts`), read as untrusted: a damaged one gives a single pane. It does not outlive the app,
   as the sessions do not.
 
 ## Controls
 
-- Split right, Split down, Move to the other pane: tab context menu and command
-  palette. Shortcuts: Cmd+D and Cmd+Shift+D on macOS; never Ctrl+D elsewhere
-  (it ends a shell), a Ctrl+Shift chord instead, chosen after checking conflicts.
+- The shortcuts and the command palette open a new shell in a new pane, right or
+  below: Cmd+D and Cmd+Shift+D on macOS, Ctrl+Shift+D and Ctrl+Shift+O elsewhere
+  (never Ctrl+D, it ends a shell). With no room, a message says so.
+- A tab's context menu also moves the tab to a new pane or to another one, and
+  goes back to a single pane. The palette has "single pane" too.
+- Cmd+1 to 9 follow the panes, left to right and top to bottom.
 - Drag a tab, by pointer events (HTML5 drag is unreliable in WebKit, see
   `RepoTabStrip.vue`): an edge splits, the centre moves it into the pane, the
   strip reorders. Escape cancels. A pane that would be too small refuses.
@@ -73,7 +76,7 @@ under them would leave remains on screen.
 2. Active and visible told apart in the store and its readers, nothing changes
    on screen. _(done 2026-12-31)_
 3. Layout module, panes, split by menu and shortcut, separators, narrow
-   fallback, reload.
+   fallback, reload. _(done 2026-12-31, `dev:web` QA done, packaged app owed)_
 4. Drag and drop, reordering.
 
 Each of 3 and 4: `dev:web` QA in dark and light, then the packaged app (WebKit
