@@ -1,7 +1,7 @@
 # Journal of resolutions — Design
 
-Date: 2026-12-31. Status: **proposed**, to be approved by the maintainer. For
-v4.1.0. Follows [Report a bad resolution](2026-11-18-report-bad-resolution-design.md)
+Date: 2026-12-31. Status: **approved by the maintainer** (2026-12-31).
+For v4.1.0. Follows [Report a bad resolution](2026-11-18-report-bad-resolution-design.md)
 (#301), which left it out.
 
 ## Why
@@ -122,10 +122,8 @@ Slice 1 is useful alone. If 4.1.0 must be cut, slice 2 waits.
 - Two worktrees saving at once lose no entry.
 - Parity Rust / dev-server on the file written, byte for byte.
 
-## Decisions for the maintainer
+## Decided by the maintainer (2026-12-31)
 
-1. **On by default?** Recommended: yes, with the limits above. Off by default,
-   the journal is empty on the day someone needs it.
-2. **30 days?** Recommended. Longer helps the accuracy numbers, and keeps code
-   longer; slice 2 could keep the facts for a year and drop the text at 30 days.
-3. **Screen in the workspace only?** Recommended: yes.
+1. On by default, with the limits above.
+2. Kept 30 days.
+3. The screen is in the workspace only; the classic interface records too.
