@@ -6,18 +6,18 @@
 
 ## What's Next
 
-_Last verified 2026-12-31. In order: publish what is already in `main`, then the resolution engine, then the merge queue across tasks._
+_Last verified 2026-12-31. In order: finish v4.1.0 (the journal of resolutions and the guardrails join what is already in `main`), then the rest of the resolution engine, then the merge queue across tasks._
 
 | Version | Codename | State | What it brings |
 |---------|----------|-------|----------------|
-| **v4.1.0** | Side by side | **Built, in `main`, to publish** | Up to four terminals side by side in a task; filters in the Activity panel |
-| **v4.2.0** | Resolution engine | **Next to build** | The journal of resolutions first; then the engine's written principles, accuracy on this machine, one merge surface |
+| **v4.1.0** | Side by side, under control | **In progress**: 2 of 4 parts in `main` | Up to four terminals side by side in a task; filters in the Activity panel; the journal of resolutions; the rest of the guardrails |
+| **v4.2.0** | Resolution engine | Planned | What the journal feeds: accuracy on this machine, the engine and the agent on the same conflict; the written principles, one merge surface |
 | **v4.3.0** | Integrate | Planned | The merge queue across tasks: proposed order, what is left to decide. The prediction it needs shipped in v4.0.0 |
 | **v4.4.0** | Code Intelligence | Planned | Impact before a merge, and silent conflicts between files |
 | **v4.5.0** | Workflows & forges | Planned | Stacked Branches II, SSH key per identity, Gitea, File Explorer follow-ups |
-| _any 4.x_ | [Workspace backlog](#workspace-backlog-taken-between-versions) | Mostly specified | What v4.0 left: guardrails, agents, environment, cleanup. Taken slice by slice between the versions above |
+| _any 4.x_ | [Workspace backlog](#workspace-backlog-taken-between-versions) | Mostly specified | What v4.0 left: agents, environment, cleanup, internals. Taken slice by slice between the versions above |
 
-_Numbers changed on 2026-12-31: the two features asked after v4.0.0 make a minor release of their own, so the engine moves from v4.1 to v4.2, Integrate from v4.2 to v4.3, Code Intelligence from v4.3 to v4.4, Workflows & forges from v4.4 to v4.5. Specs, plans and code comments written before that date use the old numbers._
+_Numbers changed on 2026-12-31: v4.1.0 groups the terminals side by side, the activity filters, the journal of resolutions and the guardrails (maintainer), so the rest of the engine moves from v4.1 to v4.2, Integrate from v4.2 to v4.3, Code Intelligence from v4.3 to v4.4, Workflows & forges from v4.4 to v4.5. Specs, plans and code comments written before that date use the old numbers._
 
 **Direction (2026-11-26).** GitWand is the place where agent work becomes mergeable. Agents write more and more of the code, several at a time; the bottleneck moves from writing to integrating and verifying. Launching agents and showing their status is table stakes. What holds:
 
@@ -32,18 +32,32 @@ The demo that sums it up: five agents on five worktrees, four integrated without
 
 ---
 
-### v4.1.0 — Side by side
+### v4.1.0 — Side by side, under control
 
-_In `main` since 2026-12-31, in no release yet._
+_Content decided by the maintainer, 2026-12-31. The first two parts are in `main`, in no release yet; the journal and the guardrails are to build. They share no code, so they can run in parallel worktrees._
+
+**In `main`**
 
 - **Terminals side by side** (#359): up to four panes in a task's Session, each with its tab strip; split by menu, shortcut or drag, tabs moved and reordered by drag, layout kept over a reload. Spec: `docs/superpowers/specs/2026-12-31-v4-terminal-split-design.md`.
 - **Activity filters** (#363): All, Agents, PR, CI, one at a time, each with its unread count. Mark all as read and Clear act on what is shown; the bell counts everything.
+
+**To build: the journal of resolutions** _(no spec yet)_
+
+- **Journal of resolutions** (deferred from #301 part 3): a bad resolution found after the file is saved (tests failing after the merge) cannot be reported from GitWand, since nothing keeps the hunk, its versions or the engine's reasoning once the merge editor closes. A journal of applied resolutions would let "Report a bad resolution" work after the fact, and from bulk "resolve everything" runs that are never looked at hunk by hunk.
+  - Scope for v4.1.0: local only, nothing sent; "Report a bad resolution" works after the fact, in both interfaces. The accuracy screen and the shared counters that read it stay in v4.2.0.
+
+**To build: the rest of the guardrails** _(spec: `docs/superpowers/specs/2026-12-22-v4-task-guardrails-design.md`; slices 1 and 4 shipped in v4.0.0)_
+
+- **Slice 2, Claude Code**: the paths a task's agent may touch and the commands it is refused. Starts with a trial with a real Claude Code (GR-2 in `2026-12-22-v4-specs-order.md`): it spends tokens, so the maintainer agrees first.
+- **Slice 3**: exact commands allowed without asking, written by the user; never to publish, never in a run started by a Bot. After slice 2.
+- **Slice 5**: OpenCode runs, then Codex. Needs its own trial (GR-5), and is the one to move to a later version if that trial fails or the release waits on it.
 
 **Before the tag**
 
 - [ ] Write both changelogs: `[Unreleased]` is empty.
 - [ ] Without a git identity, Time Machine creates no restore point: `commit-tree` fails in `git/snapshot.rs` (already so in 3.x). Give snapshot commits a fixed technical identity.
-- [x] Trial in the packaged macOS app (maintainer, 2026-12-31). Windows and Linux are on the [real-machine checklist](#real-machine-checklist-never-gates-a-release) and do not gate the release.
+- [ ] Trial of the journal and the guardrails in the packaged macOS app.
+- [x] Trial of the terminals and the filters in the packaged macOS app (maintainer, 2026-12-31). Windows and Linux are on the [real-machine checklist](#real-machine-checklist-never-gates-a-release) and do not gate the release.
 
 ---
 
@@ -51,11 +65,10 @@ _In `main` since 2026-12-31, in no release yet._
 
 _The loop that lets real use correct the engine, then its principles written down. Starting points: `core-analyse.md` (2026-04: too textual, naive `whitespace_only`, discrete confidence, no post-resolution validation) and the measured accuracy of v3.9._
 
-**First: the journal and what it feeds**
+**What the journal feeds**
 
-_First slice to build (proposed 2026-12-31): the journal alone, local, with "Report a bad resolution" after the fact. Everything below in this group reads it, and so do the merge record and the check of an agent's resolution further down. No spec yet._
+_The journal itself is in v4.1.0. Everything in this group reads it._
 
-- **Journal of resolutions** (deferred from #301 part 3): a bad resolution found after the file is saved (tests failing after the merge) cannot be reported from GitWand, since nothing keeps the hunk, its versions or the engine's reasoning once the merge editor closes. A journal of applied resolutions would let "Report a bad resolution" work after the fact, and from bulk "resolve everything" runs that are never looked at hunk by hunk.
 - **Local accuracy screen** — "engine accuracy on this machine", read from the journal: per pattern and per language, how many resolutions were accepted, edited after apply, rejected or undone. Useful with nothing shared, and it is the same store as the Code Intelligence feedback loop (v4.4) and `useResolutionMemory`.
 - **Opt-in shared counters** — the only automatic channel, and off until the user turns it on:
   - asked once the screen above has numbers to show (around twenty resolutions), never at launch, with the exact payload displayed before the choice
@@ -172,7 +185,7 @@ _What v4.0 left, regrouped by theme on 2026-12-31. A slice from here can ship in
 
 **1. Guardrails and control of agents**
 
-- **Guardrails, slices 2, 3 and 5** (`task-guardrails`; slices 1 and 4 shipped in v4.0.0): the paths a task's agent may touch and the commands it is refused, in Claude Code; exact commands allowed without asking, written by the user, never to publish and never in a run started by a Bot; then OpenCode and Codex runs. Also left: commits of Vibe, Antigravity. Slice 2 needs a trial with a real Claude Code first.
+- **Guardrails**: slices 2, 3 and 5 are in v4.1.0. Left here: commits of Vibe, Antigravity.
 - **Permission requests**: "Allow and don't ask again", answering `AskUserQuestion` and `ExitPlanMode`, requests from Codex, OpenCode and Antigravity (no spec yet).
 - **Session control** (`session-control`): interrupt, continue and the silence chip for Antigravity; ending the turn of an agent typed in a shell tab. Sessions and status that survive an app restart need a daemon: no decision yet.
 
