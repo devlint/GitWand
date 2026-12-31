@@ -151,6 +151,10 @@
   padding-top: 0;
   padding-bottom: 0;
 }
+/* Dragged by touch too: the page takes no gesture of its own there. */
+.ws-root .ws-surface .tp__tab {
+  touch-action: none;
+}
 /* The agent's colour marks the active tab only: the others on screen take a plain line. */
 .ws-root .ws-surface .tp__pane-strip:not(.tp__pane-strip--current) .tp__tab.tp__tab--active {
   color: var(--ws-text-secondary);

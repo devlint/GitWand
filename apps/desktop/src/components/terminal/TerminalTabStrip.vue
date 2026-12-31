@@ -21,12 +21,18 @@ defineProps<{
   statusText: (tab: TerminalTab) => string;
   runLabel: string;
   actionLabel: string;
+  /** The tab being dragged, from this strip or another. */
+  dragged?: number | null;
+  /** Where it would land in this strip: before that tab, or null for last; absent when it would not. */
+  dropBefore?: number | null;
 }>();
 const emit = defineEmits<{
   select: [tab: TerminalTab];
   close: [tab: TerminalTab];
   rename: [tab: TerminalTab, title: string];
   "tab-menu": [e: MouseEvent, tab: TerminalTab];
+  /** A press on a tab, which may become a drag. */
+  grab: [e: PointerEvent, tab: TerminalTab];
   new: [type: TerminalTabType];
   "new-run": [];
   "new-action-run": [];
@@ -79,6 +85,11 @@ function startRename(tab: TerminalTab) {
   editingId.value = tab.id;
   editValue.value = tab.title;
 }
+function onPointerDown(e: PointerEvent, tab: TerminalTab) {
+  // The close cross is no handle, nor the field of a tab being renamed.
+  if (editingId.value === tab.id || (e.target as Element).closest(".tp__close")) return;
+  emit("grab", e, tab);
+}
 function commitRename(tab: TerminalTab) {
   if (editValue.value.trim()) {
     emit('rename', tab, editValue.value.trim());
@@ -93,7 +104,15 @@ function commitRename(tab: TerminalTab) {
       v-for="tab in tabs"
       :key="tab.id"
       class="tp__tab"
-      :class="{ 'tp__tab--active': tab.id === activeId, 'tp__tab--exited': tab.status === 'exited' }"
+      :class="{
+        'tp__tab--active': tab.id === activeId,
+        'tp__tab--exited': tab.status === 'exited',
+        'tp__tab--dragged': tab.id === dragged,
+        'tp__tab--drop-before': dropBefore === tab.id,
+        'tp__tab--drop-after': dropBefore === null && tab === tabs[tabs.length - 1],
+      }"
+      :data-tab="tab.id"
+      @pointerdown="onPointerDown($event, tab)"
       @click="emit('select', tab)"
       @contextmenu="emit('tab-menu', $event, tab)"
       @dblclick="startRename(tab)"
@@ -278,6 +297,34 @@ function commitRename(tab: TerminalTab) {
 .tp__tab:hover {
   background: var(--bg-base, var(--color-bg));
   opacity: 0.8;
+}
+
+/* Dragged: the tab stays in its place, dimmed; a bar shows where it would go. */
+.tp__tab.tp__tab--dragged {
+  cursor: grabbing;
+}
+.tp__tab--dragged > * {
+  opacity: 0.45;
+}
+.tp__tab--drop-before,
+.tp__tab--drop-after {
+  position: relative;
+}
+.tp__tab--drop-before::before,
+.tp__tab--drop-after::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ws-accent, var(--color-accent));
+}
+.tp__tab--drop-before::before {
+  left: -3px;
+}
+.tp__tab--drop-after::after {
+  right: -3px;
 }
 
 .tp__tab-run {

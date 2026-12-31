@@ -664,6 +664,22 @@ export function useTerminalSessions() {
     saveRecord();
   }
 
+  /**
+   * Puts a tab before `before`, or last. In place, as an open in progress holds
+   * the list; in one splice, so no watcher sees the list without the tab.
+   */
+  function moveTab(scope: string, tabId: number, before: number | null): void {
+    const list = listFor(scope);
+    const tab = list.find((t) => t.id === tabId);
+    if (!tab || before === tabId) return;
+    const next = list.filter((t) => t !== tab);
+    const at = before === null ? -1 : next.findIndex((t) => t.id === before);
+    next.splice(at < 0 ? next.length : at, 0, tab);
+    if (next.every((t, i) => t === list[i])) return;
+    list.splice(0, list.length, ...next);
+    saveRecord();
+  }
+
   function renameTab(scope: string, tabId: number, title: string): void {
     const tab = listFor(scope).find((t) => t.id === tabId);
     if (tab) {
@@ -932,6 +948,7 @@ export function useTerminalSessions() {
     takeUnclaimed,
     closeTab,
     setActive,
+    moveTab,
     renameTab,
     setTitleFromShell,
     tabBySession,

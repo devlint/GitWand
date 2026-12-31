@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { watch } from "vue";
 
 vi.mock("../../utils/backend", () => ({
   terminalOpen: vi.fn(async () => 42), terminalWrite: vi.fn(), terminalResize: vi.fn(),
@@ -6,12 +7,13 @@ vi.mock("../../utils/backend", () => ({
 }));
 
 import {
-  fromSaved, measure, moveToPane, panesOf, reconcile, resolveSplitShortcut, roomToSplit, setRatio, singlePane, splitOff, toSaved,
+  fromSaved, halfOf, measure, moveToPane, panesOf, placeBeside, reconcile, resolveSplitShortcut, roomToSplit, setRatio, sideAt, singlePane, splitOff, toSaved,
   PANE_GAP, PANE_MIN_W, type Layout,
 } from "../terminalLayout";
 import { useTerminalLayout, __resetLayoutForTests, TERMINAL_LAYOUTS_KEY } from "../useTerminalLayout";
 import { useTerminalSessions, __resetForTests } from "../useTerminalSessions";
 
+const paneIdOf = (l: Layout, tab: number) => panesOf(l.root).find((p) => p.tabs.includes(tab))!.id;
 const shape = (l: Layout | null) => l && panesOf(l.root).map((p) => [[...p.tabs], p.shown]);
 /** Tabs 1, 2 in the left pane, 3 in the right one, which has the focus. */
 const two = () => splitOff(singlePane([1, 2, 3], 3), 3, "row", 1);
@@ -141,5 +143,96 @@ describe("useTerminalLayout", () => {
     await s.whenRestored();
     layout.sync(R);
     expect(panesOf(layout.layoutOf(R)!.root)).toHaveLength(2);
+  });
+});
+
+describe("a tab dropped beside a pane", () => {
+  it("goes on the side asked, beside its own pane or another", () => {
+    const one = singlePane([1, 2, 3], 1);
+    expect(shape(placeBeside(one, 3, 1, "left"))).toEqual([[[3], 3], [[1, 2], 1]]);
+    const l = two();
+    const right = panesOf(l.root)[1].id;
+    const under = placeBeside(l, 1, right, "top");
+    expect(shape(under)).toEqual([[[2], 2], [[1], 1], [[3], 3]]);
+    expect(measure(under.root, 1000, 600)!.panes.map((p) => [p.x, p.y])).toEqual([[0, 0], [504, 0], [504, 304]]);
+  });
+
+  it("a tab alone in its pane takes the pane with it: two panes swap, four stay four", () => {
+    const l = two();
+    const [left, right] = panesOf(l.root);
+    expect(shape(placeBeside(l, 3, left.id, "left"))).toEqual([[[3], 3], [[1, 2], 1]]);
+    expect(placeBeside(l, 3, right.id, "left")).toBe(l);
+    let m = singlePane([1, 2, 3, 4, 5], 1);
+    for (const t of [2, 3, 4]) m = splitOff(m, t, "row");
+    const last = paneIdOf(m, 4);
+    expect(placeBeside(m, 5, last, "top")).toBe(m);
+    expect(panesOf(placeBeside(m, 2, last, "top").root)).toHaveLength(4);
+  });
+
+  it("reads the edges, the nearest one in a corner, and halves what it takes", () => {
+    const r = { x: 100, y: 100, w: 400, h: 200 };
+    expect([sideAt(r, 110, 200), sideAt(r, 490, 200), sideAt(r, 300, 105), sideAt(r, 300, 290), sideAt(r, 300, 200)])
+      .toEqual(["left", "right", "top", "bottom", null]);
+    expect(sideAt(r, 180, 105)).toBe("top");
+    expect(halfOf(r, "right")).toEqual({ x: 300, y: 100, w: 200, h: 200 });
+    expect(halfOf(r, "bottom")).toEqual({ x: 100, y: 200, w: 400, h: 100 });
+    expect(halfOf(r, null)).toEqual(r);
+  });
+});
+
+describe("useTerminalLayout — drop", () => {
+  const room = { w: 1000, h: 600 };
+  async function open(n: number) {
+    __resetForTests();
+    __resetLayoutForTests();
+    const s = useTerminalSessions();
+    const ids: number[] = [];
+    for (let i = 0; i < n; i++) ids.push((await s.openTab("/r", "/r", () => {})).id);
+    return { s, ids, l: useTerminalLayout(), order: () => s.tabsFor("/r").map((t) => ids.indexOf(t.id) + 1) };
+  }
+
+  it("puts tabs in order without panes, and makes the dropped one active", async () => {
+    const { s, ids, l, order } = await open(3);
+    const list = s.tabsFor("/r");
+    l.drop("/r", ids[2], { pane: null, before: ids[0] }, room);
+    expect(order()).toEqual([3, 1, 2]);
+    expect(s.activeTabId("/r")).toBe(ids[2]);
+    l.drop("/r", ids[2], { pane: null, before: null }, room);
+    expect(order()).toEqual([1, 2, 3]);
+    // The very same list: an open in progress looks for its tab in it.
+    expect(s.tabsFor("/r")).toBe(list);
+  });
+
+  it("no watcher ever sees the list without the tab being moved", async () => {
+    const { s, ids } = await open(3);
+    const lengths: number[] = [];
+    const off = watch(() => s.tabsFor("/r").map((t) => t.id).join(), (v) => lengths.push(new Set(v.split(",")).size), { flush: "sync" });
+    s.moveTab("/r", ids[0], null);
+    off();
+    expect(lengths).toEqual([3]);
+  });
+
+  it("into another pane at the place asked, or last; the panes follow the task's order", async () => {
+    const { ids, l } = await open(4);
+    l.split("/r", ids[2], "row");
+    const panes = () => panesOf(l.layoutOf("/r")!.root);
+    const seen = () => panes().map((p) => p.tabs.map((t) => ids.indexOf(t) + 1));
+    expect(seen()).toEqual([[1, 2, 4], [3]]);
+    l.drop("/r", ids[0], { pane: panes()[1].id, before: ids[2] }, room);
+    expect(seen()).toEqual([[2, 4], [1, 3]]);
+    l.drop("/r", ids[1], { pane: panes()[1].id, before: null }, room);
+    expect(seen()).toEqual([[4], [1, 3, 2]]);
+    l.drop("/r", ids[1], { pane: panes()[1].id, before: ids[0] }, room);
+    expect(seen()).toEqual([[4], [2, 1, 3]]);
+  });
+
+  it("refuses a pane the room cannot hold, and a tab that closed meanwhile", async () => {
+    const { s, ids, l } = await open(2);
+    expect(l.canDropBeside("/r", ids[0], { pane: null, side: "right" }, room)).toBe(true);
+    expect(l.canDropBeside("/r", ids[0], { pane: null, side: "right" }, { w: 500, h: 600 })).toBe(false);
+    l.drop("/r", ids[0], { pane: null, side: "right" }, { w: 500, h: 600 });
+    expect(l.layoutOf("/r")).toBeNull();
+    l.drop("/r", 999, { pane: null, side: "right" }, room);
+    expect(s.activeTabId("/r")).not.toBe(999);
   });
 });

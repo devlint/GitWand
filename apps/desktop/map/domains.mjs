@@ -680,6 +680,7 @@ export const DOMAINS = {
       "components/terminal/TerminalTabMenu.vue",
       "composables/terminalLayout.ts",
       "composables/useTerminalLayout.ts",
+      "composables/useTabDrag.ts",
       // Keyboard-reached focus (:focus-visible), read by TerminalSurface so a mode bar button focused by keyboard keeps the focus.
       "utils/focusVisible.ts",
       // Output kept for a tab with no surface mounted, replayed on attach.

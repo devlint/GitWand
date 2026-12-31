@@ -22,11 +22,12 @@ import { tabStatusText, tw } from "../../utils/workspaceStrings";
 import { startAgentStatus, applyTitleToTab, applyOscToTab } from "../../composables/useAgentStatus";
 import { waitFor } from "../../utils/waitFor";
 import TerminalTabStrip from "./TerminalTabStrip.vue";
+import { useTabDrag } from "../../composables/useTabDrag";
 import { useTerminalLayout } from "../../composables/useTerminalLayout";
 import { useResizeObserver } from "../../composables/useResizeObserver";
 import {
-  measure, MAX_PANES, panesOf, resolveSplitShortcut, roomToSplit, splitShortcutLabel,
-  type Pane, type PaneFrame, type SplitDir,
+  halfOf, measure, MAX_PANES, panesOf, resolveSplitShortcut, roomToSplit, sideAt, splitShortcutLabel,
+  type Drop, type Pane, type PaneFrame, type Rect, type SplitDir,
 } from "../../composables/terminalLayout";
 import type { RunRecord } from "../../workspace/runRecords";
 
@@ -152,6 +153,7 @@ function stripEvents(pane: Pane | null) {
     close: (tab: TerminalTab) => void sessions.closeTab(props.scope, tab.id),
     rename: (tab: TerminalTab, title: string) => sessions.renameTab(props.scope, tab.id, title),
     "tab-menu": openTabMenu,
+    grab: (e: PointerEvent, tab: TerminalTab) => props.splits && drag.grab(e, tab.id),
     new: (type: TerminalTabType) => here(() => void newTab(type))(),
     "new-run": here(() => emit("new-run")),
     "new-action-run": here(() => emit("new-action-run")),
@@ -230,6 +232,71 @@ const tabMenuItems = computed(() => {
     shell("col"),
     ...(l ? [{ label: tw("split.join"), separator: true, run: joinPanes }] : []),
   ];
+});
+
+// ─── A tab dragged ───────────────────────────────────────
+/** The terminals on screen, under their strips; `pane` is null while there is one pane. */
+const bodies = computed<{ pane: Pane | null; at: Rect }[]>(() => {
+  if (frame.value) return frame.value.panes.map((p) => ({ pane: p.pane, at: { x: p.x, y: p.y + STRIP_H, w: p.w, h: p.h - STRIP_H } }));
+  // Split, but too narrow to show it: tabs are only put in order.
+  return layouts.layoutOf(props.scope) ? [] : [{ pane: null, at: { x: 0, y: 0, ...room.value } }];
+});
+const inside = (r: Rect, x: number, y: number) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+
+function dropAt(x: number, y: number, tab: number): Drop | null {
+  // A strip is found by its box: with one pane, permission cards may sit between it and the terminal.
+  for (const strip of rootRef.value?.querySelectorAll<HTMLElement>(".tp__tabs") ?? []) {
+    const box = strip.getBoundingClientRect();
+    if (!inside({ x: box.x, y: box.y, w: box.width, h: box.height }, x, y)) continue;
+    const others = [...strip.querySelectorAll<HTMLElement>("[data-tab]")].filter((el) => Number(el.dataset.tab) !== tab);
+    const next = others.find((el) => {
+      const b = el.getBoundingClientRect();
+      return x < b.x + b.width / 2;
+    });
+    const drop = { pane: strip.dataset.pane ? Number(strip.dataset.pane) : null, before: next ? Number(next.dataset.tab) : null };
+    return staysPut(tab, drop) ? null : drop;
+  }
+  const box = hostsRef.value?.getBoundingClientRect();
+  const body = box && bodies.value.find((b) => inside(b.at, x - box.x, y - box.y));
+  if (!box || !body) return null;
+  const pane = body.pane?.id ?? null;
+  const side = sideAt(body.at, x - box.x, y - box.y);
+  if (side && layouts.canDropBeside(props.scope, tab, { pane, side }, room.value)) return { pane, side };
+  // No room beside it: in it, like its middle.
+  return body.pane && !body.pane.tabs.includes(tab) ? { pane, before: null, onBody: true } : null;
+}
+
+/** Whether the tab is already where this strip place would put it. */
+function staysPut(tab: number, to: { pane: number | null; before: number | null }): boolean {
+  const l = layouts.layoutOf(props.scope);
+  const pane = to.pane === null || !l ? null : panesOf(l.root).find((p) => p.id === to.pane);
+  const ids = pane ? pane.tabs : tabs.value.map((t) => t.id);
+  const at = ids.indexOf(tab);
+  return at >= 0 && (ids[at + 1] ?? null) === to.before;
+}
+
+const drag = useTabDrag({
+  target: dropAt,
+  drop: (tab, to) => {
+    layouts.drop(props.scope, tab, to, room.value);
+    sessions.markRead(props.scope, tab);
+  },
+  // The press took the focus from the terminal; the active tab may be the same as before.
+  end: focusActive,
+});
+
+/** What a strip shows of the drag. */
+function dragIn(pane: Pane | null) {
+  const to = drag.over.value;
+  return { dragged: drag.dragged.value, dropBefore: to && "before" in to && to.pane === (pane?.id ?? null) ? to.before : undefined };
+}
+/** The part of the terminals the tab would take; none while it goes into a strip. */
+const dropZone = computed(() => {
+  const to = drag.over.value;
+  const body = to && bodies.value.find((b) => (b.pane?.id ?? null) === to.pane);
+  if (!to || !body || (!("side" in to) && !to.onBody)) return null;
+  const r = halfOf(body.at, "side" in to ? to.side : null);
+  return { left: px(r.x), top: px(r.y), width: px(r.w), height: px(r.h) };
 });
 
 /** "+" → a new shell or agent tab in this scope; a spawn failure goes up. */
@@ -767,7 +834,7 @@ onBeforeUnmount(() => {
     <!-- Tab bar — the classic panel moves on a drag of its empty space. Split: each pane has its own. -->
     <TerminalTabStrip
       v-if="!frame"
-      v-bind="stripTexts"
+      v-bind="{ ...stripTexts, ...dragIn(null) }"
       :tabs="tabs"
       :active-id="activeId"
       :classic-menu="classicMenu"
@@ -803,8 +870,9 @@ onBeforeUnmount(() => {
           <TerminalTabStrip
             v-for="p in frame.panes"
             :key="p.pane.id"
-            v-bind="stripTexts"
+            v-bind="{ ...stripTexts, ...dragIn(p.pane) }"
             class="tp__pane-strip"
+            :data-pane="p.pane.id"
             :class="{ 'tp__pane-strip--current': p.pane.shown === activeId }"
             :style="stripRect(p)"
             :tabs="tabs.filter((tab) => p.pane.tabs.includes(tab.id))"
@@ -835,6 +903,7 @@ onBeforeUnmount(() => {
             @contextmenu="onContextMenu($event, tab)"
           />
         </template>
+        <div v-if="dropZone" class="tp__drop" :style="dropZone" />
         <!-- No open tabs → keep the dark terminal surface with a hint. -->
         <div v-if="!tabs.length" class="tp__empty">
           {{ t('terminal.emptyHint') }}
@@ -916,6 +985,17 @@ onBeforeUnmount(() => {
 }
 .tp__pane-strip {
   position: absolute;
+}
+
+/* Where the dragged tab would go. */
+.tp__drop {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 2px solid var(--ws-accent, var(--color-accent));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--ws-accent, var(--color-accent)) 14%, transparent);
 }
 
 .tp__host {

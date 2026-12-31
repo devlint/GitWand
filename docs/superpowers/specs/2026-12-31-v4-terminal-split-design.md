@@ -58,7 +58,12 @@ DOM, so moving a tab keeps its session, its scrollback and its focus.
 - Cmd+1 to 9 follow the panes, left to right and top to bottom.
 - Drag a tab, by pointer events (HTML5 drag is unreliable in WebKit, see
   `RepoTabStrip.vue`): an edge splits, the centre moves it into the pane, the
-  strip reorders. Escape cancels. A pane that would be too small refuses.
+  strip reorders. Escape cancels. An edge is the outer quarter of the terminal.
+  When the panes would not all fit, or be five, the edge acts as the centre.
+  A tab alone in its pane takes the pane with it, so two panes can swap.
+- The order of the tabs is the task's, in the store: every pane follows it, and
+  the tab record keeps it over a reload. While the task is split but too narrow
+  to show it, a drag only reorders.
 - Separators: `role="separator"`, arrow keys, double click for equal halves.
 - Strings in `locales/workspace/*.ts`, five languages.
 
@@ -77,7 +82,7 @@ under them would leave remains on screen.
    on screen. _(done 2026-12-31)_
 3. Layout module, panes, split by menu and shortcut, separators, narrow
    fallback, reload. _(done 2026-12-31, `dev:web` QA done, packaged app owed)_
-4. Drag and drop, reordering.
+4. Drag and drop, reordering. _(done 2026-12-31, `dev:web` QA done, packaged app owed)_
 
 Each of 3 and 4: `dev:web` QA in dark and light, then the packaged app (WebKit
 pointer capture, real Claude Code and Codex redrawing on resize).

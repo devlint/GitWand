@@ -151,3 +151,113 @@ describe("TerminalSurface — panes", () => {
     expect(document.querySelector(".tp-tab-menu")).toBeNull();
   });
 });
+
+describe("TerminalSurface — a tab dragged", () => {
+  const rect = (x: number, y: number, w: number, h: number) => ({ x, y, width: w, height: h, left: x, top: y, right: x + w, bottom: y + h, toJSON: () => ({}) }) as DOMRect;
+  /** jsdom has no layout: one strip of 100 px tabs over a 1000 × 600 body, or the panes where their style puts them. */
+  function layOut() {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const strip = this.closest<HTMLElement>(".tp__tabs");
+      const [x, y] = strip?.style.left ? [parseFloat(strip.style.left), 36 + parseFloat(strip.style.top)] : [0, 0];
+      if (this === strip) return rect(x, y, strip.style.width ? parseFloat(strip.style.width) : 1000, 36);
+      if (this.matches(".tp__tab")) return rect(x + 100 * [...strip!.querySelectorAll(".tp__tab")].indexOf(this), y, 100, 36);
+      return this.matches(".tp__hosts") ? rect(0, 36, 1000, 600) : rect(0, 0, 0, 0);
+    });
+  }
+  const tab = (i: number) => container.querySelectorAll<HTMLElement>(".tp__tab")[i];
+  // jsdom has no PointerEvent.
+  const fire = (el: EventTarget, type: string, x: number, y: number) =>
+    el.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y }), { isPrimary: true, pointerId: 1 }));
+  const zone = () => container.querySelector<HTMLElement>(".tp__drop");
+  const titles = () => strips().map((s) => [...s.querySelectorAll<HTMLElement>(".tp__tab")].map((t) => Number(t.dataset.tab)));
+
+  async function three(splits = true) {
+    const m = mount(splits);
+    layOut();
+    const ids: number[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await openSession(R, R)).id);
+    await settle();
+    return { ...m, ids };
+  }
+
+  it("onto an edge of the terminal: the half it takes is shown, then the pane is made, the terminals untouched", async () => {
+    const { s, ids } = await three();
+    const before = input(0);
+    fire(tab(0), "pointerdown", 50, 18);
+    fire(window, "pointermove", 980, 300);
+    await settle();
+    expect(zone()!.style.left).toBe("500px");
+    expect(tab(0).classList).toContain("tp__tab--dragged");
+    fire(window, "pointerup", 980, 300);
+    await settle();
+    expect(zone()).toBeNull();
+    expect(titles()).toEqual([[ids[1], ids[2]], [ids[0]]]);
+    expect(s.activeTabId(R)).toBe(ids[0]);
+    expect(input(0)).toBe(before);
+    expect(document.activeElement).toBe(input(0));
+  });
+
+  it("along the strip: a bar shows the place, the tab goes there", async () => {
+    const { ids } = await three();
+    fire(tab(2), "pointerdown", 250, 18);
+    fire(window, "pointermove", 20, 18);
+    await settle();
+    expect(tab(0).classList).toContain("tp__tab--drop-before");
+    fire(window, "pointerup", 20, 18);
+    await settle();
+    expect(titles()).toEqual([[ids[2], ids[0], ids[1]]]);
+    // Where it already is: nothing to show.
+    fire(tab(0), "pointerdown", 50, 18);
+    fire(window, "pointermove", 90, 18);
+    await settle();
+    expect(container.querySelector(".tp__tab--drop-before, .tp__tab--drop-after")).toBeNull();
+    fire(window, "pointerup", 90, 18);
+  });
+
+  it("onto the middle of another pane: it joins it, and an emptied pane leaves", async () => {
+    const { ids } = await three();
+    fire(tab(0), "pointerdown", 50, 18);
+    fire(window, "pointermove", 980, 300);
+    fire(window, "pointerup", 980, 300);
+    await settle();
+    fire(tab(2), "pointerdown", 550, 50);
+    fire(window, "pointermove", 250, 340);
+    await settle();
+    expect([zone()!.style.left, zone()!.style.width]).toEqual(["0px", "496px"]);
+    fire(window, "pointerup", 250, 340);
+    await settle();
+    expect(titles()).toEqual([[ids[1], ids[2], ids[0]]]);
+  });
+
+  it("Escape, a click and a press on the cross move nothing; the release after Escape selects nothing", async () => {
+    const { s, ids } = await three();
+    fire(tab(0), "pointerdown", 50, 18);
+    fire(window, "pointermove", 980, 300);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    fire(window, "pointerup", 980, 300);
+    tab(0).click();
+    await settle();
+    expect(zone()).toBeNull();
+    expect(s.activeTabId(R)).toBe(ids[2]);
+    fire(tab(0), "pointerdown", 50, 18);
+    fire(window, "pointermove", 52, 18);
+    fire(window, "pointerup", 52, 18);
+    tab(0).click();
+    await settle();
+    expect(s.activeTabId(R)).toBe(ids[0]);
+    fire(tab(1).querySelector(".tp__close")!, "pointerdown", 190, 18);
+    fire(window, "pointermove", 980, 300);
+    await settle();
+    expect(zone()).toBeNull();
+    expect(titles()).toEqual([ids]);
+  });
+
+  it("the classic surface's tabs do not move", async () => {
+    const { ids } = await three(false);
+    fire(tab(0), "pointerdown", 50, 18);
+    fire(window, "pointermove", 980, 300);
+    fire(window, "pointerup", 980, 300);
+    await settle();
+    expect(titles()).toEqual([ids]);
+  });
+});

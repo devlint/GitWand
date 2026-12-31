@@ -136,27 +136,43 @@ function replace(node: LayoutNode, id: number, by: (p: Pane) => LayoutNode): Lay
   return { ...node, a: replace(node.a, id, by), b: replace(node.b, id, by) };
 }
 
+/** Where a pane goes beside another one. */
+export type Side = "left" | "right" | "top" | "bottom";
+
 /**
- * Takes `tab` out of its pane into a new one after it. `keep`: what the old
- * pane shows then (the tab it showed before `tab` was opened in it). Nothing
- * when it is alone in its pane, or with four panes.
+ * Takes `tab` out of its pane into a new one beside pane `target`, its own or
+ * another. `keep`: what its old pane shows then. Nothing when that leaves the
+ * panes as they are (a tab alone, beside itself), or makes a fifth one.
  */
+export function placeBeside(l: Layout, tab: number, target: number, side: Side, keep?: number | null): Layout {
+  const from = paneOfTab(l, tab);
+  const panes = panesOf(l.root);
+  if (!from || !panes.some((p) => p.id === target)) return l;
+  const leaves = from.tabs.length === 1;
+  if (leaves ? from.id === target : panes.length >= MAX_PANES) return l;
+  const rest = mapPanes(l.root, (p) => {
+    if (p.id !== from.id) return p;
+    const left = withTabs(p, p.tabs.filter((t) => t !== tab));
+    return keep != null && left.tabs.includes(keep) ? { ...left, shown: keep } : left;
+  })!;
+  const id = l.nextId;
+  const fresh: Pane = { kind: "pane", id, tabs: [tab], shown: tab };
+  const first = side === "left" || side === "top";
+  const root = replace(rest, target, (p) => ({
+    kind: "split",
+    id: id + 1,
+    dir: side === "left" || side === "right" ? "row" : "col",
+    ratio: 0.5,
+    a: first ? fresh : p,
+    b: first ? p : fresh,
+  }));
+  return { root, focus: id, nextId: id + 2 };
+}
+
+/** Takes `tab` out of its pane into a new one after it. `keep`: the tab the old pane showed before `tab` was opened in it. */
 export function splitOff(l: Layout, tab: number, dir: SplitDir, keep?: number | null): Layout {
   const from = paneOfTab(l, tab);
-  if (!from || from.tabs.length < 2 || panesOf(l.root).length >= MAX_PANES) return l;
-  const id = l.nextId;
-  const root = replace(l.root, from.id, (p) => {
-    const rest = withTabs(p, p.tabs.filter((t) => t !== tab));
-    return {
-      kind: "split",
-      id: id + 1,
-      dir,
-      ratio: 0.5,
-      a: keep != null && rest.tabs.includes(keep) ? { ...rest, shown: keep } : rest,
-      b: { kind: "pane", id, tabs: [tab], shown: tab },
-    };
-  });
-  return { root, focus: id, nextId: id + 2 };
+  return from ? placeBeside(l, tab, from.id, dir === "row" ? "right" : "bottom", keep) : l;
 }
 
 /** Moves `tab` into pane `to`, shown there; `order`: the task's tab order. */
@@ -232,6 +248,36 @@ export function roomToSplit(size: { w: number; h: number }, dir: SplitDir): bool
   return dir === "row"
     ? size.w >= 2 * PANE_MIN_W + PANE_GAP && size.h >= PANE_MIN_H
     : size.h >= 2 * PANE_MIN_H + PANE_GAP && size.w >= PANE_MIN_W;
+}
+
+// ─── A tab dropped on a pane ─────────────────────────────
+
+/**
+ * In pane `pane` (null: the only one) before tab `before` (null: last), or in a
+ * new pane at its side. `onBody`: let go of on the terminal, not on the strip.
+ */
+export type Drop = { pane: number | null; before: number | null; onBody?: true } | { pane: number | null; side: Side };
+
+/** The part of a terminal, from each edge, that means "beside it"; the rest means "in it". */
+const EDGE = 0.25;
+
+/** The edge of `r` the point is near, the nearest when it is near two; null in the middle. */
+export function sideAt(r: Rect, x: number, y: number): Side | null {
+  const from: [Side, number][] = [
+    ["left", (x - r.x) / r.w],
+    ["right", (r.x + r.w - x) / r.w],
+    ["top", (y - r.y) / r.h],
+    ["bottom", (r.y + r.h - y) / r.h],
+  ];
+  const [side, part] = from.reduce((a, b) => (b[1] < a[1] ? b : a));
+  return part < EDGE ? side : null;
+}
+
+/** The half of `r` a pane at `side` takes; all of it for none. */
+export function halfOf(r: Rect, side: Side | null): Rect {
+  const w = side === "left" || side === "right" ? r.w / 2 : r.w;
+  const h = side === "top" || side === "bottom" ? r.h / 2 : r.h;
+  return { x: side === "right" ? r.x + w : r.x, y: side === "bottom" ? r.y + h : r.y, w, h };
 }
 
 // ─── Kept through a window reload, by session id ─────────

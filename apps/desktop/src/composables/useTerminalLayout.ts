@@ -7,8 +7,8 @@ import { shallowReactive } from "vue";
 import { session } from "../utils/terminalTabRecord";
 import { setNextActive, useTerminalSessions } from "./useTerminalSessions";
 import {
-  fromSaved, moveToPane, panesOf, reconcile, setRatio, singlePane, splitOff, toSaved,
-  type Layout, type SavedNode, type SplitDir,
+  fromSaved, measure, moveToPane, paneOfTab, panesOf, placeBeside, reconcile, setRatio, singlePane, splitOff, toSaved,
+  type Drop, type Layout, type SavedNode, type SplitDir,
 } from "./terminalLayout";
 
 export const TERMINAL_LAYOUTS_KEY = "gitwand-terminal-layouts";
@@ -122,6 +122,37 @@ export function useTerminalLayout() {
     s.setActive(scope, tab);
   }
 
+  /** The layout with `tab` dropped beside a pane; null when refused, or when the panes would not all fit in `room`. */
+  function beside(scope: string, tab: number, d: Extract<Drop, { side: unknown }>, room: { w: number; h: number }): Layout | null {
+    const from = layouts.get(scope) ?? singlePane(idsOf(scope), s.activeTabId(scope) ?? tab);
+    const next = placeBeside(from, tab, d.pane ?? from.focus, d.side);
+    return next !== from && measure(next.root, room.w, room.h) ? next : null;
+  }
+
+  function canDropBeside(scope: string, tab: number, d: Extract<Drop, { side: unknown }>, room: { w: number; h: number }): boolean {
+    return beside(scope, tab, d, room) !== null;
+  }
+
+  /** A dragged tab let go of on `d`: it moves there and becomes the active one. */
+  function drop(scope: string, tab: number, d: Drop, room: { w: number; h: number }): void {
+    const ids = idsOf(scope);
+    if (!ids.includes(tab)) return;
+    if ("side" in d) {
+      const next = beside(scope, tab, d, room);
+      if (next) store(scope, next);
+    } else {
+      const own = d.pane === null ? null : panesOf(layouts.get(scope)?.root ?? singlePane(ids, tab).root).find((p) => p.id === d.pane);
+      // Last in a pane: right after its last tab in the task's order, which every pane follows.
+      const last = own?.tabs.filter((t) => t !== tab).pop();
+      const others = ids.filter((t) => t !== tab);
+      s.moveTab(scope, tab, d.before ?? (last === undefined ? null : (others[others.indexOf(last) + 1] ?? null)));
+      sync(scope);
+      const l = layouts.get(scope);
+      if (l && d.pane !== null && paneOfTab(l, tab)?.id !== d.pane) store(scope, moveToPane(l, tab, d.pane, idsOf(scope)));
+    }
+    s.setActive(scope, tab);
+  }
+
   function resize(scope: string, splitId: number, ratio: number): void {
     const l = layouts.get(scope);
     if (l) store(scope, setRatio(l, splitId, ratio));
@@ -138,7 +169,7 @@ export function useTerminalLayout() {
     return l ? panesOf(l.root).flatMap((p) => p.tabs) : idsOf(scope);
   }
 
-  return { layoutOf, sync, split, moveTo, resize, join, orderOf };
+  return { layoutOf, sync, split, moveTo, canDropBeside, drop, resize, join, orderOf };
 }
 
 /** Tests only: a new page. */

@@ -540,7 +540,8 @@ const BUDGETS = {
   // measured, same authorisation.
   // 2026-12-31: 6052, a task's terminals side by side and their strings in 5 languages (lazy;
   // main unchanged); measured, same authorisation.
-  total_max_kb: 6052,
+  // 2026-12-31: 6057, dragging a terminal tab (lazy; main unchanged); measured, same authorisation.
+  total_max_kb: 6057,
 };
 
 if (!safeStatDir(DIST)) {
