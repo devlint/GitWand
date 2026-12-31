@@ -328,7 +328,7 @@
       "utils/backend.ts"
     ],
     "terminal > ai": [
-      "components/terminal/TerminalSurface.vue"
+      "components/terminal/TerminalTabStrip.vue"
     ],
     "terminal > settings": [
       "components/TerminalPanel.vue",

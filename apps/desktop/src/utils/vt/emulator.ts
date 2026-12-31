@@ -12,7 +12,8 @@
  * on at startup (DA1, DSR 6n, OSC 10/11, DECRQM).
  *
  * Deliberately absent: line reflow on resize (the CLIs redraw themselves on
- * SIGWINCH), sixel / kitty graphics, DECLRMM left/right margins, and a
+ * SIGWINCH; a row cut by a narrower screen keeps its cut part, see `Line.cut`,
+ * and shows it again once widened), sixel / kitty graphics, DECLRMM left/right margins, and a
  * printer. Unknown sequences are consumed and ignored.
  */
 import { charWidth } from "./wcwidth";
@@ -42,6 +43,12 @@ export class Line {
   fl: Uint16Array;
   /** True when the row continues on the next one (soft wrap) — used for copy. */
   wrapped = false;
+  /**
+   * The cells a narrower screen cut off, from column `at`. Never drawn; put
+   * back when the row is widened or leaves for the scrollback. Dropped by any
+   * write to the row: what the program draws after a resize replaces it whole.
+   */
+  private cut: { at: number; ch: string[]; fg: Int32Array; bg: Int32Array; fl: Uint16Array } | null = null;
 
   constructor(cols: number, bg = DEFAULT_COLOR) {
     this.ch = new Array<string>(cols).fill(" ");
@@ -54,7 +61,35 @@ export class Line {
     return this.ch.length;
   }
 
+  /** The row is being written: its cut part is out of date. */
+  dropCut(): void {
+    this.cut = null;
+  }
+
+  /** Puts the cut part back: the row takes its full width again. */
+  uncut(): void {
+    const cut = this.cut;
+    if (!cut) return;
+    this.cut = null;
+    const n = cut.at + cut.ch.length;
+    this.ch.length = cut.at;
+    for (const c of cut.ch) this.ch.push(c);
+    const fg = new Int32Array(n);
+    fg.set(this.fg.subarray(0, cut.at));
+    fg.set(cut.fg, cut.at);
+    const bg = new Int32Array(n);
+    bg.set(this.bg.subarray(0, cut.at));
+    bg.set(cut.bg, cut.at);
+    const fl = new Uint16Array(n);
+    fl.set(this.fl.subarray(0, cut.at));
+    fl.set(cut.fl, cut.at);
+    this.fg = fg;
+    this.bg = bg;
+    this.fl = fl;
+  }
+
   clear(from: number, to: number, bg: number): void {
+    this.cut = null;
     const end = Math.min(to, this.ch.length);
     for (let i = Math.max(0, from); i < end; i++) {
       this.ch[i] = " ";
@@ -64,12 +99,23 @@ export class Line {
     }
   }
 
-  resize(cols: number): void {
+  /** `keep`: what a narrower width cuts off comes back when widened. */
+  resize(cols: number, keep = false): void {
+    if (cols === this.ch.length) return;
+    if (keep) this.uncut();
+    else this.cut = null;
     const old = this.ch.length;
     if (cols === old) return;
     if (cols < old) {
       // Never leave the left half of a wide char without its right half.
-      if (cols > 0 && this.ch[cols] === "") this.ch[cols - 1] = " ";
+      const split = cols > 0 && this.ch[cols] === "";
+      if (keep) {
+        const at = split ? cols - 1 : cols;
+        if (!this.blankFrom(at)) {
+          this.cut = { at, ch: this.ch.slice(at), fg: this.fg.slice(at), bg: this.bg.slice(at), fl: this.fl.slice(at) };
+        }
+      }
+      if (split) this.ch[cols - 1] = " ";
       this.ch.length = cols;
       this.fg = this.fg.slice(0, cols);
       this.bg = this.bg.slice(0, cols);
@@ -86,6 +132,13 @@ export class Line {
     this.fg = fg;
     this.bg = bg;
     this.fl = fl;
+  }
+
+  private blankFrom(x: number): boolean {
+    for (let i = x; i < this.ch.length; i++) {
+      if (this.ch[i] !== " " || this.bg[i] !== DEFAULT_COLOR || this.fl[i] !== 0) return false;
+    }
+    return true;
   }
 
   /** Plain text, wide-char continuations skipped. */
@@ -301,7 +354,8 @@ export class VtEmulator {
 
     for (const buf of [this.normalLines, this.altLines]) {
       if (!buf) continue;
-      for (const l of buf) l.resize(cols);
+      // A full-screen program repaints its whole screen: nothing to keep there.
+      for (const l of buf) l.resize(cols, buf === this.normalLines);
     }
     // New lines created while resizing rows must already have the new width.
     this.cols = cols;
@@ -450,6 +504,7 @@ export class VtEmulator {
   }
 
   private setCell(line: Line, x: number, ch: string): void {
+    line.dropCut();
     line.ch[x] = ch;
     line.fg[x] = this.fg;
     line.bg[x] = this.bg;
@@ -832,6 +887,8 @@ export class VtEmulator {
 
   private pushScrollback(line: Line): void {
     if (this.maxScrollback <= 0) return;
+    // Scrollback rows keep the width they were written at.
+    line.uncut();
     this.scrollback.push(line);
     if (this.scrollback.length > this.maxScrollback) {
       // Trim in batches — Array#shift on every line is O(n) per scroll.
@@ -1235,7 +1292,7 @@ export class VtEmulator {
       if (isActive && buf === this.normalLines) {
         while (add > 0 && this.scrollback.length > 0) {
           const l = this.scrollback.pop()!;
-          l.resize(this.cols);
+          l.resize(this.cols, true);
           buf.unshift(l);
           this.cursorY++;
           add--;

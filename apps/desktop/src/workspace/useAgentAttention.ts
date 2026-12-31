@@ -22,8 +22,8 @@ export const TRAY_MAX_WAIT_MS = 1000;
 export interface AgentNotificationDeps {
   label(scope: string): string | null;
   shownScope(): string | null;
-  /** The tab on screen for a task; another tab of the shown task is out of sight. */
-  activeTabId(scope: string): number | null;
+  /** The task's terminal draws this tab; another tab of the shown task is out of sight. */
+  isVisible(scope: string, tabId: number): boolean;
   enabled(): boolean;
   focused(): boolean;
   notify(title: string, body: string): void;
@@ -156,7 +156,7 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
       {
         enabled: deps.enabled(),
         focused: deps.focused(),
-        shown: deps.shownScope() === c.scope && deps.activeTabId(c.scope) === c.tab.id,
+        shown: deps.shownScope() === c.scope && deps.isVisible(c.scope, c.tab.id),
         notified: notified.get(c.tab) === true,
       },
     );

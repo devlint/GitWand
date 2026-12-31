@@ -538,9 +538,12 @@ const BUDGETS = {
   // strings in 5 languages (lazy; main unchanged); measured, same authorisation.
   // 2026-12-30: 6032, the launch screen of GitWand 4 and its strings in 5 languages (lazy);
   // measured, same authorisation.
-  // 2026-12-31: 6036, the activity panel's filters and their strings in 5 languages (lazy; main
+  // 2026-12-31: 6052, a task's terminals side by side and their strings in 5 languages (lazy;
+  // main unchanged); measured, same authorisation.
+  // 2026-12-31: 6057, dragging a terminal tab (lazy; main unchanged); measured, same authorisation.
+  // 2026-12-31: 6060, the activity panel's filters and their strings in 5 languages (lazy; main
   // unchanged); measured, same authorisation.
-  total_max_kb: 6036,
+  total_max_kb: 6060,
 };
 
 if (!safeStatDir(DIST)) {

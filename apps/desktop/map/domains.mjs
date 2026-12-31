@@ -674,6 +674,13 @@ export const DOMAINS = {
       // One scope's terminals (tab strip, emulator, search), mounted by the
       // classic panel and by the workspace's Session mode.
       "components/terminal/TerminalSurface.vue",
+      // Split terminals: a pane's tabs, the bars between panes, a tab's menu, where the panes are.
+      "components/terminal/TerminalTabStrip.vue",
+      "components/terminal/TerminalPaneSeparators.vue",
+      "components/terminal/TerminalTabMenu.vue",
+      "composables/terminalLayout.ts",
+      "composables/useTerminalLayout.ts",
+      "composables/useTabDrag.ts",
       // Keyboard-reached focus (:focus-visible), read by TerminalSurface so a mode bar button focused by keyboard keeps the focus.
       "utils/focusVisible.ts",
       // Output kept for a tab with no surface mounted, replayed on attach.
@@ -1364,6 +1371,9 @@ export const FATES = {
     note: "Guess: pull and push per task, from its row (push held until validated).",
     reviewed: false,
   },
+  "components/terminal/TerminalPaneSeparators.vue": { fate: "keep", note: "The bars between a task's terminal panes.", reviewed: false },
+  "components/terminal/TerminalTabMenu.vue": { fate: "keep", note: "A terminal tab's right-click menu: move it to a pane, a new shell beside it.", reviewed: false },
+  "components/terminal/TerminalTabStrip.vue": { fate: "keep", note: "One strip of terminal tabs: the surface's, or one per pane.", reviewed: false },
   "components/terminal/TerminalSurface.vue": { fate: "keep", note: "Already the Session mode's surface in the workspace preview.", reviewed: false },
   "workspace/NewTaskDialog.vue": { fate: "keep", reviewed: false },
   "workspace/ActionTrustDialog.vue": { fate: "keep", note: "Asks once per repository before its Actions can start, showing their files.", reviewed: false },
