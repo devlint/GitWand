@@ -934,7 +934,9 @@ mod tests {
     fn a_slow_client_is_dropped_at_the_overall_deadline() {
         let (s, rx) = server();
         let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-        c.set_read_timeout(Some(Duration::from_secs(6))).unwrap();
+        // Set once, while the connection is open: macOS answers EINVAL on a socket
+        // the server has already closed.
+        c.set_read_timeout(Some(Duration::from_millis(10))).unwrap();
         c.write_all(b"POST /hook HTTP/1.1\r\n").unwrap();
         let start = Instant::now();
         // One byte every 1.5 s keeps every single read under the old per-read
@@ -947,10 +949,13 @@ mod tests {
                 break;
             }
             let mut b = [0u8; 64];
-            c.set_read_timeout(Some(Duration::from_millis(10))).unwrap();
-            if c.read(&mut b).is_ok() {
-                closed = true;
-                break;
+            // A timeout means still open; an answer, EOF or a reset, closed.
+            match c.read(&mut b) {
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                _ => {
+                    closed = true;
+                    break;
+                }
             }
         }
         assert!(closed, "connection still open after {:?}", start.elapsed());

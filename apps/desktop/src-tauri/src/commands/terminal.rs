@@ -5025,16 +5025,18 @@ mod per_turn_tests {
     }
 
     /// A child that puts itself in a session of its own, as Codex does for each
-    /// command, and prints its pid.
+    /// command, and prints its pid, then creates `child-up` in the turn's folder.
     fn setsid_child() -> &'static str {
-        "python3 -c 'import os,sys,time\nif os.fork()==0:\n os.setsid(); print(os.getpid(), flush=True); time.sleep(300)\nelse:\n time.sleep(300)' &"
+        "python3 -c 'import os,sys,time\nif os.fork()==0:\n os.setsid(); print(os.getpid(), flush=True); open(\"child-up\",\"w\").close(); time.sleep(300)\nelse:\n time.sleep(300)' &"
     }
 
     #[test]
     fn limit_kills_a_command_in_a_session_of_its_own() {
         let dir = scratch_dir("pt-limit-setsid");
+        // STOP only once the pid is out, however slow python is to start; the
+        // count ends the loop if it never does.
         let script = format!(
-            "echo '{}'; {} sleep 1; echo STOP; wait",
+            "echo '{}'; {} n=0; while [ ! -e child-up ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; echo STOP; wait",
             thread_line(),
             setsid_child()
         );
