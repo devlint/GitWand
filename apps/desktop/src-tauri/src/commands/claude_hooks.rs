@@ -10,7 +10,7 @@
 //! Known, accepted: the file is re-pretty-printed on write, integers beyond
 //! u64 / exotic float formatting are normalised, and duplicate keys collapse.
 
-use super::agent_hooks::HOOK_EVENTS;
+use super::agent_hooks::{GUARD_EVENT, HOOK_EVENTS};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -40,6 +40,36 @@ pub(crate) fn hook_command(event: &str) -> String {
     format!(
         r#"if [ -n "$GITWAND_HOOK_URL" ]; then {curl} -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: {event}" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 {MARKER}"#
     )
+}
+
+/// The hook of a Claude started in a task with `paths` or `deny` rules: it asks
+/// GitWand before each call (`guardrails::decide`) and prints the answer. No
+/// answer (GitWand closed, a call above `PERMISSION_MAX_BODY`) is a refusal.
+/// Its own entry, beside the status hook: a session without rules has none.
+fn guard_command() -> String {
+    let refused = super::guard_rules::deny_json(GUARD_UNANSWERED);
+    format!(
+        r#"if a=$(curl -s -f -m 5 -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: {GUARD_EVENT}" -H "Expect:" --data-binary @-); then printf '%s' "$a"; else cat >/dev/null; printf '%s' '{refused}'; fi; exit 0 {MARKER}"#
+    )
+}
+
+/// Inside single quotes in [`guard_command`]: no apostrophe.
+const GUARD_UNANSWERED: &str = "GitWand guardrail: this task has guardrails and GitWand could not check this call (it is closed, or the call is larger than 1 MiB), so it is refused. Tell the person.";
+
+/// The settings of a guarded launch: all of GitWand's hooks (`all`), or the
+/// guard alone when the global install has the others. `onFailure`: a hook that
+/// is killed or times out refuses the call too. `disableAllHooks`: a
+/// repository's settings, which an agent can write, would turn the guard off.
+pub(crate) fn guard_settings(all: bool) -> Value {
+    let guard = json!({ "matcher": "*", "hooks": [{
+        "type": "command", "command": guard_command(), "timeout": 10, "onFailure": "block",
+    }] });
+    let mut hooks = if all { gitwand_hooks() } else { json!({}) };
+    match hooks.get_mut("PreToolUse").and_then(Value::as_array_mut) {
+        Some(groups) => groups.push(guard),
+        None => hooks["PreToolUse"] = json!([guard]),
+    }
+    json!({ "disableAllHooks": false, "hooks": hooks })
 }
 
 /// Claude's timeout for the `PermissionRequest` hook: a little above curl's
@@ -398,16 +428,16 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     b.create(dir)
 }
 
-/// Writes `claude-hooks.json` (the per-launch `--settings` file) in `dir` when
+/// Writes `value` (a per-launch `--settings` file) as `name` in `dir` when
 /// absent, stale, a symlink or writable by others, and returns its path.
 /// Written owner-only to a uniquely named temp file and renamed into place,
 /// so a launch never reads a half-written file and two launches at once do
 /// not collide. `None` on any I/O error.
-pub(crate) fn launch_settings_path_in(dir: &Path) -> Option<PathBuf> {
+fn write_launch_file(dir: &Path, name: &str, value: &Value) -> Option<PathBuf> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static N: AtomicUsize = AtomicUsize::new(0);
-    let path = dir.join(LAUNCH_FILE);
-    let bytes = serde_json::to_vec_pretty(&launch_settings()).ok()?;
+    let path = dir.join(name);
+    let bytes = serde_json::to_vec_pretty(value).ok()?;
     if launch_file_ok(&path, &bytes) {
         return Some(path);
     }
@@ -428,8 +458,49 @@ pub(crate) fn launch_settings_path_in(dir: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
-pub(crate) fn launch_settings_path() -> Option<PathBuf> {
-    launch_settings_path_in(&dirs::data_local_dir()?.join("gitwand"))
+pub(crate) fn launch_settings_path_in(dir: &Path) -> Option<PathBuf> {
+    write_launch_file(dir, LAUNCH_FILE, &launch_settings())
+}
+
+fn launch_dir() -> Option<PathBuf> {
+    Some(dirs::data_local_dir()?.join("gitwand"))
+}
+
+/// The files of a guarded launch: with all of GitWand's hooks, and with the
+/// guard alone.
+const GUARD_FILES: [&str; 2] = ["claude-guard.json", "claude-guard-only.json"];
+
+fn guard_args_in(dir: Option<&Path>, all: bool) -> Result<Vec<String>, String> {
+    let file = dir
+        .and_then(|d| write_launch_file(d, GUARD_FILES[usize::from(!all)], &guard_settings(all)))
+        .ok_or("GitWand could not write the settings that hold this task's guardrails.")?;
+    Ok(vec![
+        "--settings".to_string(),
+        file.to_string_lossy().into_owned(),
+    ])
+}
+
+/// The settings a `claude` starts with. `guarded`: its task has rules it must
+/// ask about, and it does not start without them. Otherwise GitWand's hooks,
+/// unless the global install has them.
+pub(crate) fn launch_args(guarded: bool) -> Result<Vec<String>, String> {
+    let current = global_hooks_current();
+    if guarded {
+        return guard_args_in(launch_dir().as_deref(), !current);
+    }
+    Ok(super::terminal::agent_args(
+        "claude",
+        current,
+        launch_dir()
+            .and_then(|d| launch_settings_path_in(&d))
+            .as_deref(),
+    ))
+}
+
+/// Whether these are the arguments of a guarded launch.
+pub(crate) fn is_guarded_launch<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> bool {
+    args.filter_map(|a| Path::new(a).file_name()?.to_str())
+        .any(|n| GUARD_FILES.contains(&n))
 }
 
 /// Whether the global hooks in `dir` are installed and current.
@@ -768,6 +839,69 @@ mod tests {
             .contains(r#"-H "X-GitWand-Event: PostToolUseFailure""#));
         assert_eq!(h["Stop"][0]["hooks"][0]["timeout"], 5);
         assert_eq!(launch_settings()["hooks"], h);
+    }
+
+    #[test]
+    fn a_guarded_launch_asks_before_each_call_and_cannot_be_switched_off() {
+        let all = guard_settings(true);
+        assert_eq!(all["disableAllHooks"], false);
+        let pre = all["hooks"]["PreToolUse"].as_array().unwrap();
+        // The status hook as it always was, then the guard.
+        assert_eq!(pre[0], gitwand_hooks()["PreToolUse"][0]);
+        assert_eq!(pre[1]["matcher"], "*");
+        assert_eq!(pre[1]["hooks"][0]["onFailure"], "block");
+        assert_eq!(all["hooks"]["Stop"], gitwand_hooks()["Stop"]);
+        // With the global hooks, only the guard: no event arrives twice.
+        assert_eq!(
+            guard_settings(false)["hooks"],
+            json!({ "PreToolUse": [pre[1]] })
+        );
+        assert_eq!(GUARD_UNANSWERED.find('\''), None);
+
+        let d = std::env::temp_dir().join(format!("gitwand-guard-{}", uuid::Uuid::new_v4()));
+        for all in [true, false] {
+            let args = guard_args_in(Some(&d), all).unwrap();
+            assert_eq!(args[0], "--settings");
+            let text = std::fs::read(&args[1]).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&text).unwrap(),
+                guard_settings(all)
+            );
+            let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+            assert!(is_guarded_launch(args.iter().map(|a| a.as_os_str())));
+        }
+        let plain = [
+            std::ffi::OsStr::new("--settings"),
+            "/x/claude-hooks.json".as_ref(),
+        ];
+        assert!(!is_guarded_launch(plain.into_iter()));
+        std::fs::remove_dir_all(&d).unwrap();
+        // Not written: not started.
+        assert!(guard_args_in(None, true).is_err());
+    }
+
+    /// The real command, GitWand gone: the call is refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_guard_nobody_answers_refuses() {
+        use std::io::Write;
+        for url in [Some("http://127.0.0.1:9/hook"), None] {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", &guard_command()])
+                .env_remove("GITWAND_HOOK_URL")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped());
+            if let Some(url) = url {
+                c.env("GITWAND_HOOK_URL", url);
+            }
+            let mut child = c.spawn().unwrap();
+            let body = vec![b'x'; 200_000];
+            child.stdin.take().unwrap().write_all(&body).unwrap();
+            let o = child.wait_with_output().unwrap();
+            assert!(o.status.success());
+            let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+            assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
+        }
     }
 
     #[test]

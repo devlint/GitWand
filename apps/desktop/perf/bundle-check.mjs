@@ -543,7 +543,9 @@ const BUDGETS = {
   // 2026-12-31: 6057, dragging a terminal tab (lazy; main unchanged); measured, same authorisation.
   // 2026-12-31: 6060, the activity panel's filters and their strings in 5 languages (lazy; main
   // unchanged); measured, same authorisation.
-  total_max_kb: 6060,
+  // 2026-12-31: 6079, the guardrails on files and commands and their strings in 5 languages
+  // (lazy; main unchanged); measured, same authorisation.
+  total_max_kb: 6079,
 };
 
 if (!safeStatDir(DIST)) {

@@ -1094,6 +1094,7 @@ pub(crate) fn spawn_session_for(
         }
         _ => None,
     };
+    let hooked = kind_label == "claude" && rules.as_ref().is_some_and(|r| r.decides());
 
     // First-class agent vs shell resolution. Each agent is resolved via its
     // dedicated binary resolver (same logic as detect_*_cli) rather than
@@ -1122,15 +1123,11 @@ pub(crate) fn spawn_session_for(
             // An agent is never a login shell.
             let mut cmd = CommandBuilder::new(&program);
             if agent == "claude" {
-                cmd.args(agent_args(
-                    agent,
-                    super::claude_hooks::global_hooks_current(),
-                    super::claude_hooks::launch_settings_path().as_deref(),
-                ));
+                cmd.args(super::claude_hooks::launch_args(hooked).map_err(guard_refused)?);
             }
             cmd.args(resume);
-            if let Some(rules) = rules.filter(|_| agent == "codex") {
-                let held = super::guardrails::holds(rules);
+            if let Some(rules) = rules.as_ref().filter(|_| agent == "codex") {
+                let held = rules.holds_git();
                 let known = super::ai::help_mentions(
                     &program,
                     super::ai::AiCli::Codex,
@@ -1216,7 +1213,7 @@ pub(crate) fn spawn_session_for(
             id,
             &spec.cwd,
             &shown,
-            rules,
+            (&rules, hooked),
             spec.identity.as_ref(),
             path.as_deref(),
         )

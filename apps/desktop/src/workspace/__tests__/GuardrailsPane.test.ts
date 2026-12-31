@@ -14,7 +14,7 @@ const onSet = vi.fn();
 async function mount(data: Guardrails | null, more: Record<string, unknown> = {}) {
   host = document.createElement("div");
   document.body.appendChild(host);
-  app = createApp({ render: () => h(GuardrailsPane, { data, error: null, saving: false, refusals: [], moves: [], stale: false, onSet, ...more }) });
+  app = createApp({ render: () => h(GuardrailsPane, { root: "/repo/task", data, error: null, saving: false, refusals: [], moves: [], stale: false, onSet, ...more }) });
   app.mount(host);
   await nextTick();
 }
@@ -79,5 +79,40 @@ describe("GuardrailsPane", () => {
     const rows = [...host.querySelectorAll(".ws-guard__refusals li span")].map((e) => e.textContent);
     expect(rows).toEqual([tw("guard.refusedOther"), tw("guard.refused", "git cherry-pick")]);
     expect(has(".ws-guard__stale")).toBe(true);
+  });
+
+  const add = async (rule: string, text: string) => {
+    const input = host.querySelector<HTMLInputElement>(`[data-rule="${rule}"] input`)!;
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
+    host.querySelector(`[data-rule="${rule}"] form`)!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await nextTick();
+    return input;
+  };
+
+  it("adds and removes files and commands, the rest of the rules kept", async () => {
+    const rules: GuardRules = { ...NO_COMMIT, paths: ["docs/"], deny: [{ match: "exact", text: "make" }] };
+    await mount({ rules, own: true, defaults: null });
+    expect((await add("paths", "/repo/task/src/")).value).toBe("");
+    expect(onSet).toHaveBeenLastCalledWith({ ...rules, paths: ["docs/", "src/"] });
+    await add("deny", " gh pr ");
+    expect(onSet).toHaveBeenLastCalledWith({ ...rules, deny: [...rules.deny!, { match: "prefix", text: "gh pr" }] });
+    host.querySelector<HTMLButtonElement>('[data-rule="paths"] .ws-guardlist__remove')!.click();
+    expect(onSet).toHaveBeenLastCalledWith({ ...rules, paths: [] });
+    expect(host.textContent).toContain(tw("guard.gapListsAgents"));
+  });
+
+  it("a text that is no rule stays in the field, with why", async () => {
+    await mount({ rules: OPEN, own: false, defaults: null });
+    expect((await add("paths", "../x")).value).toBe("../x");
+    expect(host.querySelector('[data-rule="paths"] [role="alert"]')!.textContent).toBe(tw("guard.errorPath"));
+    expect(onSet).not.toHaveBeenCalled();
+    // Nothing set: no gap to own up to.
+    expect(host.textContent).not.toContain(tw("guard.gapListsAgents"));
+  });
+
+  it("paths alone cannot become the default", async () => {
+    await mount({ rules: { ...OPEN, paths: ["docs/"] }, own: true, defaults: null });
+    expect(has(".ws-guard__default")).toBe(false);
   });
 });

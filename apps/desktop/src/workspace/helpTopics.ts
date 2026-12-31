@@ -91,7 +91,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     intro: ["help.guardrails.intro1", "help.guardrails.intro2"],
     example: ["help.guardrails.example1"],
     steps: ["help.guardrails.step1", "help.guardrails.step2", "help.guardrails.step3", "help.guardrails.step4"],
-    notes: ["help.guardrails.note1", "help.guardrails.note2", "help.guardrails.note3", "help.guardrails.note4", "help.guardrails.note5", "help.guardrails.note6"],
+    notes: ["help.guardrails.note1", "help.guardrails.note2", "help.guardrails.note3", "help.guardrails.note4", "help.guardrails.note5", "help.guardrails.note6", "help.guardrails.note7", "help.guardrails.note8"],
     seeAlso: ["background-runs", "welcome"],
   },
 ];

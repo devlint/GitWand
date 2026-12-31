@@ -46,6 +46,8 @@ const props = defineProps<{
   watcher: TreeWatcher | null;
   /** A live tab of this task has an agent working: a commit asks first. */
   agentWorking?: boolean;
+  /** The task's guardrails: what it may change. Absent: everything. */
+  allowedPaths?: readonly string[];
   /** Opened from where the focus was lost: the view takes it, then says so (`focused`). */
   takeFocus?: boolean;
 }>();
@@ -311,6 +313,7 @@ defineExpose({
         :changes="changes"
         :selected="activePath"
         :error="changesError"
+        :allowed-paths="allowedPaths"
         @activate="onActivate"
         @retry="refreshChanges"
       />

@@ -12,6 +12,7 @@ import BaseModal from "../components/BaseModal.vue";
 import { useI18n } from "../composables/useI18n";
 import { useSettings } from "../composables/useSettings";
 import { guardrailsGet } from "../utils/backend-guardrails";
+import { decides } from "./guardrails";
 import { runAgentInfo, type LoginKind, type RunAgentId, type RunAgentInfo } from "../utils/backend-runs";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
@@ -93,11 +94,16 @@ function pickAgent(agent: RunAgentId) {
 
 /** The task holds commits: the run cannot commit either (a run never pushes, whatever the task says). */
 const noCommit = ref(false);
+/** The task has rules on files or commands: only a Claude run asks about them. */
+const hasLists = ref(false);
 
 onMounted(() => {
   input.value?.focus();
   // Unreadable guardrails: the start itself is refused, and says why.
-  void guardrailsGet(props.task.path).then((g) => (noCommit.value = g.rules.commit === "blocked"), () => {});
+  void guardrailsGet(props.task.path).then((g) => {
+    noCommit.value = g.rules.commit === "blocked";
+    hasLists.value = decides(g.rules);
+  }, () => {});
   void loadInfo(form.agent);
 });
 
@@ -230,6 +236,7 @@ function onKey(e: KeyboardEvent) {
         </div>
       </div>
       <p v-if="noCommit" class="ws-run__note ws-run__guard">{{ tw(form.agent === "vibe" ? "guard.runNoCommitVibe" : "guard.runNoCommit") }}</p>
+      <p v-if="hasLists" class="ws-run__note ws-run__guard-lists">{{ form.agent === "claude" ? tw("guard.runLists") : tw("guard.runListsNotHeld", agentName) }}</p>
       <p v-if="noDollarKey" class="ws-run__note">{{ tw(noDollarKey) }}</p>
       <p v-if="loginLine" class="ws-run__note">{{ loginLine }}</p>
       <div v-if="caps.dollar && (!subscription || form.useBudget)" class="ws-run__field">

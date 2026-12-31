@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import type { GuardEvents, GuardMove, GuardRefusal, GuardRules, Guardrails } from "../../utils/backend-guardrails";
-import { gapKeys, heldKey } from "../guardrails";
+import { MAX_PATHS, commandRule, gapKeys, heldKey, heldParts, isOutside, pathRule, refusalText, sameRules } from "../guardrails";
+import { tw } from "../../utils/workspaceStrings";
 import { GUARD_POLL_MS, useGuardrails } from "../useGuardrails";
 
 const OPEN: GuardRules = { push: "agent", commit: "agent" };
@@ -168,5 +169,53 @@ describe("guardrails in words", () => {
     expect(gapKeys("commit", false)).toContain("guard.gapVibeCommit");
     expect(gapKeys("push", false)).not.toContain("guard.gapVibeCommit");
     expect(gapKeys("push", true)).toContain("guard.gapWindows");
+  });
+});
+
+describe("rules on files and commands", () => {
+  it("a typed path becomes the rule the backends take", () => {
+    const rule = (typed: string, have: string[] = []) => pathRule(typed, "/r/task", have);
+    expect(rule(" ./docs//new/ ")).toEqual({ rule: "docs/new/" });
+    expect(rule("/r/task/README.md")).toEqual({ rule: "README.md" });
+    expect(rule("apps\\desktop")).toEqual({ rule: "apps/desktop" });
+    expect(pathRule("C:\\r\\task\\src", "C:\\r\\task", [])).toEqual({ rule: "src" });
+    for (const bad of ["", ".", "/r/task", "/r/task2/a", "/etc", "../x", "a/../b", "~/x", "C:/x", ".git/x"]) expect(rule(bad), bad).toEqual({ error: "guard.errorPath" });
+    expect(rule("a\u202eb")).toEqual({ error: "guard.errorHidden" });
+    expect(rule("a".repeat(501))).toEqual({ error: "guard.errorLong" });
+    expect(rule("docs", ["docs/"])).toEqual({ error: "guard.errorTwice" });
+    expect(rule("z", Array.from({ length: MAX_PATHS }, (_, i) => `p${i}`))).toEqual({ error: "guard.errorMany" });
+  });
+
+  it("a typed command too", () => {
+    expect(commandRule(" gh pr ", "prefix", [])).toEqual({ rule: { match: "prefix", text: "gh pr" } });
+    expect(commandRule("  ", "prefix", [])).toEqual({ error: "guard.errorEmpty" });
+    expect(commandRule("a", "exact", [{ match: "exact", text: "a" }])).toEqual({ error: "guard.errorTwice" });
+    expect(commandRule("a", "exact", [{ match: "prefix", text: "a" }])).toHaveProperty("rule");
+  });
+
+  it("a file is outside only of the paths that are set", () => {
+    const paths = ["docs/", "README.md"];
+    expect(["docs/a", "README.md", "docs2/a", "src/README.md"].map((f) => isOutside(f, paths))).toEqual([false, false, true, true]);
+    expect(isOutside("x", undefined)).toBe(false);
+  });
+
+  it("counts in what is held, in what is the same, and in the refusals", () => {
+    const rules: GuardRules = { ...NO_COMMIT, paths: ["a", "b"], deny: [{ match: "exact", text: "x" }] };
+    expect(heldParts(rules, tw)).toEqual([tw("guard.heldCommit"), tw("guard.heldPaths", 2), tw("guard.heldCommands", 1)]);
+    expect(sameRules(rules, NO_COMMIT)).toBe(false);
+    expect(sameRules({ ...OPEN, paths: [] }, OPEN)).toBe(true);
+    expect(refusalText({ rule: "paths", command: "src/a" }, tw)).toBe(tw("guard.refusedPath", "src/a"));
+    expect(refusalText({ rule: "deny", command: "gh" }, tw)).toBe(tw("guard.refusedCommand", "gh"));
+    expect(refusalText({ rule: "deny", command: "" }, tw)).toBe(tw("guard.refusedUnread"));
+  });
+
+  it("made the default, a task keeps its own paths", async () => {
+    const rules: GuardRules = { ...NO_COMMIT, paths: ["docs/"] };
+    api.get.mockImplementation(async () => answer(rules, true));
+    start();
+    await settle();
+    await g.useAsDefault();
+    expect(api.setDefaults).toHaveBeenCalledWith("/a", rules);
+    expect(api.set).toHaveBeenCalledWith("/a", rules);
   });
 });

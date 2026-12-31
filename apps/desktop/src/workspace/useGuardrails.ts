@@ -158,8 +158,8 @@ export function useGuardrails(o: {
       save(async (path) => {
         const rules = data.value?.rules ?? null;
         await api.setDefaults(path, rules);
-        // The task follows it from now on, as the others do.
-        return api.set(path, null);
+        // The task follows it from now on, as the others do; its paths are its own.
+        return api.set(path, rules?.paths?.length ? rules : null);
       }),
     stop() {
       stopped = true;

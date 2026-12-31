@@ -23,6 +23,7 @@ const CONFIRMED = "compared with the folder the worktree gets, never used as one
 const ISSUE_TARGET = "an owner/repo on the forge, one of those devIssueTargets finds for cwd";
 const LISTED = "compared with the tasks and records of cwd, and noted in its task file: nothing is read or run in them";
 const LISTED_ELSEWHERE = "the task routes share one handler, where /api/tasks-sync alone reads it";
+const RULE_PATHS = "arePaths: relative, without `..`; stored, then compared with a file resolved by safeRepoPath, never opened";
 const FILES = "files of the repository, only compared or given to git log after --";
 
 /**
@@ -51,6 +52,8 @@ export const EXEMPT_FOLDERS = new Map([
   ["/api/workspace-read path", WORKSPACE],
   ["/api/list-dir path", "folder names only, for the picker that stands in for the native one"],
   // Beside a `cwd`.
+  ["/api/guardrails-set rules.paths", RULE_PATHS],
+  ["/api/guardrails-set-defaults rules.paths", RULE_PATHS],
   ["/api/git-stage paths", PATHSPECS],
   ["/api/git-unstage paths", PATHSPECS],
   ["/api/git-discard paths", PATHSPECS],

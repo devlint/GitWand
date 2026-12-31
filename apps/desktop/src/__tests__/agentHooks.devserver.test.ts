@@ -1231,6 +1231,36 @@ describe("hook endpoint: PermissionRequest", () => {
   });
 });
 
+describe("hook endpoint: the guard's question", () => {
+  const post = async (port: number, body: string) => {
+    const res = await fetch(`http://127.0.0.1:${port}/hook`, {
+      method: "POST",
+      headers: { authorization: "Bearer t", "x-gitwand-session": "7", "x-gitwand-event": "Guard" },
+      body,
+    });
+    return [res.status, await res.text()];
+  };
+
+  it("prints the refusal, else 204; never a status event", async () => {
+    const emit = vi.fn();
+    const decide = vi.fn((_id: number, body: { tool_name: string }) => (body.tool_name === "Bash" ? '{"no":1}' : null));
+    const server: Server = createServer(hooks.createDevHookHandler({ token: "t", emit, decide }));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const { port } = server.address() as AddressInfo;
+      // Larger than a status may be: a Write carries the whole file.
+      expect(await post(port, JSON.stringify({ tool_name: "Bash", x: "a".repeat(100_000) }))).toEqual([200, '{"no":1}']);
+      expect(await post(port, '{"tool_name":"Read"}')).toEqual([204, ""]);
+      expect((await post(port, "nope"))[0]).toBe(400);
+      expect(decide).toHaveBeenCalledTimes(2);
+      expect(decide.mock.calls[0][0]).toBe(7);
+      expect(emit).not.toHaveBeenCalled();
+    } finally {
+      server.close();
+    }
+  });
+});
+
 describe("hook endpoint pre-check", () => {
   it("validates headers without reading, parsing or summarizing a body", () => {
     const headers = { authorization: "Bearer t", "x-gitwand-session": "4", "x-gitwand-event": "PermissionRequest" };

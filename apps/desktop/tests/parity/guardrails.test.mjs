@@ -5,11 +5,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { __resetGuardWatchForTests, agentTabArgs, devGuardEvents, devGuardRun, devGuardTab, devGuardrailsGet, devGuardrailsSet, devGuardrailsSetDefaults, parseGuardLine } from "../../dev-guardrails.mjs";
+import { devGuardSettings } from "../../dev-agent-hooks.mjs";
+import { evaluateCall } from "../../dev-guard-rules.mjs";
 import { allMoves, beginOwnWrite, writesCommits } from "../../dev-guard-moves.mjs";
 import { COMMIT_REFUSAL_SENTENCE, mirrorKey, mirrorPlan, mirrorStub, pushBlockEntries, shimCmds, shimDirName, shimFiles, shimParams } from "../../dev-push-block.mjs";
 import { runProbe } from "./probe.mjs";
@@ -57,7 +59,7 @@ describe("guardrails: the store", () => {
 
   it("a file that cannot be read is the same error, and stays as it is", () => {
     mkdirSync(join(root, "store"));
-    for (const text of ["{", "{}", "[]", '{"version":2}', '{"version":1,"x":1}', '{"version":1,"tasks":{"a":{"rules":{"push":"no","commit":"agent"},"gitDir":"/a"}}}']) {
+    for (const text of ["{", "{}", "[]", '{"version":3}', '{"version":2,"defaults":{"push":"agent","commit":"agent","paths":["/x"]}}', '{"version":1,"x":1}', '{"version":1,"tasks":{"a":{"rules":{"push":"no","commit":"agent"},"gitDir":"/a"}}}']) {
       writeFileSync(store, text);
       const r = probe("get", { cwd: repo, store });
       expect(r.ok, text).toBe(false);
@@ -87,11 +89,61 @@ describe("guardrails: the store", () => {
   });
 
   it("refuses rules it does not know", () => {
-    for (const rules of [{ push: "agent" }, { push: "agent", commit: "ask" }, { ...RULES.both, x: 1 }]) {
+    const deny = (rule) => ({ ...RULES.open, deny: [rule] });
+    const paths = (...p) => ({ ...RULES.open, paths: p });
+    for (const rules of [{ push: "agent" }, { push: "agent", commit: "ask" }, { ...RULES.both, x: 1 }, deny({ match: "glob", text: "a" }), deny({ match: "exact", text: " a" }), deny({ match: "exact", text: "a", x: 1 }), deny({ match: "exact" }), { ...RULES.open, deny: null }, paths(""), paths("/a"), paths("../a"), paths("./a"), paths("a//b"), paths("a\\b"), paths("C:/a"), paths("~/a"), paths(".GIT/x"), paths("a\u202eb"), paths("a".repeat(501)), paths(...Array(21).fill("a")), { ...RULES.open, paths: "a" }]) {
       expect(probe("set", { cwd: repo, store, rules }).error).toBe("invalid guardrails");
       expect(() => devGuardrailsSet(repo, rules, store)).toThrow("invalid guardrails");
     }
     expect(existsSync(store)).toBe(false);
+  });
+});
+
+describe("guardrails: what Claude asks before each call", () => {
+  const gh = { match: "prefix", text: "gh  pr" };
+
+  it("each side keeps the paths and commands the other wrote, in the same file", () => {
+    const rules = { ...RULES.open, paths: ["docs/", "é à.md"], deny: [gh, { match: "exact", text: "pnpm publish" }] };
+    devGuardrailsSet(repo, rules, store);
+    expect(JSON.parse(readFileSync(store, "utf8")).version).toBe(2);
+    expect(probe("get", { cwd: repo, store }).value).toEqual({ rules, own: true, defaults: null });
+    const js = readFileSync(store, "utf8");
+    expect(probe("set", { cwd: repo, store, rules }).value).toEqual(devGuardrailsGet(repo, store));
+    expect(JSON.parse(readFileSync(store, "utf8"))).toEqual(JSON.parse(js));
+    // Paths never become the default; none at all is no rule.
+    const set = probe("set-defaults", { cwd: repo, store, rules }).value;
+    expect(set.defaults).toEqual({ ...RULES.open, deny: rules.deny });
+    expect(devGuardrailsSetDefaults(repo, rules, store)).toEqual(set);
+    for (const empty of [{ ...RULES.open, paths: [], deny: [] }, { ...RULES.open, paths: null }]) {
+      expect(probe("set", { cwd: repo, store, rules: empty }).value.rules).toEqual(RULES.open);
+      expect(devGuardrailsSet(repo, empty, store).rules).toEqual(RULES.open);
+    }
+  });
+
+  it("both sides answer every call alike", () => {
+    mkdirSync(join(repo, "docs", "in"), { recursive: true });
+    mkdirSync(join(repo, "src"));
+    symlinkSync(join(repo, "src"), join(repo, "docs", "link"));
+    symlinkSync(join(root, "nowhere"), join(repo, "docs", "dangling"));
+    const rules = { ...RULES.open, paths: ["docs/", "README.md"], deny: [gh, { match: "exact", text: "pnpm publish" }] };
+    const write = (file_path, tool = "Write", cwd = repo) => ({ tool, input: { file_path }, cwd });
+    const run = (command, tool = "Bash") => ({ tool, input: { command }, cwd: repo });
+    const allowed = [write("docs/a.md"), write(join(repo, "docs/new/x.md")), write("README.md", "Edit"), write("docs/link/../README.md"), write("a.md", "Edit", join(repo, "docs", "in")), write("../b.md", "Edit", join(repo, "docs", "in")), write("src/a", "Read"), run("ls"), run("echo gh pr"), run("gh prs"), run("pnpm publish --dry-run"), run("echo > src/a")];
+    const refused = [write("src/a.ts"), write("docs2/a"), write("README.md.x"), write("docs/link/a.ts"), write("docs/dangling"), write("../x"), write("/etc/hosts"), write("~/x"), write(" docs/a"), write(""), write("a\u202eb\n"), write("docs/a.md", "Edit", "docs"), { tool: "NotebookEdit", input: { file_path: "docs/a" }, cwd: repo }, write("."),
+      run("gh pr create"), run("cd a && gh   pr list"), run("a;gh pr x"), run("a\ngh pr x"), run("gh \\\n pr x"), run("x $(gh pr list)"), run("`gh pr list`"), run("A=1 B=$x sudo gh pr list"), run("if a; then gh pr x; fi"), run("a&gh pr x", "Monitor"), run(" pnpm\tpublish "), run("S=secret gh pr x", "PowerShell"), { tool: "Bash", input: {}, cwd: repo }];
+    for (const [calls, isRefused] of [[allowed, false], [refused, true]]) {
+      for (const c of calls) {
+        const rust = probe("evaluate", { rules, root: repo, ...c });
+        expect(rust.ok, rust.error).toBe(true);
+        expect(rust.value, JSON.stringify(c)).toEqual(evaluateCall(rules, repo, c.tool, c.input, c.cwd));
+        expect(rust.value !== null, JSON.stringify(c)).toBe(isRefused);
+        expect(JSON.stringify(rust.value)).not.toContain("secret");
+      }
+    }
+  });
+
+  it("both sides start a guarded Claude with the same settings", () => {
+    for (const all of [true, false]) expect(probe("launch", { all }).value).toEqual(devGuardSettings(all));
   });
 });
 

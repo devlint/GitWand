@@ -71,7 +71,7 @@ let app: App | null = null;
 let current: { changes: TaskChanges | null; selected?: string | null } | null = null;
 let host: HTMLElement;
 
-function render(props: { changes: TaskChanges | null; selected?: string | null; error?: string | null }) {
+function render(props: { changes: TaskChanges | null; selected?: string | null; error?: string | null; allowedPaths?: string[] }) {
   // Reactive: a test can hand the list a refreshed set of rows.
   props = reactive(props) as typeof props;
   current = props;
@@ -84,6 +84,7 @@ function render(props: { changes: TaskChanges | null; selected?: string | null; 
         changes: props.changes,
         selected: props.selected ?? null,
         error: props.error ?? null,
+        allowedPaths: props.allowedPaths,
         onActivate: (p: string, pinned: boolean) => events.push(["activate", p, pinned]),
         onRetry: () => events.push(["retry"]),
       }),
@@ -118,6 +119,20 @@ describe("ChangesList", () => {
     expect(a.querySelector(".cl__dot")).toBeNull();
     expect(rows()[1]!.querySelector(".cl__dot")).not.toBeNull();
     expect(rows()[1]!.querySelector(".cl__status")!.textContent).toBe("A");
+  });
+
+  it("marks what is outside the files the task may change, once it has such a rule", async () => {
+    const list = changes([file("src/a.ts"), file("docs/b.md")]);
+    render({ changes: list });
+    await nextTick();
+    expect(host.querySelector(".cl__outside, .cl__outside-note")).toBeNull();
+    app!.unmount();
+    host.remove();
+    render({ changes: list, allowedPaths: ["docs/"] });
+    await nextTick();
+    expect(rows().map((r) => r.querySelector(".cl__outside") !== null)).toEqual([true, false]);
+    expect(rows()[0]!.textContent).toContain(tw("filesModeOutsideMark"));
+    expect(host.querySelector(".cl__outside-note")!.textContent).toBe(tw("filesModeOutsideOne", 1));
   });
 
   it("uncommitted_only_shows_reason_never_no_changes", async () => {

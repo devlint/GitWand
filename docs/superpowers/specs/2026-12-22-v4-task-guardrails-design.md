@@ -75,6 +75,30 @@ The real CLIs, each driven in a PTY with isolated settings and a local fake mode
 - A `~/.zshenv` that puts another `git` first on `PATH` hides the shim from any agent: the env layer still holds a push.
 - One shim directory per content is enough: `GITWAND_SESSION` reaches the shim wherever the shim is reached, so a refusal can name its session.
 
+### Spike GR-2 (2026-12-31, macOS, Claude Code 2.1.358)
+
+The real CLI with isolated settings and a local fake model that asks for one `Bash` or `Write` call; the test is whether the file it writes exists afterwards. `PreToolUse` hook passed with `--settings`. One run per case.
+
+| Case | Result |
+|---|---|
+| No hook: `bypassPermissions`, `auto` (`Bash`), `acceptEdits` (`Write`), in `-p` | the call runs (control) |
+| Deny, in `-p`: `bypassPermissions`, `acceptEdits`, `auto`, `default` | refused in all four; the agent reads the reason |
+| Deny, interactive tab: `bypassPermissions` (`Bash`), `acceptEdits` (`Write`) | refused; without the hook both run |
+| Deny beside another hook that answers `allow` | the deny wins |
+| Hook past its `timeout`, or failing (exit 1) | **the call runs**; with `onFailure: "block"` it is refused |
+| `Write` of 200,000 characters | the hook receives the whole body (200,765 bytes) |
+| `disableAllHooks: true` in the repository's `.claude/settings.json` | **the hook never runs and the call goes through** |
+| The same, with `disableAllHooks: false` in the launch's `--settings` | refused |
+
+What slice 2 must do because of it:
+
+- set `onFailure: "block"` on a guarded launch's `PreToolUse` hook, besides the deny printed when the endpoint cannot be reached (D6);
+- set `disableAllHooks: false` in the `--settings` of a guarded launch: an agent can write the repository's settings, so without it a task could lift its own guardrails at the next session;
+- give a guarded `PreToolUse` the 1 MiB body limit (D6);
+- take `paths` and `deny` as not enforced where GitWand does not pass `--settings` (a `claude` typed in a shell tab): the same setting turns the installed hooks off. The pane says so.
+
+Not checked: `disableAllHooks` written while a session is open, managed settings (they rank above `--settings`), subagents, Windows and Linux.
+
 ### Decisions
 
 _These are the author's design choices. None is the maintainer's unless the text cites where it was recorded._
@@ -167,6 +191,17 @@ Where it departs from the text around it, this section holds.
 - **GitWand's own commits are left out** by the time they were made: a command that takes `identity` opens a window for as long as it runs (`own_writes.rs`, opened by `RepoDir`; the gate of the dev-server). A commit the person makes in a terminal is listed: the sentence says "by an agent, or by you in a terminal".
 - **Protected**: `main`, `master`, the target of `origin/HEAD`, and the branch the task was created from or is stacked on; never the task's own. Left out: a move made in a checkout of that branch (the person, or an agent, working there), a new branch, and a move between two commits a remote already has.
 - **Known limits**: a commit made in the same second as one of GitWand's; an agent that goes and works in the checkout of `main`; a shell tab, whose agent is not a session of the guardrails.
+
+### As built, slice 2 (2026-12-31, branch `v4-guardrails-claude`)
+
+- **A hook of its own, not the status hook.** Departs from D6: the installed `PreToolUse` status hook is untouched. A Claude session started while its task has `paths` or `deny` rules gets a second `PreToolUse` hook, in the file its `--settings` names (`claude-guard.json`, or `claude-guard-only.json` when the hooks are installed globally). No environment variable, no refresh of an existing install, nothing changes for a task without such rules.
+- **Fails closed.** No answer within 5 s, a refused or oversized request: the call is denied, and the sentence says GitWand did not answer. A session whose settings file cannot be written does not start.
+- **`paths`**: `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, on the canonical target. **`deny`**: `Bash`, `PowerShell`, `Monitor`, exact or prefix, on each piece of a compound command. A refusal shown to the person names the file or the rule, never the command, which may hold a secret.
+- **Live**: a change applies at once to a session that has the hook. One started without any such rule gets it at its next start, and the pane says so.
+- **Store**: `paths` never go into the defaults. The file is version 2 only once such a rule exists, so that 4.0 refuses it rather than ignore a rule.
+- **Files outside `paths`** are marked in Files (left over from slice 4), whoever wrote them.
+- **Tried** with the real CLI 2.1.358 against a fake local API, through the dev-server: a run, a tab, hooks installed globally, a repository that sets `disableAllHooks`, a 200 kB write, a rule lifted during the session. Not tried: the packaged app, Windows, Linux.
+- **Not held**: a script or `bash -c`, a shell command that writes elsewhere, a `claude` typed in a terminal or started by an agent, the four other agents.
 
 ## What differs by agent and by OS
 

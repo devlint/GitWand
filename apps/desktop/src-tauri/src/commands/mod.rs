@@ -19,6 +19,7 @@ pub(crate) mod gitea;
 pub(crate) mod github_api;
 pub(crate) mod gitlab;
 pub(crate) mod guard_moves;
+pub(crate) mod guard_rules;
 pub(crate) mod guardrails;
 pub(crate) mod identity;
 pub(crate) mod identity_commits;

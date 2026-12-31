@@ -15,8 +15,9 @@ vi.mock("../../utils/backend-runs", () => ({
 }));
 
 let commit: "agent" | "blocked" = "agent";
+let lists: { deny?: { match: "prefix" | "exact"; text: string }[] } = {};
 vi.mock("../../utils/backend-guardrails", () => ({
-  guardrailsGet: vi.fn(async () => ({ rules: { push: "agent", commit }, own: false, defaults: null })),
+  guardrailsGet: vi.fn(async () => ({ rules: { push: "agent", commit, ...lists }, own: false, defaults: null })),
 }));
 
 import { runAgentInfo } from "../../utils/backend-runs";
@@ -73,6 +74,21 @@ describe("RunLaunchForm", () => {
     await mount();
     commit = "agent";
     expect(dlg().querySelector(".ws-run__guard")!.textContent).toBe(tw("guard.runNoCommit"));
+  });
+
+  it("says whether the task's rules on files and commands apply to the run", async () => {
+    await mount();
+    expect(dlg().querySelector(".ws-run__guard-lists")).toBeNull();
+    app!.unmount();
+    document.body.innerHTML = "";
+    lists = { deny: [{ match: "prefix", text: "gh pr" }] };
+    await mount();
+    lists = {};
+    const line = () => dlg().querySelector(".ws-run__guard-lists")!.textContent;
+    expect(line()).toBe(tw("guard.runLists"));
+    radio("codex").click();
+    await flush();
+    expect(line()).toContain("Codex");
   });
 
   it("checking the agent is a muted status line, not a red alert", async () => {

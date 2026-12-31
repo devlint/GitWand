@@ -172,7 +172,7 @@ import { AGENT_SEND_KEY, createAgentSend } from "./agentSend";
 import { createTurnCapture } from "./turnCapture";
 import { restoreBusyReason } from "./restorePoints";
 import { useRestoreCount } from "./useRestoreCount";
-import { guardRefusalDetail, heldKey, moveIds, moveText, refusalText } from "./guardrails";
+import { guardRefusalDetail, heldParts, moveIds, moveText, refusalText } from "./guardrails";
 import { useGuardrails } from "./useGuardrails";
 import { useResizeObserver } from "../composables/useResizeObserver";
 import {
@@ -2250,11 +2250,11 @@ const guardrails = useGuardrails({
   announceMove: (m) => tellGuard("guard-moved", m, `${moveText(m, tw)} (${moveIds(m)})`),
 });
 const guardChip = computed(() => {
-  const held = guardrails.data.value && heldKey(guardrails.data.value.rules);
+  const held = guardrails.data.value ? heldParts(guardrails.data.value.rules, tw) : [];
   const n = guardrails.refusals.value.length;
   const seen = guardrails.moves.value.length;
-  if (!held && n === 0 && seen === 0) return null;
-  const parts = [...(held ? [tw(held)] : []), ...(seen > 0 ? [tw("guard.movedCount", seen)] : []), ...(n > 0 ? [n === 1 ? tw("guard.refusedCountOne") : tw("guard.refusedCount", n)] : [])];
+  if (held.length === 0 && n === 0 && seen === 0) return null;
+  const parts = [...held, ...(seen > 0 ? [tw("guard.movedCount", seen)] : []), ...(n > 0 ? [n === 1 ? tw("guard.refusedCountOne") : tw("guard.refusedCount", n)] : [])];
   return { text: parts.join(" · "), label: tw("guard.chipLabel", parts.join(" · ")) };
 });
 const prSink = createPrFeedSink({
@@ -2937,6 +2937,7 @@ useWorkspaceMenu({
           :shown="path === selectedPath && selectedMode === 'files' && !modeReplaced"
           :watcher="repoWatcher"
           :agent-working="tabsOf(path).some((tab) => tab.alive && tab.status === 'working')"
+          :allowed-paths="path === selectedPath ? guardrails.data.value?.rules.paths : undefined"
           :take-focus="openedFocusAsk === path"
           @focused="openedFocusAsk = null"
           @request-close-tab="(id: number) => void onRequestCloseTab(path, id)"
@@ -3043,6 +3044,7 @@ useWorkspaceMenu({
       <GuardrailsPane
         v-else-if="paneViewShown === 'guardrails'"
         :key="`guardrails:${panePath}`"
+        :root="panePath"
         class="ws-tree-pane"
         :data="guardrails.data.value"
         :error="guardrails.error.value"

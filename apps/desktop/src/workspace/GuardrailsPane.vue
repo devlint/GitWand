@@ -1,21 +1,25 @@
 <script setup lang="ts">
 /**
- * GuardrailsPane: what the task lets its agents do with git, in the
- * workspace's split pane. Two choices (push, commit), each with what it does
- * not cover, then what was noticed afterwards and what was refused. Presentational: `useGuardrails` reads and
- * saves; a choice is saved at once, for the sessions started next.
+ * GuardrailsPane: what the task lets its agents do, in the workspace's split
+ * pane. Two choices (push, commit) and two lists (files, commands), each with
+ * what it does not cover, then what was noticed afterwards and what was
+ * refused. Presentational: `useGuardrails` reads and saves, at once; the
+ * choices are for the sessions started next.
  */
-import { computed, useId } from "vue";
+import { computed, ref, useId } from "vue";
 import { useI18n } from "../composables/useI18n";
 import { platformName } from "../utils/platform";
 import { tw } from "../utils/workspaceStrings";
 import type { WorkspaceKey } from "../locales/workspace/en";
-import type { GuardHold, GuardMove, GuardRefusal, GuardRules, Guardrails } from "../utils/backend-guardrails";
+import type { GuardCommand, GuardHold, GuardMove, GuardRefusal, GuardRules, Guardrails } from "../utils/backend-guardrails";
 import ToolIcon from "../components/icons/ToolIcon.vue";
-import { OPEN_RULES, gapKeys, moveIds, moveText, refusalText, sameRules } from "./guardrails";
+import GuardRuleList from "./GuardRuleList.vue";
+import { OPEN_RULES, commandRule, gapKeys, moveIds, moveText, pathRule, refusalText, sameRules, withoutPaths } from "./guardrails";
 import { RAIL_VIEW_ICON } from "./toolRail";
 
 const props = defineProps<{
+  /** The task's folder. */
+  root: string;
   data: Guardrails | null;
   error: string | null;
   saving: boolean;
@@ -30,15 +34,33 @@ const emit = defineEmits<{ set: [rules: GuardRules]; followDefault: []; useAsDef
 
 const id = useId();
 const { locale } = useI18n();
-const ROWS: readonly { rule: keyof GuardRules; title: WorkspaceKey; agent: WorkspaceKey; blocked: WorkspaceKey; note: WorkspaceKey }[] = [
+const ROWS: readonly { rule: "push" | "commit"; title: WorkspaceKey; agent: WorkspaceKey; blocked: WorkspaceKey; note: WorkspaceKey }[] = [
   { rule: "push", title: "guard.push", agent: "guard.pushAgent", blocked: "guard.pushBlocked", note: "guard.pushNote" },
   { rule: "commit", title: "guard.commit", agent: "guard.commitAgent", blocked: "guard.commitBlocked", note: "guard.commitNote" },
 ];
 const windows = platformName() === "Windows";
-const canBeDefault = computed(() => !!props.data && !sameRules(props.data.rules, props.data.defaults ?? OPEN_RULES));
+const canBeDefault = computed(() => !!props.data && !sameRules(withoutPaths(props.data.rules), props.data.defaults ?? OPEN_RULES));
 
-function pick(rule: keyof GuardRules, hold: GuardHold) {
-  if (props.data && !props.saving) emit("set", { ...props.data.rules, [rule]: hold });
+function change(some: Partial<GuardRules>) {
+  if (props.data && !props.saving) emit("set", { ...props.data.rules, ...some });
+}
+const pick = (rule: "push" | "commit", hold: GuardHold) => change({ [rule]: hold });
+
+const paths = computed(() => props.data?.rules.paths ?? []);
+const deny = computed(() => props.data?.rules.deny ?? []);
+const match = ref<GuardCommand["match"]>("prefix");
+/** Null when it was added, else why not. */
+function addPath(typed: string): string | null {
+  const got = pathRule(typed, props.root, paths.value);
+  if ("error" in got) return tw(got.error);
+  change({ paths: [...paths.value, got.rule] });
+  return null;
+}
+function addCommand(typed: string): string | null {
+  const got = commandRule(typed, match.value, deny.value);
+  if ("error" in got) return tw(got.error);
+  change({ deny: [...deny.value, got.rule] });
+  return null;
 }
 function timeOf(at: number): string {
   const opts: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
@@ -91,6 +113,46 @@ function timeOf(at: number): string {
             </ul>
           </div>
         </fieldset>
+        <GuardRuleList
+          data-rule="paths"
+          :title="tw('guard.paths')"
+          :items="paths.map((text) => ({ text }))"
+          :empty="tw('guard.pathsNone')"
+          :field="tw('guard.pathField')"
+          placeholder="docs/"
+          :saving="saving"
+          :add="addPath"
+          @remove="(i: number) => change({ paths: paths.filter((_, n) => n !== i) })"
+        >
+          <template #note>
+            <p>{{ tw("guard.pathsNote") }}</p>
+          </template>
+        </GuardRuleList>
+        <GuardRuleList
+          data-rule="deny"
+          :title="tw('guard.commands')"
+          :items="deny.map((c) => ({ text: c.text, tag: tw(c.match === 'exact' ? 'guard.exact' : 'guard.prefix') }))"
+          :empty="tw('guard.commandsNone')"
+          :field="tw('guard.commandField')"
+          placeholder="gh pr"
+          :saving="saving"
+          :add="addCommand"
+          @remove="(i: number) => change({ deny: deny.filter((_, n) => n !== i) })"
+        >
+          <template #before>
+            <select v-model="match" class="ws-guard__match" :aria-label="tw('guard.match')">
+              <option value="prefix">{{ tw("guard.prefix") }}</option>
+              <option value="exact">{{ tw("guard.exact") }}</option>
+            </select>
+          </template>
+          <template #note>
+            <p>{{ tw("guard.commandsNote") }}</p>
+          </template>
+        </GuardRuleList>
+        <ul v-if="paths.length + deny.length > 0" class="ws-guard__note ws-guard__gaps">
+          <li>{{ tw("guard.gapListsAgents") }}</li>
+          <li>{{ tw("guard.gapListsShell") }}</li>
+        </ul>
         <p v-if="stale" class="ws-guard__stale" role="status">{{ tw("guard.nextSession") }}</p>
         <p v-if="!data.own && data.defaults" class="ws-guard__note ws-guard__following">{{ tw("guard.following") }}</p>
         <div v-if="canBeDefault || (data.own && data.defaults)" class="ws-guard__actions">
@@ -185,6 +247,18 @@ function timeOf(at: number): string {
 }
 .ws-guard__rule .ws-guard__note {
   padding-left: calc(13px + var(--space-3));
+}
+.ws-guard__gaps {
+  padding-left: var(--space-6);
+}
+.ws-guard__match {
+  flex: none;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
+  font: inherit;
 }
 .ws-guard__error {
   display: flex;
