@@ -226,6 +226,15 @@ _What v4.0 left, regrouped by theme on 2026-12-31. A slice from here can ship in
 - **To remove**: the `explainOnly` option of `packages/core` (no caller left in the CLI or the MCP server; breaking for the public API); the "default to GitHub" fallback while a forge is unknown (`usePrPanel.ts`).
 - **Security, S4** (`ipc-scoping-removals`): the programs the page names (`open_in_editor`, `terminal_open`), a native picker for a worktree placed elsewhere, the hooks panel in linked worktrees and submodules.
 
+**7. Notes** _(idea added 2026-12-31, for after v4.1.0; no spec, not decided)_
+
+- **The need**: snippets, URLs and project notes that are pasted again and again, and what was explained to one agent that the next one does not know (Claude Code, Codex and Antigravity each keep their own memory).
+- **A Notes pane in the tool rail**: a list, a Markdown editor, a search and Copy. Notes per repository, seen from all its tasks, plus a General space. Plain `.md` files in GitWand's own folder, outside the repository, so that none is committed by accident.
+- **Two actions at first**: "Send to the agent", and "Share with the project", which writes the note into the repository where every agent can read it. Private by default: no agent reads a note without an action of the user, and sharing goes through the secrets scan.
+- **Later, if it is used**: insert into a PR comment or a commit message; capture a selection from the terminal or a diff, with its file and commit; flag a shared note whose files changed a lot since it was written ("still true?").
+- **Out**: folders, tags, links between notes, sync, AI, search across conversations, writing into the agents' own memories. GitWand is not a note-taking app.
+- **Before a spec**: look at real notes and where they get pasted. Mostly PRs, commits and agents: the pane belongs here. Mostly chat, mail and tickets: it does not.
+
 ---
 
 ### Performance & baselines (no version)
