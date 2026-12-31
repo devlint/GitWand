@@ -1,11 +1,20 @@
-/** v4: what a task lets its agents do with git (`commands/guardrails.rs`). */
+/** v4: what a task lets its agents do (`commands/guardrails.rs`). */
 import { devFetch, DEV_SERVER, isTauri, tauriInvoke } from "./backend-core";
 
 /** `agent`: left to the agent and its own settings. `blocked`: GitWand's git wrapper refuses it. */
 export type GuardHold = "agent" | "blocked";
+/** A command refused without asking: the whole of it, or what it starts with. */
+export interface GuardCommand {
+  match: "exact" | "prefix";
+  text: string;
+}
 export interface GuardRules {
   push: GuardHold;
   commit: GuardHold;
+  /** What the task may change: folders and files from its root. Absent: everything. Asked by Claude Code alone. */
+  paths?: string[];
+  /** Asked by Claude Code alone. */
+  deny?: GuardCommand[];
 }
 export interface Guardrails {
   /** What the task's next session starts with. */
@@ -20,8 +29,8 @@ export interface GuardRefusal {
   sessionId: number;
   cwd: string;
   /** `other`: an alias, or an option git does not know. */
-  rule: "push" | "commit" | "other";
-  /** The refused git command (`push`, `cherry-pick`); empty for `other`. */
+  rule: "push" | "commit" | "other" | "paths" | "deny";
+  /** The refused git command (`push`, `cherry-pick`), the file (`paths`) or the rule's own text (`deny`); empty for `other`. */
   command: string;
   at: number;
 }

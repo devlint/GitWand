@@ -15,6 +15,7 @@ import { useVirtualRows } from "../composables/useVirtualRows";
 import type { TaskChangedFile, TaskChanges } from "../utils/backend-task-changes";
 import { tw, twCount } from "../utils/workspaceStrings";
 import type { WorkspaceKey } from "../locales/workspace/en";
+import { isOutside } from "./guardrails";
 import { badgeKind, dirOf, nameOf, splitAround } from "./filesChrome";
 
 const props = defineProps<{
@@ -22,6 +23,8 @@ const props = defineProps<{
   /** The path highlighted (the active tab's). */
   selected: string | null;
   error: string | null;
+  /** The task's guardrails: a file outside these is marked. Absent: none is. */
+  allowedPaths?: readonly string[];
 }>();
 
 const emit = defineEmits<{
@@ -106,6 +109,8 @@ const totals = computed(() => {
 });
 const countText = computed(() => twCount(files.value.length, "filesModeCountOne", "filesModeCountOther"));
 
+const outsideCount = computed(() => files.value.filter((f) => isOutside(f.path, props.allowedPaths)).length);
+
 /** Resolved target, nothing changed: the only case that says "no changes". */
 const noChanges = computed(() => {
   const c = props.changes;
@@ -170,6 +175,7 @@ function onDblClick(i: number) {
       <button type="button" class="btn ws-btn--secondary ws-btn--sm" @click="emit('retry')">{{ tw("filesModeRetry") }}</button>
     </div>
     <p v-if="noChanges" class="cl__note">{{ tw("filesModeNoChanges", changes!.target!.ref) }}</p>
+    <p v-if="outsideCount > 0" class="cl__note cl__outside-note" role="status">{{ twCount(outsideCount, "filesModeOutsideOne", "filesModeOutsideOther") }}</p>
     <p v-if="changes?.truncated" class="cl__note" role="status">{{ tw("filesModeTruncated") }}</p>
     <div
       v-show="files.length > 0"
@@ -206,6 +212,7 @@ function onDblClick(i: number) {
           <span v-if="dirOf(file.path)" class="cl__dir">{{ dirOf(file.path) }}</span>
           <span v-if="file.oldPath" class="cl__old">{{ tw("filesModeRenamedFrom", file.oldPath) }}</span>
           <span class="cl__spacer" />
+          <span v-if="isOutside(file.path, allowedPaths)" class="cl__outside" :title="tw('filesModeOutsideMark')" aria-hidden="true">{{ tw("filesModeOutside") }}</span>
           <span v-if="file.conflicted" class="cl__conflict" :title="tw('filesModeConflictMark')">!</span>
           <span v-if="file.uncommitted" class="cl__dot" :title="tw('filesModeUncommittedMark')" aria-hidden="true" />
           <span v-if="file.binary" class="cl__bin">{{ tw("filesModeBinary") }}</span>
@@ -215,7 +222,7 @@ function onDblClick(i: number) {
             <span v-if="file.deletions > 0" class="cl__del">−{{ file.deletions }}</span>
           </span>
           <span class="cl__sr">
-            {{ tw(STATUS_TITLES[file.status]) }}<template v-if="file.uncommitted">, {{ tw("filesModeUncommittedMark") }}</template><template v-if="file.conflicted">, {{ tw("filesModeConflictMark") }}</template>
+            {{ tw(STATUS_TITLES[file.status]) }}<template v-if="file.uncommitted">, {{ tw("filesModeUncommittedMark") }}</template><template v-if="file.conflicted">, {{ tw("filesModeConflictMark") }}</template><template v-if="isOutside(file.path, allowedPaths)">, {{ tw("filesModeOutsideMark") }}</template>
           </span>
         </div>
       </div>
@@ -270,6 +277,7 @@ function onDblClick(i: number) {
 .cl__del { color: var(--ws-del); font-family: var(--font-mono); }
 .cl__bin { color: var(--ws-text-muted); }
 .cl__conflict { color: var(--ws-danger-text); font-weight: 700; }
+.cl__outside { flex: none; color: var(--ws-danger-text); font-size: var(--font-size-xs); }
 .cl__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ws-badge-m-text); flex-shrink: 0; }
 .cl__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
