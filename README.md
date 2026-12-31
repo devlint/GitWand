@@ -5,10 +5,12 @@
 <h1 align="center">GitWand</h1>
 
 <p align="center">
-  <strong>A native, open-source Git client that resolves the conflicts that don't need you</strong>
+  <strong>One repository. Several agents. A branch each.</strong><br>
+  A native, open-source Git client that shows conflicts before the merge, and resolves the ones that don't need you
 </p>
 
 <p align="center">
+  <a href="#the-workspace">Workspace</a> &bull;
   <a href="#desktop-app">Desktop</a> &bull;
   <a href="#conflict-resolution-engine">Conflict engine</a> &bull;
   <a href="#cli">CLI</a> &bull;
@@ -36,22 +38,65 @@
 
 ---
 
+## GitWand 4 is here
+
+GitWand 4 adds the **Workspace**, an interface organised by task. Each task has its own folder and its own branch, and whoever works in it: you, or a coding agent. Several tasks move forward side by side, and GitWand tells you which ones will collide while there is still time to act.
+
+<p align="center">
+  <a href="https://gitwand.app/guide/workspace"><img src="https://gitwand.app/screenshots/workspace-files.webp" alt="The GitWand 4 Workspace: the tasks of a repository on the left, two of them marked with a coming conflict; the files changed by the selected task and their diff in the middle; the tools on the right" width="900"></a>
+</p>
+
+The interface you know is still there, under the name **Classic**, one click away. After an update, a launch screen lets you pick the one that opens; a new installation opens the Workspace.
+
+**[Download](https://github.com/devlint/GitWand/releases/latest)** &bull; [Workspace guide](https://gitwand.app/guide/workspace) &bull; [What's new in v4](https://gitwand.app/changelog) &bull; [Technical changelog](./CHANGELOG.md)
+
+---
+
 GitWand is a desktop Git client for macOS, Linux and Windows, built with Tauri 2, Rust and Vue 3. It covers the daily workflow (changes, history, branches, sync, pull requests) and is built around a deterministic conflict resolution engine: when a merge, rebase or cherry-pick stops, GitWand resolves the hunks where there is nothing to decide, and hands back the others with an explanation of why.
 
-It is local-first: no account is required, nothing leaves your machine unless you connect a forge or an AI provider, and every AI feature is optional.
+It is local-first: no account is required, your code stays on your machine unless you connect a forge, an AI provider or an agent, and every AI feature is optional. GitWand sends anonymous launch statistics (version, system, language, interface), never repository data; one switch in Settings turns them off.
 
 The same engine ships as a library (`@gitwand/core`), a command-line tool (`@gitwand/cli`), an MCP server for AI agents (`@gitwand/mcp`) and a VS Code extension.
 
 **At a glance**
 
+- **Workspace** — a folder and a branch per task, agents side by side (Claude Code, Codex, OpenCode, Antigravity, Vibe), conflicts between tasks announced before the merge, guardrails and restore points.
 - **Conflicts** — automatic resolution of trivial hunks, format-aware merges (JSON, YAML, lockfiles, imports, Vue, CSS, Cargo, Dockerfile…), a Conflict Predictor that runs the merge before you do, a confidence score and a decision trace for every hunk.
 - **History** — a Git Tree as the main view, combined diffs across several commits, guided bisect, blame, file history, and a Time Machine with global undo.
 - **Branches** — stacked branches with one-click restack, interactive rebase, commit splitting, absorb, safe force push.
 - **Pull requests** — GitHub, GitLab, Bitbucket, Azure DevOps, Gitea and Forgejo: review with inline comments and suggestions, CI annotations on the diff, merge, auto-merge, and GitHub issue creation.
-- **Worktrees and agents** — worktrees as environments (setup, teardown, merge-back), AI tasks isolated in their own worktree, an integrated terminal with agent tabs, and MCP sessions.
-- **Multi-repo** — Workspaces and **Today**, an inbox of what needs your attention across repositories.
+- **Worktrees** — worktrees as environments (setup, teardown, merge-back), an integrated terminal with agent tabs, and MCP sessions.
+- **Several repositories** — the Workspace's home and **Today**, an inbox of what needs your attention across repositories.
+
+## The Workspace
+
+The sidebar lists the tasks of every open repository, with what each agent is doing: working, waiting for your answer, or your turn. A task goes through three views.
+
+- **Session**: the agent's terminal, or a plain shell. Interrupt an agent, stop it, or continue a conversation that was cut short. GitWand uses the agents installed and signed in on your machine.
+- **Files**: everything the task changed since it left its target branch, with the diff, an editor and the commit.
+- **Integration**: update from the target, push, open the pull request, follow its checks and merge. Opening and merging from here works on GitHub; for the other forges, use the classic interface.
+
+The Git Tree, the pull request and its review, and the restore points open beside the task. A review comment or a failing check goes to the agent in one click, and you read it before it is sent.
+
+**Conflicts, before they happen.** GitWand simulates in memory the merge of each task with its target, and of the tasks of a repository with one another. The number beside a task counts the files that will need your decision. Only committed work is compared, and it needs Git 2.38 or later.
+
+**You keep control of the agents.**
+
+- **Permission requests**: when Claude Code asks to run a tool, GitWand shows the exact command. Allow it once, or deny it with a reason.
+- **Guardrails**: refuse a task's agents `git push`, `git commit`, or both. It is a protection, not a guarantee: an agent that calls `gh` or a forge's API gets past it, and Vibe's commits are not held.
+- **Restore points**: with the Time Machine on, GitWand saves the task's files before each agent turn it can see, and takes you back to any of them.
+
+**Or let them work.**
+
+- **Background runs**: one instruction, no terminal, read only or allowed to change the task's files, with limits. Claude Code, Codex (not on Windows yet), Vibe and OpenCode.
+- **Actions**: a background run saved under a name. "Fix the CI" and "Address the review comments" are included, and a repository can share its own in `.gitwand/actions/`.
+- **Bots**: start an Action when the CI fails on a task's GitHub pull request, within a daily limit, while GitWand is open. Off until you turn them on.
+
+None of these runs can push through git. The [Workspace guide](https://gitwand.app/guide/workspace) covers all of this in detail.
 
 ## Desktop app
+
+The features below are described as they appear in the **classic** interface. Both interfaces share the same repositories, settings and conflict engine, and you can switch in the middle of a piece of work. A few features, such as interactive rebase and file history, are only in the classic one today.
 
 ### Changes and commits
 
@@ -107,9 +152,9 @@ Browse, create, review, check out and merge pull/merge requests on **GitHub, Git
 - Draft → ready, forge-side auto-merge, editing of title and description, AI-written PR descriptions and release notes.
 - **GitHub issues**: create an issue from the toolbar, from a commit or from selected diff lines (with a permalink), using the repository's issue templates.
 
-### Workspaces and Today
+### Today: several repositories at once
 
-**Workspaces** group several repositories with a shared status view, coordinated push/pull and quick worktree creation. **Today** (`⌘L`) is a cross-repository inbox: work in progress, PRs, issues and team activity, sorted by urgency, each with the next action (merge, review, resolve, reply, see the failure). Items can be pinned or snoozed, and native notifications report PR activity.
+**Today** (`⌘L`) is a cross-repository inbox: work in progress, PRs, issues and team activity, sorted by urgency, each with the next action (merge, review, resolve, reply, see the failure). Items can be pinned or snoozed, and native notifications report PR activity.
 
 ### Worktrees, terminal and AI agents
 
@@ -130,7 +175,8 @@ Requests to an endpoint other than your machine, Anthropic or OpenAI need your a
 - **Files** panel: a gitignore-aware file browser with a CodeMirror editor and blame gutter.
 - Command palette (`⌘K`), customizable dock and startup view, full-screen views.
 - Five languages (English, French, Spanish, Brazilian Portuguese, Simplified Chinese), dark and light themes, stable and beta update channels.
-- **Two interfaces**, with a switch between them: the **Workspace**, organised by task (one worktree, one branch, its agents; Session, Files and Integration), and the **classic** one.
+- GitWand works only in the repositories you opened through a window of your system. Settings lists them, and can forget them.
+- Quitting or updating asks first when an agent is running or something is not saved.
 
 ### Installing
 
