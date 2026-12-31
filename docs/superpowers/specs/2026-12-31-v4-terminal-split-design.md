@@ -81,8 +81,11 @@ under them would leave remains on screen.
 2. Active and visible told apart in the store and its readers, nothing changes
    on screen. _(done 2026-12-31)_
 3. Layout module, panes, split by menu and shortcut, separators, narrow
-   fallback, reload. _(done 2026-12-31, `dev:web` QA done, packaged app owed)_
-4. Drag and drop, reordering. _(done 2026-12-31, `dev:web` QA done, packaged app owed)_
+   fallback, reload. _(done 2026-12-31)_
+4. Drag and drop, reordering. _(done 2026-12-31)_
+
+QA of 3 and 4: `dev:web`, then the packaged macOS app by the maintainer (debug
+build, 2026-12-31), both passed. Windows and Linux owed.
 
 Each of 3 and 4: `dev:web` QA in dark and light, then the packaged app (WebKit
 pointer capture, real Claude Code and Codex redrawing on resize).
