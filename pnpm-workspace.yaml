@@ -36,9 +36,10 @@ overrides:
   "@hono/node-server@2": "^2.1.6"
   zod: "^4.6.6" # memory exhaustion on oversized constrained collections (#162)
   "ws@8": ">=8.23.0" # 8.23.0: pong memory-exhaustion DoS; 8.20.1: CVE-2026-45736; via jsdom (#15)
-  # minimatch: escape() mismatch + globparts DoS, patched only in 11.0.8; via
+  # minimatch: escape() mismatch + globparts DoS (11.0.8), mergeRows compile-time DoS
+  # (11.0.25, CVE-2026-162207, #197); via
   # vue-tsc and vsce, dev-only. Both use the named `minimatch` export, unchanged in 11.
-  "minimatch@>=7 <11.0.8": "^11.0.8"
+  "minimatch@>=7 <11.0.25": "^11.0.25"
   "brace-expansion@5": "^5.0.12" # via minimatch@10 → vsce (#14, #112, #114, #116)
   "brace-expansion@2": "^2.1.7" # via minimatch → vue-tsc, dev-only (#113, #115, #117)
   # Dependabot transitive advisories (the three direct deps — dompurify,
