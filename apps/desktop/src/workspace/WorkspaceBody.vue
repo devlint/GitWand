@@ -94,6 +94,7 @@ import { createMergedPrHints } from "./useMergedPrHints";
 import { trayTasks } from "./agentAttention";
 import { startAgentNotifications } from "./useAgentAttention";
 import { useActivityFeed, type FeedEntry } from "./activityFeed";
+import { inFilter, type FeedFilter } from "./activityFilter";
 import { startFeedReading } from "./useFeedReading";
 import { useLeaving, type IntegrationWork } from "./useLeaving";
 import { followListedTaskDrafts } from "./useTaskCommit";
@@ -2421,8 +2422,10 @@ const goToEntryDeps: GoToEntryDeps = {
   close: () => (showActivity.value = false),
 };
 const goToEntry = createGoToEntry(goToEntryDeps);
-function clearActivity(): void {
-  void confirmClear({ count: feed.entries.value.length, confirm, clear: () => feed.clear() });
+/** What the panel shows, and only that: a filter hides the rest. */
+function clearActivity(filter: FeedFilter): void {
+  const only = inFilter(filter);
+  void confirmClear({ count: feed.entries.value.filter(only).length, confirm, clear: () => feed.clear(only) });
 }
 
 // ─── The home: what waits for you across the open repositories ───────
@@ -2961,7 +2964,7 @@ useWorkspaceMenu({
         :launch-busy="feedLaunchBusy"
         @go="goToEntry"
         @launch="launchFromFeed"
-        @mark-all-read="feed.markAllRead()"
+        @mark-all-read="(filter: FeedFilter) => feed.markAllRead(inFilter(filter))"
         @clear="clearActivity"
         @close="showActivity = false"
       />
