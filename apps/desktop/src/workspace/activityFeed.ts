@@ -119,8 +119,9 @@ export interface ActivityFeed {
   record(e: NewEntry): FeedEntry;
   markRead(id: string): void;
   markTaskRead(taskPath: string): void;
-  markAllRead(): void;
-  clear(): void;
+  /** `only`: the entries it covers; every one without it. */
+  markAllRead(only?: (e: FeedEntry) => boolean): void;
+  clear(only?: (e: FeedEntry) => boolean): void;
   /** "You are looking at this": an entry it accepts is born read. */
   setSeen(fn: ((e: NewEntry) => boolean) | null): void;
   flush(): void;
@@ -192,13 +193,13 @@ export function createActivityFeed(deps: {
       entries.value = entries.value.map((e) => (e.taskPath === taskPath && !e.read ? { ...e, read: true } : e));
       schedule();
     },
-    markAllRead() {
-      if (unreadCount.value === 0) return;
-      entries.value = entries.value.map((e) => (e.read ? e : { ...e, read: true }));
+    markAllRead(only = () => true) {
+      if (!entries.value.some((e) => !e.read && only(e))) return;
+      entries.value = entries.value.map((e) => (e.read || !only(e) ? e : { ...e, read: true }));
       schedule();
     },
-    clear() {
-      entries.value = [];
+    clear(only = () => true) {
+      entries.value = entries.value.filter((e) => !only(e));
       schedule();
     },
     setSeen(fn) {

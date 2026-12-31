@@ -1,3 +1,4 @@
+import { inFilter } from "../activityFilter";
 import { describe, it, expect, vi } from "vitest";
 import {
   createActivityFeed,
@@ -160,6 +161,18 @@ describe("activity feed", () => {
     expect(feed.entries.value).toEqual([]);
     env.advance(FEED_WRITE_DEBOUNCE_MS);
     expect(env.setItem).toHaveBeenCalledTimes(4);
+  });
+
+  it("markAllRead and clear leave what they are not asked to cover", () => {
+    const env = fakeEnv();
+    const feed = createActivityFeed(env.deps);
+    feed.record(n({ kind: "ci-failed" }));
+    feed.record(n({ kind: "blocked" }));
+    const ci = inFilter("ci");
+    feed.markAllRead(ci);
+    expect(feed.entries.value.map((e) => [e.kind, e.read])).toEqual([["blocked", false], ["ci-failed", true]]);
+    feed.clear(ci);
+    expect(feed.entries.value.map((e) => e.kind)).toEqual(["blocked"]);
   });
 
   it("markAllRead with nothing unread schedules no write", () => {

@@ -829,6 +829,7 @@ export const DOMAINS = {
       "workspace/useWorkspacePrs.ts",
       // The bell's panel listing the feed, and where a click on an entry goes.
       "workspace/ActivityPanel.vue",
+      "workspace/activityFilter.ts",
       "workspace/feedNavigation.ts",
       // Reading the feed by looking at it: the seen test, read on selection and on focus.
       "workspace/useFeedReading.ts",

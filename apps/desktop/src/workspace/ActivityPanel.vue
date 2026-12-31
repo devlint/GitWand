@@ -7,10 +7,11 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../composables/useI18n";
-import { tw } from "../utils/workspaceStrings";
+import { tw, twCount } from "../utils/workspaceStrings";
 import WorkspaceEmpty from "./WorkspaceEmpty.vue";
 import { activityTone } from "./activityChrome";
 import type { FeedEntry, FeedKind } from "./activityFeed";
+import { activityFilter, FEED_FILTERS, inFilter, type FeedFilter } from "./activityFilter";
 import { feedTitle } from "./feedNavigation";
 
 /** The bell's path data, drawn in the head (14 px) and the empty state (20 px). */
@@ -29,8 +30,9 @@ const emit = defineEmits<{
   go: [entry: FeedEntry];
   /** A Bot's skip line: start the same Action by hand, through the form. */
   launch: [entry: FeedEntry];
-  markAllRead: [];
-  clear: [];
+  /** Both cover what the filter shows, not what it hides. */
+  markAllRead: [filter: FeedFilter];
+  clear: [filter: FeedFilter];
   close: [];
 }>();
 
@@ -68,21 +70,30 @@ function timeOf(at: number): string {
   }
 }
 
-/** The rows by day, each with its task label (asked once per row). */
+/** Each entry's task label, asked once: for its row and for the counts. */
+const labels = computed(() => new Map(props.entries.map((e) => [e, props.labelOf(e)])));
+const visible = computed(() => props.entries.filter(inFilter(activityFilter.value)));
+/** Each filter with its unread count, counted as the bell does: not for a task no longer open. */
+const filters = computed(() => {
+  const unread = props.entries.filter((e) => !e.read && !labels.value.get(e)!.gone);
+  return FEED_FILTERS.map((id) => ({ id, label: tw(`feed.filter.${id}`), unread: unread.filter(inFilter(id)).length }));
+});
+
+/** The rows by day, each with its task label. */
 const days = computed(() => {
   const out: Array<{ key: string; label: string; rows: Array<{ e: FeedEntry; label: { task: string; gone: boolean } }> }> = [];
-  const sorted = [...props.entries].sort((a, b) => b.at - a.at);
+  const sorted = [...visible.value].sort((a, b) => b.at - a.at);
   const anchor = today.value;
   for (const e of sorted) {
     const key = dayKey(e.at);
-    const row = { e, label: props.labelOf(e) };
+    const row = { e, label: labels.value.get(e)! };
     const last = out[out.length - 1];
     if (last && last.key === key) last.rows.push(row);
     else out.push({ key, label: dayLabel(e.at, anchor), rows: [row] });
   }
   return out;
 });
-const anyUnread = computed(() => props.entries.some((e) => !e.read));
+const anyUnread = computed(() => visible.value.some((e) => !e.read));
 
 type IconFamily = "waiting" | "ended" | "pr" | "ci" | "review" | "comment";
 const FAMILY: Record<FeedKind, IconFamily> = {
@@ -152,10 +163,10 @@ onBeforeUnmount(() => {
     <header class="ws-activity__head ws-pane-head">
       <span class="ws-pane-head__icon" aria-hidden="true"><svg :width="14" :height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="d in BELL_PATHS" :key="d" :d="d" /></svg></span>
       <h2 class="ws-activity__heading ws-pane-head__title">{{ tw("feed.title") }}</h2>
-      <button type="button" class="btn ws-btn--secondary ws-btn--sm" :disabled="!anyUnread" @click="emit('markAllRead')">
+      <button type="button" class="btn ws-btn--secondary ws-btn--sm" :disabled="!anyUnread" @click="emit('markAllRead', activityFilter)">
         {{ tw("feed.markAllRead") }}
       </button>
-      <button type="button" class="btn ws-btn--secondary ws-btn--sm" :disabled="entries.length === 0" @click="emit('clear')">
+      <button type="button" class="btn ws-btn--secondary ws-btn--sm" :disabled="visible.length === 0" @click="emit('clear', activityFilter)">
         {{ tw("feed.clear") }}
       </button>
       <button type="button" class="btn btn--icon ws-activity__close ws-pane-head__close" :aria-label="t('common.close')" @click="closeToBell">
@@ -164,7 +175,25 @@ onBeforeUnmount(() => {
         </svg>
       </button>
     </header>
-    <WorkspaceEmpty v-if="entries.length === 0" class="ws-activity__empty" :line="tw('feed.empty')">
+    <div v-if="entries.length > 0" class="ws-activity__filters" role="group" :aria-label="tw('feed.filter')">
+      <button
+        v-for="f in filters"
+        :key="f.id"
+        type="button"
+        class="btn ws-btn--sm"
+        :class="f.id === activityFilter ? 'ws-btn--secondary' : 'ws-btn--plain'"
+        :aria-pressed="f.id === activityFilter"
+        :data-filter="f.id"
+        @click="activityFilter = f.id"
+      >
+        {{ f.label }}
+        <template v-if="f.unread > 0">
+          <span class="ws-activity__count" aria-hidden="true">{{ f.unread }}</span>
+          <span class="ws-activity__sr">{{ twCount(f.unread, "feed.unreadOne", "feed.unreadOther") }}</span>
+        </template>
+      </button>
+    </div>
+    <WorkspaceEmpty v-if="visible.length === 0" class="ws-activity__empty" :line="tw(entries.length === 0 ? 'feed.empty' : 'feed.filterEmpty')">
       <template #icon><svg :width="20" :height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="d in BELL_PATHS" :key="d" :d="d" /></svg></template>
     </WorkspaceEmpty>
     <div v-else class="ws-activity__list">
@@ -242,6 +271,19 @@ onBeforeUnmount(() => {
   width: min(480px, calc(100% - 2 * var(--space-5)));
   max-height: calc(100% - 2 * var(--space-3));
   overflow: hidden;
+}
+.ws-activity__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 16px 4px;
+}
+.ws-activity__count {
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--ws-seg-count-bg);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
 }
 .ws-activity__list {
   overflow-y: auto;

@@ -4,6 +4,7 @@ import { createApp, h, nextTick, shallowRef } from "vue";
 import ActivityPanel from "../ActivityPanel.vue";
 import { tw } from "../../utils/workspaceStrings";
 import type { FeedEntry, FeedKind } from "../activityFeed";
+import { activityFilter } from "../activityFilter";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ruleBodies, strip } from "./cssRules";
@@ -43,8 +44,8 @@ function render(
         now,
         onGo: (e: FeedEntry) => events.push(["go", e.id]),
         onLaunch: (e: FeedEntry) => events.push(["launch", e.id]),
-        onMarkAllRead: () => events.push(["markAllRead"]),
-        onClear: () => events.push(["clear"]),
+        onMarkAllRead: (f: string) => events.push(["markAllRead", f]),
+        onClear: (f: string) => events.push(["clear", f]),
         onClose: () => events.push(["close"]),
       } as never),
   });
@@ -59,6 +60,62 @@ const buttonNamed = (host: Element, text: string) =>
 describe("ActivityPanel", () => {
   afterEach(() => {
     while (mounted.length) mounted.pop()!();
+    activityFilter.value = "all";
+  });
+
+  describe("filters", () => {
+    const chip = (host: Element, id: string) => host.querySelector<HTMLButtonElement>(`[data-filter="${id}"]`)!;
+    const count = (host: Element, id: string) => chip(host, id).querySelector(".ws-activity__count")?.textContent ?? null;
+    const shown = (host: Element) => rows(host).map((r) => r.getAttribute("data-entry"));
+    const mixed = () => [
+      entry("agent", NOW - 1),
+      entry("bot", NOW - 2, "bot-skipped", { read: true }),
+      entry("pr", NOW - 3, "review-requested"),
+      entry("ci", NOW - 4, "ci-failed", { read: true }),
+    ];
+
+    it("shows the kinds of the one chosen, and keeps it when the panel opens again", async () => {
+      const { host } = render(mixed());
+      expect(shown(host)).toEqual(["agent", "bot", "pr", "ci"]);
+      for (const [id, want] of [["agents", ["agent", "bot"]], ["pr", ["pr"]], ["ci", ["ci"]]] as const) {
+        chip(host, id).click();
+        await nextTick();
+        expect(shown(host)).toEqual(want);
+        expect(chip(host, id).getAttribute("aria-pressed")).toBe("true");
+        expect(host.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
+      }
+      mounted.pop()!();
+      expect(shown(render(mixed()).host)).toEqual(["ci"]);
+    });
+
+    it("counts the unread of each, whatever is shown, as the bell does", async () => {
+      const { host } = render(mixed(), (e) => ({ task: e.id, gone: e.id === "pr" }));
+      chip(host, "ci").click();
+      await nextTick();
+      expect(["all", "agents", "pr", "ci"].map((id) => count(host, id))).toEqual(["1", "1", null, null]);
+    });
+
+    it("Mark all read and Clear cover what is shown", async () => {
+      const { host, events } = render(mixed());
+      chip(host, "ci").click();
+      await nextTick();
+      expect(buttonNamed(host, tw("feed.markAllRead"))!.disabled).toBe(true);
+      buttonNamed(host, tw("feed.clear"))!.click();
+      expect(events).toEqual([["clear", "ci"]]);
+    });
+
+    it("says when a filter has nothing, the filters still there; none on an empty feed", async () => {
+      const { host, list } = render([entry("a", NOW)]);
+      chip(host, "ci").click();
+      await nextTick();
+      expect(host.textContent).toContain(tw("feed.filterEmpty"));
+      expect(chip(host, "agents")).not.toBeNull();
+      expect(buttonNamed(host, tw("feed.clear"))!.disabled).toBe(true);
+      list.value = [];
+      await nextTick();
+      expect(host.textContent).toContain(tw("feed.empty"));
+      expect(chip(host, "all")).toBeNull();
+    });
   });
 
   it("has the id the bell's aria-controls names", () => {
@@ -149,7 +206,7 @@ describe("ActivityPanel", () => {
     const { host, events } = render([entry("a", NOW - HOUR)]);
     buttonNamed(host, tw("feed.markAllRead"))!.click();
     buttonNamed(host, tw("feed.clear"))!.click();
-    expect(events).toEqual([["markAllRead"], ["clear"]]);
+    expect(events).toEqual([["markAllRead", "all"], ["clear", "all"]]);
   });
 
   it("Mark all read and Clear are disabled when there is nothing", () => {
