@@ -32,6 +32,15 @@ jobs:
       # with the desktop/core/cli/mcp test matrix this job exists for.
       - run: pnpm -r --filter '!gitwand-website' run build
 
+      # The build above bundles the extension with esbuild, which checks no
+      # types, and vsce refuses some manifests. Without these two steps, both
+      # kinds of error only show up in publish-vscode.yml, at release time.
+      - name: Type-check the VS Code extension
+        run: pnpm --filter gitwand-vscode run typecheck
+
+      - name: Package the VS Code extension (.vsix, not published)
+        run: pnpm --filter gitwand-vscode run package
+
       - run: pnpm test
 
   appimage-env-repro:
