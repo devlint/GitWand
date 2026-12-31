@@ -177,6 +177,7 @@ _Inspired by Snipara's project-intelligence layer. Before a merge/rebase, answer
 **Bisect**
 
 - **`git bisect run` from the bisect banner** (follow-up of #317) — run a user command at each step and let its exit code mark the commit. Same questions as worktree `setup`: where it runs (a terminal tab, so its output stays visible), stopping it, a timeout, and whether a command saved per repo needs the trust prompt.
+
 ---
 
 ### Workspace backlog (taken between versions)
