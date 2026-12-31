@@ -24,6 +24,7 @@
  * Status compares numbers the way Rust does: `5.0` is not `5` (outdated).
  * Needs `context.source` in JSON.parse revivers (Node >= 22, the repo's engine).
  */
+import { denyJson } from "./dev-guard-rules.mjs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
   closeSync,
@@ -91,6 +92,24 @@ const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 export function devHookCommand(event) {
   const curl = event === "PermissionRequest" ? "curl -s -f -m 3600" : "curl -s -m 2 -o /dev/null";
   return `if [ -n "$GITWAND_HOOK_URL" ]; then ${curl} -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: ${event}" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 ${HOOK_MARKER}`;
+}
+
+/** Not a status: the question a guarded Claude asks before each call (`GUARD_EVENT`). */
+export const GUARD_EVENT = "Guard";
+const GUARD_UNANSWERED =
+  "GitWand guardrail: this task has guardrails and GitWand could not check this call (it is closed, or the call is larger than 1 MiB), so it is refused. Tell the person.";
+
+/** Mirror of `guard_command`: asks before each call and prints the answer; no answer is a refusal. */
+function guardCommand() {
+  return `if a=$(curl -s -f -m 5 -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: ${GUARD_EVENT}" -H "Expect:" --data-binary @-); then printf '%s' "$a"; else cat >/dev/null; printf '%s' '${denyJson(GUARD_UNANSWERED)}'; fi; exit 0 ${HOOK_MARKER}`;
+}
+
+/** Mirror of `guard_settings`: a guarded launch's settings, with all of GitWand's hooks (`all`) or the guard alone. */
+export function devGuardSettings(all) {
+  const guard = { matcher: "*", hooks: [{ type: "command", command: guardCommand(), timeout: 10, onFailure: "block" }] };
+  const hooks = all ? devGitwandHooks() : {};
+  hooks.PreToolUse = [...(hooks.PreToolUse ?? []), guard];
+  return { disableAllHooks: false, hooks };
 }
 
 /** Claude's timeout for the `PermissionRequest` hook: a little above curl's `-m 3600`. */
@@ -434,9 +453,18 @@ let launchSeq = 0;
  * by others, and returns its path (`null` on any I/O error). A directory
  * created here is 0700; an existing one keeps its mode.
  */
-export function devLaunchSettingsPath(dir) {
-  const path = join(dir, LAUNCH_FILE);
-  const bytes = Buffer.from(JSON.stringify({ hooks: devGitwandHooks() }, null, 2), "utf8");
+export const devLaunchSettingsPath = (dir) => writeLaunchFile(dir, LAUNCH_FILE, { hooks: devGitwandHooks() });
+
+/** The settings of a guarded launch (`guard_args_in`): not written, not started. */
+export function devGuardSettingsPath(dir, all) {
+  const path = writeLaunchFile(dir, all ? "claude-guard.json" : "claude-guard-only.json", devGuardSettings(all));
+  if (!path) throw new Error("GitWand could not write the settings that hold this task's guardrails.");
+  return path;
+}
+
+function writeLaunchFile(dir, name, value) {
+  const path = join(dir, name);
+  const bytes = Buffer.from(JSON.stringify(value, null, 2), "utf8");
   if (launchFileOk(path, bytes)) return path;
   const tmp = `${path}.${process.pid}-${launchSeq++}${TMP_SUFFIX}`;
   try {
@@ -479,7 +507,7 @@ const cut = (v, max) => Array.from(v).slice(0, max).join("");
 
 /** The body limit of an event: wide for a `PermissionRequest`, and for a `PostToolUse` / `PostToolUseFailure` while its session has one held. */
 export function devHookBodyLimit(event, sessionHasPending) {
-  return event === "PermissionRequest" || (isPostTool(event) && sessionHasPending)
+  return event === "PermissionRequest" || event === GUARD_EVENT || (isPostTool(event) && sessionHasPending)
     ? PERMISSION_MAX_BODY
     : MAX_HOOK_BODY;
 }
@@ -515,13 +543,15 @@ export function devHookOutcome({ method, path, headers = {}, body, token, remote
   if (!/^\+?\d+$/.test(rawSession) || BigInt(rawSession) > 18446744073709551615n) return { status: 400 };
   const sessionId = Number(rawSession);
   const event = String(headers["x-gitwand-event"] ?? "").trim();
-  if (!HOOK_EVENTS.includes(event)) return { status: 400 };
+  if (!HOOK_EVENTS.includes(event) && event !== GUARD_EVENT) return { status: 400 };
   if (headersOnly) return { status: 204, event: { sessionId, event } };
   let len;
   if (contentLength !== undefined) len = contentLength;
   else if (body !== undefined) len = Buffer.byteLength(body);
   else return { status: 411 };
   if (len > limit) {
+    // The guard's hook refuses the call on any error.
+    if (event === GUARD_EVENT) return { status: 413 };
     // Authenticated, so the transition is real; the body is never read. A
     // `PermissionRequest` gets no decision: the terminal answers it.
     return { status: event === "PermissionRequest" ? 204 : 413, event: { sessionId, event } };
@@ -537,6 +567,7 @@ export function devHookOutcome({ method, path, headers = {}, body, token, remote
     return { status: 400 };
   }
   if (!isPlainObj(value)) return { status: 400 };
+  if (event === GUARD_EVENT) return { status: 204, guard: { sessionId, body: value } };
   if (event === "PermissionRequest") return permissionOutcome(sessionId, value);
   const out = { sessionId, event };
   const text = (k, max) => (typeof value[k] === "string" ? cut(value[k], max) : undefined);
@@ -1034,10 +1065,10 @@ export function startDevPermissionTicker(hub, intervalMs = 1000) {
  * `maxConnections`; it ends with the hub's outcome, or the client closing
  * (`clientGone`, nothing written).
  *
- * `emit(statusEvent)`; `hub` from `createDevPermissionHub`; `configDir()` the
+ * `decide(sessionId, body)`: the refusal of a guarded call, or null. `emit(statusEvent)`; `hub` from `createDevPermissionHub`; `configDir()` the
  * Claude config dir read for a foreign `PermissionRequest` hook.
  */
-export function createDevHookHandler({ token, hub, emit, configDir = () => null, maxConnections = 32, deadlineMs = 2000 }) {
+export function createDevHookHandler({ token, hub, emit, decide = () => null, configDir = () => null, maxConnections = 32, deadlineMs = 2000 }) {
   let connections = 0;
   /** `handleAgentHook.connections()`: requests counted against `maxConnections` now (tests). */
   handleAgentHook.connections = () => connections;
@@ -1067,6 +1098,10 @@ export function createDevHookHandler({ token, hub, emit, configDir = () => null,
     const write = (status) => {
       res.writeHead(status, { "Content-Length": "0", Connection: "close" });
       res.end();
+    };
+    const writeJson = (json) => {
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(json)), Connection: "close" });
+      res.end(json);
     };
     // The status event, then the hub: a later event of a session can prove
     // its terminal answered.
@@ -1106,12 +1141,7 @@ export function createDevHookHandler({ token, hub, emit, configDir = () => null,
         if (settled) return;
         settled = true;
         if (o.kind === "decision") {
-          res.writeHead(200, {
-            "Content-Type": "application/json",
-            "Content-Length": String(Buffer.byteLength(o.json)),
-            Connection: "close",
-          });
-          res.end(o.json);
+          writeJson(o.json);
         } else if (o.kind === "none") write(204);
       });
     };
@@ -1143,7 +1173,11 @@ export function createDevHookHandler({ token, hub, emit, configDir = () => null,
       done = true;
       clearTimeout(timer);
       const out = devHookOutcome({ ...base, body: Buffer.concat(chunks).subarray(0, len), limit });
-      if (out.permission) permission(out);
+      if (out.guard) {
+        const refusal = decide(out.guard.sessionId, out.guard.body);
+        if (refusal) writeJson(refusal);
+        else write(204);
+      } else if (out.permission) permission(out);
       else answer(out);
     });
     req.on("error", () => {

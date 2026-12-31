@@ -1197,11 +1197,10 @@ pub(crate) async fn run_start(
         let (binary, settings, floor): AgentLaunch = match agent {
             RunAgent::Claude => (
                 resolve_claude_binary().ok_or_else(|| INSTALL_SENTENCE.to_string())?,
-                terminal::agent_args(
-                    "claude",
-                    super::claude_hooks::global_hooks_current(),
-                    super::claude_hooks::launch_settings_path().as_deref(),
-                ),
+                super::claude_hooks::launch_args(
+                    super::guardrails::tab_rules(std::path::Path::new(task_path.as_str()))?
+                        .decides(),
+                )?,
                 claude_floor,
             ),
             RunAgent::Codex => (

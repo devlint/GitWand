@@ -54,6 +54,10 @@ pub(crate) const HOOK_EVENTS: [&str; 9] = [
     "SessionEnd",
 ];
 
+/// Not a status: the question a guarded Claude asks before each call, answered
+/// by `guardrails::decide`. Same body as `PreToolUse`.
+pub(crate) const GUARD_EVENT: &str = "Guard";
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AgentHookEvent {
@@ -279,6 +283,13 @@ fn handle(mut stream: TcpStream, ctx: &Ctx, guard: ConnGuard) {
             return;
         }
     };
+    if req.event == GUARD_EVENT {
+        match super::guardrails::decide(req.session_id, &req.body) {
+            Some(refusal) => respond_json(&mut stream, &refusal),
+            None => respond(&mut stream, "204 No Content"),
+        }
+        return;
+    }
     if req.event == "PermissionRequest" {
         permission_request(stream, ctx, req, guard);
         return;
@@ -315,7 +326,7 @@ fn deliver(ctx: &Ctx, ev: AgentHookEvent, call: Option<(String, Value)>) {
 }
 
 fn body_limit(event: &str, session_id: u64, hub: Option<&PermissionHub>) -> usize {
-    let wide = event == "PermissionRequest"
+    let wide = matches!(event, "PermissionRequest" | GUARD_EVENT)
         || (is_post_tool(event) && hub.is_some_and(|h| h.has_pending(session_id)));
     if wide {
         PERMISSION_MAX_BODY
@@ -628,7 +639,7 @@ fn process(
         .and_then(|v| v.parse().ok())
         .ok_or(Rejected::from("400 Bad Request"))?;
     let event = header("x-gitwand-event")
-        .filter(|e| HOOK_EVENTS.contains(e))
+        .filter(|e| HOOK_EVENTS.contains(e) || *e == GUARD_EVENT)
         .ok_or(Rejected::from("400 Bad Request"))?
         .to_string();
     let len: usize = header("content-length")
@@ -636,6 +647,10 @@ fn process(
         .parse()
         .map_err(|_| Rejected::from("400 Bad Request"))?;
     if len > limit(&event, session_id) {
+        // The guard's hook refuses the call on any error.
+        if event == GUARD_EVENT {
+            return Err("413 Payload Too Large".into());
+        }
         // Authenticated, so the transition is real; the body (a tool's input
         // or response) is never read. A `PermissionRequest` gets no decision
         // (204): the terminal answers it.
@@ -778,6 +793,27 @@ mod tests {
                 agent_session_id: None,
             }
         );
+    }
+
+    #[test]
+    fn a_guard_question_is_answered_and_is_no_status() {
+        let (s, rx) = server();
+        // No session has this id: refused, with a body a status could not have.
+        let body = format!(r#"{{"tool_name":"Bash","x":"{}"}}"#, "a".repeat(100_000));
+        let res = post(s.port, "/hook", Some(&s.token), "987654321", "Guard", &body);
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        assert!(res.contains(r#""permissionDecision":"deny""#), "{res}");
+        let raw = format!(
+            "POST /hook HTTP/1.1\r\nAuthorization: Bearer {}\r\nX-GitWand-Session: 1\r\n\
+             X-GitWand-Event: Guard\r\nContent-Length: {}\r\n\r\n",
+            s.token,
+            PERMISSION_MAX_BODY + 1
+        );
+        assert!(send(s.port, &raw).starts_with("HTTP/1.1 413"));
+        assert!(
+            post(s.port, "/hook", Some(&s.token), "1", "Guard", "x").starts_with("HTTP/1.1 400")
+        );
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
     }
 
     #[test]

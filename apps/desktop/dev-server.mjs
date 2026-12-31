@@ -26,9 +26,9 @@ import { devForgetNamedWorktree } from "./dev-worktree-forget.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
 import { beginOwnWrite, writesCommits } from "./dev-guard-moves.mjs";
-import { agentTabArgs, devGuardEvents, devGuardRun, devGuardTab, devGuardrailsGet, devGuardrailsSet, devGuardrailsSetDefaults, devTabRules, holdsAnything } from "./dev-guardrails.mjs";
+import { agentTabArgs, decides, devGuardDecide, devGuardEvents, devGuardRun, devGuardTab, devGuardrailsGet, devGuardrailsSet, devGuardrailsSetDefaults, devTabRules, holdsGit } from "./dev-guardrails.mjs";
 import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OPENCODE_SERVE_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, helpHasFlag, opencodePluginRefusal, parseOpencodeMajor, spawnServeRun, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, escapesToEndTurn, terminalResumeArgs, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
-import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
+import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devGuardSettingsPath, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
 import { spawnCapture } from "./dev-spawn.mjs";
@@ -687,10 +687,12 @@ function agentHookEnv(sessionId) {
   return devHookEnv(sessionId, PORT, AGENT_HOOK_TOKEN);
 }
 
-/** `["--settings", file]` for a claude launch, unless the global hooks are installed and current. */
-function claudeLaunchArgs() {
+/** `["--settings", file]` for a claude launch, unless the global hooks are installed and current. `guarded`: `launch_args`. */
+function claudeLaunchArgs(guarded = false) {
+  const current = () => devClaudeHooksStatus(devClaudeConfigDir()).state === "installed";
+  if (guarded) return ["--settings", devGuardSettingsPath(devLaunchDir(), !current())];
   try {
-    if (devClaudeHooksStatus(devClaudeConfigDir()).state === "installed") return [];
+    if (current()) return [];
     const file = devLaunchSettingsPath(devLaunchDir());
     return file ? ["--settings", file] : [];
   } catch {
@@ -733,6 +735,7 @@ const handleAgentHook = createDevHookHandler({
   token: AGENT_HOOK_TOKEN,
   hub: permissionHub,
   emit: emitAgentHook,
+  decide: devGuardDecide,
   configDir: () => devClaudeConfigDir(),
   maxConnections: AGENT_HOOK_MAX_CONNECTIONS,
   deadlineMs: AGENT_HOOK_DEADLINE_MS,
@@ -13443,12 +13446,13 @@ async function handleRequest(req, res) {
       const id = devPtyNextId++;
       // An agent of a workspace task starts with the task's guardrails, or not at all.
       let guardEnv = { ...claudeSpawnEnv, ...agentHookEnv(id) };
-      let guardArgs = [];
+      let guardArgs = agent === "claude" ? claudeLaunchArgs() : [];
       if (known && url.searchParams.get("guarded") === "1") {
         try {
           const rules = devTabRules(dir.path);
-          guardEnv = devGuardTab(guardEnv, id, dir.path, req.givenCwd, rules, { git: GIT, identity: JSON.parse(url.searchParams.get("identity") ?? "null") });
-          if (agent === "codex") guardArgs = agentTabArgs(agent, codexHasNoDaemon(program, holdsAnything(rules)), holdsAnything(rules));
+          guardEnv = devGuardTab(guardEnv, id, dir.path, req.givenCwd, rules, { git: GIT, hooked: agent === "claude" && decides(rules), identity: JSON.parse(url.searchParams.get("identity") ?? "null") });
+          if (agent === "codex") guardArgs = agentTabArgs(agent, codexHasNoDaemon(program, holdsGit(rules)), holdsGit(rules));
+          if (agent === "claude") guardArgs = claudeLaunchArgs(decides(rules));
         } catch (err) {
           // In the stream: an EventSource cannot read the body of a refusal. Same prefix as `terminal.rs`.
           res.writeHead(200, devSseHeaders(req));
@@ -13465,7 +13469,7 @@ async function handleRequest(req, res) {
         // `claudeSpawnEnv` strips the API-key auth vars so secrets held by the
         // dev server don't leak into the terminal and `claude` uses its OAuth
         // session — same hygiene as the Rust backend's terminal_open.
-        const args = [...(agent === "claude" ? claudeLaunchArgs() : []), ...resumeArgs, ...guardArgs];
+        const args = agent === "claude" ? [...guardArgs, ...resumeArgs] : [...resumeArgs, ...guardArgs];
         proc = nodePty.spawn(program, args, { name: "xterm-256color", cols, rows, cwd: dir.path, env: guardEnv });
       } catch (spawnErr) {
         res.write(`data: ${JSON.stringify({ error: String(spawnErr) })}\n\n`);
@@ -13658,7 +13662,7 @@ async function handleRequest(req, res) {
       const dir = openedDir(req, res, body.taskPath);
       if (!dir) return;
       const cwd = dir.path;
-      let id, level, limits, prompt, agent, vibeBin, opencodeBin, runEnv, runBaseEnv;
+      let id, level, limits, prompt, agent, vibeBin, opencodeBin, runEnv, runBaseEnv, settings;
       try {
         agent = parseAgent(body.agent);
         if (agent === "codex") {
@@ -13701,7 +13705,9 @@ async function handleRequest(req, res) {
         // OpenCode keeps the Anthropic keys (a provider credential for it).
         runBaseEnv = agent === "opencode" ? withoutHookEnv(process.env) : claudeSpawnEnv;
         id = devPtyNextId++;
-        runEnv = devGuardRun(runBaseEnv, id, cwd, { git: GIT, shown: body.taskPath, identity: body.identity });
+        const hooked = agent === "claude" && decides(devTabRules(cwd));
+        if (agent === "claude") settings = claudeLaunchArgs(hooked);
+        runEnv = devGuardRun(runBaseEnv, id, cwd, { git: GIT, shown: body.taskPath, identity: body.identity, hooked });
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -13772,7 +13778,7 @@ async function handleRequest(req, res) {
             echo: userEchoLine,
           });
         } else {
-          const args = claudeRunArgs({ level, maxTurns: limits.maxTurns, maxBudgetUsd: limits.maxBudgetUsd, resume: body.resume || null, settings: claudeLaunchArgs() });
+          const args = claudeRunArgs({ level, maxTurns: limits.maxTurns, maxBudgetUsd: limits.maxBudgetUsd, resume: body.resume || null, settings });
           proc = spawnRun({ program: "claude", args, cwd, env: { ...runEnv, ...agentHookEnv(id) }, firstStdin: userMessageLine(prompt) });
         }
       } catch (e) {

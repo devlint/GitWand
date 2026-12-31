@@ -7,12 +7,13 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { areCommands, arePaths, denyJson, evaluateCall } from "./dev-guard-rules.mjs";
 import { holdCommits, openFolder, readMoves } from "./dev-guard-moves.mjs";
 import { identityEntries } from "./dev-identity.mjs";
 import { GUARD_LOG_ENV, GUARD_RUN, devApplyPushBlock, shimParent } from "./dev-push-block.mjs";
 import { devTrustStorePath } from "./dev-worktree-trust.mjs";
 
-const VERSION = 1;
+const VERSION = 2;
 const MAX_ENTRIES = 500;
 const MAX_REFUSALS = 50;
 const MAX_LOG_READ = 64 * 1024;
@@ -26,13 +27,23 @@ export const devGuardrailsPath = () => process.env.GITWAND_DEV_GUARDRAILS || joi
 
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const onlyKeys = (v, keys) => Object.keys(v).every((k) => keys.includes(k));
-const isRules = (r) => isObject(r) && onlyKeys(r, ["push", "commit"]) && HOLDS.includes(r.push) && HOLDS.includes(r.commit);
-export const holdsAnything = (r) => r.push === "blocked" || r.commit === "blocked";
+const isRules = (r) => isObject(r) && onlyKeys(r, ["push", "commit", "paths", "deny"]) && HOLDS.includes(r.push) && HOLDS.includes(r.commit) && arePaths(r.paths) && areCommands(r.deny);
+/** The git wrapper has something to refuse. */
+export const holdsGit = (r) => r.push === "blocked" || r.commit === "blocked";
+/** Claude Code has something to ask before a call. */
+export const decides = (r) => Boolean(r.paths) || Boolean(r.deny);
+/** As Rust writes them: no key for a rule that is not set. */
+const tidy = (r) => ({
+  push: r.push,
+  commit: r.commit,
+  ...(r.paths?.length ? { paths: r.paths } : {}),
+  ...(r.deny?.length ? { deny: r.deny.map(({ match, text }) => ({ match, text })) } : {}),
+});
 
 function checkedRules(r) {
   if (r === null) return null;
   if (!isRules(r)) throw new Error("invalid guardrails");
-  return { push: r.push, commit: r.commit };
+  return tidy(r);
 }
 
 function readStore(path) {
@@ -41,7 +52,7 @@ function readStore(path) {
   try {
     text = readFileSync(path, "utf8");
   } catch (e) {
-    if (e.code === "ENOENT") return { version: VERSION, tasks: {} };
+    if (e.code === "ENOENT") return { tasks: {} };
     throw fail(e.message);
   }
   let raw;
@@ -50,7 +61,7 @@ function readStore(path) {
   } catch {
     throw fail("it is damaged");
   }
-  if (raw?.version !== VERSION) throw fail("it was written by another version");
+  if (!Number.isInteger(raw?.version) || raw.version < 1 || raw.version > VERSION) throw fail("it was written by another version");
   const tasks = raw.tasks ?? {};
   const ok =
     onlyKeys(raw, ["version", "defaults", "tasks"]) &&
@@ -58,14 +69,19 @@ function readStore(path) {
     isObject(tasks) &&
     Object.values(tasks).every((t) => isObject(t) && onlyKeys(t, ["rules", "gitDir"]) && isRules(t.rules) && typeof t.gitDir === "string");
   if (!ok) throw fail("it is damaged");
-  return { version: VERSION, ...(raw.defaults ? { defaults: raw.defaults } : {}), tasks };
+  return {
+    ...(raw.defaults ? { defaults: tidy(raw.defaults) } : {}),
+    tasks: Object.fromEntries(Object.entries(tasks).map(([id, t]) => [id, { rules: tidy(t.rules), gitDir: t.gitDir }])),
+  };
 }
 
 function saveStore(path, store) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}-${randomUUID()}.tmp`;
   try {
-    writeFileSync(tmp, JSON.stringify(store, null, 2));
+    // The oldest version whose GitWand holds all of this (`version_needed`).
+    const version = [store.defaults, ...Object.values(store.tasks).map((t) => t.rules)].some((r) => r && decides(r)) ? 2 : 1;
+    writeFileSync(tmp, JSON.stringify({ version, ...store }, null, 2));
     renameSync(tmp, path);
   } catch (e) {
     rmSync(tmp, { force: true });
@@ -128,15 +144,19 @@ export function devGuardrailsSet(cwd, rules, path = devGuardrailsPath()) {
   } else if (id) delete store.tasks[id];
   if (Object.keys(store.tasks).length > MAX_ENTRIES) throw new Error(`Too many tasks have guardrails of their own (${MAX_ENTRIES} at most).`);
   saveStore(path, store);
+  refreshLive(path);
   return devGuardrailsGet(cwd, path);
 }
 
 export function devGuardrailsSetDefaults(cwd, rules, path = devGuardrailsPath()) {
   const next = checkedRules(rules);
   const store = readStore(path);
-  if (next && holdsAnything(next)) store.defaults = next;
+  // Paths are one task's: they never become everyone's.
+  if (next) delete next.paths;
+  if (next && (holdsGit(next) || decides(next))) store.defaults = next;
   else delete store.defaults;
   saveStore(path, store);
+  refreshLive(path);
   return devGuardrailsGet(cwd, path);
 }
 
@@ -180,8 +200,8 @@ function readFolders(now) {
   }
 }
 
-function watchSession(id, at, cwd, rules, logs) {
-  const s = watch.sessions.get(id) ?? { cwd, rules, log: null, read: 0, since: Date.now(), seen: false };
+function watchSession(id, at, cwd, rules, hooked, logs) {
+  const s = watch.sessions.get(id) ?? { cwd, root: at, rules, hooked, log: null, read: 0, since: Date.now(), seen: false };
   s.rules = rules;
   if (logs && !s.log) s.log = newLog(id);
   watch.sessions.set(id, s);
@@ -193,6 +213,37 @@ function watchSession(id, at, cwd, rules, logs) {
   return s.log;
 }
 
+/** Mirror of `refresh_live`: the sessions that ask before each call follow `paths` and `deny` at once. */
+function refreshLive(path) {
+  const hooked = [...watch.sessions.values()].filter((s) => s.hooked);
+  if (hooked.length === 0) return;
+  const store = readStore(path);
+  for (const s of hooked) {
+    try {
+      const { paths, deny } = rulesAt(s.root, store).rules;
+      s.rules = tidy({ ...s.rules, paths, deny });
+    } catch {
+      // Its rules cannot be told any more: it keeps what it has.
+    }
+  }
+}
+
+function refuse(id, s, rule, command, at) {
+  const list = watch.refusals.get(s.cwd) ?? [];
+  list.push({ id: ++watch.next, sessionId: id, cwd: s.cwd, rule, command, at });
+  watch.refusals.set(s.cwd, list.slice(-MAX_REFUSALS));
+}
+
+/** Mirror of `decide`: the refusal's JSON for a call of session `id` (`body`: what its hook sent), or null. */
+export function devGuardDecide(id, body, now = Date.now()) {
+  const s = watch.sessions.get(id);
+  if (!s || typeof body.tool_name !== "string") return denyJson("GitWand guardrail: this call could not be checked, so it is refused. Tell the person.");
+  const refused = evaluateCall(s.rules, s.root, body.tool_name, isObject(body.tool_input) ? body.tool_input : {}, typeof body.cwd === "string" ? body.cwd : null);
+  if (!refused) return null;
+  refuse(id, s, refused.rule, refused.about, now);
+  return denyJson(refused.reason);
+}
+
 /** Where the wrappers are: beside the store, not in the temp folder (`shim_home`). */
 function shimHome(path) {
   mkdirSync(dirname(path), { recursive: true });
@@ -200,24 +251,24 @@ function shimHome(path) {
 }
 
 /** The environment of a run's turn: never a push, no commit when the task holds them. `identity`: who its commits are by. */
-export function devGuardRun(env, id, cwd, { shown = cwd, git, identity, path = devGuardrailsPath() } = {}) {
+export function devGuardRun(env, id, cwd, { shown = cwd, git, identity, hooked = false, path = devGuardrailsPath() } = {}) {
   const { rules } = rulesAt(cwd, readStore(path));
   const out = devApplyPushBlock(env, cwd, { git, temp: shimHome(path), guard: { ...GUARD_RUN, commit: rules.commit === "blocked" }, who: identityEntries(identity) });
-  out[GUARD_LOG_ENV] = watchSession(id, cwd, shown, rules, true);
+  out[GUARD_LOG_ENV] = watchSession(id, cwd, shown, rules, hooked, true);
   return out;
 }
 
 export const devTabRules = (cwd, path = devGuardrailsPath()) => rulesAt(cwd, readStore(path)).rules;
 
 /** The environment of an agent tab; `env` itself when nothing is held. */
-export function devGuardTab(env, id, cwd, shown, rules, { git, identity, path = devGuardrailsPath() } = {}) {
-  if (!holdsAnything(rules)) {
-    watchSession(id, cwd, shown, rules, false);
+export function devGuardTab(env, id, cwd, shown, rules, { git, identity, hooked = false, path = devGuardrailsPath() } = {}) {
+  if (!holdsGit(rules)) {
+    watchSession(id, cwd, shown, rules, hooked, false);
     return env;
   }
   const out = devApplyPushBlock(env, cwd, { git, temp: shimHome(path), guard: { push: rules.push === "blocked", commit: rules.commit === "blocked", tab: true }, who: identityEntries(identity) });
   // Only now: a tab that is refused is no session.
-  out[GUARD_LOG_ENV] = watchSession(id, cwd, shown, rules, true);
+  out[GUARD_LOG_ENV] = watchSession(id, cwd, shown, rules, hooked, true);
   return out;
 }
 
@@ -264,11 +315,7 @@ export function devGuardEvents(live, now = Date.now()) {
     if (s.log) {
       const { lines, read } = readNew(s.log, s.read);
       s.read = read;
-      for (const [rule, command] of lines) {
-        const list = watch.refusals.get(s.cwd) ?? [];
-        list.push({ id: ++watch.next, sessionId: id, cwd: s.cwd, rule, command, at: now });
-        watch.refusals.set(s.cwd, list.slice(-MAX_REFUSALS));
-      }
+      for (const [rule, command] of lines) refuse(id, s, rule, command, now);
       if (over) rmSync(s.log, { force: true });
     }
     if (over) ended.push(id);
