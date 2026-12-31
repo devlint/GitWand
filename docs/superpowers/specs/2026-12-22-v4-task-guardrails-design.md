@@ -75,6 +75,30 @@ The real CLIs, each driven in a PTY with isolated settings and a local fake mode
 - A `~/.zshenv` that puts another `git` first on `PATH` hides the shim from any agent: the env layer still holds a push.
 - One shim directory per content is enough: `GITWAND_SESSION` reaches the shim wherever the shim is reached, so a refusal can name its session.
 
+### Spike GR-2 (2026-12-31, macOS, Claude Code 2.1.358)
+
+The real CLI with isolated settings and a local fake model that asks for one `Bash` or `Write` call; the test is whether the file it writes exists afterwards. `PreToolUse` hook passed with `--settings`. One run per case.
+
+| Case | Result |
+|---|---|
+| No hook: `bypassPermissions`, `auto` (`Bash`), `acceptEdits` (`Write`), in `-p` | the call runs (control) |
+| Deny, in `-p`: `bypassPermissions`, `acceptEdits`, `auto`, `default` | refused in all four; the agent reads the reason |
+| Deny, interactive tab: `bypassPermissions` (`Bash`), `acceptEdits` (`Write`) | refused; without the hook both run |
+| Deny beside another hook that answers `allow` | the deny wins |
+| Hook past its `timeout`, or failing (exit 1) | **the call runs**; with `onFailure: "block"` it is refused |
+| `Write` of 200,000 characters | the hook receives the whole body (200,765 bytes) |
+| `disableAllHooks: true` in the repository's `.claude/settings.json` | **the hook never runs and the call goes through** |
+| The same, with `disableAllHooks: false` in the launch's `--settings` | refused |
+
+What slice 2 must do because of it:
+
+- set `onFailure: "block"` on a guarded launch's `PreToolUse` hook, besides the deny printed when the endpoint cannot be reached (D6);
+- set `disableAllHooks: false` in the `--settings` of a guarded launch: an agent can write the repository's settings, so without it a task could lift its own guardrails at the next session;
+- give a guarded `PreToolUse` the 1 MiB body limit (D6);
+- take `paths` and `deny` as not enforced where GitWand does not pass `--settings` (a `claude` typed in a shell tab): the same setting turns the installed hooks off. The pane says so.
+
+Not checked: `disableAllHooks` written while a session is open, managed settings (they rank above `--settings`), subagents, Windows and Linux.
+
 ### Decisions
 
 _These are the author's design choices. None is the maintainer's unless the text cites where it was recorded._
