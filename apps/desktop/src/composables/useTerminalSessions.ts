@@ -109,6 +109,12 @@ export interface TerminalTab {
 // État module (pattern store-composable, pas de Pinia).
 const tabsByScope = reactive(new Map<string, TerminalTab[]>());
 const activeByScope = reactive(new Map<string, number | null>());
+/**
+ * The tabs a surface draws beside its scope's active one (split panes), set by
+ * the mounted surface. "Active" is the tab with the keyboard; "visible" is
+ * every tab drawn. Without an entry only the active tab is visible.
+ */
+const drawnByScope = reactive(new Map<string, readonly number[]>());
 /** The repository each worktree was listed or shown under, kept through a window reload. Display and grouping only. */
 const repoByScope = reactive(new Map<string, string>());
 let nextLocalId = 1;
@@ -314,9 +320,14 @@ function emitRemoved(tabId: number): void {
   }
 }
 
+/** The tab is drawn while its scope is on screen: the active one, or one in another pane. */
+function isDrawn(scope: string, tabId: number): boolean {
+  return activeByScope.get(scope) === tabId || (drawnByScope.get(scope)?.includes(tabId) ?? false);
+}
+
 /** Output to this tab is not seen: background tab, or its scope is off screen. */
 function isOffScreen(scope: string, tabId: number): boolean {
-  if (activeByScope.get(scope) !== tabId) return true;
+  if (!isDrawn(scope, tabId)) return true;
   return shownScope !== undefined && shownScope !== scope;
 }
 
@@ -358,10 +369,26 @@ function dropFailed(scope: string, list: TerminalTab[], tab: TerminalTab): void 
   tab.alive = false;
   // Restore focus to the previous active tab if we displaced it.
   if (activeByScope.get(scope) === tab.id) {
-    activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
+    activeByScope.set(scope, nextActive(scope, list));
   }
   settlePendingCloses();
   saveRecord();
+}
+
+/**
+ * Which tab a scope shows next when its active one leaves: set by the split
+ * layout (a neighbour in the same pane), which stays out of this module. Null
+ * from it, or without it: the last tab.
+ */
+type NextActive = (scope: string, tabIds: readonly number[]) => number | null;
+let chooseNext: NextActive | null = null;
+export function setNextActive(fn: NextActive | null): void {
+  chooseNext = fn;
+}
+function nextActive(scope: string, list: readonly TerminalTab[]): number | null {
+  if (list.length === 0) return null;
+  const id = chooseNext?.(scope, list.map((t) => t.id)) ?? null;
+  return id !== null && list.some((t) => t.id === id) ? id : list[list.length - 1].id;
 }
 
 function listFor(scope: string): TerminalTab[] {
@@ -373,6 +400,7 @@ function listFor(scope: string): TerminalTab[] {
 export function __resetForTests(): void {
   tabsByScope.clear();
   activeByScope.clear();
+  drawnByScope.clear();
   repoByScope.clear();
   nextLocalId = 1;
   opening.clear();
@@ -430,6 +458,31 @@ export function useTerminalSessions() {
 
   function activeTabId(scope: string): number | null {
     return activeByScope.get(scope) ?? null;
+  }
+
+  /** The tabs of `scope` on screen when it is shown, in tab order: the active one and those drawn beside it. */
+  function visibleTabs(scope: string): readonly TerminalTab[] {
+    return (tabsByScope.get(scope) ?? []).filter((tab) => isDrawn(scope, tab.id));
+  }
+
+  function isVisible(scope: string, tabId: number): boolean {
+    return isDrawn(scope, tabId);
+  }
+
+  /**
+   * What the surface of `scope` draws beside the active tab; empty when it
+   * draws the active one only, or unmounts. A tab that comes on screen is read.
+   */
+  function setDrawn(scope: string, tabIds: readonly number[]): void {
+    if (tabIds.length === 0) drawnByScope.delete(scope);
+    else drawnByScope.set(scope, [...tabIds]);
+    if (shownScope === undefined || shownScope === scope) markVisibleRead(scope);
+    settlePendingCloses();
+  }
+
+  /** The scope comes on screen: every tab it draws is read. */
+  function markVisibleRead(scope: string): void {
+    for (const tab of visibleTabs(scope)) tab.hasUnread = false;
   }
 
   async function openTab(
@@ -590,7 +643,7 @@ export function useTerminalSessions() {
     // Before the await: a second close meanwhile (a quick second Cmd+W) must
     // find the next tab active, not this one.
     if (activeByScope.get(scope) === tabId) {
-      activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
+      activeByScope.set(scope, nextActive(scope, list));
     }
     dropPending(tab);
     settlePendingCloses();
@@ -608,6 +661,22 @@ export function useTerminalSessions() {
   function setActive(scope: string, tabId: number): void {
     activeByScope.set(scope, tabId);
     settlePendingCloses();
+    saveRecord();
+  }
+
+  /**
+   * Puts a tab before `before`, or last. In place, as an open in progress holds
+   * the list; in one splice, so no watcher sees the list without the tab.
+   */
+  function moveTab(scope: string, tabId: number, before: number | null): void {
+    const list = listFor(scope);
+    const tab = list.find((t) => t.id === tabId);
+    if (!tab || before === tabId) return;
+    const next = list.filter((t) => t !== tab);
+    const at = before === null ? -1 : next.findIndex((t) => t.id === before);
+    next.splice(at < 0 ? next.length : at, 0, tab);
+    if (next.every((t, i) => t === list[i])) return;
+    list.splice(0, list.length, ...next);
     saveRecord();
   }
 
@@ -778,7 +847,7 @@ export function useTerminalSessions() {
       for (const tab of gone) list.splice(list.indexOf(tab), 1);
       const active = activeByScope.get(scope);
       if (gone.some((tab) => tab.id === active)) {
-        activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
+        activeByScope.set(scope, nextActive(scope, list));
       }
       settlePendingCloses();
       for (const tab of gone) {
@@ -865,6 +934,10 @@ export function useTerminalSessions() {
     repoOf,
     scopesOf,
     activeTabId,
+    visibleTabs,
+    isVisible,
+    setDrawn,
+    markVisibleRead,
     openTab,
     attachSession,
     beginRestore,
@@ -875,6 +948,7 @@ export function useTerminalSessions() {
     takeUnclaimed,
     closeTab,
     setActive,
+    moveTab,
     renameTab,
     setTitleFromShell,
     tabBySession,

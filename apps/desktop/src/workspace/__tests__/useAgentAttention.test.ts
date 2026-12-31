@@ -59,7 +59,7 @@ function setup(
     agentName: (_scope, t) => ({ codex: "Codex", vibe: "Vibe", opencode: "OpenCode" })[t.agentSeen as string] ?? "Claude Code",
     record,
     shownScope: () => over.shown ?? null,
-    activeTabId: (scope) => (scope === over.shown ? (over.activeTab ?? 1) : null),
+    isVisible: (scope, tabId) => scope === over.shown && tabId === (over.activeTab ?? 1),
     enabled: () => over.enabled ?? true,
     focused: () => over.focused ?? true,
     notify,

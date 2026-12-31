@@ -28,7 +28,7 @@ function setup(selected: string | null, focused: boolean) {
     selectedPath: () => state.selected.value,
     hasFocus: () => state.focused,
     modeOf: () => state.mode,
-    activeSessionId: (p) => state.activeSession.get(p) ?? null,
+    sessionVisible: (p, id) => state.activeSession.get(p) === id,
     target: target as never,
   });
   const focus = () => {
