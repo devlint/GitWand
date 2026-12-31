@@ -355,6 +355,60 @@ describe("VtEmulator — resize and scrollback", () => {
     expect(e.lines[0].length).toBe(4);
   });
 
+  it("gives back what a narrower screen cut, through several widths", () => {
+    const { e } = emu(10, 3);
+    e.write("\x1b[31mabcdefghij\r\n\x1b[0m$ ");
+    e.resize(6, 3);
+    e.resize(4, 3);
+    expect(screen(e)[0]).toBe("abcd");
+    e.resize(7, 3);
+    expect(screen(e)[0]).toBe("abcdefg");
+    e.resize(12, 3);
+    expect(screen(e)[0]).toBe("abcdefghij");
+    expect(e.lines[0].fg[9]).toBe(1);
+    expect(e.lines[0].length).toBe(12);
+  });
+
+  it("does not bring back the cut part of a row written or erased since", () => {
+    const { e } = emu(10, 4);
+    e.write("abcdefghij\r\nklmnopqrst\r\nuvwxyzabcd\r\n");
+    e.resize(4, 4);
+    e.write("\x1b[1;1HZ\x1b[2;1H\x1b[K\x1b[3;1H\x1b[2P");
+    e.resize(10, 4);
+    expect(screen(e)).toEqual(["Zbcd", "", "wx", ""]);
+  });
+
+  it("a wide character on the cut comes back whole", () => {
+    const { e } = emu(6, 2);
+    e.write("abc漢f\r\n");
+    e.resize(4, 2);
+    expect(screen(e)[0]).toBe("abc");
+    e.resize(6, 2);
+    expect(screen(e)[0]).toBe("abc漢f");
+  });
+
+  it("a cut row goes to the scrollback at its full width, and back", () => {
+    const { e } = emu(10, 2);
+    e.write("abcdefghij\r\n1");
+    e.resize(4, 2);
+    e.write("\r\n2");
+    expect(e.scrollback[0].text()).toBe("abcdefghij");
+    e.resize(4, 3);
+    expect(screen(e)[0]).toBe("abcd");
+    e.resize(10, 3);
+    expect(screen(e)[0]).toBe("abcdefghij");
+  });
+
+  it("the alternate screen keeps nothing: its program repaints", () => {
+    const { e } = emu(10, 2);
+    e.write("shell line\x1b[?1049h\x1b[Hfullscreen");
+    e.resize(4, 2);
+    e.resize(10, 2);
+    expect(screen(e)[0]).toBe("full");
+    e.write("\x1b[?1049l");
+    expect(screen(e)[0]).toBe("shell line");
+  });
+
   it("caps scrollback and counts trimmed lines", () => {
     const { e } = emu(10, 1, 10);
     for (let i = 0; i < 30; i++) e.write(`${i}\r\n`);
